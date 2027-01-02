@@ -252,6 +252,59 @@ pub fn merge(
         .collect()
 }
 
+/// A file as it was stored, with the signature it came with.
+struct StoredFile {
+    body: String,
+    signature: String,
+    file: Value,
+}
+
+impl StoredFile {
+    fn of(stored: &Value) -> Option<Self> {
+        let body = stored.get("body")?.as_str()?;
+        Some(Self {
+            body: body.to_owned(),
+            signature: stored["signature"].as_str().unwrap_or_default().to_owned(),
+            file: serde_json::from_str(body).ok()?,
+        })
+    }
+
+    fn stored(&self) -> Value {
+        json!({ "body": self.body, "signature": self.signature })
+    }
+
+    fn providers(&self) -> &[Value] {
+        self.file["providers"].as_array().map_or(&[], Vec::as_slice)
+    }
+}
+
+fn lists(providers: &[Value], id: &str) -> bool {
+    providers.iter().any(|entry| entry["id"] == id)
+}
+
+/// The copies as one file. `merge` takes the last entry of each provider.
+fn joined(copies: &[StoredFile]) -> Value {
+    let providers: Vec<&Value> = copies.iter().flat_map(StoredFile::providers).collect();
+    json!({ "providers": providers })
+}
+
+/// The copies a new file still needs: for each provider in use that neither it nor Draggy lists, the last that has it.
+fn needed_beside(file: &Value, copies: &[StoredFile], in_use: &[String]) -> Vec<Value> {
+    let bundled = Catalog::bundled();
+    let listed = file["providers"].as_array().map_or(&[][..], Vec::as_slice);
+    let needed: Vec<usize> = in_use
+        .iter()
+        .filter(|id| !lists(listed, id) && bundled.find(id).is_none())
+        .filter_map(|id| copies.iter().rposition(|copy| lists(copy.providers(), id)))
+        .collect();
+    copies
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| needed.contains(at))
+        .map(|(_, copy)| copy.stored())
+        .collect()
+}
+
 fn or_default(value: Option<&Value>, fallback: Value) -> Value {
     match value {
         Some(value) if truthy(Some(value)) => value.clone(),
@@ -275,6 +328,19 @@ impl<K: KvStore, H: HttpClient> RemoteCatalog<K, H> {
         }
     }
 
+    /// The accepted file, after the earlier ones that hold a provider the user has and it no longer lists. A copy whose
+    /// signature fails was changed on disk and does not count.
+    fn copies_of(&self, saved: &Value) -> Vec<StoredFile> {
+        let earlier = saved.get("earlier").and_then(Value::as_array);
+        earlier
+            .into_iter()
+            .flatten()
+            .chain([saved])
+            .filter_map(StoredFile::of)
+            .filter(|copy| verified(&copy.body, &copy.signature, &self.public_key))
+            .collect()
+    }
+
     /// The stored copy, checked again as if just fetched. None when it is missing or no longer passes.
     pub fn load(&self, instances: &[InstanceUse]) -> Option<Catalog> {
         let saved = self.read();
@@ -292,7 +358,8 @@ impl<K: KvStore, H: HttpClient> RemoteCatalog<K, H> {
             }
             let file = serde_json::from_str::<Value>(body)
                 .map_err(|_| RemoteError("not JSON".to_owned()))?;
-            merge(&file, &in_use_of(instances), Some(&file)).map(Catalog::from_entries)
+            let copies = self.copies_of(&saved);
+            merge(&file, &in_use_of(instances), Some(&joined(&copies))).map(Catalog::from_entries)
         })();
         match outcome {
             Ok(catalog) => Some(catalog),
@@ -373,22 +440,11 @@ impl<K: KvStore, H: HttpClient> RemoteCatalog<K, H> {
         }
         let file =
             serde_json::from_str::<Value>(&body).map_err(|_| RemoteError("not JSON".to_owned()))?;
-        let previous = match saved
-            .get("body")
-            .and_then(Value::as_str)
-            .filter(|b| !b.is_empty())
-        {
-            Some(text) => Some(
-                serde_json::from_str::<Value>(text)
-                    .map_err(|_| RemoteError("not JSON".to_owned()))?,
-            ),
-            None => None,
-        };
-        let entries = merge(&file, in_use, previous.as_ref())?;
+        let copies = self.copies_of(saved);
+        let entries = merge(&file, in_use, Some(&joined(&copies)))?;
+        let earlier = needed_beside(&file, &copies, in_use);
         let etag = response.header("etag").unwrap_or_default().to_owned();
-        self.write(
-            &json!({ "body": body, "signature": signature, "etag": etag, "checkedAt": now }),
-        );
+        self.write(&json!({ "body": body, "signature": signature, "etag": etag, "checkedAt": now, "earlier": earlier }));
         Ok(Some(Catalog::from_entries(entries)))
     }
 
