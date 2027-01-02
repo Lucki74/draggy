@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_engine::binary_manager::EngineEnvironment;
 use draggy_engine::command::ProcessRunner;
@@ -710,7 +710,10 @@ async fn a_draft_starts_at_the_first_try_on_a_build_that_removed_the_old_flags()
 async fn a_draft_measured_too_low_is_not_loaded() {
     let dir = tempfile::tempdir().expect("temp dir");
     model_with_draft(dir.path(), MIN_TARGET_BYTES);
-    stats_file(dir.path(), r#"{"seer.gguf":{"rate":0.1,"samples":3}}"#);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = now.expect("a clock after 1970").as_secs();
+    let stats = format!(r#"{{"seer.gguf":{{"rate":0.1,"samples":3,"offSince":{since}}}}}"#);
+    stats_file(dir.path(), &stats);
     let binary = server(
         dir.path(),
         &DRAFT_FLAGS,
