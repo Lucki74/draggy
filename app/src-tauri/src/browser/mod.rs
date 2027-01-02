@@ -29,6 +29,7 @@ pub mod page_load;
 pub mod pages;
 pub mod pane;
 pub mod policy;
+pub mod running_steps;
 pub mod safety;
 pub mod scriptlets;
 pub mod session_state;

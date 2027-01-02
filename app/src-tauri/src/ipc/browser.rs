@@ -46,6 +46,7 @@ use crate::browser::page_load::{LoadStep, PageLoad};
 use crate::browser::pages;
 use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner};
 use crate::browser::policy;
+use crate::browser::running_steps::RunningSteps;
 use crate::browser::safety::{Grants, RateLimit, Standing};
 use crate::browser::session_state::{
     AgentMode, AgentSession, ControlSignal, HandoffInfo, HandoffKind, StopCause,
@@ -98,6 +99,7 @@ pub struct Panes {
     action_sessions: Mutex<Vec<String>>,
     consents: Mutex<HashMap<String, oneshot::Sender<String>>>,
     consent_seq: AtomicU64,
+    steps: RunningSteps,
     #[cfg(windows)]
     dialogs: Mutex<HashMap<String, Arc<DialogState>>>,
     /// The agent's browsing as the pane's controls see it; steps wait on its changes.
@@ -135,6 +137,7 @@ impl Panes {
             action_sessions: Mutex::default(),
             consents: Mutex::default(),
             consent_seq: AtomicU64::default(),
+            steps: RunningSteps::default(),
             #[cfg(windows)]
             dialogs: Mutex::default(),
             agent,
@@ -185,6 +188,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-grants:revoke" => grants_revoke);
     register!(registry, "browser-dialog" => answer_dialog);
     register!(registry, "browser-agent:stop" => agent_stop);
+    register!(registry, "browser-agent:stop-step" => agent_stop_step);
     register!(registry, "browser-agent:release" => agent_release);
     register!(registry, "browser-agent:pause" => agent_pause);
     register!(registry, "browser-agent:resume" => agent_resume);
@@ -1309,10 +1313,29 @@ tokio::task_local! {
     static ASKING_CHAT: String;
 }
 
-/// Runs one acting step for `chat`: the rate limit, the site gate, then the step and a check for a verification page.
+/// Who runs an acting step: the chat, and an id for the step that a stop can name.
+struct Caller {
+    chat: String,
+    step: String,
+}
+
+impl Caller {
+    fn of(arg: Option<&Value>) -> Self {
+        let text = |key: &str| {
+            let value = arg.and_then(|arg| arg.get(key)).and_then(Value::as_str);
+            value.unwrap_or_default().to_owned()
+        };
+        Self {
+            chat: text("chatId"),
+            step: text("stepId"),
+        }
+    }
+}
+
+/// Runs one acting step for `caller`: the rate limit, the site gate, then the step and a check for a verification page.
 async fn acting<F, Fut>(
     app: &AppHandle,
-    chat: String,
+    caller: Caller,
     step: &'static str,
     target_ref: Option<String>,
     f: F,
@@ -1329,8 +1352,10 @@ where
         return pages::failure("rate_limited", None);
     }
     let gate = app.clone();
-    let run = agent_step(app, step, target_ref, |since| {
-        with_page(app, move |cdp| async move {
+    let panes = app.state::<Panes>();
+    let running = panes.steps.begin(&caller.step);
+    let run = agent_step(app, step, target_ref, |since| async move {
+        let work = with_page(app, move |cdp| async move {
             let before = pages::evaluate(&*cdp, SIGNATURE)
                 .await
                 .unwrap_or(Value::Null);
@@ -1338,7 +1363,12 @@ where
                 .get("url")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if !site_gate(&gate, url).await {
+            let allowed = tokio::select! {
+                biased;
+                signal = ended(&gate, since) => return stop_failure(signal),
+                allowed = site_gate(&gate, url) => allowed,
+            };
+            if !allowed {
                 return pages::failure("site_denied", None);
             }
             let Some(dialogs) = dialogs_of(&gate) else {
@@ -1347,17 +1377,19 @@ where
             paint(&*cdp, None, false, accent(app)).await;
             // A click that raises an alert never returns until the alert is answered.
             let mut out = tokio::select! {
-                result = f(cdp.clone()) => match result {
-                    Ok(out) => out,
-                    Err(failure) => return failure.reply(),
-                },
-                () = dialogs.opened() => json!({}),
+                // First, so a stop or take-over that is there already comes before the action's first call.
+                biased;
                 signal = interrupted(&gate, since) => {
                     if signal == ControlSignal::Takeover {
                         return wait_takeover(&gate, since, &cdp).await;
                     }
                     return stop_failure(signal);
                 }
+                result = f(cdp.clone()) => match result {
+                    Ok(out) => out,
+                    Err(failure) => return failure.reply(),
+                },
+                () = dialogs.opened() => json!({}),
             };
             sleep(Duration::from_millis(500)).await;
             if let Some(open) = dialogs.pending() {
@@ -1404,9 +1436,11 @@ where
                 map.insert("changed".into(), json!(changed));
             }
             out
-        })
+        });
+        let done = running.run(work).await;
+        done.unwrap_or_else(|| pages::failure(StopCause::User.failure_code(), None))
     });
-    ASKING_CHAT.scope(chat, run).await
+    ASKING_CHAT.scope(caller.chat, run).await
 }
 
 /// Where a pane page may go. A page in the agent's tab cannot send it to a loopback or private address,
@@ -1652,6 +1686,15 @@ async fn interrupted(app: &AppHandle, since: u64) -> ControlSignal {
     .await
 }
 
+/// Resolves once the session a step started in is over. A question to the user can stay open while they have the page.
+async fn ended(app: &AppHandle, since: u64) -> ControlSignal {
+    let rx = app.state::<Panes>().agent.subscribe();
+    signal_where(rx, since, |signal| {
+        matches!(signal, ControlSignal::Stopped(_))
+    })
+    .await
+}
+
 fn closed_failure() -> Value {
     pages::failure(StopCause::PaneClosed.failure_code(), None)
 }
@@ -1730,6 +1773,15 @@ async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
     halt(&app);
     end_session(&app, AgentSession::stop).await;
     Ok(json!({ "success": true }))
+}
+
+/// The turn behind one step was stopped. Its open question goes, and an answer to it does nothing any more.
+async fn agent_stop_step(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": stop_step(&app, &text_arg(&args, 0)) }))
+}
+
+pub(crate) fn stop_step(app: &AppHandle, id: &str) -> bool {
+    app.state::<Panes>().steps.stop(id)
 }
 
 /// The user closed the Browser pane: a running step ends at once and the agent's browser quits.
@@ -2033,7 +2085,7 @@ pub(crate) async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, 
 }
 
 pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 2);
+    let caller = Caller::of(args.get(2));
     let target = args.first().cloned().unwrap_or(Value::Null);
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let by_ref = target
@@ -2055,7 +2107,7 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let color = accent(&app);
     let shown_ref = by_ref.clone();
     Ok(
-        acting(&app, chat, "clicking", shown_ref, move |cdp| async move {
+        acting(&app, caller, "clicking", shown_ref, move |cdp| async move {
             let point = match (&by_ref, by_index) {
                 (Some(reference), _) => {
                     let entry = observer.resolve(&*cdp, reference).await?;
@@ -2113,14 +2165,14 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let target_value = args.first().cloned().unwrap_or(Value::Null);
     let text = text_arg(&args, 1);
-    let chat = text_arg(&args, 3);
+    let caller = Caller::of(args.get(3));
     let Some(target) = target_value
         .as_str()
         .filter(|t| observe::is_ref(t))
         .map(str::to_owned)
     else {
         return Ok(match elements::parse_index(&target_value) {
-            Some(index) => type_by_index(&app, chat, index, &text).await,
+            Some(index) => type_by_index(&app, caller, index, &text).await,
             None => pages::failure("invalid_index", None),
         });
     };
@@ -2141,7 +2193,7 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
     let gate = app.clone();
     Ok(acting(
         &app,
-        chat,
+        caller,
         "typing",
         Some(target.clone()),
         move |cdp| async move {
@@ -2170,24 +2222,26 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
 }
 
 pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 2);
+    let caller = Caller::of(args.get(2));
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
     let gate = app.clone();
-    Ok(acting(&app, chat, "pressing", None, move |cdp| async move {
-        let ask = |why: String| {
-            let (gate, cdp) = (&gate, &cdp);
-            async move { confirm(gate, cdp, &why).await }
-        };
-        act::press_key_asking(&*cdp, &key, repeat.as_ref(), ask).await?;
-        sleep(Duration::from_millis(300)).await;
-        Ok(json!({}))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "pressing", None, move |cdp| async move {
+            let ask = |why: String| {
+                let (gate, cdp) = (&gate, &cdp);
+                async move { confirm(gate, cdp, &why).await }
+            };
+            act::press_key_asking(&*cdp, &key, repeat.as_ref(), ask).await?;
+            sleep(Duration::from_millis(300)).await;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 1);
+    let caller = Caller::of(args.get(1));
     let target = args.first().cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let color = accent(&app);
@@ -2196,7 +2250,7 @@ pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         .filter(|value| observe::is_ref(value))
         .map(str::to_owned);
     Ok(
-        acting(&app, chat, "hovering", shown_ref, move |cdp| async move {
+        acting(&app, caller, "hovering", shown_ref, move |cdp| async move {
             let (x, y) = locate(&observer, &cdp, &target).await?;
             act::hover(&*cdp, x, y).await?;
             paint(&*cdp, Some((x, y)), false, color).await;
@@ -2207,26 +2261,28 @@ pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
 }
 
 pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 2);
+    let caller = Caller::of(args.get(2));
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
-    Ok(acting(&app, chat, "dragging", None, move |cdp| async move {
-        let a = locate(&observer, &cdp, &from).await?;
-        let b = locate(&observer, &cdp, &to).await?;
-        // A drag that ends where it began is a click, and one onto a button may do what the button does.
-        if let Some(why) = act::click_why(&*cdp, b).await? {
-            confirm(&gate, &cdp, &why).await?;
-        }
-        act::drag(&*cdp, a, b).await?;
-        Ok(json!({}))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "dragging", None, move |cdp| async move {
+            let a = locate(&observer, &cdp, &from).await?;
+            let b = locate(&observer, &cdp, &to).await?;
+            // A drag that ends where it began is a click, and one onto a button may do what the button does.
+            if let Some(why) = act::click_why(&*cdp, b).await? {
+                confirm(&gate, &cdp, &why).await?;
+            }
+            act::drag(&*cdp, a, b).await?;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 1);
+    let caller = Caller::of(args.get(1));
     let options = args.first().cloned().unwrap_or(Value::Null);
     let reference = options
         .get("ref")
@@ -2238,7 +2294,7 @@ pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let to = options.get("to").and_then(Value::as_str).map(str::to_owned);
     let (observer, _) = panes_parts(&app);
     Ok(
-        acting(&app, chat, "scrolling", None, move |cdp| async move {
+        acting(&app, caller, "scrolling", None, move |cdp| async move {
             let position = match reference {
                 Some(reference) => {
                     observer.point_of(&*cdp, &reference).await?;
@@ -2253,7 +2309,7 @@ pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
 }
 
 pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 2);
+    let caller = Caller::of(args.get(2));
     let reference = args
         .first()
         .and_then(Value::as_str)
@@ -2277,7 +2333,7 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
     let (observer, _) = panes_parts(&app);
     Ok(acting(
         &app,
-        chat,
+        caller,
         "selecting",
         Some(reference.clone()),
         move |cdp| async move {
@@ -2290,7 +2346,7 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
 }
 
 pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let chat = text_arg(&args, 1);
+    let caller = Caller::of(args.get(1));
     let options = args.first().cloned().unwrap_or(Value::Null);
     let text = options
         .get("text")
@@ -2304,18 +2360,20 @@ pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         .map(str::to_owned);
     let ms = options.get("ms").cloned();
     let timeout = options.get("timeoutMs").cloned();
-    Ok(acting(&app, chat, "waiting", None, move |cdp| async move {
-        let spent = act::wait(
-            &*cdp,
-            text.as_deref(),
-            url.as_deref(),
-            ms.as_ref(),
-            timeout.as_ref(),
-        )
-        .await?;
-        Ok(json!({ "waited": spent }))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "waiting", None, move |cdp| async move {
+            let spent = act::wait(
+                &*cdp,
+                text.as_deref(),
+                url.as_deref(),
+                ms.as_ref(),
+                timeout.as_ref(),
+            )
+            .await?;
+            Ok(json!({ "waited": spent }))
+        })
+        .await,
+    )
 }
 
 /// Locks a slot, reading through a poisoned lock.
@@ -2600,9 +2658,9 @@ async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> 
 }
 
 /// Types into a numbered field. A password or payment field is left to the user.
-async fn type_by_index(app: &AppHandle, chat: String, index: i64, text: &str) -> Value {
+async fn type_by_index(app: &AppHandle, caller: Caller, index: i64, text: &str) -> Value {
     let text = text.to_owned();
-    acting(app, chat, "typing", None, move |cdp| async move {
+    acting(app, caller, "typing", None, move |cdp| async move {
         type_at(&*cdp, index, &text).await
     })
     .await
@@ -3841,6 +3899,16 @@ mod tests {
             Some("news.test")
         );
         assert_eq!(host_of("not a url"), None);
+    }
+
+    #[test]
+    fn a_caller_names_its_chat_and_its_step() {
+        let caller = Caller::of(Some(&json!({ "chatId": "trip", "stepId": "s1" })));
+        assert_eq!((caller.chat.as_str(), caller.step.as_str()), ("trip", "s1"));
+        for nobody in [None, Some(&Value::Null), Some(&json!({ "chatId": 4 }))] {
+            let caller = Caller::of(nobody);
+            assert_eq!((caller.chat.as_str(), caller.step.as_str()), ("", ""));
+        }
     }
 
     #[test]

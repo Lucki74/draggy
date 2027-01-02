@@ -1,6 +1,7 @@
 import type { ToolContext, ToolSpec } from "./registry";
-import type { BrowserResult } from "../types";
+import type { BrowserCaller, BrowserResult } from "../types";
 import { toolFlags } from "../agent/permissions";
+import { swallowed } from "../logger";
 import { api, webEnabled } from "./webTools";
 
 /** The failure line a browser tool hands the model: what happened and what to try next. */
@@ -208,16 +209,22 @@ const pageAfter = (result: { title?: string; url?: string; changed?: string } & 
     .filter(Boolean)
     .join(" ");
 
-/** One browser action as a step in the transcript: running, then done or failed. */
+/** One browser action as a step in the transcript: running, then done or failed. Stopping the turn ends it in Rust too,
+ * where it may be waiting for the user's word about the site. */
 async function browserAction<T extends { ok: boolean }>(
   ctx: ToolContext,
   done: string,
-  call: () => Promise<T | undefined>,
+  call: (caller: BrowserCaller) => Promise<T | undefined>,
   { running = done, step = "clicking" }: { running?: string; step?: "clicking" | "typing" } = {},
 ): Promise<T | undefined> {
   const stepId = ctx.newId();
   ctx.pushStep({ id: stepId, type: step, content: running, isComplete: false });
-  const result = await call();
+  const stop = () =>
+    void api()
+      ?.browserAgent?.stopStep(stepId)
+      .catch(swallowed("agent", "the main process already logged this call", undefined));
+  ctx.signal.addEventListener("abort", stop, { once: true });
+  const result = ctx.signal.aborted ? undefined : await call({ chatId: ctx.chatId, stepId }).finally(() => ctx.signal.removeEventListener("abort", stop));
   ctx.patchStep(
     stepId,
     result?.ok
@@ -277,7 +284,7 @@ const browserClick: ToolSpec = {
     const result = await browserAction(
       ctx,
       ctx.t("bsClicked"),
-      async () => api()?.browserClick(target, options, ctx.chatId),
+      async (caller) => api()?.browserClick(target, options, caller),
       { running: ctx.t("bsClicking") },
     );
 
@@ -310,8 +317,8 @@ const browserType: ToolSpec = {
     const result = await browserAction(
       ctx,
       ctx.t("bsTyped"),
-      async () =>
-        api()?.browserType(target, typed, { clear: args.clear === true, submit: args.submit === true, slowly: args.slowly === true }, ctx.chatId),
+      async (caller) =>
+        api()?.browserType(target, typed, { clear: args.clear === true, submit: args.submit === true, slowly: args.slowly === true }, caller),
       { running: ctx.t("bsTyping"), step: "typing" },
     );
 
@@ -340,8 +347,8 @@ const browserPressKey: ToolSpec = {
     const key = String(args.key);
     const repeat = number(args.repeat);
     const label = ctx.t("bsKey").replace("{key}", key) + (repeat !== undefined && repeat > 1 ? ` x${repeat}` : "");
-    const result = await browserAction(ctx, label, async () =>
-      api()?.browserPressKey(key, repeat !== undefined && repeat > 1 ? { repeat } : undefined, ctx.chatId),
+    const result = await browserAction(ctx, label, async (caller) =>
+      api()?.browserPressKey(key, repeat !== undefined && repeat > 1 ? { repeat } : undefined, caller),
     );
     return `TOOL RESULT (browser_press_key): ${result?.ok ? `Pressed "${key}". ${result.changed ?? ""}`.trim() : `Failed: ${browserFailure(result)}`}`;
   },
@@ -364,7 +371,7 @@ const browserHover: ToolSpec = {
   run: async (args, ctx) => {
     const target = pointArg(args, "ref", "x", "y");
     if (!target) return "TOOL RESULT (browser_hover): Failed: Give a ref, or x and y.";
-    const result = await browserAction(ctx, ctx.t("bsHovered"), async () => api()?.browserHover(target, ctx.chatId));
+    const result = await browserAction(ctx, ctx.t("bsHovered"), async (caller) => api()?.browserHover(target, caller));
     return `TOOL RESULT (browser_hover): ${result?.ok ? `Hovered. ${pageAfter(result)}` : `Failed: ${browserFailure(result)}`}`;
   },
 };
@@ -390,7 +397,7 @@ const browserDrag: ToolSpec = {
     const from = pointArg(args, "from", "from_x", "from_y");
     const to = pointArg(args, "to", "to_x", "to_y");
     if (!from || !to) return "TOOL RESULT (browser_drag): Failed: Give a start and an end, each a ref or an x and y pair.";
-    const result = await browserAction(ctx, ctx.t("bsDragged"), async () => api()?.browserDrag(from, to, ctx.chatId));
+    const result = await browserAction(ctx, ctx.t("bsDragged"), async (caller) => api()?.browserDrag(from, to, caller));
     return `TOOL RESULT (browser_drag): ${result?.ok ? `Dragged. ${pageAfter(result)}` : `Failed: ${browserFailure(result)}`}`;
   },
 };
@@ -424,8 +431,8 @@ const browserScroll: ToolSpec = {
   usage: '{"dy": 600} → one screen down, or {"to": "bottom"} → the end of the page',
   available: actionsOn,
   run: async (args, ctx) => {
-    const result = await browserAction(ctx, scrollWords(args, ctx), async () =>
-      api()?.browserScroll({ ref: text(args.ref), dx: number(args.dx), dy: number(args.dy), to: text(args.to) as "top" | "bottom" | undefined }, ctx.chatId),
+    const result = await browserAction(ctx, scrollWords(args, ctx), async (caller) =>
+      api()?.browserScroll({ ref: text(args.ref), dx: number(args.dx), dy: number(args.dy), to: text(args.to) as "top" | "bottom" | undefined }, caller),
     );
     return `TOOL RESULT (browser_scroll): ${
       result?.ok ? `Scrolled to ${result.scroll.y} of ${result.scroll.max} pixels.` : `Failed: ${browserFailure(result)}`
@@ -450,7 +457,7 @@ const browserSelectOption: ToolSpec = {
   run: async (args, ctx) => {
     const ref = text(args.ref);
     if (!ref) return "TOOL RESULT (browser_select_option): Failed: Give the ref of the dropdown.";
-    const result = await browserAction(ctx, ctx.t("bsChose"), async () => api()?.browserSelectOption(ref, { label: text(args.label), value: text(args.value) }, ctx.chatId));
+    const result = await browserAction(ctx, ctx.t("bsChose"), async (caller) => api()?.browserSelectOption(ref, { label: text(args.label), value: text(args.value) }, caller));
     return `TOOL RESULT (browser_select_option): ${
       result?.ok ? `Chose "${result.chosen}". ${result.changed ?? ""}`.trim() : `Failed: ${browserFailure(result)}`
     }`;
@@ -474,8 +481,8 @@ const browserWait: ToolSpec = {
   usage: '{"text": "Order confirmed"} → waits until that text shows',
   available: actionsOn,
   run: async (args, ctx) => {
-    const result = await browserAction(ctx, ctx.t("bsWaited"), async () =>
-      api()?.browserWait({ text: text(args.text), url: text(args.url), ms: number(args.ms), timeoutMs: number(args.timeout_ms) }, ctx.chatId),
+    const result = await browserAction(ctx, ctx.t("bsWaited"), async (caller) =>
+      api()?.browserWait({ text: text(args.text), url: text(args.url), ms: number(args.ms), timeoutMs: number(args.timeout_ms) }, caller),
     );
     return `TOOL RESULT (browser_wait): ${result?.ok ? "Done waiting." : `Failed: ${browserFailure(result)}`}`;
   },
