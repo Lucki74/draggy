@@ -51,19 +51,25 @@ jobs:
           # Each side leaves out only what the other side owns, so a new or shared path counts for both.
           ui=$(printf '%s\n' "$code" | grep -vE '^core/|^app/(src-tauri|sandbox)/|^rust-toolchain\.toml$') || true
           rust=$(printf '%s\n' "$code" | grep -vE '^app/(src|e2e|public)/') || true
-          # The app crate's tests read these UI files, and the fetch-krun test skips Windows, so only the Linux job runs it.
-          rust+=$(printf '%s\n' "$code" | grep -E '^app/src/(platform/|splash/SplashScreen\.tsx$|app/(TitleBar\.tsx|windowChrome\.ts)$|__tests__/fetchKrun\.test\.ts$)') || true
+          # The app crate's tests read these UI files.
+          rust+=$(printf '%s\n' "$code" | grep -E '^app/src/(platform/|splash/SplashScreen\.tsx$|app/(TitleBar\.tsx|windowChrome\.ts)$)') || true
           emit() { if [ -n "$2" ]; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"; }
           emit code "$code"; emit ui "$ui"; emit rust "$rust"
 
-  # Both Windows jobs run for every code change: some UI tests read Rust files, and the e2e test drives the built UI.
-  # On Windows, since some UI tests only run there.
+  # These jobs run for every code change: some UI tests read Rust files, and the e2e test drives the built UI.
+  # The UI tests run on both systems, since some run only on Windows and some only off it.
   check-js:
-    name: Typecheck, lint and test (windows-latest)
+    name: ${{ matrix.name }} (${{ matrix.os }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: "Typecheck, lint and test", script: check }
+          - { os: ubuntu-24.04, name: UI tests, script: test }
     defaults:
       run:
         working-directory: app
@@ -79,9 +85,12 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL: ${{ runner.os == 'Linux' && 'skip' || '' }}
 
-      - run: npm run check
+      - run: npm run ${{ matrix.script }}
 
   check-windows-rust:
     name: Rust checks and e2e (windows-latest)
@@ -191,20 +200,20 @@ jobs:
     # The ruleset requires this exact name. Without a matrix, a skipped run still reports it.
     name: Typecheck, lint, test and Rust checks (windows-latest)
     needs: [changes, check-js, check-windows-rust]
-    # The ruleset counts skipped as passed, so only a pull request without code may skip this job. If one of the
-    # Windows jobs or the change detection fails or is cancelled, it runs and fails.
+    # The ruleset counts skipped as passed, so only a pull request without code may skip this job. If one of these
+    # jobs or the change detection fails or is cancelled, it runs and fails.
     if: always() && needs.changes.outputs.code != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require both Windows jobs
+      - name: Require the Windows jobs and the UI tests on Linux
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           JS_RESULT: ${{ needs.check-js.result }}
           RUST_RESULT: ${{ needs.check-windows-rust.result }}
         run: |
           if [ "$JS_RESULT" != success ] || [ "$RUST_RESULT" != success ]; then
-            echo "::error::Windows checks did not pass: change detection: $CHANGES_RESULT, typecheck, lint and test: $JS_RESULT, Rust checks and e2e: $RUST_RESULT"
+            echo "::error::Checks did not pass: change detection: $CHANGES_RESULT, typecheck, lint and UI tests: $JS_RESULT, Rust checks and e2e: $RUST_RESULT"
             exit 1
           fi
 
@@ -228,14 +237,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Only the Linux UI test below needs Node.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: runner.os == 'Linux'
-        with:
-          node-version-file: app/.nvmrc
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
       - name: Install the Tauri system libraries
         if: runner.os == 'Linux'
         run: |
@@ -257,12 +258,6 @@ jobs:
         shell: bash
         run: find ../core/crates -type f -exec touch {} +
 
-      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
-      - run: npm ci
-        if: runner.os == 'Linux'
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-
       # The Linux and macOS bundles carry the VM sandbox launcher, so it must exist before cargo builds the app crate.
       - name: Test and build the sandbox launcher
         working-directory: app/sandbox
@@ -279,11 +274,6 @@ jobs:
           triple="$(rustc --print host-tuple)"
           mkdir -p src-tauri/binaries/{npm,krun,node-res}
           touch src-tauri/binaries/{node,ffmpeg,ffprobe,draggy}-"$triple" src-tauri/binaries/node-res/node
-
-      # check-js runs the full suite on Windows, and this is the only file it skips.
-      - name: UI test that Windows skips
-        if: runner.os == 'Linux'
-        run: npx vitest run src/__tests__/fetchKrun.test.ts --reporter=dot
 
       - name: Rust format
         working-directory: app/src-tauri

@@ -1,4 +1,4 @@
-//! Runs the real ffmpeg against shared/fixtures/video. Skips with a note when no ffmpeg is found.
+//! Runs the real ffmpeg against shared/fixtures/video. Skips with a note when no ffmpeg is found, except in CI.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ fn ffmpeg() -> Option<FfmpegPaths> {
     }
     let found = FfmpegPaths::find(None, true).ok();
     if found.is_none() {
-        eprintln!("skipping: no ffmpeg found");
+        draggy_testkit::skip_without("ffmpeg", "no ffmpeg was found");
     }
     found
 }

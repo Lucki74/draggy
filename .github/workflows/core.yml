@@ -11,6 +11,8 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "app/scripts/ffmpeg-pin.json"
+      - "app/scripts/ffmpeg-pin-linux.json"
       - "rust-toolchain.toml"
       - "app/src-tauri/Cargo.toml"
       - "app/src-tauri/Cargo.lock"
@@ -23,6 +25,8 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "app/scripts/ffmpeg-pin.json"
+      - "app/scripts/ffmpeg-pin-linux.json"
       - "rust-toolchain.toml"
       - "app/src-tauri/Cargo.toml"
       - "app/src-tauri/Cargo.lock"
@@ -85,10 +89,34 @@ jobs:
 
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # Linux runners come with a Docker daemon, so the Docker sandbox tests must run there rather than skip.
+      # The media tests drive the ffmpeg the app ships. No macOS build of it is published, so they skip there.
+      - name: Fetch the pinned ffmpeg and ffprobe
+        if: runner.os != 'macOS'
+        shell: bash
+        working-directory: app
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pin=$(jq -r '.source, .archiveSha256' scripts/ffmpeg-pin.json)
+          else
+            pin=$(jq -r '.x64.ffmpeg | .url, .sha256' scripts/ffmpeg-pin-linux.json)
+          fi
+          # jq ends its lines with CRLF on Windows.
+          { read -r url; read -r sha; } <<< "${pin//$'\r'/}"
+          mkdir -p vendor/ffmpeg
+          curl -fsSL --retry 3 -o vendor/ffmpeg.archive "$url"
+          echo "$sha  vendor/ffmpeg.archive" | sha256sum -c -
+          case "$url" in
+            *.zip) unzip -q -j vendor/ffmpeg.archive '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' -d vendor/ffmpeg ;;
+            *) tar -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' ;;
+          esac
+
+      # A tool the runner should have makes its tests fail when it is missing, not skip. Only Linux runners come with
+      # a Docker daemon.
       - run: cargo nextest run --workspace --locked
         env:
           DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
+          DRAGGY_REQUIRE_FFMPEG: ${{ runner.os != 'macOS' && '1' || '' }}
+          DRAGGY_REQUIRE_GIT: "1"
 
       # nextest does not run doctests.
       - run: cargo test --workspace --locked --doc

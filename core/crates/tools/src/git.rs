@@ -737,9 +737,13 @@ mod tests {
     use crate::fs_guard::Guard;
 
     async fn git_available() -> bool {
-        spawn::exec_hidden("git", &["--version"], |_| {})
+        let found = spawn::exec_hidden("git", &["--version"], |_| {})
             .await
-            .is_ok_and(|output| output.status.success())
+            .is_ok_and(|output| output.status.success());
+        if !found {
+            draggy_testkit::skip_without("git", "git is not installed");
+        }
+        found
     }
 
     /// Runs git in a repository for setup, with an identity so commits work anywhere.
@@ -926,7 +930,6 @@ mod tests {
     #[tokio::test]
     async fn a_clean_tree_reports_its_branch_and_nothing_else() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -940,7 +943,6 @@ mod tests {
     #[tokio::test]
     async fn an_edit_a_new_file_and_a_staged_file_are_all_seen() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -968,7 +970,6 @@ mod tests {
     #[tokio::test]
     async fn a_diff_of_one_file_shows_both_sides_of_the_change() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -986,7 +987,6 @@ mod tests {
     #[tokio::test]
     async fn a_project_inside_the_repository_sees_only_its_own_files() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -1006,7 +1006,6 @@ mod tests {
     #[tokio::test]
     async fn a_tracked_credentials_file_stays_out_of_a_whole_project_diff() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -1044,7 +1043,6 @@ mod tests {
     #[tokio::test]
     async fn a_repositorys_fsmonitor_hook_never_runs() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -1069,7 +1067,6 @@ mod tests {
     #[tokio::test]
     async fn a_repositorys_clean_filter_never_runs_on_status_or_diff() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;

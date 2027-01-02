@@ -1231,7 +1231,7 @@ mod tests {
     async fn draggys_git_reads_the_pinned_repository_not_a_planted_one() {
         let (_dir, parent) = project();
         if !host_git(&parent, &["init", "-q", "-b", "main"]).await {
-            eprintln!("skipping: git is not installed");
+            draggy_testkit::skip_without("git", "git is not installed");
             return;
         }
         assert!(host_git(&parent, &["commit", "-q", "--allow-empty", "-m", "one"]).await);
