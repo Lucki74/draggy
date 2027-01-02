@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -39,16 +39,45 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sd:stop" => sd_stop);
 }
 
-/// A repository download in flight: the staged names it fetches, and what stops the work between transfers.
-#[derive(Clone)]
+/// A repository download in flight: what the renderer calls it, the staged names it fetches, and what stops it.
 struct Running {
+    reference: String,
+    model_id: String,
     staged: Vec<String>,
     cancel: Cancel,
 }
 
-/// The downloads in flight, keyed by the reference the renderer sent.
-static RUNNING: LazyLock<Mutex<HashMap<String, Running>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// The downloads in flight by number, as the same reference can be asked for twice.
+type Downloads = HashMap<u64, Running>;
+
+static RUNNING: LazyLock<Mutex<Downloads>> = LazyLock::new(Mutex::default);
+
+/// Cancels the downloads of a reference or model id. False when there are none.
+fn cancel_running(running: &Downloads, id: &str) -> bool {
+    let mut found = false;
+    for download in running.values() {
+        if download.reference == id || download.model_id == id {
+            download.cancel.cancel();
+            found = true;
+        }
+    }
+    found
+}
+
+/// The staged names that no running download fetches.
+fn unwanted<'a>(names: &'a [String], running: &Downloads) -> Vec<&'a String> {
+    let wanted = |name: &String| running.values().any(|other| other.staged.contains(name));
+    names.iter().filter(|name| !wanted(name)).collect()
+}
+
+/// Removes what cancelled downloads left of these staged names. A running download may go on with the same file.
+fn clear_partials(engines: &Engines, names: &[String], running: &Downloads) {
+    if let Some(downloader) = engines.models_dl.as_ref() {
+        for name in unwanted(names, running) {
+            downloader.cancel(&image_dir(engines), name, true);
+        }
+    }
+}
 
 /// The model and picture size the Settings picked. Lives until the app quits.
 #[derive(Clone, Default)]
@@ -171,20 +200,29 @@ async fn download_repo(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
             )
             .collect(),
     };
+    let model_id = match known {
+        Some(entry) => entry.id.to_owned(),
+        None => format!("file:{}", resolved.filename),
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let cancel = Cancel::new();
     let running = Running {
-        staged,
+        reference: reference.clone(),
+        model_id: model_id.clone(),
+        staged: staged.clone(),
         cancel: cancel.clone(),
     };
-    locked(&RUNNING).insert(reference.clone(), running);
+    locked(&RUNNING).insert(number, running);
     let outcome = run_download(
-        &app, &engines, &dir, &reference, known, family, &resolved, &parts, &cancel,
+        &app, &engines, &dir, &reference, &model_id, known, family, &resolved, &parts, &cancel,
     )
     .await;
-    RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&reference);
+    let mut running = locked(&RUNNING);
+    running.remove(&number);
+    if cancel.is_cancelled() {
+        clear_partials(&engines, &staged, &running);
+    }
     Ok(outcome)
 }
 
@@ -194,6 +232,7 @@ async fn run_download(
     engines: &Engines,
     dir: &Path,
     reference: &str,
+    model_id: &str,
     known: Option<&'static CatalogueEntry>,
     family: Option<&'static Family>,
     resolved: &Resolved,
@@ -202,10 +241,6 @@ async fn run_download(
 ) -> Value {
     let Some(downloader) = engines.models_dl.as_ref() else {
         return json!({ "success": false, "error": "network unavailable" });
-    };
-    let model_id = match known {
-        Some(entry) => entry.id.to_owned(),
-        None => format!("file:{}", resolved.filename),
     };
     let total: u64 = match known {
         Some(entry) => entry.files.iter().map(|f| f.size).sum(),
@@ -218,7 +253,7 @@ async fn run_download(
                 downloader,
                 dir,
                 reference,
-                &model_id,
+                model_id,
                 entry.files,
                 0,
                 total,
@@ -226,29 +261,24 @@ async fn run_download(
             )
             .await?;
         } else {
+            let names = std::iter::once((resolved.filename.as_str(), resolved.size))
+                .chain(parts.iter().map(|part| (part.filename, part.size)));
+            image_models::refuse_other_files(dir, names).map_err(install_failure)?;
             // Before the file, so the parts it will need are known while it is still arriving.
             image_models::record_family(dir, &resolved.filename, family.map(|f| f.id))
                 .map_err(io_failure)?;
-            let have_main = resolved.size > 0
-                && fs::metadata(dir.join(&resolved.filename))
-                    .map(|m| m.len())
-                    .unwrap_or(0)
-                    == resolved.size;
-            if !have_main {
-                let mut request =
-                    DownloadRequest::new(resolved.url.clone(), dir, &resolved.filename);
-                request.keep_extension = true;
-                fetch_file(app, downloader, request, reference, &model_id, 0, total)
-                    .await
-                    .map_err(download_failure)?;
-            }
+            image_models::install_unpinned(dir, resolved, cancel, |request| {
+                fetch_file(app, downloader, request, reference, model_id, 0, total)
+            })
+            .await
+            .map_err(install_failure)?;
             if !parts.is_empty() {
                 install(
                     app,
                     downloader,
                     dir,
                     reference,
-                    &model_id,
+                    model_id,
                     parts,
                     resolved.size,
                     total,
@@ -262,7 +292,7 @@ async fn run_download(
     .await;
     match outcome {
         Ok(()) => {
-            progress_event(app, &model_id, reference, "model-done", total, total, None);
+            progress_event(app, model_id, reference, "model-done", total, total, None);
             json!({ "success": true })
         }
         Err(value) => value,
@@ -306,18 +336,20 @@ async fn install(
                 total,
                 None,
             ),
+            "model-wait" => progress_event(
+                &verify_app,
+                &verify_id,
+                &verify_ref,
+                "model-download",
+                origin + progress.completed,
+                total,
+                None,
+            ),
             _ => done.store(origin + progress.completed, Ordering::SeqCst),
         },
     )
     .await;
     result.map_err(install_failure)
-}
-
-fn download_failure(error: DownloadError) -> Value {
-    match error {
-        DownloadError::Cancelled => json!({ "success": false, "cancelled": true }),
-        other => json!({ "success": false, "error": other.to_string() }),
-    }
 }
 
 fn io_failure(error: std::io::Error) -> Value {
@@ -332,24 +364,23 @@ fn install_failure(error: InstallError) -> Value {
             "code": "E_MODEL_HASH",
             "error": format!("{filename} did not match its pinned hash"),
         }),
+        InstallError::InTheWay { filename } => json!({
+            "success": false,
+            "error": format!("The image model folder already has another file called {filename}. Move or delete it, then download the model again."),
+        }),
         InstallError::Download(message) | InstallError::Io(message) => {
             json!({ "success": false, "error": message })
         }
     }
 }
 
-/// Stops the transfers of a reference, a catalogue id or a `file:` id. Staged files are left for a retry.
+/// Stops the downloads of a reference, a catalogue id or a `file:` id. Without one, removes what an earlier one left.
 async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
-    let dir = image_dir(&engines);
-    let running = locked(&RUNNING).get(&id).cloned();
-    let names: Vec<String> = match running {
-        Some(running) => {
-            running.cancel.cancel();
-            running.staged
-        }
-        None => match image_models::catalogue_entry(&id) {
+    let running = locked(&RUNNING);
+    if !cancel_running(&running, &id) {
+        let names: Vec<String> = match image_models::catalogue_entry(&id) {
             Some(entry) => entry
                 .files
                 .iter()
@@ -360,12 +391,8 @@ async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
                 .and_then(|name| Path::new(name).file_name())
                 .map(|n| vec![n.to_string_lossy().into_owned()])
                 .unwrap_or_default(),
-        },
-    };
-    if let Some(downloader) = engines.models_dl.as_ref() {
-        for name in &names {
-            downloader.cancel(&dir, name, true);
-        }
+        };
+        clear_partials(&engines, &names, &running);
     }
     Ok(json!({ "success": true }))
 }
@@ -1033,5 +1060,46 @@ mod tests {
         assert_eq!(gone["code"], "E_MODEL_GONE");
         assert_eq!(gone["params"]["model"], "black-forest-labs/FLUX.2-pro");
         assert_eq!(cloud_failure("no-key", "m")["code"], "E_CLOUD");
+    }
+}
+
+#[cfg(test)]
+mod running_tests {
+    use super::*;
+
+    fn running(reference: &str, model_id: &str, staged: &[&str]) -> Running {
+        Running {
+            reference: reference.to_owned(),
+            model_id: model_id.to_owned(),
+            staged: staged.iter().map(|name| (*name).to_owned()).collect(),
+            cancel: Cancel::new(),
+        }
+    }
+
+    #[test]
+    fn a_cancel_reaches_every_download_of_its_model_and_no_other() {
+        let downloads = Downloads::from([
+            (0, running("x/flux", "file:flux.gguf", &[])),
+            (1, running("x/flux", "file:flux.gguf", &[])),
+            (2, running("x/chroma", "file:chroma.gguf", &[])),
+        ]);
+        let cancelled = || [0, 1, 2].map(|number| downloads[&number].cancel.is_cancelled());
+        assert!(!cancel_running(&downloads, "x/other"));
+        assert_eq!(cancelled(), [false; 3]);
+        assert!(cancel_running(&downloads, "x/flux"));
+        assert_eq!(cancelled(), [true, true, false]);
+        assert!(cancel_running(&downloads, "file:chroma.gguf"));
+        assert_eq!(cancelled(), [true; 3]);
+    }
+
+    #[test]
+    fn a_part_that_another_download_fetches_is_not_cleared() {
+        let names = ["flux.gguf", "vae.unverified"].map(str::to_owned);
+        let other = running("x/chroma", "file:chroma.gguf", &["vae.unverified"]);
+        assert_eq!(
+            unwanted(&names, &Downloads::from([(0, other)])),
+            ["flux.gguf"]
+        );
+        assert_eq!(unwanted(&names, &Downloads::new()).len(), 2);
     }
 }

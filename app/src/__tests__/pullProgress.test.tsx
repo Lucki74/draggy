@@ -3,11 +3,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import PullProgress, { formatRemainingTime } from "../settings/PullProgress";
 import type { PullState } from "../settings/useModelManager";
+import { setUiLanguage } from "../i18n";
 import { translations } from "../translations";
 
 const t = (key: string) => translations.en[key] || key;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setUiLanguage("en");
+});
 
 describe("formatRemainingTime", () => {
   it("formats under an hour as minutes and zero-padded seconds", () => {
@@ -51,6 +55,15 @@ describe("PullProgress", () => {
     expect(screen.getByText("tiny.gguf")).toBeTruthy();
     expect(screen.getByText("2.10 / 5.00 GB · 24 MB/s · 2m 14s")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
+  });
+
+  it("names a file that is in the way of an image model, in the user's language", () => {
+    setUiLanguage("fr");
+    const error =
+      "The image model folder already has another file called ae.gguf. Move or delete it, then download the model again.";
+    render(<PullProgress state={{ ...downloading, phase: "failed", error }} t={t} />);
+    const shown = translations.fr.backendImageFileInTheWay.replace("{filename}", "ae.gguf");
+    expect(screen.getByText(shown, { exact: false })).toBeTruthy();
   });
 
   it("leaves out the speed and time it has no measure for", () => {

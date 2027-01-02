@@ -4,18 +4,21 @@
 pub mod families;
 pub mod requests;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::engines::sd::Defaults;
 use crate::models::large_store::sha256_unless;
 use draggy_models::download::{Cancel, DownloadError, DownloadRequest, Downloaded};
 use draggy_models::gguf::{GgufHeader, read_header};
+use draggy_models::huggingface::Download;
 use families::{Family, ModelFile};
 
 /// Staged name a file downloads under until its hash matches; the image folder never lists it.
@@ -605,8 +608,35 @@ pub struct InstallProgress {
 pub enum InstallError {
     Cancelled,
     Download(String),
-    Hash { filename: String },
+    Hash {
+        filename: String,
+    },
+    /// Another file has the name, and it may be the user's own.
+    InTheWay {
+        filename: String,
+    },
     Io(String),
+}
+
+/// Whether the file is there. With another size it is not the one a model needs; 0 is a size nobody told us.
+fn is_present(path: &Path, size: u64) -> bool {
+    path.exists() && (size == 0 || size_matches(path, size))
+}
+
+/// Refuses when a finished file here has one of these names but another size: downloading would replace it.
+pub fn refuse_other_files<'a>(
+    dir: &Path,
+    files: impl IntoIterator<Item = (&'a str, u64)>,
+) -> Result<(), InstallError> {
+    for (filename, size) in files {
+        let path = dir.join(filename);
+        if fs::symlink_metadata(&path).is_ok() && !is_present(&path, size) {
+            return Err(InstallError::InTheWay {
+                filename: filename.to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Hashes a staged file away from the async threads, which also carry the chat. Stops when cancelled.
@@ -617,6 +647,61 @@ async fn hash_staged(path: &Path, cancel: &Cancel) -> Result<String, InstallErro
         .map_err(|e| InstallError::Io(e.to_string()))?
         .map_err(|e| InstallError::Io(e.to_string()))?
         .ok_or(InstallError::Cancelled)
+}
+
+/// How often a download that waits for another one reports how far that one is.
+const WAIT_REPORT: Duration = Duration::from_secs(1);
+
+/// The right to fetch one file. Models share parts, so two downloads can want the same file at once. The second waits
+/// here and then finds the file finished, or goes on with what the first one left.
+async fn turn_for(path: &Path, cancel: &Cancel) -> Result<OwnedMutexGuard<()>, InstallError> {
+    static TURNS: LazyLock<Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
+        LazyLock::new(Mutex::default);
+    let turn = {
+        let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(turns.entry(path.to_owned()).or_default())
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(InstallError::Cancelled),
+        held = turn.lock_owned() => Ok(held),
+    }
+}
+
+/// Runs one transfer until it ends or is cancelled. What it has written stays for whoever needs the file next.
+async fn unless_cancelled(
+    cancel: &Cancel,
+    transfer: impl Future<Output = Result<Downloaded, DownloadError>>,
+) -> Result<Downloaded, InstallError> {
+    let outcome = tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(DownloadError::Cancelled),
+        outcome = transfer => outcome,
+    };
+    outcome.map_err(|error| match error {
+        DownloadError::Cancelled => InstallError::Cancelled,
+        other => InstallError::Download(other.to_string()),
+    })
+}
+
+/// Fetches a model file that has no pinned hash, unless it is there already.
+pub async fn install_unpinned<Fut>(
+    dir: &Path,
+    file: &Download,
+    cancel: &Cancel,
+    fetch: impl FnOnce(DownloadRequest) -> Fut,
+) -> Result<(), InstallError>
+where
+    Fut: Future<Output = Result<Downloaded, DownloadError>>,
+{
+    let _turn = turn_for(&dir.join(&file.filename), cancel).await?;
+    refuse_other_files(dir, [(file.filename.as_str(), file.size)])?;
+    if is_present(&dir.join(&file.filename), file.size) {
+        return Ok(());
+    }
+    let mut request = DownloadRequest::new(file.url.clone(), dir, &file.filename);
+    request.keep_extension = true;
+    unless_cancelled(cancel, fetch(request)).await.map(|_| ())
 }
 
 /// Fetches each file not yet in `dir` under its staged name, then gives it its real name only once its SHA-256
@@ -632,22 +717,30 @@ where
     F: FnMut(DownloadRequest) -> Fut,
     Fut: Future<Output = Result<Downloaded, DownloadError>>,
 {
+    // All of them first, so nobody waits for gigabytes to hear that the last name is taken.
+    refuse_other_files(dir, files.iter().map(|f| (f.filename, f.size)))?;
     let total: u64 = files.iter().map(|f| f.size).sum();
     let mut before = 0u64;
     for file in files {
         let target = dir.join(file.filename);
-        if !size_matches(&target, file.size) {
-            if cancel.is_cancelled() {
-                return Err(InstallError::Cancelled);
+        let turn = turn_for(&target, cancel);
+        tokio::pin!(turn);
+        let _turn = loop {
+            tokio::select! {
+                biased;
+                turn = &mut turn => break turn?,
+                () = tokio::time::sleep(WAIT_REPORT) => on_progress(InstallProgress {
+                    completed: before + staged_bytes(dir, file),
+                    total,
+                    stage: "model-wait",
+                }),
             }
+        };
+        if !size_matches(&target, file.size) {
             let staged = format!("{}{UNVERIFIED}", file.filename);
             let mut request = DownloadRequest::new(file.url(), dir, &staged);
             request.keep_extension = true;
-            let downloaded = match fetch(request).await {
-                Ok(done) => done,
-                Err(DownloadError::Cancelled) => return Err(InstallError::Cancelled),
-                Err(error) => return Err(InstallError::Download(error.to_string())),
-            };
+            let downloaded = unless_cancelled(cancel, fetch(request)).await?;
             on_progress(InstallProgress {
                 completed: before,
                 total,
@@ -666,6 +759,11 @@ where
                 return Err(InstallError::Hash {
                     filename: file.filename.to_owned(),
                 });
+            }
+            // Again, as the user may have put a file there while this one was arriving.
+            if let Err(error) = refuse_other_files(dir, [(file.filename, file.size)]) {
+                let _ = fs::remove_file(&downloaded.path);
+                return Err(error);
             }
             fs::rename(&downloaded.path, &target).map_err(|e| InstallError::Io(e.to_string()))?;
             // Without this note the file stays when its model is deleted, which is no reason to fail here.
@@ -712,8 +810,8 @@ pub fn list_loras(dir: &Path) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use draggy_models::download::{Body, Downloader, HttpClient, Reply, SystemEnv, TransportError};
     use std::io::Write;
-    use std::sync::Arc;
 
     fn write(path: &Path, bytes: usize) {
         let mut file = File::create(path).expect("create");
@@ -969,6 +1067,261 @@ mod tests {
             fetched_files(temp.path()),
             BTreeSet::from(["fetched.gguf".to_owned()])
         );
+    }
+
+    /// Five bytes of 7, as `arrives` writes them.
+    fn pinned(filename: &'static str) -> ModelFile {
+        ModelFile {
+            role: "vae",
+            hf_repo: "x/y",
+            repo_path: None,
+            filename,
+            sha256: "dcaee57a8101f9b948dd74b43f69c82b8c4d2382abee8e60b997a362e888c576",
+            size: 5,
+        }
+    }
+
+    async fn arrives(request: DownloadRequest) -> Result<Downloaded, DownloadError> {
+        let path = request.models_dir.join(&request.filename);
+        write(&path, 5);
+        Ok(Downloaded {
+            path,
+            filename: request.filename,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_file_the_user_put_there_is_never_replaced() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let own = temp.path().join("own.gguf");
+        write(&own, 9);
+        let files = [pinned("first.gguf"), pinned("own.gguf")];
+        let outcome = install_files(&files, temp.path(), &Cancel::new(), arrives, |_| {}).await;
+        let in_the_way = Err(InstallError::InTheWay {
+            filename: "own.gguf".to_owned(),
+        });
+        assert_eq!(outcome, in_the_way);
+        assert_eq!(size_of(&own), 9);
+        let nothing_fetched = !temp.path().join("first.gguf").exists();
+        assert!(nothing_fetched, "it says so before the first download");
+
+        let model = Download {
+            url: "https://huggingface.co/x/y".to_owned(),
+            filename: "own.gguf".to_owned(),
+            size: 5,
+            draft: None,
+            parts: None,
+        };
+        let outcome = install_unpinned(temp.path(), &model, &Cancel::new(), arrives).await;
+        assert_eq!(outcome, in_the_way);
+        assert_eq!(size_of(&own), 9);
+    }
+
+    #[tokio::test]
+    async fn a_file_the_user_adds_during_the_download_stays() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let own = temp.path().join("own.gguf");
+        let fetch = |request: DownloadRequest| {
+            write(&own, 9);
+            arrives(request)
+        };
+        let files = [pinned("own.gguf")];
+        let outcome = install_files(&files, temp.path(), &Cancel::new(), fetch, |_| {}).await;
+        assert!(matches!(outcome, Err(InstallError::InTheWay { .. })));
+        assert_eq!(size_of(&own), 9);
+        assert!(!temp.path().join("own.gguf.unverified").exists());
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_download_is_no_file_in_the_way() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        write(&temp.path().join("part.gguf.unverified"), 3);
+        write(&temp.path().join("part.gguf.unverified.download"), 3);
+        let files = [pinned("part.gguf")];
+        install_files(&files, temp.path(), &Cancel::new(), arrives, |_| {})
+            .await
+            .expect("install");
+        assert_eq!(size_of(&temp.path().join("part.gguf")), 5);
+    }
+
+    /// A server that sends three of the five bytes and then nothing more, until it is asked for the rest.
+    #[derive(Default)]
+    struct Stalls {
+        asked_from: Mutex<Vec<Option<String>>>,
+        goes_on: Arc<tokio::sync::Notify>,
+    }
+
+    struct Bytes(Vec<Vec<u8>>, Option<Arc<tokio::sync::Notify>>);
+
+    impl Body for Bytes {
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+            if self.0.len() == 1
+                && let Some(goes_on) = self.1.take()
+            {
+                goes_on.notified().await;
+            }
+            Ok(self.0.pop())
+        }
+    }
+
+    impl HttpClient for Stalls {
+        type Body = Bytes;
+
+        async fn get(
+            &self,
+            _url: &str,
+            headers: &[(String, String)],
+            _stall: Option<Duration>,
+        ) -> Result<Reply<Bytes>, TransportError> {
+            let range = headers.iter().find(|(name, _)| name == "Range");
+            let from = range.map(|(_, value)| value.clone());
+            let (status, header, body) = match &from {
+                None => (
+                    200,
+                    ("content-length", "5"),
+                    Bytes(vec![vec![7; 2], vec![7; 3]], Some(self.goes_on.clone())),
+                ),
+                Some(_) => (
+                    206,
+                    ("content-range", "bytes 3-4/5"),
+                    Bytes(vec![vec![7; 2]], None),
+                ),
+            };
+            self.asked_from.lock().expect("lock").push(from);
+            Ok(Reply {
+                status,
+                headers: [(header.0.to_owned(), header.1.to_owned())].into(),
+                body,
+            })
+        }
+    }
+
+    /// Two downloads that share `part.gguf`, the first of them stopped in the middle of it.
+    struct Pair {
+        temp: tempfile::TempDir,
+        server: Arc<Downloader<Stalls, SystemEnv>>,
+        goes_on: Arc<tokio::sync::Notify>,
+        first: tokio::task::JoinHandle<Result<(), InstallError>>,
+        first_cancel: Cancel,
+    }
+
+    async fn install_part(
+        dir: PathBuf,
+        server: Arc<Downloader<Stalls, SystemEnv>>,
+        cancel: Cancel,
+        on_progress: impl FnMut(InstallProgress),
+    ) -> Result<(), InstallError> {
+        let fetch = |request| server.download(request, |_| {});
+        install_files(&[pinned("part.gguf")], &dir, &cancel, fetch, on_progress).await
+    }
+
+    impl Pair {
+        async fn start() -> Self {
+            let temp = tempfile::tempdir().expect("temp dir");
+            let stalls = Stalls::default();
+            let goes_on = Arc::clone(&stalls.goes_on);
+            let server = Arc::new(Downloader::new(stalls, SystemEnv));
+            let first_cancel = Cancel::new();
+            let first = tokio::spawn(install_part(
+                temp.path().to_owned(),
+                Arc::clone(&server),
+                first_cancel.clone(),
+                |_| {},
+            ));
+            let partial = temp.path().join("part.gguf.unverified.download");
+            while size_of(&partial) < 3 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            Self {
+                temp,
+                server,
+                goes_on,
+                first,
+                first_cancel,
+            }
+        }
+
+        fn second(
+            &self,
+            cancel: &Cancel,
+            on_progress: impl FnMut(InstallProgress) + Send + 'static,
+        ) -> tokio::task::JoinHandle<Result<(), InstallError>> {
+            tokio::spawn(install_part(
+                self.temp.path().to_owned(),
+                Arc::clone(&self.server),
+                cancel.clone(),
+                on_progress,
+            ))
+        }
+    }
+
+    async fn ends<T>(task: tokio::task::JoinHandle<T>) -> T {
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .expect("it ends")
+            .expect("no panic")
+    }
+
+    #[tokio::test]
+    async fn two_downloads_that_share_a_part_both_finish() {
+        let pair = Pair::start().await;
+        let second = pair.second(&Cancel::new(), |_| {});
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        pair.goes_on.notify_one();
+        assert_eq!(ends(pair.first).await, Ok(()));
+        assert_eq!(ends(second).await, Ok(()));
+        assert_eq!(size_of(&pair.temp.path().join("part.gguf")), 5);
+    }
+
+    #[tokio::test]
+    async fn cancelling_one_download_lets_the_other_go_on_with_the_part() {
+        let pair = Pair::start().await;
+        let second = pair.second(&Cancel::new(), |_| {});
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        pair.first_cancel.cancel();
+        assert_eq!(ends(pair.first).await, Err(InstallError::Cancelled));
+        assert_eq!(ends(second).await, Ok(()));
+        assert_eq!(size_of(&pair.temp.path().join("part.gguf")), 5);
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_download_that_waits_leaves_the_other_alone() {
+        let pair = Pair::start().await;
+        let cancel = Cancel::new();
+        let (report, mut reports) = tokio::sync::mpsc::unbounded_channel();
+        let second = pair.second(&cancel, move |progress| {
+            let _ = report.send((progress.stage, progress.completed));
+        });
+        let heard = tokio::time::timeout(Duration::from_secs(10), reports.recv()).await;
+        assert_eq!(heard, Ok(Some(("model-wait", 3))), "it shows how far it is");
+        cancel.cancel();
+        assert_eq!(ends(second).await, Err(InstallError::Cancelled));
+        pair.goes_on.notify_one();
+        assert_eq!(ends(pair.first).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn two_models_with_one_file_name_do_not_replace_each_other() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let model = |size| Download {
+            url: format!("https://huggingface.co/x/{size}"),
+            filename: "model.gguf".to_owned(),
+            size,
+            draft: None,
+            parts: None,
+        };
+        let slowly = |request| async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            arrives(request).await
+        };
+        let cancel = Cancel::new();
+        let (five, nine) = (model(5), model(9));
+        let (first, second) = tokio::join!(
+            install_unpinned(temp.path(), &five, &cancel, slowly),
+            install_unpinned(temp.path(), &nine, &cancel, slowly),
+        );
+        assert_eq!(first, Ok(()));
+        assert!(matches!(second, Err(InstallError::InTheWay { .. })));
     }
 
     #[tokio::test]
