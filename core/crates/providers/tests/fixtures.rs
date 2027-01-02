@@ -17,7 +17,7 @@ use draggy_providers::errors::{
 };
 use draggy_providers::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
 use draggy_providers::listening::{
-    Listener, from_macos_netstat, from_proc_net_tcp, from_windows_netstat,
+    Listener, from_macos_lsof, from_macos_netstat, from_proc_net_tcp, from_windows_netstat,
 };
 use draggy_providers::models::{AccountRuntime, ListError, ModelLister};
 use draggy_providers::registry::{
@@ -640,6 +640,7 @@ fn listening_case(input: &Value) -> Value {
     let listeners = match input["system"].as_str().unwrap_or_default() {
         "linux" => from_proc_net_tcp(&output),
         "macos" => from_macos_netstat(&output),
+        "macos-lsof" => from_macos_lsof(&output),
         "windows" => from_windows_netstat(&output.replace('\n', "\r\n")),
         other => panic!("unknown system {other}"),
     };
