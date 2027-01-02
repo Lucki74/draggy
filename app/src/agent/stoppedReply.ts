@@ -1,3 +1,4 @@
+import { splitText } from "../platform/stagedArgs";
 import type { Message, MessageVersion, SearchStep } from "../types";
 
 /** A reply the user stopped: how it is kept, and what the model is told about it on later turns. */
@@ -47,7 +48,7 @@ export function lateWrites(message: Message, change: Partial<MessageVersion>): P
 function callName(step: SearchStep): string {
   const tool = step.approval?.tool ?? step.tool ?? "";
   const label = (step.approval ? (step.approval.target ?? "") : step.content).replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
-  const short = label.length > LABEL_CHARS ? `${label.slice(0, LABEL_CHARS)}…` : label;
+  const short = label.length > LABEL_CHARS ? `${splitText(label, LABEL_CHARS)[0]}…` : label;
   return tool && short ? `${tool} (${short})` : tool || short;
 }
 
