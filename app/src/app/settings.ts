@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSettings } from "../types";
-import { SETTINGS_KEY, requireLocalWrite, storageBackend } from "../storage";
-import { safeJsonParse, writeLocalStorage } from "../utils";
-import { logRendererEvent, swallowed } from "../logger";
+import { SETTINGS_KEY, parseSettings, requireLocalWrite, storageBackend } from "../storage";
+import { writeLocalStorage } from "../utils";
+import { logRendererEvent, logSwallow, swallowed } from "../logger";
 import { DEFAULT_ACCENT } from "./accent";
 import { exportThemePacksBackup, paintAppearance, restoreThemePacksBackup } from "./themePacks";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
@@ -145,11 +145,15 @@ export function migrateImageModel(value: unknown): AppSettings["imageModel"] {
   return { source: "local", model: "" };
 }
 
-export function loadSettings(): AppSettings {
+type SavedSettings = Partial<AppSettings> & { braveApiKey?: unknown; searxngUrl?: unknown };
+
+/** The window's own copy. A damaged one is none, as the database may still have a whole one. */
+function windowCopy(): SavedSettings | null {
   const saved = localStorage.getItem(SETTINGS_KEY);
-  const parsed = saved
-    ? safeJsonParse<Partial<AppSettings> & { braveApiKey?: unknown; searxngUrl?: unknown }>(saved)
-    : null;
+  return saved ? parseSettings(saved) : null;
+}
+
+export function loadSettings(parsed: SavedSettings | null = windowCopy()): AppSettings {
   if (!parsed) {
     writeLocalStorage(VOICE_MIGRATED_KEY, "1");
     return defaultSettings;
@@ -322,6 +326,9 @@ export function loadSettings(): AppSettings {
   return resolved;
 }
 
+/** The database may be busy for a moment while the computer starts. */
+const READ_AGAIN_AFTER_MS = 5000;
+
 /** The settings object and everything that has to happen when it changes: saved in both places,
  * pushed to the main process, and applied to the document. */
 /** `holdUpdates` keeps the updaters unscheduled while the first-run setup is showing: nothing may
@@ -330,25 +337,39 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   // localStorage is per origin and can be wiped, so an empty one is not a first run: sqlite is asked
   // first, and nothing is saved until it answers, or its copy would be overwritten with defaults.
-  const [hydrated, setHydrated] = useState(() => !window.draggy?.db || localStorage.getItem(SETTINGS_KEY) !== null);
+  const [hydrated, setHydrated] = useState(() => !window.draggy?.db || windowCopy() !== null);
+  // The database could not say what is saved. The defaults hold no permission rule and no hook, so the app opens on
+  // them only when the person says so, and never saves them.
+  const [unread, setUnread] = useState(false);
+  const [openAnyway, setOpenAnyway] = useState(false);
 
   useEffect(() => {
     if (hydrated) return;
     let live = true;
-    storageBackend()
-      .loadSettings()
-      .then((stored) => {
-        if (!live || !stored) return;
-        restoreThemePacksBackup(stored.themePacks);
-        writeLocalStorage(SETTINGS_KEY, JSON.stringify(stored));
-        setSettings(loadSettings());
-      })
-      .catch(swallowed("app", "falls back to the defaults"))
-      .finally(() => {
-        if (live) setHydrated(true);
-      });
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const read = () =>
+      storageBackend()
+        .loadSettings()
+        .then((stored) => {
+          if (!live) return;
+          if (stored) {
+            restoreThemePacksBackup(stored.themePacks);
+            writeLocalStorage(SETTINGS_KEY, JSON.stringify(stored));
+            setSettings(loadSettings(stored));
+          }
+          setUnread(false);
+          setHydrated(true);
+        })
+        .catch((error: unknown) => {
+          if (!live) return;
+          logSwallow("app", error, "nothing is saved, and they are read again");
+          setUnread(true);
+          again = setTimeout(() => void read(), READ_AGAIN_AFTER_MS);
+        });
+    void read();
     return () => {
       live = false;
+      clearTimeout(again);
     };
   }, [hydrated]);
 
@@ -356,6 +377,7 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const saveFailing = useRef(false);
   const dismissSaveProblem = useCallback(() => setSaveProblem(null), []);
+  const openOnDefaults = useCallback(() => setOpenAnyway(true), []);
 
   useEffect(() => {
     if (isSplashMode || !hydrated) return;
@@ -387,11 +409,11 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   // Like the updater, the price refresh is the main process's to schedule. It is the only thing that
   // reaches the network for costs, so it waits for the first-run choice too.
   useEffect(() => {
-    if (isSplashMode || holdUpdates) return;
+    if (isSplashMode || holdUpdates || !hydrated) return;
     window.draggy?.pricing
       ?.configure({ automatic: settings.priceRefresh !== false })
       .catch(swallowed("app", "the main process already logged this call"));
-  }, [settings.priceRefresh, isSplashMode, holdUpdates]);
+  }, [settings.priceRefresh, isSplashMode, holdUpdates, hydrated]);
 
   // Costs are stored in dollars. The display currency and its rate are applied where they are shown.
   const displayCurrency = settings.displayCurrency;
@@ -449,5 +471,6 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     document.documentElement.style.fontSize = rootFontSize(settings.textSize);
   }, [settings.textSize, settings.language]);
 
-  return [settings, setSettings, hydrated, saveProblem, dismissSaveProblem] as const;
+  const unreadNow = !unread ? null : openAnyway ? ("defaults" as const) : ("closed" as const);
+  return [settings, setSettings, hydrated || openAnyway, saveProblem, dismissSaveProblem, unreadNow, openOnDefaults] as const;
 }

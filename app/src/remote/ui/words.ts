@@ -6,6 +6,7 @@ const REFUSALS: Record<string, string> = {
   stopped: "remoteChatStopped",
   busy: "remoteErrorBusy",
   starting: "remoteErrorStarting",
+  settings_unread: "settingsUnreadRefusal",
   no_model: "remoteErrorNoModel",
   not_found: "remoteErrorNotFound",
   too_many: "remoteErrorTooMany",

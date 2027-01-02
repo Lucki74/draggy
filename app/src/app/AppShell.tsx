@@ -152,6 +152,8 @@ interface AppShellProps {
   onUpdateSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
   /** Why the settings could not be saved. */
   settingsProblem?: string | null;
+  /** The app is open on the defaults because the saved settings cannot be read. Nothing starts by itself then. */
+  settingsUnread?: boolean;
   onDismissSettingsProblem?: () => void;
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
@@ -174,6 +176,7 @@ export default function AppShell({
   settings,
   onUpdateSettings,
   settingsProblem,
+  settingsUnread = false,
   onDismissSettingsProblem,
   onSelectModel,
   startDownloads,
@@ -480,7 +483,7 @@ export default function AppShell({
     [settings.permissionRules, active, workspaces.workspaces],
   );
 
-  useApiBridge({ model, settings: settingsForMode(settings, "chat"), t });
+  useApiBridge({ model, settings: settingsForMode(settings, "chat"), settingsUnread, t });
 
   // Proceeding out of plan mode sends only after the new mode has rendered, so the turn that
   // carries out the plan is not refused by the plan-mode permission it was approved from.
@@ -526,7 +529,7 @@ export default function AppShell({
     indexedWorkspaces,
     settings,
     updateSettings,
-    ready: store.hydrated && workspaces.workspaces.length > 0,
+    ready: store.hydrated && workspaces.workspaces.length > 0 && !settingsUnread,
     t,
   });
   useKeepAwake(settings.keepAwake && store.sessions.some((one) => one.isGenerating));
@@ -538,6 +541,7 @@ export default function AppShell({
     environment,
     indexedWorkspaces,
     settings,
+    settingsUnread,
     updateSettings,
     model,
     selectChatModel: onSelectModel,

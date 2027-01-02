@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use draggy_providers::registry;
 use draggy_storage::secrets::write_private_atomic_with;
 use draggy_storage::{Storage, StorageError, held::Disk};
+use serde::de::IgnoredAny;
 use serde_json::{Map, Value};
 
 /// A list kept in the database.
@@ -34,6 +35,17 @@ pub static MCP_ENABLED: List = List {
     file: "mcp-enabled.json",
     is_damaged: is_no_object,
 };
+
+pub static SETTINGS: List = List {
+    key: crate::theme::SETTINGS_KEY,
+    file: "settings.json",
+    is_damaged: is_no_text_of_an_object,
+};
+
+/// The window writes these. It may cut a text inside an emoji, which `Value` refuses and JavaScript reads.
+fn is_no_text_of_an_object(text: &str) -> bool {
+    !text.trim_start().starts_with('{') || serde_json::from_str::<IgnoredAny>(text).is_err()
+}
 
 fn is_no_object(text: &str) -> bool {
     serde_json::from_str::<Map<String, Value>>(text).is_err()
@@ -94,7 +106,7 @@ mod tests {
 
     #[test]
     fn a_damaged_list_is_kept_in_a_file_and_a_new_one_is_started() {
-        for list in [&PROVIDERS, &MCP_SERVERS, &MCP_ENABLED] {
+        for list in [&PROVIDERS, &MCP_SERVERS, &MCP_ENABLED, &SETTINGS] {
             for damaged in ["{\"instances\":[{", "[]", "\"text\"", ""] {
                 let (dir, db) = open();
                 db.set_value(list.key, damaged).expect("damaged");
@@ -107,6 +119,19 @@ mod tests {
                 assert_eq!(list.read(&db).expect("read").as_deref(), Some("{}"));
             }
         }
+    }
+
+    #[test]
+    fn settings_the_window_can_read_are_not_damaged() {
+        let (dir, db) = open();
+        let cut_emoji = r#"{"customInstructions":["Answer with \ud83d"]}"#;
+        db.set_value(SETTINGS.key, cut_emoji).expect("saved");
+
+        assert_eq!(
+            SETTINGS.read(&db).expect("read").as_deref(),
+            Some(cut_emoji)
+        );
+        assert_eq!(SETTINGS.kept(dir.path()), None);
     }
 
     #[test]
