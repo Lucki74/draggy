@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { RemoteGitStatus } from "../protocol";
 import { useRemoteTools } from "./remoteContext";
 
@@ -48,7 +48,9 @@ export function useGit(workspaceId: string | null, running: boolean): ProjectGit
   }, [connection, refresh]);
 
   const current = held?.workspaceId === workspaceId ? held : null;
-  return { status: current?.status ?? null, failed: failedId !== null && failedId === workspaceId, revision: current?.revision ?? 0, refresh };
+  const failed = failedId !== null && failedId === workspaceId;
+  // The same one until something changed: whoever reads files or diffs by it reads them again for a new one.
+  return useMemo(() => ({ status: current?.status ?? null, failed, revision: current?.revision ?? 0, refresh }), [current, failed, refresh]);
 }
 
 /** Hands the git status to what is drawn inside, for a screen that stands above the remote tools itself. */
