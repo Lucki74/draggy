@@ -133,7 +133,7 @@ import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { runsDrawingScripts } from "../chat/drawing/scripts";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
-import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
+import { keyLabel, letterKey, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -1282,14 +1282,26 @@ export default function AppShell({
     updateDockLayout(openPane(currentDockLayout, "start"));
     focusStartPage();
   }, [currentDockLayout, updateDockLayout, updateSettings]);
-  const toggleDock = () => {
+  const toggleDock = useCallback(() => {
     if (dockOpen) return hideDock();
     // A remembered terminal has no tab until the sidebar shows, which is when its shell starts.
     const startsShell = dockHidden && Boolean(openPanes?.includes("terminal")) && Boolean(active.rootPath);
     if (!currentDockLayout.panes.length && !startsShell) return openStartPage();
     updateSettings({ dockHidden: false });
     if (currentDockLayout.active === "start") focusStartPage();
-  };
+  }, [dockOpen, hideDock, dockHidden, openPanes, active.rootPath, currentDockLayout, openStartPage, updateSettings]);
+
+  // Mod+J shows and hides the right sidebar, keeping its tabs. dockUsable already
+  // leaves out Settings, Talk and CodeHome, where there is no dock to show.
+  useEffect(() => {
+    const handleDockKey = (e: KeyboardEvent) => {
+      if (!modHeld(e) || e.altKey || e.shiftKey || e.repeat || letterKey(e) !== "j" || !dockUsable || topModal()) return;
+      e.preventDefault();
+      toggleDock();
+    };
+    window.addEventListener("keydown", handleDockKey);
+    return () => window.removeEventListener("keydown", handleDockKey);
+  }, [dockUsable, toggleDock]);
 
   // Opens the plan pane once when a plan first appears, so the user can close it afterwards.
   const prevPlan = useRef({ chat: currentChatId, has: hasPlan });
@@ -1546,6 +1558,21 @@ export default function AppShell({
           toggleSidebar();
         },
       },
+      ...(dockUsable
+        ? [
+            {
+              id: "action-toggle-right-sidebar",
+              label: t("toggleRightSidebar"),
+              category: t("paletteSectionActions"),
+              icon: "sidebar-simple" as const,
+              shortcut: keyLabel("Mod+J"),
+              onSelect: () => {
+                setPaletteOpen(false);
+                toggleDock();
+              },
+            },
+          ]
+        : []),
       {
         id: "action-switch-mode",
         label: mode === "chat" ? t("codeMode") : t("chatMode"),
@@ -1746,6 +1773,8 @@ export default function AppShell({
     handleNewProject,
     handleNewChat,
     toggleSidebar,
+    dockUsable,
+    toggleDock,
     handleSwitchMode,
     handleOpenFiles,
     handleOpenDiff,

@@ -11,6 +11,7 @@ Les raccourcis fonctionnent depuis n'importe où dans la fenêtre. <kbd>Ctrl</kb
 | <kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> | <kbd>⌘</kbd><kbd>K</kbd> / <kbd>⌘</kbd><kbd>Shift</kbd><kbd>P</kbd> | Ouvrir la palette de commandes |
 | <kbd>Ctrl</kbd>+<kbd>/</kbd> | <kbd>⌘</kbd><kbd>/</kbd> | Afficher la feuille des raccourcis clavier |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd><kbd>B</kbd> | Afficher ou masquer la barre latérale |
+| <kbd>Ctrl</kbd>+<kbd>J</kbd> | <kbd>⌘</kbd><kbd>J</kbd> | Afficher ou masquer la barre latérale droite. Ses onglets restent |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | <kbd>⌘</kbd><kbd>N</kbd> | Nouvelle discussion ou session |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | <kbd>⌘</kbd><kbd>,</kbd> | Ouvrir les paramètres |
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> / <kbd>F5</kbd> | <kbd>⌘</kbd><kbd>R</kbd> | Recharger la page du panneau du navigateur quand ce panneau est au premier plan, sinon Draggy. Si quelque chose devait être interrompu, Draggy demande d'abord |
