@@ -160,7 +160,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3045,
+            "promptTokens": 3034,
             "responseTokens": 42
           }
         ]
@@ -338,7 +338,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3045,
+            "promptTokens": 3034,
             "responseTokens": 42
           }
         ]
@@ -500,7 +500,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3045,
+            "promptTokens": 3034,
             "responseTokens": 42
           }
         ]

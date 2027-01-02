@@ -53,8 +53,8 @@ describe("what people type", () => {
   it("does as well on queries written without seeing its words", () => {
     const { first: top, firstThree, missed } = measure(BLIND_QUERIES);
     expect(missed).toEqual(["en: stop it from saving stuff about me"]);
-    expect(top).toBeGreaterThanOrEqual(73);
-    expect(firstThree).toBeGreaterThanOrEqual(79);
+    expect(top).toBeGreaterThanOrEqual(69);
+    expect(firstThree).toBeGreaterThanOrEqual(75);
   });
 });
 

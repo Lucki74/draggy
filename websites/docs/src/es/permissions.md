@@ -21,7 +21,13 @@ Cada llamada a una herramienta pasa por una comprobación antes de ejecutarse, t
 
 **Inteligente** es el valor por defecto. Cada edición se muestra como una diferencia y se puede deshacer. Chat, que no tiene carpeta de proyecto, funciona en **Turbo** sin avisos, así que sus comandos se quedan en el entorno aislado y piden permiso donde no lo hay. En Code, `Ajustes → Permisos → Los proyectos nuevos empiezan en` fija el modo con el que empieza un proyecto nuevo.
 
-El panel del navegador pide permiso antes de que el agente actúe en un sitio: **Permitir una vez** o **Permitir durante esta sesión**.
+En el panel del navegador, el agente hace clic y escribe en cualquier sitio sin preguntar, en todos los modos menos **Solo planificar**. Draggy sigue preguntando antes de que el agente:
+
+- pulse un botón que parece pagar, enviar, publicar, eliminar o cambiar los permisos de alguien
+- envíe un formulario con Intro y, en algunos casos, con su botón. Una búsqueda sencilla no pregunta
+- pulse algo que Draggy no puede leer, como un botón sin nombre
+
+Puedes responder **Permitir una vez**, **Permitir durante esta sesión** o **Denegar**. Si no respondes en dos minutos, cuenta como no. Las contraseñas, los números de tarjeta y los códigos de un solo uso los escribes tú. A Draggy se le puede escapar un botón o un campo así, así que vigila al agente en los sitios donde tienes la sesión iniciada.
 
 ## El entorno aislado {#sandbox}
 

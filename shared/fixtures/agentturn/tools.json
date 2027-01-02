@@ -585,7 +585,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3046,
+            "promptTokens": 3035,
             "responseTokens": 42
           }
         ]
@@ -1991,7 +1991,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3057,
+            "promptTokens": 3046,
             "responseTokens": 42
           }
         ]
