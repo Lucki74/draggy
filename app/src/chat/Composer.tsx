@@ -415,7 +415,8 @@ export function Composer({
         return () => observer.disconnect();
     }, []);
 
-    const { row: nameRow, hasRoom: hasRoomForName } = useRoomForName("[data-model-button]", modelLabel(model), tightToolbar);
+    const modelName = modelLabel(model) || t("noModelSelected");
+    const { row: nameRow, hasRoom: hasRoomForName } = useRoomForName("[data-model-button]", modelName, tightToolbar);
 
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
     /** How often the level that is already on was picked again. */
@@ -1226,7 +1227,7 @@ export function Composer({
                                         data-model-button
                                         // The name stays the button's name for a screen reader.
                                         className={`relative max-w-[220px] min-w-0 shrink ${hasRoomForName ? "" : "w-7 !px-0 justify-center [&>.truncate]:sr-only"}`}
-                                        label={modelLabel(model)}
+                                        label={modelName}
                                         title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (${keyLabel("Mod+Shift+I")})`}
                                     />
                                 )}
