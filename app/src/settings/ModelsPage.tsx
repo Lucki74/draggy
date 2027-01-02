@@ -3,6 +3,7 @@ import { type CloudImageList, cloudImageProblem, decodeImageChoice, encodeImageC
 import { Button as UiButton } from "../ui/Button";
 import { CapabilityIcons } from "../providers/CapabilityIcons";
 import { ModelIcon } from "../providers/ModelIcon";
+import { downloadErrorText } from "../downloadErrors";
 import { formatBytes } from "../formatBytes";
 import { Icon } from "../ui/icons/Icon";
 import { fill } from "../onboarding/text";
@@ -194,7 +195,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             t={t}
           />
 
-          {manager.error && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{manager.error}</p>}
+          {manager.error && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{downloadErrorText(manager.error, t)}</p>}
         </Block>
       </Group>
 
