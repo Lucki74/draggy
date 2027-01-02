@@ -353,12 +353,13 @@ function run(
   host = makeHost(),
   settings: AppSettings = SETTINGS,
   compaction: CompactionState | null = null,
+  model = MODEL,
 ) {
   return {
     host,
     promise: runAgentTurn(
       {
-        model: MODEL,
+        model,
         settings,
         environment: ENVIRONMENT,
         messages,
@@ -2696,6 +2697,14 @@ describe("a model that cannot use tools", () => {
     expect(String((requests[0] as { messages: { content: string }[] }).messages[0].content)).toContain(
       "AVAILABLE TOOLS",
     );
+  });
+
+  it("is sent its tools when it is a provider's model that nobody could describe", async () => {
+    const { requests } = installFetch([{ content: ["Four."] }], null);
+
+    await run([userMessage("2+2")], undefined, undefined, SETTINGS, null, "@c1/m").promise;
+
+    expect((requests[0].tools as unknown[]).length).toBeGreaterThan(0);
   });
 });
 

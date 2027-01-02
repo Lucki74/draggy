@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
     ACCEPTED_EXTENSIONS,
     DOCUMENT_EXTENSIONS,
@@ -17,6 +17,7 @@ import { refusalText } from "./attachmentRefusal";
 import { startVideoIndex } from "./videoStatus";
 import { sendablePicture } from "./sendablePicture";
 import {
+    displayModelName,
     foldWindow,
     getModelInfo,
     knownCapability,
@@ -172,16 +173,23 @@ export function useChatSession({
         info: null,
     });
     const modelProvider = useProviderOf(model);
+    const tellToolsRefused = useEffectEvent(() => setFileErrors([t("toolsRefused").replace("{model}", displayModelName(model))]));
 
     useEffect(() => {
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout>;
+        /** The refusal known so far; undefined until the model is, so an old one is not told as news. */
+        let refusedAt: number | null | undefined;
 
         const probe = (attempt: number) => {
             getModelInfo(model).then((info) => {
                 if (cancelled) return;
-                if (info) setProbedModel({ model, info });
-                else if (attempt < 5) timer = setTimeout(() => probe(attempt + 1), 3000);
+                if (info) {
+                    setProbedModel({ model, info });
+                    const latest = info.toolsRefusedAt ?? null;
+                    if (latest !== null && refusedAt !== undefined && latest !== refusedAt) tellToolsRefused();
+                    refusedAt = latest;
+                } else if (attempt < 5) timer = setTimeout(() => probe(attempt + 1), 3000);
             });
         };
         probe(0);

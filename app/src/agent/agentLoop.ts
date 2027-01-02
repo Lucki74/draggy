@@ -623,15 +623,15 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   };
   const environment = cannotUseTools ? withoutTools(withResearch) : withResearch;
 
-  // A probe that failed is not proof a model cannot call tools: the engine may
-  // have been busy. What it said last time stands in.
+  // A failed probe proves nothing, so what the model said last time stands in. A provider's model gets its
+  // tools: the gateway asks once more without them where a server refuses.
   const capabilities = info
     ? info.capabilities
     : await recalledCapabilities(model);
 
   const nativeTools = info
     ? !cannotUseTools
-    : chooseChannel(capabilities) === "native";
+    : isRemote(model) || chooseChannel(capabilities) === "native";
   const nativeVision = hasCapability(info, "vision");
   const canThink = knownCapability(info, "thinking");
   const { colibri, slow } = await colibriEngine(model);

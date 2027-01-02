@@ -1360,7 +1360,9 @@
                 "reasoning_effort_levels": [
                   "low",
                   "high"
-                ]
+                ],
+                "supports_tools": false,
+                "supports_tool_calls": true
               }
             }
           }
@@ -1431,6 +1433,58 @@
             "capabilities": [
               "completion",
               "tools"
+            ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a template that takes no tools says the model has none",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "routes": {
+          "http://127.0.0.1:8080/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "m",
+                  "owned_by": "llamacpp"
+                }
+              ]
+            }
+          },
+          "http://127.0.0.1:8080/props": {
+            "body": {
+              "chat_template": "{{ messages }}",
+              "chat_template_caps": {
+                "supports_tools": false,
+                "supports_tool_calls": false
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "m",
+            "ref": "@custom/m",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion"
             ],
             "unknown": [
               "vision",

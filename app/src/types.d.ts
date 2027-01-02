@@ -1944,6 +1944,10 @@ export interface ProviderModel {
   defaultEffort?: string | null;
   /** With tools it answers without thinking on Auto, since its provider was seen to refuse the two together. */
   toolsStopAuto?: boolean;
+  /** It was seen thinking without being asked to, so on Auto it thinks. */
+  thinksUnasked?: boolean;
+  /** When its server last refused tools and answered without them, in the last day. */
+  toolsRefusedAt?: number;
   /** Whether what it reads leaves this computer. */
   cloud: boolean;
   pinned: boolean;

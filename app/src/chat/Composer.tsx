@@ -683,9 +683,12 @@ export function Composer({
     };
     // Reasons the tab turns to a warning, besides the sandbox, which the tab reads itself.
     const tabWarnings = [unavailable, toolsUnavailable ? t("needsToolModel") : undefined].filter((reason): reason is string => Boolean(reason));
+    const whyNoTools = modelInfo?.toolsRefusedAt
+        ? t("toolsRefused").replace("{model}", displayModelName(model))
+        : `${displayModelName(model)} ${t("toolsNotNative")}`;
     const webTitle = webOffByPersona
         ? t("personaWebOff")
-        : toolsUnavailable ? `${displayModelName(model)} ${t("toolsNotNative")}` : `${t("webAccess")}: ${t(webMode === "on" ? "webOn" : "webOff")}`;
+        : toolsUnavailable ? whyNoTools : `${t("webAccess")}: ${t(webMode === "on" ? "webOn" : "webOff")}`;
 
     return (
         <div data-region="composer" tabIndex={-1} className={variant === "dock" ? "app-page px-4 pb-4 pt-2 bg-surface-canvas z-10" : "w-full"}>
@@ -1072,6 +1075,7 @@ export function Composer({
                                     mode={surface}
                                     allowMaxInChat={settings.allowMaxInChat}
                                     endpointDefault={modelInfo?.defaultEffort}
+                                    thinksUnasked={modelInfo?.thinksUnasked}
                                     toolsStopThinking={toolsStopThinking}
                                     toolsStopAuto={modelInfo ? modelInfo.toolsStopAuto === true : undefined}
                                     unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
