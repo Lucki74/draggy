@@ -861,8 +861,10 @@ main h2:focus {
     white-space: pre-wrap;
     color: var(--text-secondary);
 }
+.terminal-agent-chat,
 .terminal-agent-status {
     font-size: 0.6875rem;
+    font-family: var(--font-sans);
     color: var(--text-tertiary);
 }
 
@@ -920,7 +922,9 @@ main h2:focus {
 .terminal-task-id {
     color: var(--text-tertiary);
 }
-.terminal-task[data-status="failed"] .terminal-agent-status {
+.terminal-agent-block[data-status="failed"] .terminal-agent-status,
+.terminal-task[data-status="failed"] .terminal-agent-status,
+.terminal-tasks-head[data-status="failed"] .terminal-agent-status {
     color: var(--danger);
 }
 .terminal-task-actions {
@@ -934,6 +938,7 @@ main h2:focus {
     gap: 10px;
     padding: 6px 12px;
     border-block-end: 1px solid var(--rule);
+    font-size: 0.75rem;
 }
 .terminal-tasks-action {
     display: inline-flex;
@@ -942,6 +947,8 @@ main h2:focus {
     padding: 2px 8px;
     border-radius: 4px;
     font-size: 0.6875rem;
+    font-family: var(--font-sans);
+    white-space: nowrap;
     color: var(--text-secondary);
 }
 .terminal-tasks-action:hover {

@@ -109,6 +109,8 @@ pub enum BlockStatus {
     Done,
     Failed,
     Stopped,
+    /// It runs on as a background task.
+    Background,
 }
 
 /// How much of a running command's output its row holds before it ends, as `LIVE_OUTPUT_CHARS` in commands.ts.
@@ -300,7 +302,7 @@ impl CommandsGroup {
                     return Err(refused(ctx, &error, &error));
                 }
             };
-            finish(BlockStatus::Stopped, None, Some(&info.shell));
+            finish(BlockStatus::Background, None, Some(&info.shell));
             patch_step(ctx.steps, &id, |step| {
                 step.is_complete = Some(true);
                 step.content = Some(format!("{} `{command}`", lookup.text("commandBackground")));
@@ -336,7 +338,7 @@ impl CommandsGroup {
                 shell: ran_in,
                 left,
             }) => {
-                finish(BlockStatus::Stopped, None, Some(&ran_in));
+                finish(BlockStatus::Background, None, Some(&ran_in));
                 patch_step(ctx.steps, &id, |step| {
                     step.is_complete = Some(true);
                     step.content =

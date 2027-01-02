@@ -7,7 +7,10 @@ import { loadSettings } from "../app/settings";
 import { page } from "../reload/reload";
 import { ReloadGuard } from "../reload/ReloadGuard";
 import { resetSessions } from "../terminal/terminalSessions";
+import { finishAgentBlock, resetTerminalBus, startAgentBlock } from "../terminal/terminalBus";
+import { applyTaskEvent, resetTaskStore } from "../tasks/taskStore";
 import { translations } from "../translations";
+import type { BackgroundTask } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
 import { FIRST_LOAD } from "./helpers/waits";
 
@@ -51,6 +54,7 @@ function install() {
   bridge.db = undefined;
   openShell = vi.fn(async () => ({ success: true, id: `shell-${++shells}`, shell: "bash" }));
   bridge.shell!.open = openShell;
+  bridge.tasks = { onEvent: () => () => {}, list: async () => ({ success: true, tasks: [] }), forget: async () => ({ success: true }) };
   Object.assign(bridge.git!, { log: async () => ({ success: true, commits: [] }), changes: async () => ({ success: true, files: [] }), branches: async () => ({ success: true, branches: [] }) });
   Object.assign(bridge.files!, {
     list: async () => ({ success: true, entries: onDisk.map((name) => ({ name, path: name, isDirectory: false, size: 9, modified: 1 })) }),
@@ -322,7 +326,24 @@ describe("the panes", () => {
     expect(screen.getAllByRole("button", { name: `${text.closePane} ${text.terminal}` })).toHaveLength(1);
   });
 
-  it("start a new shell from the shortcut when the open one has ended", async () => {
+  it.each([
+    ["the shortcut", () => press("T")],
+    [
+      "the start page",
+      async () => {
+        await act(async () => screen.getByRole("button", { name: text.browserNewTab }).click());
+        await act(async () => within(document.querySelector<HTMLElement>("[data-start-page]")!).getByRole("button", { name: new RegExp(text.terminal) }).click());
+      },
+    ],
+    [
+      "the command palette",
+      async () => {
+        await act(async () => void fireEvent.keyDown(window, { key: "k", ctrlKey: true }));
+        fireEvent.change(await screen.findByRole("combobox"), { target: { value: text.terminal } });
+        await act(async () => (await screen.findByRole("option", { name: new RegExp(`^${text.terminal}`) })).click());
+      },
+    ],
+  ])("start a new shell from %s when the open one has ended", async (_way, openTerminal) => {
     const ended = new Set<(event: { id: string; exitCode: number }) => void>();
     const bridge = (window as unknown as { draggy: Record<string, Record<string, unknown>> }).draggy;
     bridge.shell.onExit = (callback: (event: { id: string; exitCode: number }) => void) => {
@@ -334,9 +355,49 @@ describe("the panes", () => {
     await paneShows(text.terminal);
     act(() => ended.forEach((tell) => tell({ id: `shell-${shells}`, exitCode: 0 })));
     await paneShows(`${text.terminal} (${text.terminalExited})`);
-    await press("T");
+    await openTerminal();
     await waitFor(() => expect(openShell).toHaveBeenCalledTimes(2));
     await paneShows(`${text.terminal} 2`);
+  });
+
+  it("name the chat a command of the agent belongs to, unless it is the one on screen", async () => {
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    act(() => {
+      startAgentBlock({ id: "a", command: "npm test", chatId: "first" });
+      finishAgentBlock("a", { status: "done", exitCode: 0 });
+      startAgentBlock({ id: "b", command: "npm run dev", chatId: "second" });
+      startAgentBlock({ id: "c", command: "ls", chatId: "deleted" });
+    });
+    const shown = () => [...document.querySelectorAll(".terminal-agent-block")].map((block) => [block.querySelector("code")!.textContent, block.querySelector(".terminal-agent-chat")?.textContent]);
+    expect(shown()).toEqual([["npm test", undefined], ["npm run dev", "From the chat “Chat second”"], ["ls", undefined]]);
+
+    await goTo("Chat second");
+    await paneShows(text.terminal);
+    expect(shown()).toEqual([["npm test", "From the chat “Chat first”"], ["npm run dev", undefined], ["ls", undefined]]);
+    resetTerminalBus();
+  });
+
+  it("name the chat a background task belongs to, unless it is the one on screen", async () => {
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    const task = (chatId: string, command: string, startedAt: number): BackgroundTask => ({
+      uid: `${chatId}/t1`, id: "t1", chatId, command, shell: "bash", mode: "pipe", status: "exited", exitCode: 0, signal: null, startedAt, endedAt: startedAt + 1000, canInput: false, lastLine: "", error: null,
+    });
+    act(() => {
+      for (const one of [task("first", "npm test", 3), task("second", "npm run dev", 2), task("deleted", "ls", 1)]) applyTaskEvent({ type: "started", chatId: one.chatId, task: one });
+    });
+    await act(async () => screen.getByRole("tab", { name: text.tasksTab }).click());
+    const shown = () => [...document.querySelectorAll(".terminal-task")].map((row) => [row.querySelector("code")!.textContent, row.querySelector(".terminal-agent-chat")?.textContent]);
+    expect(shown()).toEqual([["npm test", undefined], ["npm run dev", "From the chat “Chat second”"], ["ls", undefined]]);
+
+    await goTo("Chat second");
+    await paneShows(text.terminal);
+    expect(shown()).toEqual([["npm test", "From the chat “Chat first”"], ["npm run dev", undefined], ["ls", undefined]]);
+    resetTaskStore();
+    resetTerminalBus();
   });
 
   it("forget a terminal that cannot start, so it is said once", async () => {
