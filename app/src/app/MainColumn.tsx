@@ -234,7 +234,7 @@ export function MainColumn({
                 </ErrorHelpContext.Provider>
             ) : currentChatId ? (
                 <div ref={observeWorkArea} className={`flex-1 flex min-h-0 min-w-0 relative ${dockAbove ? "flex-col-reverse" : ""}`}>
-                    <div ref={covered ? undefined : noticesOver} className="flex-1 min-w-[340px] min-h-0 flex">
+                    <div ref={covered ? undefined : noticesOver} className="flex-1 min-w-[min(340px,100%)] min-h-0 flex">
                         <OpenDiffContext.Provider value={onOpenDiff ?? null}>
                         <OpenFileContext.Provider value={active.rootPath ? onSelectFile : null}>
                         <ProjectRootContext.Provider value={active.rootPath ?? null}>
