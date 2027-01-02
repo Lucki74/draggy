@@ -228,7 +228,7 @@ pub fn sanitize_schema(schema: &Value) -> Value {
                         .map(|props| {
                             props
                                 .iter()
-                                .map(|(name, sub)| (name.clone(), sanitize_schema(sub)))
+                                .map(|(name, sub)| (name.clone(), nested_schema(sub)))
                                 .collect::<Map<String, Value>>()
                         })
                         .unwrap_or_default();
@@ -242,6 +242,11 @@ pub fn sanitize_schema(schema: &Value) -> Value {
                         .map(|item| json!(to_string(item)))
                         .collect();
                     out.insert("enum".to_owned(), Value::Array(values));
+                } else if key == "items" {
+                    out.insert("items".to_owned(), nested_schema(value));
+                } else if key == "anyOf" {
+                    let choices = value.as_array().into_iter().flatten().map(nested_schema);
+                    out.insert("anyOf".to_owned(), choices.collect());
                 } else if SCHEMA_KEYS.contains(&key.as_str()) {
                     out.insert(key.clone(), sanitize_schema(value));
                 }
@@ -249,10 +254,97 @@ pub fn sanitize_schema(schema: &Value) -> Value {
             if out.contains_key("enum") && !out.contains_key("type") {
                 out.insert("type".to_owned(), json!("string"));
             }
+            meet_gemini(&mut out);
             Value::Object(out)
         }
         other => other.clone(),
     }
+}
+
+/// A schema inside another one. Gemini wants a kind for each, and refuses an object without fields, so that one is asked
+/// for as JSON text; `from_text` in draggy-agent-tools turns it back for a connected tool.
+fn nested_schema(schema: &Value) -> Value {
+    let Value::Object(mut out) = sanitize_schema(schema) else {
+        return json!({ "type": "string" });
+    };
+    let has_fields = out
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|fields| !fields.is_empty());
+    if out.get("type").is_some_and(|kind| kind == "object") && !has_fields {
+        for key in [
+            "properties",
+            "required",
+            "minProperties",
+            "maxProperties",
+            "propertyOrdering",
+        ] {
+            out.remove(key);
+        }
+        out.insert("type".to_owned(), json!("string"));
+        describe(&mut out, "Given as JSON (object).");
+    }
+    if !out.contains_key("type") && !out.contains_key("anyOf") {
+        out.insert("type".to_owned(), json!("string"));
+    }
+    Value::Object(out)
+}
+
+/// One such schema refuses the whole request: choices of anything but text, an empty choice, a format it doesn't know, a
+/// list that doesn't say of what, words beside `anyOf`.
+fn meet_gemini(schema: &mut Map<String, Value>) {
+    let kind = schema
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if let Some(Value::Array(values)) = schema.remove("enum") {
+        let values: Vec<Value> = values.into_iter().filter(|value| value != "").collect();
+        if kind == "string" && !values.is_empty() {
+            schema.insert("enum".to_owned(), Value::Array(values));
+        } else if !values.is_empty() {
+            let words: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+            describe(schema, &format!("One of: {}.", words.join(", ")));
+        }
+    }
+    if kind == "string"
+        && !schema
+            .get("format")
+            .is_none_or(|format| format == "date-time" || format == "enum")
+    {
+        schema.remove("format");
+    }
+    if kind == "array" && !schema.contains_key("items") {
+        schema.insert("items".to_owned(), json!({ "type": "string" }));
+    }
+    let words = schema
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if kind.is_empty()
+        && let Some(words) = words
+        && let Some(Value::Object(first)) = schema
+            .get_mut("anyOf")
+            .and_then(|choices| choices.get_mut(0))
+    {
+        let own = first
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let both = format!("{words} {own}");
+        first.insert("description".to_owned(), json!(both.trim()));
+        schema.remove("description");
+    }
+}
+
+/// Adds a sentence to a schema's description.
+fn describe(schema: &mut Map<String, Value>, words: &str) {
+    let before = schema
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let text = format!("{before} {words}");
+    schema.insert("description".to_owned(), json!(text.trim()));
 }
 
 /// Only Draggy's function tools; Google Search, URL context and code execution are never asked for.

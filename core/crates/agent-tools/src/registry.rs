@@ -11,6 +11,7 @@ use draggy_agent::agent_loop::{CancelToken, IdSource, ToolContext, ToolRuntime, 
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_inbox::english_ended;
+use draggy_agent::tool_args::sent_args;
 use draggy_agent::tool_channel::ToolDefinition;
 use serde_json::{Value, json};
 
@@ -525,6 +526,15 @@ impl ToolRuntime for ToolRegistry {
         self.settle(name, outcome)
     }
 
+    fn sent_args(&self, name: &str, args: &Value) -> Value {
+        match self.find(name) {
+            Some((_, spec)) if spec.annotations.server_hints => {
+                sent_args(args, &spec.definition.function.parameters)
+            }
+            _ => args.clone(),
+        }
+    }
+
     fn command_folder(&self) -> Option<PathBuf> {
         self.groups.iter().find_map(|group| group.command_folder())
     }
@@ -652,6 +662,25 @@ mod tests {
             },
             may_be_empty: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_connected_call_is_checked_as_it_is_sent() {
+        let mut connected = spec("docs__send", false);
+        connected.annotations.server_hints = true;
+        connected.definition.function.parameters =
+            json!({"type": "object", "properties": {"options": {"type": "object"}}});
+        let mut own = connected.clone();
+        own.definition.function.name = "own".to_string();
+        own.annotations.server_hints = false;
+        let registry = ToolRegistry::new().with_group(Pair(vec![connected, own]));
+
+        let written = json!({"options": "{\"path\":\"a.txt\"}"});
+        assert_eq!(
+            registry.sent_args("docs__send", &written),
+            json!({"options": {"path": "a.txt"}})
+        );
+        assert_eq!(registry.sent_args("own", &written), written);
     }
 
     /// One tool that reads and one that writes; running either says which ran.

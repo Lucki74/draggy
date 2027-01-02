@@ -34,12 +34,16 @@ import {
   modeChangeNote,
   grantsFor,
   refusalFor,
+  missingTarget,
+  pathsFromArgs,
+  pathsSent,
   targetFromArgs,
 } from "../../agent/permissions";
 import type { Grant, ToolAnnotations, Verdict } from "../../agent/permissions";
 import { smartVerdict, type Band, type Rater } from "../../agent/smart";
 import { sandboxOptions } from "../../tools/commands";
-import type { CommandSandbox } from "../../tools/registry";
+import { sentArgs } from "../../tools/mcpSchema";
+import type { CommandSandbox, ToolParameter } from "../../tools/registry";
 import { VOICE_SEARCH_MARKER, buildProjectPrompt, buildSystemPrompt, buildVoicePrompt, currentTimeNote } from "../../prompts";
 import type { PromptMode } from "../../prompts";
 import type { ProjectMemory } from "../../project/memory";
@@ -249,6 +253,16 @@ async function runPermissions(input: Fixture): Promise<unknown> {
       );
     case "targetFromArgs":
       return targetFromArgs(input.args as Record<string, unknown>);
+    case "pathsFromArgs":
+      return pathsFromArgs(input.args as Record<string, unknown>);
+    case "pathRule": {
+      const args = input.args as Record<string, unknown>;
+      const paths = input.connected ? pathsSent(sentArgs(args, input.parameters as Record<string, ToolParameter>)) : pathsFromArgs(args);
+      const rules = [{ id: "r", effect: "deny" as const, kind: "path" as const, value: String(input.rule) }];
+      return decide({ mode: "auto", tool: "tool", paths, rules }).decision;
+    }
+    case "missingTarget":
+      return missingTarget(input.args as Record<string, unknown>, input.required as string[]);
     case "refusal":
       return refusalFor(tool, input.verdict as Verdict);
     case "denied":

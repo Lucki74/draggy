@@ -2246,7 +2246,8 @@ fn stdio_mcp_server_stand_in() {
             Some("tools/list") => json!({"tools": [{
                 "name": "lookup",
                 "description": "Looks a word up.",
-                "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}, "path": {"type": "string"}}},
+                "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}, "path": {"type": "string"},
+                    "times": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}},
                 "annotations": {"readOnlyHint": true},
             }]}),
             Some("tools/call") => {
@@ -2255,8 +2256,9 @@ fn stdio_mcp_server_stand_in() {
                     std::env::var("MCP_EXPLICIT").unwrap_or_else(|_| "<unset>".to_owned());
                 json!({"content": [{"type": "text",
                 "text": format!(
-                    "looked up {} key={key} explicit={explicit}",
-                    message["params"]["arguments"]["word"].as_str().unwrap_or_default()
+                    "looked up {} key={key} explicit={explicit} times={}",
+                    message["params"]["arguments"]["word"].as_str().unwrap_or_default(),
+                    message["params"]["arguments"]["times"]
                 )}]})
             }
             _ => json!({}),
@@ -2295,7 +2297,7 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
     let provider = MockProvider::start(vec![
         Reply::tool_call(
             "github__lookup",
-            json!({"word": "acp", "path": "notes.txt"}),
+            json!({"word": "acp", "path": "notes.txt", "times": "3"}),
         ),
         Reply::text("Done."),
     ]);
@@ -2342,6 +2344,7 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
     assert!(text.contains("looked up acp"), "{text}");
     assert!(text.contains("key=<unset>"), "{text}");
     assert!(text.contains("explicit=editor-passed"), "{text}");
+    assert!(text.contains("times=3"), "{text}");
     let offered = &provider.requests()[0]["tools"];
     let lookup = offered
         .as_array()
@@ -2350,6 +2353,10 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
         .find(|tool| tool["function"]["name"] == "github__lookup")
         .unwrap_or_else(|| panic!("no github__lookup in {offered}"));
     assert_eq!(lookup["function"]["description"], "Looks a word up.");
+    assert_eq!(
+        lookup["function"]["parameters"]["properties"]["times"]["type"],
+        "integer"
+    );
 
     assert_eq!(editor.finish(), Some(0));
     server

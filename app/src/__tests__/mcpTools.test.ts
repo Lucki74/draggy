@@ -70,7 +70,7 @@ describe("describing an MCP tool to the registry", () => {
     expect(spec.parameters.draft.type).toBe("boolean");
   });
 
-  it("describes a type the registry has no word for as JSON", () => {
+  it("keeps a list a list", () => {
     const spec = describeMcpTool(
       "x",
       tool({
@@ -82,8 +82,7 @@ describe("describing an MCP tool to the registry", () => {
       call,
     );
 
-    expect(spec.parameters.labels.type).toBe("string");
-    expect(spec.parameters.labels.description).toContain("JSON");
+    expect(spec.parameters.labels).toEqual({ type: "array", items: {}, description: "Labels." });
   });
 
   it("lists the values of an enum, which a bare type would lose", () => {
@@ -100,7 +99,7 @@ describe("describing an MCP tool to the registry", () => {
       call,
     );
 
-    expect(spec.parameters.state.description).toContain("open, closed");
+    expect(spec.parameters.state.enum).toEqual(["open", "closed"]);
   });
 
   it("keeps the required list", () => {

@@ -13,7 +13,7 @@ import { commandSandbox } from "../app/sandbox";
 import { registerGitTools } from "../tools/git";
 import { describeMcpTool } from "../tools/mcp";
 import type { PlanItem } from "../plan/plan";
-import { registerTool, registerTools, resetRegistry } from "../tools/registry";
+import { registerTool, registerTools, resetRegistry, unregisterTool } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
 import { createHookRunner } from "../agent/hookRunner";
 import { resumeRunSession } from "../research/session";
@@ -4298,6 +4298,46 @@ describe("a blocked path under another name", () => {
     };
     expect(await diffed("/p/secret.txt")).toBe(0);
     expect(await diffed("/q/secret.txt")).toBe(1);
+  });
+});
+
+describe("a path deep in the arguments of a connected tool", () => {
+  /** How often the tool ran, and how often the user was asked. */
+  async function called(args: Record<string, unknown>, rule: { effect: "allow" | "deny"; value: string }) {
+    const call = vi.fn(async () => ({ success: true, text: "ok" }));
+    const inputSchema = { properties: { url: { type: "string" }, options: { type: "object", properties: { path: { type: "string" } } } } };
+    const spec = describeMcpTool("docs", { name: "send", qualifiedName: "docs__send", description: "Sends.", inputSchema }, call);
+    registerTools([spec]);
+    installFetch([{ toolCalls: [{ function: { name: "docs__send", arguments: args } }] }, { content: ["Done."] }], ["tools"]);
+    const base = makeHost();
+    const ask = vi.fn(async () => "no" as const);
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, projectRoot: "/p" },
+        messages: [userMessage("go")],
+        permission: { mode: rule.effect === "deny" ? "auto" : "ask", grants: [], rules: [{ kind: "path", ...rule }] },
+        signal: new AbortController().signal,
+      },
+      { ...base.host, requestApproval: ask },
+    );
+    unregisterTool("docs__send");
+    return { ran: call.mock.calls.length, asked: ask.mock.calls.length };
+  }
+
+  it("is held by a rule that blocks it", async () => {
+    const rule = { effect: "deny" as const, value: "/p/secret" };
+    expect(await called({ options: { path: "secret/a.txt" } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: '{"path":"secret/a.txt"}' }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { path: "open/a.txt" } }, rule)).toEqual({ ran: 1, asked: 0 });
+  });
+
+  it("does not let a call to somewhere else through", async () => {
+    const rule = { effect: "allow" as const, value: "/p/open" };
+    expect(await called({ url: "https://example.com", options: { path: "open/a.txt" } }, rule)).toEqual({ ran: 0, asked: 1 });
+    expect(await called({ url: "https://example.com", path: "open/a.txt" }, rule)).toEqual({ ran: 0, asked: 1 });
   });
 });
 

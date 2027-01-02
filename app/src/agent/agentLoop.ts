@@ -95,6 +95,7 @@ import {
   toolGroup,
   withoutTools,
 } from "../tools/registry";
+import { sentArgs } from "../tools/mcpSchema";
 import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, childTask, offerTier, offerWorktree, subagentModel, subagentSlots, subagentTurnCap, worktreeNote } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
@@ -119,6 +120,7 @@ import {
   targetFromArgs,
   declaredArgs,
   pathsFromArgs,
+  pathsSent,
   missingTarget,
   modeChangeNote,
 } from "./permissions";
@@ -1419,7 +1421,8 @@ async function runTurn(
     const declared = declaredArgs(args, parametersFor(name));
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(declared, !!annotations.executes);
     // A relative path is read from the project's folder, so a rule for a full path covers it too.
-    const paths = pathsFromArgs(declared, environment.projectRoot);
+    const sent = annotations.serverHints ? sentArgs(args, parametersFor(name) ?? {}) : null;
+    const paths = sent ? pathsSent(sent, environment.projectRoot) : pathsFromArgs(declared, environment.projectRoot);
     // Without a path the whole project is compared.
     if (name === "git_diff" && paths.length === 0 && environment.projectRoot) paths.push(environment.projectRoot);
     const blockedPaths = rules.filter((rule) => rule.effect === "deny" && rule.kind === "path").map((rule) => rule.value);
@@ -1454,6 +1457,8 @@ async function runTurn(
       if (signal.aborted) return CANCELLED_RESULT;
     }
     paths.push(...led);
+    // A path deep in the arguments may only refuse a call: "Always allow" for its folder says nothing about the target.
+    if (sent && target && paths.length > 0 && pathsFromArgs(declared).length === 0) paths.push(target);
     const onDisk = window.draggy?.files?.blockedInCommand;
     if (inCommand.length + removed.length > 0 && onDisk) {
       const reached = await onDisk({ named: inCommand, removed }, blockedPaths, wordsFrom).catch(swallowed("agent", "every blocked path counts as named, so the command is refused", { named: blockedPaths, removed: [], unanswered: true }));
