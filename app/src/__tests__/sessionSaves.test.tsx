@@ -441,6 +441,27 @@ describe("removing a chat while it is being saved", () => {
   });
 });
 
+describe("a chat that could not be saved", () => {
+  it.each([
+    ["the database refused it", async () => ({ success: false, error: "disk full" })],
+    ["the database could not be reached", () => Promise.reject(new Error("disk full"))],
+  ])("says so with the reason when %s, and is written again at quit", async (_case, answer) => {
+    const db = window.draggy!.db as unknown as { saveChat: (session: ChatSession) => Promise<{ success: boolean; error?: string }> };
+    const save = vi.spyOn(db, "saveChat").mockImplementation(answer);
+    const { result } = renderHook(() => useSessions());
+    await advance(0);
+    act(() => result.current.addSession(chat("f1", "the only copy")));
+    await advance(700);
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result.current.chatStorageProblem).toEqual({ key: "chatNotSaved", values: { reason: "disk full" } });
+
+    save.mockRestore();
+    await act(quit);
+    expect(savedIds()).toEqual(["f1"]);
+  });
+});
+
 it("saves the newest text of a reply without drawing the window for every piece of it", async () => {
   let draws = 0;
   const { result } = renderHook(() => {

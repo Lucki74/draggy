@@ -230,6 +230,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const answers = [...((input.approvals ?? []) as string[])];
   // Where commands run, read before each command: one answer each, then the turn's own place.
   const places = input.commandPlaces ? [...(input.commandPlaces as string[])] : undefined;
+  let placeReads = 0;
   const permission = input.permission as (Json & { canAsk?: boolean }) | undefined;
   const controller = new AbortController();
 
@@ -397,7 +398,11 @@ export async function driveTurn(input: Json): Promise<Json> {
     },
     ...(places
       ? {
-          commandPlace: async () => (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never,
+          commandPlace: async () => {
+            // The user stops the turn during this read, counted from 1.
+            if (++placeReads === input.stopAtPlace) controller.abort();
+            return (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never;
+          },
           sandboxSettled: async () => void events.push({ type: "sandboxSettled" }),
           setUpSandbox: async () => void events.push({ type: "sandboxSetUp" }),
         }

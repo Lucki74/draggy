@@ -205,6 +205,22 @@ describe("a fold the user asks for", () => {
     expect(lastReply(sessions)?.fold).toBeUndefined();
   });
 
+  it("ends when the user presses Stop, and changes nothing", async () => {
+    const { sessions, host } = createHost();
+    seed(sessions, longChat(3, 400));
+
+    const manager = createTaskManager(host);
+    const outcome = manager.compact("chat");
+    await settle();
+
+    manager.stop("chat");
+
+    expect(folding[0].request.signal?.aborted).toBe(true);
+    await expect(outcome).resolves.toBe("failed");
+    expect(lastReply(sessions)?.fold).toBeUndefined();
+    expect(sessions.get("chat")?.compaction).toBeUndefined();
+  });
+
   it("waits for a reply that is still being written", async () => {
     const { sessions, host } = createHost();
     seed(sessions, longChat(3, 400));

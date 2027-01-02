@@ -1094,7 +1094,7 @@ async function runTurn(
       host.onPlan?.(items);
     },
     // Stopping a child alone leaves the parent's prompts open, so its stop dismisses the question.
-    askUser: ask && ((question) => raceAbort(signal, ask(question), null)),
+    askUser: ask && ((question) => raceAbort(signal, () => ask(question), null)),
     pushStep,
     patchStep,
     findStep: (predicate) => steps.find(predicate),
@@ -1384,12 +1384,13 @@ async function runTurn(
     if (command && place === "settingUp" && host.sandboxSettled) {
       const waitId = generateId();
       pushStep({ id: waitId, type: "command", content: `${host.t("sandboxWaiting")} \`${String(args.command)}\``, isComplete: false });
-      await raceAbort(signal, host.sandboxSettled(), undefined);
+      await raceAbort(signal, host.sandboxSettled, undefined);
       patchStep(waitId, { isComplete: true });
       syncSteps();
       if (signal.aborted) return CANCELLED_RESULT;
       place = host.commandPlace ? await host.commandPlace() : place;
     }
+    if (command && signal.aborted) return CANCELLED_RESULT;
     if (command && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
     const placed = place === environment.commandSandbox ? environment : { ...environment, commandSandbox: place };
     // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
@@ -1483,7 +1484,7 @@ async function runTurn(
       try {
         const toolOutput = await raceAbort(
           signal,
-          runTool(name, args, toolContext, placed),
+          () => runTool(name, args, toolContext, placed),
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
@@ -1540,7 +1541,7 @@ async function runTurn(
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
     // Stopping a child alone leaves the parent's prompts open, so its stop answers no here.
-    const answer = await raceAbort(signal, host.requestApproval({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
+    const answer = await raceAbort(signal, () => host.requestApproval!({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
     logRendererEvent(
       "agent",
       "INFO",
@@ -1557,11 +1558,12 @@ async function runTurn(
 
     // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
     if (answer === "sandbox") {
-      await raceAbort(signal, host.setUpSandbox?.() ?? Promise.resolve(), undefined);
+      await raceAbort(signal, async () => host.setUpSandbox?.(), undefined);
       if (signal.aborted) return CANCELLED_RESULT;
       const ready = host.commandPlace ? await host.commandPlace() : place;
+      if (signal.aborted) return CANCELLED_RESULT;
       if (ready !== "vm") return runCheckedTool(asked.name, asked.args);
-      return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT));
+      return withPostHooks("run_command", asked.args, await raceAbort(signal, () => runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT));
     }
 
     // "once" leaves nothing behind: the next call of the same tool asks again.
@@ -1575,11 +1577,12 @@ async function runTurn(
     if (hostFallback) {
       // A command meant for the sandbox runs there if it became ready while the card waited.
       const now = asked.name !== "run_command" ? undefined : host.commandPlace ? await host.commandPlace() : place;
-      if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
+      if (signal.aborted) return CANCELLED_RESULT;
+      if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, () => runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
-      if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
+      if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, () => runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
     }
-    return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT));
+    return withPostHooks(name, args, await raceAbort(signal, () => runTool(name, args, toolContext, placed), CANCELLED_RESULT));
   }
 
   /** A call's result after its PostToolUse hooks, whether the call was allowed or the user approved it. A deny adds

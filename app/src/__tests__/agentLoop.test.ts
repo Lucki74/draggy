@@ -2916,6 +2916,104 @@ describe("aborting during tool calls", () => {
   });
 });
 
+describe("stopping while a call waits for an answer", () => {
+  const DENY: PermissionRule = { effect: "deny", kind: "path", value: "/p/secret" };
+  const ALLOW: PermissionRule = { effect: "allow", kind: "path", value: "/p/src/**" };
+  type Scenario = { name: string; args: Record<string, unknown>; mode: PermissionMode; rules?: PermissionRule[]; places?: CommandSandbox[]; answer?: ApprovalAnswer; asks: string[] };
+  /** What one call asks before it runs, in order. */
+  const SCENARIOS: Scenario[] = [
+    {
+      name: "run_command",
+      args: { command: "make secret/a" },
+      mode: "ask",
+      rules: [DENY],
+      places: ["settingUp"],
+      asks: ["PreToolUse", "commandPlace", "sandboxSettled", "commandPlace", "folder", "blockedInCommand", "rateCommand"],
+    },
+    { name: "open_note", args: { path: "src/a.ts" }, mode: "ask", rules: [ALLOW, DENY], asks: ["PreToolUse", "ledOut", "blockedAliases"] },
+    {
+      name: "run_command",
+      args: { command: "make test" },
+      mode: "turbo",
+      places: ["notSetUp"],
+      answer: "sandbox",
+      asks: ["PreToolUse", "commandPlace", "requestApproval", "setUpSandbox", "commandPlace"],
+    },
+    {
+      name: "run_command",
+      args: { command: "make test" },
+      mode: "turbo",
+      places: ["failed"],
+      answer: "once",
+      asks: ["PreToolUse", "commandPlace", "requestApproval", "commandPlace"],
+    },
+  ];
+
+  /** Runs one call and answers what was asked, `run` for the tool itself. Stop is pressed inside question `stopAt`. */
+  async function askedBy(scenario: Scenario, stopAt?: number) {
+    const controller = new AbortController();
+    const asked: string[] = [];
+    const answers =
+      <T>(question: string, answer: T) =>
+      async () => {
+        if (asked.push(question) - 1 === stopAt) controller.abort();
+        return answer;
+      };
+    registerCommandTools();
+    registerTool({
+      name: "open_note",
+      group: "files",
+      description: "Opens a note.",
+      parameters: { path: { type: "string", description: "The note." } },
+      required: ["path"],
+      usage: "{}",
+      annotations: { readOnly: true },
+      run: answers("run", "a note"),
+    });
+    const places = [...(scenario.places ?? [])];
+    installFetch([{ toolCalls: [{ function: { name: scenario.name, arguments: scenario.args } }] }, { content: ["Done."] }], ["tools"]);
+    Object.assign(window.draggy as unknown as Record<string, unknown>, {
+      commands: { run: answers("run", { success: true, exitCode: 0, output: "ok" }), cancel: vi.fn(), folder: answers("folder", "/p") },
+      files: {
+        read: async () => ({ success: false }),
+        ledOut: answers("ledOut", []),
+        blockedAliases: answers("blockedAliases", [[]]),
+        blockedInCommand: answers("blockedInCommand", { named: [], removed: [], unanswered: false }),
+      },
+    });
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        chatId: "c",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox: "vm" },
+        messages: [userMessage("go")],
+        permission: { mode: scenario.mode, grants: [], rules: scenario.rules ?? [] },
+        signal: controller.signal,
+      },
+      {
+        ...makeHost().host,
+        runHooks: (event) => answers(event, { action: "continue" as const })(),
+        commandPlace: () => answers("commandPlace", places.shift() ?? ("vm" as const))(),
+        sandboxSettled: answers("sandboxSettled", undefined),
+        setUpSandbox: answers("setUpSandbox", undefined),
+        rateCommand: answers("rateCommand", "notFlagged" as const),
+        requestApproval: answers("requestApproval", scenario.answer ?? "once"),
+      },
+    );
+    return asked;
+  }
+
+  it.each(SCENARIOS)("asks nothing more and runs nothing: $asks", async (scenario) => {
+    expect(await askedBy(scenario)).toEqual([...scenario.asks, "run", "PostToolUse"]);
+    for (const at of scenario.asks.keys()) {
+      const before = scenario.asks.slice(0, at + 1);
+      expect(await askedBy(scenario, at), `stopped at ${before.join(" > ")}`).toEqual(before);
+    }
+  });
+});
+
 describe("a provider's model", () => {
   it("never starts the engine, and names the model whole in the request", async () => {
     const { requests, starts } = installFetch([{ content: ["Hi"] }], []);
@@ -3572,6 +3670,24 @@ describe("a research run kept by the research session", () => {
     await setUp([opening, { content: ["done"] }]);
 
     const result = await run([userMessage("go")], stop.signal).promise;
+
+    expect(result.aborted).toBe(true);
+    expect(research.runs.get("rx")?.status).toBe("cancelled");
+  });
+
+  it("keeps no report when the user stops as the reply ends", async () => {
+    registerTool(openRun());
+    // Without empty sub-questions the reply ends the turn, and the Stop hook runs last.
+    await setUp([opening, { content: ["Half an answer."] }]);
+    research.session.nudge = async () => ({ success: true, nudge: null });
+    const stop = new AbortController();
+    const host = makeHost();
+    host.host.runLifecycleHook = async (event) => {
+      if (event === "Stop") stop.abort();
+      return { action: "continue" };
+    };
+
+    const result = await run([userMessage("go")], stop.signal, host).promise;
 
     expect(result.aborted).toBe(true);
     expect(research.runs.get("rx")?.status).toBe("cancelled");
@@ -4813,6 +4929,29 @@ describe("loading MCP tools on demand", () => {
 
     expect(declared(requests[0])).toEqual(["search_web", "srv__tool_29"]);
     expect(systemOf(requests[0])).not.toContain("MORE TOOLS");
+  });
+
+  it("refuses a call to a tool the agent's file leaves out", async () => {
+    install(30);
+    const { requests } = installFetch(
+      [{ toolCalls: [{ function: { name: "srv__tool_07", arguments: {} } }, { function: { name: "srv__tool_29", arguments: {} } }] }, { content: ["ok"] }],
+      ["tools"],
+    );
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: DEFERRING,
+        environment: ENVIRONMENT,
+        messages: [userMessage("hi")],
+        compaction: null,
+        signal: new AbortController().signal,
+        agent: { id: "triage", tools: ["search_web", "srv__tool_29"], permissions: "auto", errors: [] },
+      },
+      makeHost().host,
+    );
+
+    expect(ran).toEqual(["srv__tool_29"]);
+    expect(JSON.stringify(requests[1].messages)).toContain("does not allow this tool");
   });
 
   it("gives a local text-channel model a grammar again once the tools are deferred", async () => {
