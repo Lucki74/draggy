@@ -6,21 +6,27 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use draggy_models::download::{Body, HttpClient, Reply, ReqwestBody, ReqwestClient, read_all};
+use draggy_models::download::{
+    HttpClient, Reply, ReqwestBody, ReqwestClient, read_all, read_start_by, read_whole_by,
+};
 use regex::Regex;
 use tauri::http::{Response, header};
 use tauri::{AppHandle, Manager, UriSchemeResponder, Url};
+use tokio::time::{Instant, timeout_at};
 
 use crate::AppState;
 use crate::engines::sd::created_mime;
 use crate::ipc::files::created_dir;
 
 const MODEL_ORIGIN: &str = "https://huggingface.co";
+/// What a site gets to send its icon, or the page that names one, from the first connection to the last byte.
 const ICON_TIMEOUT: Duration = Duration::from_secs(5);
 /// A model download that sends nothing for this long is given up on.
 const MODEL_STALL: Duration = Duration::from_secs(30);
 const MAX_ICON_BYTES: usize = 256 * 1024;
 const ICON_PAGE_CHARS: usize = 60_000;
+/// Room for that many characters at their longest, four bytes each. The rest of a page is never read.
+const ICON_PAGE_BYTES: usize = 4 * ICON_PAGE_CHARS;
 const ICON_CACHE_SECONDS: u32 = 604_800;
 const REDIRECT_LIMIT: usize = 20;
 /// Hosts whose icons come from another name, as Electron's HOST_ALIASES.
@@ -313,27 +319,25 @@ async fn fetch_host_icon(app: &AppHandle, host: &str) -> Option<Vec<u8>> {
 }
 
 async fn icon_at(app: &AppHandle, url: &str) -> Option<Vec<u8>> {
-    let mut reply = fetch(app, icon_client()?, url, Some(ICON_TIMEOUT)).await?;
-    if !(200..300).contains(&reply.status) {
-        return None;
-    }
-    let bytes = read_capped(&mut reply.body, MAX_ICON_BYTES).await?;
+    let deadline = Instant::now() + ICON_TIMEOUT;
+    let mut reply = icon_reply(app, url, deadline).await?;
+    let bytes = read_whole_by(&mut reply.body, MAX_ICON_BYTES, deadline).await?;
     sniff_image_type(&bytes).map(|_| bytes)
 }
 
+/// A good answer to an icon request, or None once `deadline` has passed, however many redirects it took.
+async fn icon_reply(app: &AppHandle, url: &str, deadline: Instant) -> Option<Reply<ReqwestBody>> {
+    let answer = fetch(app, icon_client()?, url, None);
+    let reply = timeout_at(deadline, answer).await.ok()??;
+    (200..300).contains(&reply.status).then_some(reply)
+}
+
 async fn declared_icon_urls(app: &AppHandle, origin: &str) -> Vec<String> {
-    let Some(client) = icon_client() else {
+    let deadline = Instant::now() + ICON_TIMEOUT;
+    let Some(mut reply) = icon_reply(app, origin, deadline).await else {
         return Vec::new();
     };
-    let Some(mut reply) = fetch(app, client, origin, Some(ICON_TIMEOUT)).await else {
-        return Vec::new();
-    };
-    if !(200..300).contains(&reply.status) {
-        return Vec::new();
-    }
-    let Ok(bytes) = read_all(&mut reply.body).await else {
-        return Vec::new();
-    };
+    let bytes = read_start_by(&mut reply.body, ICON_PAGE_BYTES, deadline).await;
     let page: String = String::from_utf8_lossy(&bytes)
         .chars()
         .take(ICON_PAGE_CHARS)
@@ -467,17 +471,6 @@ fn client() -> Option<&'static ReqwestClient> {
 fn icon_client() -> Option<&'static ReqwestClient> {
     static CLIENT: OnceLock<Option<ReqwestClient>> = OnceLock::new();
     CLIENT.get_or_init(|| ReqwestClient::public().ok()).as_ref()
-}
-
-async fn read_capped(body: &mut ReqwestBody, cap: usize) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    while let Some(chunk) = body.next_chunk().await.ok()? {
-        if out.len() + chunk.len() > cap {
-            return None;
-        }
-        out.extend_from_slice(&chunk);
-    }
-    Some(out)
 }
 
 /// The origins the app's own pages load from: the packaged webview on each platform, and the dev server in debug builds.

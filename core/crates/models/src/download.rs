@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use draggy_web::policy::UrlPolicy;
 use draggy_web::public_net::PublicNet;
 use tokio::sync::{broadcast, watch};
+use tokio::time::{Instant, timeout_at};
 use tracing::{debug, error, info, warn};
 use url::Url;
 
@@ -99,6 +100,37 @@ pub async fn read_all<B: Body>(body: &mut B) -> Result<Vec<u8>, TransportError> 
         out.extend_from_slice(&chunk);
     }
     Ok(out)
+}
+
+/// Reads one whole body from a server nobody vouches for. None when it is longer than `limit` bytes, breaks off or
+/// is not finished by `deadline`.
+pub async fn read_whole_by<B: Body>(
+    body: &mut B,
+    limit: usize,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    while let Some(chunk) = timeout_at(deadline, body.next_chunk()).await.ok()?.ok()? {
+        if out.len() + chunk.len() > limit {
+            return None;
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Some(out)
+}
+
+/// Reads the first `limit` bytes of a body and leaves the rest unread. A body that breaks off or is not finished by
+/// `deadline` gives what had arrived.
+pub async fn read_start_by<B: Body>(body: &mut B, limit: usize, deadline: Instant) -> Vec<u8> {
+    let mut out = Vec::new();
+    while out.len() < limit {
+        let Ok(Ok(Some(chunk))) = timeout_at(deadline, body.next_chunk()).await else {
+            break;
+        };
+        out.extend_from_slice(&chunk);
+    }
+    out.truncate(limit);
+    out
 }
 
 /// An OS count widened to 64 bits; the widths differ between platforms.
