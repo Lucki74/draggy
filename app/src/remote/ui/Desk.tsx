@@ -5,8 +5,10 @@ import { Sidebar } from "../../app/Sidebar";
 import { TitleBar } from "../../app/TitleBar";
 import { useShellLayout } from "../../app/useShellLayout";
 import { forgetOpenEdits } from "../../chat/openEdits";
+import { focusChatBox } from "../../chat/typeAnywhere";
 import { allSessions, closeSession, setShellBridge } from "../../terminal/terminalSessions";
 import type { ChatSession, GitChangeKind, Workspace } from "../../types";
+import { topModal } from "../../ui/overlays";
 import { modHeld, shortcutKey } from "../../ui/shortcuts";
 import type { RemoteChatSummary } from "../protocol";
 import { type ChangeLayout, RemoteDock } from "./RemoteDock";
@@ -62,10 +64,16 @@ export function Desk({ mode, chats, open, page, running, onMode, onOpen, onNew, 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (!modHeld(event) || event.altKey || event.shiftKey) return;
     const key = shortcutKey(event);
-    if (key !== "b" && (key !== "j" || !project)) return;
+    if (key !== "b" && key !== "j") return;
+    // Taken even where there is nothing to show, since a browser has a use of its own for both, such as its downloads.
     event.preventDefault();
-    if (key === "b") setSidebarOpen(!sidebarOpen);
-    else toggleDock();
+    if (event.repeat || topModal()) return;
+    if (key === "b") return setSidebarOpen(!sidebarOpen);
+    if (!project) return;
+    const wasInside = document.activeElement?.closest("[data-region=dock]");
+    toggleDock();
+    // The focused control goes with the dock, and the keys would be left with nothing.
+    if (wasInside) focusChatBox();
   });
   useEffect(() => {
     const listen = (event: KeyboardEvent) => onKey(event);
