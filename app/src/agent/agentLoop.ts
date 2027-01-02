@@ -204,6 +204,8 @@ export interface WireMessage {
   tool_name?: string;
   provider_state?: ProviderState;
   draggy_ref?: DraggyRef;
+  /** Kept when a long chat is squeezed into the window: the folded part's record and what a start hook said. Never sent. */
+  pinned?: boolean;
 }
 
 /** Pictures tools may hand the model in one turn, video frames included. */
@@ -778,9 +780,9 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
   const sendsThinkingBack = nativeThinking || isRemote(model);
   const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
-  if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction) });
+  if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction), pinned: true });
   // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
-  const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext });
+  const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext, pinned: true });
   if (compaction) history.slice(0, compaction.throughIndex).forEach(pushStart);
   const messageAt = new Map<number, Message>();
   carried.forEach((message, index) => {
@@ -1782,7 +1784,7 @@ async function runTurn(
   if (firstTurn && host.runLifecycleHook) {
     const start = await host.runLifecycleHook("SessionStart", false);
     if (start.action === "continue" && start.context) {
-      wire.push({ role: "user", content: start.context });
+      wire.push({ role: "user", content: start.context, pinned: true });
       host.onStartContext?.(start.context);
     }
   }

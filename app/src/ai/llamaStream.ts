@@ -31,6 +31,7 @@ export function toLlamaMessages<
     thinking?: string;
     provider_state?: ProviderState;
     draggy_ref?: DraggyRef;
+    pinned?: boolean;
   },
 >(messages: M[], model = ""): M[] {
   return scopeToTarget(messages, model).map((message) => {
