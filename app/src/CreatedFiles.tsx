@@ -1,7 +1,7 @@
-import { draggyUrl } from "./appUrl";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Icon, IconButton, Lightbox, type IconName } from "./ui";
+import { Button, Icon, IconButton, type IconName } from "./ui";
 import { translations } from "./translations";
+import { uiText } from "./i18n";
 import { formatSize, groupFiles, kindOf, matchesQuery } from "./fileList";
 import type { FileKind } from "./fileList";
 import type { AppSettings, CreatedFile } from "./types";
@@ -10,6 +10,9 @@ import { SpeechActions } from "./chat/SpeechActions";
 import { WordPreview } from "./chat/WordPreview";
 import { logRendererError, swallowed } from "./logger";
 import { OpenOutsideContext } from "./chat/openFileContext";
+import { isVector, mediaAddress, type MediaItem } from "./media/mediaItem";
+import { useMediaSource } from "./media/mediaSource";
+import { MediaViewerContext } from "./media/openMedia";
 
 /** Everything the model wrote, read from the folder rather than a list in the app: a file deleted
  * from the desktop simply stops appearing here. */
@@ -44,8 +47,27 @@ const ICONS: Record<FileKind, IconName> = {
   other: "file",
 };
 
-// The draggy://images/ protocol serves exactly these types from the created-files folder.
-const PICTURE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp"]);
+/** The picture a created file holds, or null for a file of another type and for a type the app cannot load yet. */
+function pictureOf({ name, path }: CreatedFile): MediaItem | null {
+  const item: MediaItem = { kind: "image", name, source: { from: "created", file: name, path } };
+  return mediaAddress(item) || isVector(item) ? item : null;
+}
+
+/** A created picture in its open row. A press shows it large. */
+function PicturePreview({ item, onOpen, unavailable }: { item: MediaItem; onOpen: (opener: HTMLElement) => void; unavailable: string }) {
+  const { src, failed, onError } = useMediaSource(item);
+  if (failed) return <p className="p-4 text-[0.8125rem] text-text-secondary">{unavailable}</p>;
+  return (
+    <button
+      type="button"
+      aria-label={`${uiText("imageEnlarge")}: ${item.name}`}
+      onClick={(event) => onOpen(event.currentTarget)}
+      className="mx-auto block cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2"
+    >
+      {src && <img src={src} alt={item.name} className="block max-w-full" onError={onError} />}
+    </button>
+  );
+}
 
 interface Preview {
   text: string;
@@ -56,6 +78,7 @@ interface Preview {
 
 export default function CreatedFiles({ settings }: CreatedFilesProps) {
   const openOutside = useContext(OpenOutsideContext);
+  const viewer = useContext(MediaViewerContext);
   const t = useCallback(
     (key: string) =>
       translations[settings.language]?.[key] || translations["en"][key] || key,
@@ -72,8 +95,6 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
   const [spoken, setSpoken] = useState<{ path: string; text: string } | null>(null);
   /** The open file as of now, for a read that ends after another file was opened. */
   const openNow = useRef<string | null>(null);
-  const [brokenPicture, setBrokenPicture] = useState<string | null>(null);
-  const [zoomedPicture, setZoomedPicture] = useState<string | null>(null);
   const [wordFailed, setWordFailed] = useState(false);
   const failWord = useCallback(() => setWordFailed(true), []);
 
@@ -119,6 +140,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     return groupFiles(visible, listedAt || 0);
   }, [files, query, listedAt]);
 
+  const pictures = () => groups.flatMap((group) => group.files.map(pictureOf)).filter((item) => item !== null);
   const visibleCount = groups.reduce((total, group) => total + group.files.length, 0);
 
   const showFile = (path: string | null) => {
@@ -134,9 +156,8 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     }
 
     showFile(file.path);
-    setBrokenPicture(null);
     setWordFailed(false);
-    if (PICTURE_EXTENSIONS.has(file.extension)) return;
+    if (pictureOf(file)) return;
 
     const outcome = await window.draggy?.readCreatedFile(file.path);
     if (openNow.current !== file.path) return;
@@ -231,6 +252,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
 
               {bucket.map((file) => {
                 const isOpen = openPath === file.path;
+                const picture = pictureOf(file);
 
                 return (
                   <div key={file.path} className="group/file border-b border-rule last:border-b-0">
@@ -279,12 +301,6 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                       </div>
                     </div>
 
-                    <Lightbox
-                      open={zoomedPicture === file.path}
-                      src={draggyUrl(`images/${encodeURIComponent(file.name)}`)}
-                      alt={file.name}
-                      onClose={() => setZoomedPicture(null)}
-                    />
                     {isOpen && (
                       <div className="mb-3 rounded-sm border border-rule bg-surface-base max-h-80 overflow-auto">
                         {spoken?.path === file.path && spoken.text && (
@@ -292,18 +308,12 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                             <SpeechActions text={spoken.text} settings={settings} t={t} />
                           </div>
                         )}
-                        {PICTURE_EXTENSIONS.has(file.extension) ? (
-                          brokenPicture === file.path ? (
-                            <p className="p-4 text-[0.8125rem] text-text-secondary">{t("previewUnavailable")}</p>
-                          ) : (
-                            <img
-                              src={draggyUrl(`images/${encodeURIComponent(file.name)}`)}
-                              alt={file.name}
-                              className="block max-w-full mx-auto cursor-zoom-in"
-                              onClick={() => setZoomedPicture(file.path)}
-                              onError={() => setBrokenPicture(file.path)}
-                            />
-                          )
+                        {picture ? (
+                          <PicturePreview
+                            item={picture}
+                            unavailable={t("previewUnavailable")}
+                            onOpen={(opener) => viewer.open(picture, opener, pictures())}
+                          />
                         ) : preview === null ? (
                           <p className="p-4 text-[0.8125rem] text-text-secondary">{t("loading")}</p>
                         ) : preview.data && !wordFailed ? (

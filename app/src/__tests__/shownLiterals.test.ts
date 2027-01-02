@@ -29,7 +29,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "app/AppShell.tsx", reason: "logged; the compare page lets the user try again", literals: ['"the chat could not be read"'] },
   { file: "app/browserDriver.ts", reason: "a failure kind; the settings row shows its own key for it", literals: ['"failed"'] },
   { file: "app/useSessions.ts", reason: "logged", literals: ['"not saved"'] },
-  { file: "chat/ImageViewer.tsx", reason: "logged", literals: ['"no png"'] },
+  { file: "media/copyPicture.ts", reason: "logged", literals: ['"no png"'] },
   {
     file: "chat/mermaid.ts",
     reason: "PNG export; the screen shows mermaidActionFailed",

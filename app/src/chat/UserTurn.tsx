@@ -1,17 +1,18 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { withoutControlChars } from "../utils";
-import { Button, IconButton, Lightbox } from "../ui";
+import { Button, IconButton } from "../ui";
 import { composing, modHeld } from "../ui/shortcuts";
+import { attachmentItem } from "../media/mediaItem";
 import { AttachedFile } from "./AttachedFile";
-import { looksLikeImage } from "./attachments";
 import { EnterSendsContext } from "./enterSendsContext";
+import { AttachedPicture } from "./MediaLink";
 import { messageEdits, useOpenEdit } from "./openEdits";
 import { VideoTurnCard } from "./VideoAttachment";
 import { PastedCard } from "./PastedCard";
 import { isPasted } from "./pastedText";
 import { videoRefOf } from "./videoRef";
 import { VersionSwitch } from "./VersionSwitch";
-import type { Attachment, Message } from "../types";
+import type { Message } from "../types";
 
 export interface UserTurnProps {
   msg: Message;
@@ -55,7 +56,6 @@ export function UserTurn({
   const editWidth = edit?.width ?? 0;
   // Only the button gives the box the focus. A row that comes back into view leaves it where it is.
   const [openedHere, setOpenedHere] = useState(false);
-  const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
@@ -118,20 +118,10 @@ export function UserTurn({
             const video = videoRefOf(file);
             if (video) return <VideoTurnCard key={fIdx} video={video} t={t} />;
             if (isPasted(file)) return <PastedCard key={fIdx} file={file} t={t} />;
-            return file.type.startsWith("image/") || (looksLikeImage({ ...file, size: 0 }) && file.content.startsWith("data:image")) ? (
-              <button
-                key={fIdx}
-                type="button"
-                onClick={() => setPreviewFile(file)}
-                disabled={!file.content}
-                title={file.name}
-                className="rounded-sm overflow-hidden border border-rule hover:border-rule-strong focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer"
-              >
-                {file.content ? <img src={file.content} alt={file.name} className="block w-40 h-40 object-cover" /> : <span className="block w-40 h-40 bg-surface-raised" />}
-              </button>
-            ) : (
-              <AttachedFile key={fIdx} file={file} t={t} />
-            );
+            const picture = attachmentItem(file);
+            if (picture) return <AttachedPicture key={fIdx} item={picture} className="h-40 w-40" />;
+            if (file.type.startsWith("image/")) return <span key={fIdx} title={file.name} className="block h-40 w-40 rounded-sm border border-rule bg-surface-raised" />;
+            return <AttachedFile key={fIdx} file={file} t={t} />;
           })}
         </div>
       )}
@@ -233,13 +223,6 @@ export function UserTurn({
           <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} note={t("versionsKept")} t={t} />
         </div>
       )}
-
-      <Lightbox
-        open={Boolean(previewFile)}
-        src={previewFile?.content}
-        alt={previewFile?.name}
-        onClose={() => setPreviewFile(null)}
-      />
     </div>
   );
 }

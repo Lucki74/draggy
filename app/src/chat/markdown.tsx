@@ -12,6 +12,7 @@ import { MarkdownBlockquote } from "./MarkdownAlert";
 import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
+import { AnswerLink } from "./MediaLink";
 import { rehypeSafeStyle } from "./safeCss";
 import { HtmlPre } from "./HtmlBlock";
 import { remarkRawHtml } from "./rawHtml";
@@ -104,7 +105,7 @@ export const REHYPE_PLUGINS = [
 ] as never;
 
 /** For plain Markdown without the chat's code blocks. A web picture still waits for a click. */
-export const PLAIN_COMPONENTS = { img: AnswerImage };
+export const PLAIN_COMPONENTS = { a: AnswerLink, img: AnswerImage };
 
 /** Markdown rendered inside a line of prose, where a paragraph would break it. */
 export const INLINE_COMPONENTS = {
@@ -117,6 +118,7 @@ export const MARKDOWN_COMPONENTS = {
   code: MarkdownCode,
   blockquote: MarkdownBlockquote,
   "draggy-cite": CiteChip,
+  a: AnswerLink,
   img: AnswerImage,
 };
 

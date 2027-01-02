@@ -1208,24 +1208,9 @@ main h2:focus {
 .img-missing { display: flex; width: fit-content; align-items: center; gap: 8px; margin: 12px 0 16px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; font-size: 0.8125rem; color: var(--text-secondary); }
 .img-inline img { display: block; max-width: 100%; max-height: 400px; width: auto; height: auto; margin: 0; border-radius: 0; }
 @keyframes img-rise { from { opacity: 0; transform: translateY(6px); } }
-
-/* Full screen: grows out of the picture and shrinks back into it. */
-.img-viewer { position: fixed; inset: 0; z-index: 80; }
-.img-viewer .scrim { position: absolute; inset: 0; background: #0b0c0e; opacity: 0; transition: opacity .3s; }
-.img-viewer.show .scrim { opacity: .96; }
-.img-viewer .pic { position: absolute; transform-origin: 0 0; }
-.img-viewer .pic img { width: 100%; height: 100%; display: block; object-fit: contain; border-radius: 10px; cursor: grab; touch-action: none; user-select: none; -webkit-user-drag: none; }
-.img-viewer .pic img.dragging { cursor: grabbing; }
-.img-viewer .pic img.eased { transition: transform .22s cubic-bezier(.23,1,.32,1); }
-.img-viewer .bar { position: absolute; z-index: 1; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 12px 16px; color: #e7eaed; background: linear-gradient(#0b0c0ee6, #0b0c0e00); opacity: 0; transition: opacity .2s; }
-.img-viewer .bar .zoom { display: inline-flex; align-items: center; margin-inline-end: 6px; }
-.img-viewer .bar .zoom button { padding: 0 8px; }
-.img-viewer .bar .zoom .level { min-width: 58px; justify-content: center; font-variant-numeric: tabular-nums; }
-.img-viewer.show .bar { opacity: 1; }
-.img-viewer .bar b { font-weight: 500; font-size: 0.875rem; min-width: 0; }
-.img-viewer .bar b + span { color: #a6abb2; font-size: 0.75rem; margin-inline-start: 8px; font-variant-numeric: tabular-nums; }
-.img-viewer .bar button { flex: none; height: 30px; padding: 0 10px; border-radius: 8px; color: #e7eaed; font-size: 0.8125rem; display: inline-flex; align-items: center; gap: 6px; }
-.img-viewer .bar button:hover { background: rgba(255,255,255,.1); }
+/* A drawing may name no size of its own, and would then be laid out zero wide. */
+.img-inline.drawing { min-width: min(480px, 100%); }
+.img-inline.drawing img { width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   .img-inline, .img-thumb.reveal img { animation: none; }
 }
@@ -1450,6 +1435,201 @@ main h2:focus {
     .ask-grow,
     .ask-back > * {
         animation: none;
+    }
+}
+
+/* A link in an answer that opens in the viewer looks like any other link. */
+.media-link {
+    display: inline;
+    text-align: start;
+    overflow-wrap: anywhere;
+    color: var(--accent-ink);
+    text-decoration: underline;
+    text-decoration-color: var(--rule-strong);
+    text-underline-offset: 3px;
+}
+.media-link:hover {
+    text-decoration-color: currentColor;
+}
+
+/* The viewer for pictures, video and sound. It is dark in both themes, so that a picture keeps its colors, and it
+   leaves the title bar with the window's own buttons free. */
+.media-viewer {
+    position: fixed;
+    /* macOS has a higher top row, whose size in the page follows the zoom. */
+    inset: var(--top-row-height, 40px) 0 0;
+    /* A picture zoomed in would cover the title bar and its buttons. */
+    overflow: clip;
+    z-index: 120;
+    color: #e7eaed;
+    color-scheme: dark;
+    user-select: none;
+}
+.media-viewer .arrive,
+.media-viewer .leave {
+    transition: opacity 200ms cubic-bezier(.23,1,.32,1);
+}
+@starting-style {
+    .media-viewer .arrive {
+        opacity: 0;
+    }
+}
+/* It goes faster than it came and takes no clicks, see usePresence. */
+.media-viewer .leave {
+    opacity: 0;
+    transition-duration: 140ms;
+    pointer-events: none;
+}
+.media-viewer .scrim {
+    position: absolute;
+    inset: 0;
+    background: #0b0c0ef5;
+}
+.media-viewer .stage {
+    position: absolute;
+    inset: 52px 24px 24px;
+    display: grid;
+    place-items: center;
+    outline: none;
+}
+.media-viewer .stage > * {
+    grid-area: 1 / 1;
+}
+.media-viewer .box > * {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+}
+.media-viewer .box img {
+    cursor: grab;
+    touch-action: none;
+    -webkit-user-drag: none;
+}
+.media-viewer .dragging img {
+    cursor: grabbing;
+}
+.media-viewer .box img.glides {
+    transition: transform 140ms cubic-bezier(.23,1,.32,1);
+}
+.media-viewer .box video {
+    background: #000;
+}
+.media-viewer .sound {
+    display: grid;
+    justify-items: center;
+    gap: 20px;
+    width: min(480px, 100%);
+    color: #a6abb2;
+}
+.media-viewer .sound audio {
+    width: 100%;
+}
+.media-viewer .unshown {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    max-width: 420px;
+    text-align: center;
+    font-size: 0.875rem;
+    color: #a6abb2;
+}
+.media-viewer .unshown b {
+    margin-top: 6px;
+    font-weight: 500;
+    color: #e7eaed;
+    overflow-wrap: anywhere;
+}
+.media-viewer .unshown .actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px;
+}
+/* A file that comes at once shows no spinner. */
+.media-viewer .loading {
+    color: #a6abb2;
+    transition: opacity 200ms cubic-bezier(.23,1,.32,1) 200ms;
+}
+@starting-style {
+    .media-viewer .loading {
+        opacity: 0;
+    }
+}
+.media-viewer .bar {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 52px;
+    padding-inline: 16px;
+    /* A picture zoomed in lies under the bar, and may be bright. */
+    background: linear-gradient(#0b0c0ee6 70%, #0b0c0e00);
+}
+.media-viewer .bar b {
+    min-width: 0;
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+.media-viewer .bar .note {
+    flex: none;
+    margin-inline-start: 8px;
+    font-size: 0.75rem;
+    color: #a6abb2;
+    font-variant-numeric: tabular-nums;
+}
+.media-viewer button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding-inline: 10px;
+    border-radius: 8px;
+    font-size: 0.8125rem;
+    transition: background-color 140ms cubic-bezier(.23,1,.32,1), opacity 140ms cubic-bezier(.23,1,.32,1);
+}
+.media-viewer button:hover {
+    background-color: #ffffff1a;
+}
+.media-viewer button:focus-visible {
+    outline: 2px solid #e7eaed;
+    outline-offset: -2px;
+}
+.media-viewer .unshown button {
+    background-color: #ffffff1a;
+    color: #e7eaed;
+}
+.media-viewer .bar .level {
+    justify-content: center;
+    min-width: 58px;
+    font-variant-numeric: tabular-nums;
+}
+.media-viewer button.step {
+    position: absolute;
+    top: calc(50% + 14px);
+    inset-inline: 12px auto;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin-top: -20px;
+    padding: 0;
+    border-radius: 50%;
+    background-color: #1b1d21cc;
+}
+.media-viewer button.step.on {
+    inset-inline: auto 12px;
+}
+.media-viewer button.step:hover {
+    background-color: #33363c;
+}
+@media (prefers-reduced-motion: reduce) {
+    .media-viewer .arrive,
+    .media-viewer .leave,
+    .media-viewer .loading,
+    .media-viewer button,
+    .media-viewer .box img.glides {
+        transition: none;
     }
 }
 

@@ -1,12 +1,13 @@
 /* Shared token rewrite and context, not a hot-reloaded component module. */
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from "react";
-import { draggyUrl } from "../appUrl";
 import { uiText } from "../i18n";
 import { hostnameOf } from "../utils";
-import { swallowed } from "../logger";
 import type { TrackedImage } from "../images/imageTracker";
-import { ImageViewer } from "./ImageViewer";
+import { isVector, localMediaPath, trackedItem, type MediaItem } from "../media/mediaItem";
+import { useMediaSource } from "../media/mediaSource";
+import { useMedia } from "../media/openMedia";
+import { MediaChip } from "./MediaLink";
 import { codeRanges } from "./streamReveal";
 import { Icon } from "../ui";
 
@@ -82,78 +83,73 @@ function isTrustedImageHost(src: string): boolean {
 // A picture a cloud account drew and saved to the created files: {image}created/<file>{image}.
 const CREATED = /^created\/([^\\/]+)$/;
 
-/** Where a tracked picture can be read from; a project picture needs the file tools, so it comes back later. */
-function useTrackedSrc(image: TrackedImage | undefined): string | null {
-  const [projectSrc, setProjectSrc] = useState<string | null>(null);
-  const project = image?.origin === "generated" && image.location === "project" ? image : undefined;
+/** A picture in the answer, at its own proportions. One that will not load says so. */
+function PlacedImage({ item, title }: { item: MediaItem; title?: string }) {
+  const { open } = useMedia();
+  const { src, failed, onError } = useMediaSource(item);
+  const { source, name } = item;
+  if (failed)
+    return (
+      <span className="img-missing" role="note">
+        <Icon name="image" size={14} />
+        <span>{uiText(source.from === "web" ? "imageWebUnavailable" : "imageUnavailable")}</span>
+        <span className="text-text-tertiary">{source.from === "web" ? hostnameOf(source.url) : name}</span>
+      </span>
+    );
+  if (!src) return null;
+  return (
+    <button type="button" className={isVector(item) ? "img-inline drawing" : "img-inline"} aria-label={`${uiText("imageEnlarge")}: ${name}`} onClick={(event) => open(item, event.currentTarget)}>
+      <img src={src} alt={name} referrerPolicy="no-referrer" onError={onError} />
+      {title && <span className="htitle">{title}</span>}
+    </button>
+  );
+}
+
+/** A media file an answer places by its path, looked up when it is drawn. */
+function LinkedMedia({ path, title }: { path: string; title?: string }) {
+  const { find } = useMedia();
+  const [found, setFound] = useState<Awaited<ReturnType<typeof find>> | null>(null);
   useEffect(() => {
-    if (!project?.path) return;
-    let cancelled = false;
-    window.draggy?.files
-      .read(project.workspaceId || "default", project.path)
-      .then((result) => {
-        if (!cancelled && result?.success && result.dataUrl) setProjectSrc(result.dataUrl);
-      })
-      .catch(swallowed("chat", "the main process already logged this call"));
+    let live = true;
+    void find(path).then((answer) => live && setFound(answer));
     return () => {
-      cancelled = true;
+      live = false;
     };
-  }, [project?.path, project?.workspaceId]);
-  if (!image) return null;
-  if (image.dataUrl) return image.dataUrl;
-  if (project) return projectSrc;
-  const file = image.path?.split(/[\\/]/).pop();
-  return file ? draggyUrl(`images/${encodeURIComponent(file)}`) : null;
+  }, [find, path]);
+  if (!found) return null;
+  if ("problem" in found)
+    return (
+      <span className="img-missing" role="note">
+        <Icon name="file" size={14} />
+        <span>{found.problem}</span>
+      </span>
+    );
+  return found.item.kind === "image" ? <PlacedImage item={found.item} title={title} /> : <MediaChip item={found.item} />;
 }
 
 export function AnswerImage({ src, title }: { src?: string; alt?: string; title?: string }) {
   const images = useContext(ChatImagesContext);
-  const [origin, setOrigin] = useState<HTMLElement | null>(null);
-  const [broken, setBroken] = useState(false);
   // Other web pictures load only on a click: an answer steered by a page could otherwise send data out in the address.
   const [clicked, setClicked] = useState<string | null>(null);
   const wanted = String(src ?? "").trim();
-  const allowed = clicked === wanted || isTrustedImageHost(wanted);
-  const web = WEB.test(wanted);
-  const created = CREATED.exec(wanted)?.[1];
-  const tracked = web || created ? undefined : images.find((image) => image.id === wanted.toLowerCase());
-  const trackedSrc = useTrackedSrc(tracked);
-  const shown = web ? wanted : created ? draggyUrl(`images/${encodeURIComponent(created)}`) : trackedSrc;
-  // A web picture that will not load says so, so the answer never points at nothing.
-  if (web && broken)
-    return (
-      <span className="img-missing" role="note">
-        <Icon name="image" size={14} />
-        <span>{uiText("imageWebUnavailable")}</span>
-        <span className="text-text-tertiary">{hostnameOf(wanted)}</span>
-      </span>
-    );
-  if (web && !allowed)
+  if (WEB.test(wanted)) {
+    const host = hostnameOf(wanted);
+    if (clicked === wanted || isTrustedImageHost(wanted))
+      return <PlacedImage key={wanted} item={{ kind: "image", name: title || host, source: { from: "web", url: wanted } }} title={title} />;
     return (
       <button type="button" className="img-missing" onClick={() => setClicked(wanted)}>
         <Icon name="image" size={14} />
         <span>{uiText("imageWebLoad")}</span>
-        <span className="text-text-tertiary">{hostnameOf(wanted)}</span>
+        <span className="text-text-tertiary">{host}</span>
       </button>
     );
+  }
+  const created = CREATED.exec(wanted)?.[1];
+  if (created) return <PlacedImage item={{ kind: "image", name: title || created, source: { from: "created", file: created } }} title={title} />;
+  const tracked = images.find((image) => image.id === wanted.toLowerCase());
+  const item = tracked && trackedItem(tracked);
+  if (item) return <PlacedImage item={title ? { ...item, name: title } : item} title={title} />;
+  const path = localMediaPath(wanted);
   // An ID the chat does not have draws nothing rather than a broken icon.
-  if (!shown || broken) return null;
-  const name = title || tracked?.label || (web ? hostnameOf(wanted) : wanted);
-
-  return (
-    <>
-      <button type="button" className="img-inline" aria-label={`${uiText("imageEnlarge")}: ${name}`} onClick={(event) => setOrigin(event.currentTarget)}>
-        <img src={shown} alt={name} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
-        {title && <span className="htitle">{title}</span>}
-      </button>
-      {origin && (
-        <ImageViewer
-          image={{ src: shown, title: name, host: web ? hostnameOf(wanted) : undefined, path: tracked?.path, recipe: tracked?.origin === "generated" ? { prompt: tracked.label, seed: tracked.seed, width: tracked.width, height: tracked.height } : undefined }}
-          origin={origin}
-          onClose={() => setOrigin(null)}
-          t={uiText}
-        />
-      )}
-    </>
-  );
+  return path ? <LinkedMedia key={path} path={path} title={title} /> : null;
 }

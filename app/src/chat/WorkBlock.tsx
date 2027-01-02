@@ -36,6 +36,8 @@ import { stepTotals } from "./workSummary";
 import { stepView } from "./stepView";
 import { TailBox } from "./LiveArgs";
 import { StepLine, linkClass, timeClass } from "./StepLine";
+import { mediaKindOf } from "../media/mediaItem";
+import { useMedia } from "../media/openMedia";
 import type { ApprovalAnswer, LibraryPassage, SearchStep } from "../types";
 import { keyLabel } from "../ui/shortcuts";
 
@@ -319,6 +321,7 @@ function FileCard({
   t: (key: string) => string;
 }) {
   const openOutside = useContext(OpenOutsideContext);
+  const { openPath } = useMedia();
   const content = step.fileContent || "";
   const extension = step.filename?.split(".").pop()?.toLowerCase() || "";
   const canToggle = PREVIEWABLE_EXTENSIONS.has(extension);
@@ -380,7 +383,7 @@ function FileCard({
             </button>
           )}
           {step.filepath && !writing && (
-            <button type="button" onClick={() => openOutside(step.filepath!)} className={actionClass}>
+            <button type="button" onClick={(event) => (mediaKindOf(step.filepath!) ? void openPath(step.filepath!, event.currentTarget) : openOutside(step.filepath!))} className={actionClass}>
               {t("openFile")}
             </button>
           )}
@@ -529,6 +532,7 @@ export function WorkBlock({
 }: WorkBlockProps) {
   const openInCanvas = useContext(OpenFileContext);
   const openOutside = useContext(OpenOutsideContext);
+  const { openPath } = useMedia();
   const root = useContext(ProjectRootContext);
   const verbose = useTranscriptView() === "verbose";
   const drawApproval = useContext(ApprovalCardContext);
@@ -655,8 +659,10 @@ export function WorkBlock({
   const view = stepView(step, t);
   // An error step's result says why it failed; a failed command's "(exit 1)" stays a note on its line.
   const reason = step.type === "error" ? view?.result : undefined;
-  const openStep = () =>
-    openInCanvas ? openInCanvas(step.filepath!) : openOutside(step.filepath!);
+  const openStep = (event: React.MouseEvent<HTMLElement>) => {
+    if (mediaKindOf(step.filepath!)) return void openPath(step.filepath!, event.currentTarget);
+    return openInCanvas ? openInCanvas(step.filepath!) : openOutside(step.filepath!);
+  };
 
   const payload =
     step.type === "library" && step.libraryHits?.length ? (

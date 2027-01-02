@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { draggyUrl } from "../appUrl";
+import { useContext, useEffect, useRef, useState } from "react";
+import { uiFill, uiText } from "../i18n";
+import { videoItem } from "../media/mediaItem";
+import { useMediaSource } from "../media/mediaSource";
+import { ChatMediaContext, useMedia } from "../media/openMedia";
 import { Icon, IconButton } from "../ui";
 import { MediaTile } from "../ui/ImagePreview";
-import { loggedFetch, logSwallow } from "../logger";
+import { logSwallow } from "../logger";
 import type { VideoRef } from "../types";
 import { formatDuration, videoFrameKey, videoFrameUrls } from "./videoRef";
 import { startVideoIndex, useVideoIndexState } from "./videoStatus";
@@ -31,59 +34,6 @@ function usePoster(hash: string): string | null {
   return poster;
 }
 
-/** Above this a video plays only from draggy://, so the page never holds a very large file. */
-const MAX_COPIED_VIDEO_BYTES = 200 * 1024 * 1024;
-
-/** A stored video's bytes, read in the ranges the draggy:// host serves; null when it is over the cap. */
-async function readStoredVideo(url: string): Promise<Blob | null> {
-  const parts: ArrayBuffer[] = [];
-  let read = 0;
-  let size = Infinity;
-  let type = "";
-  while (read < size) {
-    const reply = await loggedFetch(url, { headers: { Range: `bytes=${read}-` } });
-    size = Number(reply.headers.get("content-range")?.split("/")[1]);
-    if (!reply.ok || !(size <= MAX_COPIED_VIDEO_BYTES)) return null;
-    type = reply.headers.get("content-type") ?? "";
-    const part = await reply.arrayBuffer();
-    if (part.byteLength === 0) return null;
-    parts.push(part);
-    read += part.byteLength;
-  }
-  return new Blob(parts, { type });
-}
-
-/** Where a <video> plays a stored video. WebKitGTK's player reads no app scheme, so when draggy:// fails a blob: copy is tried. */
-function useVideoSource(hash: string) {
-  const address = draggyUrl(`video/${hash}`);
-  const [src, setSrc] = useState(address);
-  const [failed, setFailed] = useState(false);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
-  useEffect(
-    () => () => {
-      if (src !== address) URL.revokeObjectURL(src);
-    },
-    [src, address],
-  );
-  const onError = () => {
-    if (src !== address) return setFailed(true);
-    readStoredVideo(address)
-      .catch((error) => logSwallow("video.copy", error, "the tile shows the name instead"))
-      .then((blob) => {
-        if (!live.current) return;
-        if (blob) setSrc(URL.createObjectURL(blob));
-        else setFailed(true);
-      });
-  };
-  return { src, failed, onError };
-}
-
 function Thumb({ poster, className }: { poster: string | null; className: string }) {
   return poster ? (
     <img src={poster} alt="" className={`${className} object-cover`} />
@@ -94,9 +44,11 @@ function Thumb({ poster, className }: { poster: string | null; className: string
   );
 }
 
-/** The frames a video step looked at, small and in order. Frames not on hand, such as after a restart, are fetched once more. */
+/** The frames a video step looked at, small and in order. Each opens the video where it was taken. Frames not on hand, such as after a restart, are fetched once more. */
 export function VideoStepFrames({ hash, times }: { hash: string; times: number[] }) {
   const [, redraw] = useState(0);
+  const { open } = useMedia();
+  const chat = useContext(ChatMediaContext);
   useEffect(() => {
     const missing = times.filter((time) => !videoFrameUrls.has(videoFrameKey(hash, time)));
     if (missing.length === 0 || !window.draggy?.video) return;
@@ -116,13 +68,23 @@ export function VideoStepFrames({ hash, times }: { hash: string; times: number[]
       live = false;
     };
   }, [hash, times]);
+  const openAt = (time: number, opener: HTMLElement) => {
+    const sent = chat().find(({ source }) => source.from === "stored" && source.hash === hash);
+    open({ ...(sent ?? videoItem({ kind: "video", hash, name: uiText("videoAttached"), meta: null })), startAt: time }, opener);
+  };
   return (
     <div className="flex flex-wrap gap-1.5">
       {times.map((time) => (
-        <span key={time} className="flex flex-col items-center gap-0.5">
+        <button
+          key={time}
+          type="button"
+          onClick={(event) => openAt(time, event.currentTarget)}
+          aria-label={uiFill("videoPlay", { name: formatDuration(time) })}
+          className="flex cursor-pointer flex-col items-center gap-0.5 rounded focus-visible:outline-2 focus-visible:outline-offset-2"
+        >
           <Thumb poster={videoFrameUrls.get(videoFrameKey(hash, time)) ?? null} className="h-12 w-20 rounded" />
           <span className="font-mono text-[0.6875rem] text-text-tertiary">{formatDuration(time)}</span>
-        </span>
+        </button>
       ))}
     </div>
   );
@@ -143,7 +105,7 @@ export function VideoTile({
   const state = useVideoIndexState(video.hash);
   const player = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
-  const source = useVideoSource(video.hash);
+  const source = useMediaSource(videoItem(video));
   const percent = state?.status === "running" ? Math.round(state.progress * 100) : null;
   const failed = state?.status === "failed";
   const toggle = () => {
@@ -170,7 +132,7 @@ export function VideoTile({
           <span title={video.name} data-testid="video-tile" className={`${className} relative block overflow-hidden bg-surface-tint`}>
             <video
               ref={player}
-              src={source.src}
+              src={source.src ?? undefined}
               poster={poster ?? undefined}
               muted
               playsInline
@@ -220,37 +182,24 @@ export function VideoTile({
   );
 }
 
-/** A sent video: its poster with a play button, then an inline player served in ranges from storage. */
+/** A sent video: its poster, which opens it. */
 export function VideoTurnCard({ video, t }: { video: VideoRef; t: (key: string) => string }) {
   const poster = usePoster(video.hash);
-  const [playing, setPlaying] = useState(false);
-  const source = useVideoSource(video.hash);
+  const { open } = useMedia();
   return (
-    <figure className="flex flex-col gap-1 m-0 max-w-[360px]">
-      {playing ? (
-        <video
-          src={source.src}
-          onError={source.onError}
-          poster={poster ?? undefined}
-          controls
-          autoPlay
-          className="block w-[360px] max-h-[240px] rounded-sm border border-rule bg-black"
-        />
-      ) : (
-        <button
-          type="button"
-          onClick={() => setPlaying(true)}
-          aria-label={t("videoPlay").replace("{name}", video.name)}
-          className="relative block w-[240px] h-[135px] rounded-sm overflow-hidden border border-rule hover:border-rule-strong focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer"
-        >
-          <Thumb poster={poster} className="w-full h-full" />
-          <span className="absolute inset-0 grid place-items-center">
-            <span className="grid place-items-center w-10 h-10 rounded-full bg-black/60 text-white">
-              <Icon name="play" size={20} />
-            </span>
-          </span>
-        </button>
-      )}
-    </figure>
+    <button
+      type="button"
+      onClick={(event) => open(videoItem(video), event.currentTarget)}
+      aria-label={t("videoPlay").replace("{name}", () => video.name)}
+      title={video.name}
+      className="relative block w-[240px] h-[135px] rounded-sm overflow-hidden border border-rule hover:border-rule-strong focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer"
+    >
+      <Thumb poster={poster} className="w-full h-full" />
+      <span className="absolute inset-0 grid place-items-center">
+        <span className="grid place-items-center w-10 h-10 rounded-full bg-black/60 text-white">
+          <Icon name="play" size={20} />
+        </span>
+      </span>
+    </button>
   );
 }
