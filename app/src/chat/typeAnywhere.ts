@@ -84,10 +84,15 @@ export function useTypeAnywhere(fieldRef: RefObject<HTMLTextAreaElement | null>)
   }, [fieldRef]);
 }
 
-/** Puts the caret in the chat box after a new chat was asked for, once the screen with the box is drawn. */
+/** The box a message is written in. A queued message being changed has a field of its own in the same form. */
+const CHAT_BOX = "textarea[data-chat-box]";
+
+export const isChatBox = (element: Element): boolean => element.matches(CHAT_BOX);
+
+/** Puts the caret in the chat box after another chat was asked for, once the screen with the box is drawn. */
 export function focusChatBox() {
   requestAnimationFrame(() => {
-    const field = document.querySelector<HTMLTextAreaElement>("[data-region='composer'] form textarea");
+    const field = document.querySelector<HTMLTextAreaElement>(CHAT_BOX);
     if (field && field !== document.activeElement && inPlainView(field)) focusAtEnd(field);
   });
 }
