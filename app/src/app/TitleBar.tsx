@@ -145,6 +145,7 @@ export function TitleBar({
           <IconButton
             name="sidebar-simple"
             label={dockOpen ? t("hideRightSidebar") : t("showRightSidebar")}
+            shortcut={keyLabel("Mod+J")}
             size="dense"
             onClick={onToggleDock}
             className="shrink-0 -scale-x-100"

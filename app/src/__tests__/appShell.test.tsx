@@ -97,6 +97,44 @@ describe("the app shell", () => {
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
   });
 
+  it("opens, hides without losing tabs, and reopens the right sidebar with Ctrl+J", async () => {
+    const chat = {
+      id: "trips",
+      title: "Trips",
+      updatedAt: 1,
+      messages: [{ id: "u", role: "user", content: "Do fewer people cycle in the rain?" }],
+    };
+    Object.assign(window.draggy!.db!, { loadChats: async () => ({ success: true, chats: [chat] }) });
+    render(<App />);
+    // The dock saves its tabs against the chat, so wait until that chat is drawn.
+    await screen.findByText(chat.messages[0].content);
+    const pressCtrlJ = () =>
+      act(async () => void fireEvent.keyDown(window, { key: "j", code: "KeyJ", ctrlKey: true }));
+
+    // A press can land before the chat's dock is ready to save, so repeat it
+    // until the dock shows, as the Browser pane request test repeats its emit.
+    await waitFor(async () => {
+      if (!document.querySelector("[data-region=dock]")) await pressCtrlJ();
+      expect(screen.getByRole("tab", { name: translations.en.browserNewTab })).toBeTruthy();
+    }, FIRST_LOAD);
+
+    await act(async () =>
+      void fireEvent.keyDown(window, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true }),
+    );
+    expect(await screen.findByRole("tab", { name: translations.en.browser }, undefined, FIRST_LOAD)).toBeTruthy();
+
+    await waitFor(async () => {
+      if (document.querySelector("[data-region=dock]")) await pressCtrlJ();
+      expect(document.querySelector("[data-region=dock]")).toBeNull();
+      expect(screen.queryByRole("tab", { name: translations.en.browser })).toBeNull();
+    }, FIRST_LOAD);
+
+    await waitFor(async () => {
+      if (!document.querySelector("[data-region=dock]")) await pressCtrlJ();
+      expect(screen.getByRole("tab", { name: translations.en.browser })).toBeTruthy();
+    }, FIRST_LOAD);
+  });
+
   it("counts a routine from the moment it is switched on", async () => {
     const paused = { id: "r1", name: "Digest", prompt: "Summarise the repo", schedule: "every day at 9", workspaceId: "w1", enabled: false, createdAt: 1, lastRunAt: 1 };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", routines: [paused] }));

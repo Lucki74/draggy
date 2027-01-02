@@ -48,6 +48,7 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
     {
       title: t("shortcutsSectionPanes"),
       items: [
+        { label: t("toggleRightSidebar"), keys: [keyLabel("Mod+J")] },
         { label: t("projectFiles"), keys: [keyLabel("Mod+Shift+F")] },
         { label: t("diffPane"), keys: [keyLabel("Mod+Shift+D")] },
         { label: t("browser"), keys: [keyLabel("Mod+Shift+B")] },

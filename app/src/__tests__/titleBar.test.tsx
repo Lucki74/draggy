@@ -6,7 +6,10 @@ import { translations } from "../translations";
 
 const t = (key: string) => translations.en[key] || key;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("TitleBar", () => {
   it("is a 40px bar with a line below and no chat title where the page draws the caption buttons", () => {
@@ -74,12 +77,24 @@ describe("TitleBar", () => {
     const onToggleDock = vi.fn();
     const bar = (dockOpen: boolean) => <TitleBar t={t} sidebarOpen onToggleSidebar={() => {}} dockOpen={dockOpen} onToggleDock={onToggleDock} />;
     const { rerender } = render(bar(false));
-    fireEvent.click(screen.getByRole("button", { name: "Show right sidebar" }));
+    const showButton = screen.getByRole("button", { name: "Show right sidebar (Ctrl+J)" });
+    expect(showButton.getAttribute("title")).toBe("Show right sidebar (Ctrl+J)");
+    fireEvent.click(showButton);
     rerender(bar(true));
-    fireEvent.click(screen.getByRole("button", { name: "Hide right sidebar" }));
+    const hideButton = screen.getByRole("button", { name: "Hide right sidebar (Ctrl+J)" });
+    expect(hideButton.getAttribute("title")).toBe("Hide right sidebar (Ctrl+J)");
+    fireEvent.click(hideButton);
 
     expect(onToggleDock).toHaveBeenCalledTimes(2);
     expect(document.querySelector("[aria-haspopup]")).toBeNull();
+  });
+
+  it("shows the Mac shortcut symbol in the right sidebar button tip on macOS", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    render(<TitleBar t={t} sidebarOpen onToggleSidebar={() => {}} dockOpen onToggleDock={() => {}} />);
+
+    const button = screen.getByRole("button", { name: "Hide right sidebar (⌘J)" });
+    expect(button.getAttribute("title")).toBe("Hide right sidebar (⌘J)");
   });
 
   it("shows plan progress during a run and opens the plan on click", () => {
