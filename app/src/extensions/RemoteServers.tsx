@@ -184,7 +184,12 @@ export default function RemoteServers({
       const answer = await api?.forget(id, anyway);
       if (answer?.keyStays) ask(removeAnyway(t, label, answer.error, () => void remove(id, label, true)));
       // A new server may get the same id.
-      if (answer?.success) setSwitched((moved) => ({ ...moved, [id]: undefined }));
+      if (answer?.success) {
+        setSwitched((moved) => ({ ...moved, [id]: undefined }));
+        setContacts(({ [id]: _, ...others }) => others);
+        // An answer still on its way is to the deleted one.
+        questions.current[id] = (questions.current[id] ?? 0) + 1;
+      }
       return answer;
     });
 
