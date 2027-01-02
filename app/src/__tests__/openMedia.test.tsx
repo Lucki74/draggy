@@ -142,6 +142,8 @@ describe("a file an answer places", () => {
 
   it.each([
     ['<video controls style="width: 100%"><source src="clip.mp4"></video>', "clip.mp4"],
+    ['<div style="text-align: center">\n<video controls src="clip.mp4"></video>\n</div>', "clip.mp4"],
+    ['- Here:\n  <div style="margin: 0"><audio controls src="song.mp3"></audio></div>', "song.mp3"],
     ['Listen: <audio controls src="song.mp3"></audio>', "song.mp3"],
     ["![](file:///home/me/clip.mp4)", "/home/me/clip.mp4"],
     ["![](C:\\Users\\me\\song.mp3)", "C:/Users/me/song.mp3"],
