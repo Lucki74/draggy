@@ -332,6 +332,12 @@ describe("an empty list", () => {
     show({ sessions: [] });
     expect(screen.getByText("No chats yet")).toBeTruthy();
   });
+
+  it.each(["chat", "code"] as const)("never says in %s that there are none while they are still being read", (mode) => {
+    show({ mode, sessions: [], loading: true });
+    expect(screen.queryByText("No chats yet")).toBeNull();
+    expect(screen.getByText("Loading...")).toBeTruthy();
+  });
 });
 
 describe("the code view menu", () => {
