@@ -184,7 +184,7 @@ export function Sidebar({
   const [newGroupFor, setNewGroupFor] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
-  /** The Chat projects the user folded or unfolded. The others show their chats only while they are open. */
+  /** The Chat projects the user folded or unfolded, kept apart for each filter. The others show their chats while they are open, or with a filter on. */
   const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -291,7 +291,8 @@ export function Sidebar({
   /** The project's chats that the filter lets through, and with a filter only the projects that have some. */
   const chatsShownIn = (id: string) => (chatsByProject.get(id) ?? []).filter((session) => matching.has(session));
   const shownChatProjects = filtering ? chatProjects.filter((project) => chatsShownIn(project.id).length) : chatProjects;
-  const isUnfolded = (id: string) => filtering || (unfolded[id] ?? id === activeWorkspaceId);
+  const foldKey = (id: string) => (filtering ? `${id} ${JSON.stringify(view.filter)}` : id);
+  const isUnfolded = (id: string) => unfolded[foldKey(id)] ?? (filtering || id === activeWorkspaceId);
 
   const projectOf = (chatId: string) => chatProjects.find((project) => chatsByProject.get(project.id)?.some((chat) => chat.id === chatId))?.id ?? null;
 
@@ -778,7 +779,7 @@ export function Sidebar({
                 listed={shownChatProjects}
                 shownId={sessions.some((session) => session.id === currentChatId) ? null : activeWorkspaceId}
                 isOpen={isUnfolded}
-                onToggle={(id) => !filtering && setUnfolded((before) => ({ ...before, [id]: !isUnfolded(id) }))}
+                onToggle={(id) => setUnfolded((before) => ({ ...before, [foldKey(id)]: !isUnfolded(id) }))}
                 rowsOf={(id) => {
                   const chats = chatsShownIn(id);
                   if (chats.length === 0) return <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>;
