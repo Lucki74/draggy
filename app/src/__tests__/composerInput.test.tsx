@@ -104,6 +104,45 @@ describe("the microphone", () => {
     await ready();
     expect(recorder.cancel).toHaveBeenCalledOnce();
   });
+
+  /** A recording under way, and what the recorder says when the microphone is pulled out. */
+  const recording = async () => {
+    const recorder = { analyser: null, stop: vi.fn(async () => new Blob()), cancel: vi.fn() };
+    speech.startRecording.mockResolvedValue(recorder);
+    const { session } = open();
+    await act(() => session().handleMicClick());
+    return { session, unplug: speech.startRecording.mock.calls[0][0] as () => void };
+  };
+
+  it("keeps what was said when it is unplugged, says so, and can be used again", async () => {
+    speech.transcribe.mockResolvedValue("Sort by date");
+    const { session, unplug } = await recording();
+    await act(async () => unplug());
+    expect(session().input).toBe("Sort by date");
+    expect(session().fileErrors).toEqual(["micLost"]);
+    expect(session().micState).toBe("idle");
+    await act(() => session().handleMicClick());
+    expect(session().micState).toBe("recording");
+  });
+
+  it("says that it is gone when it was unplugged before a word was said", async () => {
+    speech.transcribe.mockRejectedValue(new Error("Unable to decode audio data"));
+    const { session, unplug } = await recording();
+    await act(async () => unplug());
+    expect(session().fileErrors).toEqual(["micLost"]);
+    expect(session().micState).toBe("idle");
+  });
+
+  it("puts the words in once when it is clicked just after it was unplugged", async () => {
+    speech.transcribe.mockResolvedValue("Sort by date");
+    const { session, unplug } = await recording();
+    await act(async () => {
+      unplug();
+      await session().handleMicClick();
+    });
+    expect(session().input).toBe("Sort by date");
+    expect(speech.transcribe).toHaveBeenCalledOnce();
+  });
 });
 
 describe("adding files", () => {
