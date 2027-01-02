@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::agent_tasks::{chat_owner, deleting, unless_held};
-use super::aside::{self, List, MCP_ENABLED, MCP_SERVERS, PROVIDERS, SETTINGS};
+use super::aside::{self, API_SERVER, List, MCP_ENABLED, MCP_SERVERS, PROVIDERS, SETTINGS};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::storage::checkpoints::{RecycleBin, Store};
@@ -338,6 +338,7 @@ async fn db_set_aside(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
             "providers": kept(&[&PROVIDERS]),
             "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]),
             "settings": kept(&[&SETTINGS]),
+            "apiServer": kept(&[&API_SERVER]),
             "projects": projects,
         })
     })

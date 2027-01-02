@@ -38,6 +38,8 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "Draggy could not read your providers. Try again.": "backendProvidersUnread",
   "Draggy could not save your providers.": "backendProvidersNotSaved",
   "Draggy could not save the secret.": "backendSecretNotSaved",
+  "Draggy could not read the API server's settings. Try again.": "backendApiUnread",
+  "Draggy could not save the API server's settings.": "backendApiNotSaved",
   "Draggy could not read the saved keys. Try again.": "backendKeysUnread",
   "Draggy could not remove the saved key. Try again.": "backendKeyNotRemoved",
   "Unlock your keyring, then try again.": "backendKeyringLocked",
