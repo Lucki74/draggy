@@ -1,7 +1,7 @@
 //! The local scan's side of the system: which ports listen on this computer, which are Draggy's own, and a client
 //! that goes straight to them.
 
-use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -33,8 +33,8 @@ pub fn listeners() -> Vec<Listener> {
     if !table.is_empty() {
         return table;
     }
-    let swept = sweep(SWEEP_LIMIT, |port| {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let swept = sweep(SWEEP_LIMIT, |host, port| {
+        let address = SocketAddr::from((host, port));
         TcpStream::connect_timeout(&address, SWEEP_CONNECT_LIMIT).is_ok()
     });
     info!(target: "providers.discovery", open = swept.len(), "no table of listening ports, tried each");
@@ -196,7 +196,7 @@ fn is_refusal(error: &reqwest::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
-    use std::net::{Shutdown, TcpListener};
+    use std::net::{Ipv4Addr, Shutdown, TcpListener};
 
     use draggy_providers::http::Method;
 
