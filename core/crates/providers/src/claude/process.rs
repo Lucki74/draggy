@@ -64,7 +64,6 @@ pub struct SessionArgs<'a> {
     pub effort: Option<&'a str>,
     /// Thinking is on unless asked off.
     pub thinking: Option<bool>,
-    pub system_prompt: Option<&'a str>,
     pub session_id: &'a str,
     pub resume: bool,
     pub fork_from: Option<&'a str>,
@@ -73,10 +72,7 @@ pub struct SessionArgs<'a> {
 
 /// The session and settings flags for one start.
 pub fn session_args(args: &SessionArgs<'_>) -> Vec<String> {
-    let mut out: Vec<String> = vec![
-        "--system-prompt".to_owned(),
-        args.system_prompt.unwrap_or("").to_owned(),
-    ];
+    let mut out: Vec<String> = Vec::new();
     if let Some(model) = args.model.filter(|model| !model.is_empty()) {
         out.extend(["--model".to_owned(), model.to_owned()]);
     }
@@ -111,11 +107,18 @@ pub fn start_args(args: &SessionArgs<'_>) -> Vec<String> {
     out
 }
 
-/// The initialize request's parameters: Draggy's tool server, with the limit a tool call may take.
-pub fn initialize_params() -> Value {
-    json!({
+/// The initialize request's parameters: Draggy's tool server, with the limit a tool call may take, and a chat's system
+/// prompt. The prompt is no argument, since Windows ends a command line at 32,767 characters and rules, memories and
+/// skills make it longer. Claude Code would keep a session's first prompt for every fork of it, so it is told not to.
+pub fn initialize_params(system_prompt: Option<&str>) -> Value {
+    let mut params = json!({
         "sdkMcpServers": [SERVER],
         "sdkMcpServerConfigs": { SERVER: { "timeout": TOOL_TIMEOUT_MS } },
         "title": "Draggy",
-    })
+    });
+    if let Some(prompt) = system_prompt {
+        params["systemPrompt"] = json!([prompt]);
+        params["systemPromptSnapshot"] = json!(false);
+    }
+    params
 }

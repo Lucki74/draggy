@@ -419,20 +419,21 @@ fn run_pure(file: &str, input: &Value) -> Value {
         "sessionArgs" => {
             let model = opt_text(input, "model");
             let effort = opt_text(input, "effort");
-            let system = opt_text(input, "systemPrompt");
             let from = opt_text(input, "forkFrom");
             let at = opt_text(input, "at");
             let session = claude::process::SessionArgs {
                 model: model.as_deref(),
                 effort: effort.as_deref(),
                 thinking: input.get("thinking").and_then(Value::as_bool),
-                system_prompt: system.as_deref(),
                 session_id: &text(input, "sessionId"),
                 resume: flag(input, "resume"),
                 fork_from: from.as_deref(),
                 at: at.as_deref(),
             };
             json!(claude::process::session_args(&session))
+        }
+        "initializeParams" => {
+            claude::process::initialize_params(opt_text(input, "systemPrompt").as_deref())
         }
         "constants" => claude_constant(&text(input, "name")),
         other => json!({ "unknownDriver": other }),

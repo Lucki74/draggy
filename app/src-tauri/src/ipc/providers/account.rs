@@ -299,7 +299,9 @@ async fn plan_usage(binary: &str, setup: &Setup) -> Result<Value, String> {
         &process_args(&["--no-session-persistence"]),
     )?;
     let ask = async {
-        session.request("initialize", initialize_params()).await?;
+        session
+            .request("initialize", initialize_params(None))
+            .await?;
         session
             .request("get_usage", json!({ "skip_behaviors": true }))
             .await
@@ -542,7 +544,7 @@ async fn login_steps(
     hosts: &[String],
 ) -> Result<(), SignInError> {
     session
-        .request("initialize", initialize_params())
+        .request("initialize", initialize_params(None))
         .await
         .map_err(SignInError::Login)?;
     let auth = session
@@ -704,7 +706,7 @@ async fn list_models(root: &str, id: &str) -> Result<Vec<ListedModel>, String> {
     )?;
     let answer = tokio::time::timeout(
         Duration::from_millis(UTILITY_MS),
-        session.request("initialize", initialize_params()),
+        session.request("initialize", initialize_params(None)),
     )
     .await;
     session.stop().await;
