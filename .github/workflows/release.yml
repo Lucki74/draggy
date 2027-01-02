@@ -1084,3 +1084,11 @@ jobs:
           gh release view "$TAG" "${repo[@]}" --json assets --jq '.assets[].name' | while read -r name; do
             [ -e "$name" ] || gh release delete-asset "$TAG" "$name" "${repo[@]}" --yes
           done
+
+  # The site shows the latest stable build and takes nothing from the dev channel.
+  website:
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.prepare.outputs.channel == 'stable' }}
+    uses: $/.github/workflows/website-deploy.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK_WWW: ${{ secrets.VERCEL_DEPLOY_HOOK_WWW }}
