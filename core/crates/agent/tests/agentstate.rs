@@ -550,6 +550,14 @@ fn project_session(session: &ChatSession, detail: bool) -> Value {
                 if let Some(ending) = &message.ending {
                     projected["ending"] = json!(ending);
                 }
+                let unfinished: Vec<_> = steps
+                    .iter()
+                    .filter(|step| step.unfinished == Some(true))
+                    .map(|step| json!(step.id))
+                    .collect();
+                if !unfinished.is_empty() {
+                    projected["unfinished"] = json!(unfinished);
+                }
                 if let Some(context) = &message.start_context {
                     projected["startContext"] = json!(context);
                 }
@@ -767,6 +775,9 @@ fn patch_of(op: &Value) -> TurnPatch {
             steps: typed(&op["steps"], "steps"),
         },
         "steps" => TurnPatch::Steps(typed(&op["steps"], "steps")),
+        "toolResult" => {
+            TurnPatch::ToolResult(op["result"].as_str().unwrap_or_default().to_string())
+        }
         "outOfContext" => TurnPatch::OutOfContext {
             value: op["value"].as_bool().unwrap_or(false),
             info: optional(&op["info"]),

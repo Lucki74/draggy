@@ -37,6 +37,7 @@ pub mod skill_doctor;
 pub mod skill_draft;
 pub mod skills;
 pub mod smart;
+pub mod stopped_reply;
 pub mod subagent;
 pub mod task_inbox;
 pub mod task_manager;

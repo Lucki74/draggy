@@ -51,6 +51,7 @@ use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
+use crate::stopped_reply::stopped_reply_note;
 use crate::subagent::{
     ChildRunResult, ChildRunSpec, MAX_SUBAGENT_LOOPS, ParentSpend, RUN_SUBAGENT, SubagentConfig,
     SubagentHost, SubagentStatus, SubagentStepState, SubagentUpdate, add_child_metrics,
@@ -500,9 +501,6 @@ pub fn describe_plan(items: &[PlanItem]) -> String {
 // Wire messages
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Marks a stopped reply in history, so the model treats it as abandoned and not as something to complete.
-const STOPPED_REPLY_NOTE: &str = "[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]";
-
 /// Characters of earlier tool work kept per reply; the same text each turn keeps the cache prefix.
 const HISTORY_WORK_BUDGET: usize = 800;
 
@@ -538,7 +536,7 @@ fn reply_notes(message: &Message) -> Vec<String> {
     let stopped = message.stopped.unwrap_or(false);
     let work = describe_completed_work(&steps, HISTORY_WORK_BUDGET);
     [
-        stopped.then(|| STOPPED_REPLY_NOTE.to_string()),
+        stopped.then(|| stopped_reply_note(message)),
         work.map(|work| format!("{WORK_RECAP_HEADING}\n{work}")),
         tool_results_block(message.tool_results.as_deref().unwrap_or_default()),
     ]
@@ -1229,6 +1227,8 @@ pub trait TurnObserver {
     fn on_tool_call(&mut self, _call: &ToolCall) {}
     /// What the model reads back for a call, refusals included, which never reach the tool runtime.
     fn on_tool_result(&mut self, _call: &ToolCall, _result: &str) {}
+    /// A call finished before any stop: its result is kept with the reply even when the turn is stopped later.
+    fn on_result_kept(&mut self, _result: &str) {}
 }
 
 /// Delivers events at most once per interval: the first at once, then the latest of each kind when the interval has
@@ -3516,6 +3516,9 @@ impl<'a> Turn<'a> {
             self.ports.observer.on_tool_result(&call, &result);
             self.tools_ran = true;
             self.tool_results.push(without_footer(&result).to_string());
+            if !self.ports.cancel.is_aborted() {
+                self.ports.observer.on_result_kept(without_footer(&result));
+            }
             // A text call's result is already a user message, so its pictures ride along on it.
             let images = std::mem::take(&mut self.tool_images);
             self.wire.push(WireMessage {
@@ -3638,6 +3641,7 @@ impl<'a> Turn<'a> {
         }
         self.tools_ran = true;
         self.tool_results.push(without_footer(&result).to_string());
+        self.ports.observer.on_result_kept(without_footer(&result));
         self.wire.push(tool_message(call, result));
         true
     }

@@ -22,13 +22,18 @@ impl TaskManager {
         ids: &mut dyn FnMut() -> String,
     ) {
         let chat_id = turn.chat_id.as_str();
-        let seed = self.seed_results(turn);
+        // What a carried-on reply had gathered before, which this turn's own output adds to.
+        let seed = turn
+            .seed
+            .as_ref()
+            .map(|seed| seed.tool_results.clone())
+            .unwrap_or_default();
         // A budget stop says what it is, since its words are in the person's language.
         let failure = match outcome {
             TurnOutcome::Finished(result) => self
                 .write_result(turn, *result, &seed, now)
                 .map(|(stop, gathered)| (stop, gathered, Some(TurnErrorKind::Budget))),
-            TurnOutcome::Failed(message) => Some((message, Vec::new(), None)),
+            TurnOutcome::Failed(message) => Some((message, self.live_results(turn), None)),
             TurnOutcome::OverBudget(message) => {
                 Some((message, Vec::new(), Some(TurnErrorKind::Budget)))
             }
@@ -183,20 +188,13 @@ impl TaskManager {
         kind
     }
 
-    /// The tool output a continuation's reply carried when it began, which its own output adds to. Patches never
-    /// write it, so the reply still holds it when the turn finishes.
-    fn seed_results(&self, turn: &Turn) -> Vec<String> {
-        if !turn.options.is_continuation {
-            return Vec::new();
-        }
-        let reply = self.sessions.get(&turn.chat_id).and_then(|session| {
-            session
-                .messages
-                .iter()
-                .find(|message| Some(&message.id) == turn.message_id.as_ref())
-        });
-        reply
-            .and_then(|reply| reply.tool_results.clone())
+    /// What the calls of a turn still running gave back so far, without what a carried-on reply held before.
+    fn live_results(&self, turn: &Turn) -> Vec<String> {
+        let before = turn.seed.as_ref().map_or(0, |seed| seed.tool_results.len());
+        self.runs
+            .iter()
+            .find(|run| run.chat_id == turn.chat_id && run.generation == turn.generation)
+            .map(|run| run.tool_results[before..].to_vec())
             .unwrap_or_default()
     }
 
@@ -260,7 +258,7 @@ pub fn mark_failed(reply: &mut Message, error: String, kind: TurnErrorKind, gath
 }
 
 /// Steps left spinning by a turn that ended without finishing them: a loading step goes, the rest read as done.
-pub(super) fn settled_steps(steps: Option<Vec<SearchStep>>) -> Option<Vec<SearchStep>> {
+fn settled_steps(steps: Option<Vec<SearchStep>>) -> Option<Vec<SearchStep>> {
     steps.map(|steps| {
         steps
             .into_iter()
