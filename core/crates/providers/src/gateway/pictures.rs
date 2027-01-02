@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use image_webp::WebPDecoder;
-use ring::digest::{SHA256, digest};
+use ring::digest::{Context, SHA256};
 use serde_json::{Value, json};
 
 /// How base64 starts for the pictures every engine reads: JPEG, PNG, GIF and BMP.
@@ -42,23 +42,32 @@ pub(super) fn webp_as_png(body: &str) -> Option<String> {
     with_pictures(body, |data| {
         let url = data
             .starts_with(WEBP)
-            .then(|| once(&KEPT, data, png_address))??;
+            .then(|| once(&KEPT, "png", data, png_address))??;
         Some(json!({ "type": "image_url", "image_url": { "url": &*url } }))
     })
 }
 
-/// What became of a WebP: the data URL of its PNG, or None when it could not be read.
-type Made = Option<Arc<str>>;
-/// Finished pictures by the hash of their WebP, the last used at the end.
+/// What became of a picture: the data URL of the new one, or None when it could not be made.
+pub(super) type Made = Option<Arc<str>>;
+/// Finished pictures by the hash of the first ones and what was asked, the last used at the end.
 type Kept = Vec<([u8; 32], Made)>;
 
 /// A chat sends its pictures with every message, and a photo takes a third of a second.
-static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+pub(super) static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
 
-/// What `make` made of a WebP, now or for an earlier message. Beyond `KEPT_BYTES` the longest unused are dropped.
-fn once(kept: &Mutex<Kept>, webp: &str, make: impl FnOnce(&str) -> Made) -> Made {
+/// What `make` made of a picture, now or for an earlier message. `asked` says what for, as one may be needed in two
+/// forms. Beyond `KEPT_BYTES` the longest unused are dropped.
+pub(super) fn once(
+    kept: &Mutex<Kept>,
+    asked: &str,
+    data: &str,
+    make: impl FnOnce(&str) -> Made,
+) -> Made {
+    let mut hash = Context::new(&SHA256);
+    hash.update(asked.as_bytes());
+    hash.update(data.as_bytes());
     let mut key = [0; 32];
-    key.copy_from_slice(digest(&SHA256, webp.as_bytes()).as_ref());
+    key.copy_from_slice(hash.finish().as_ref());
     let lock = || kept.lock().unwrap_or_else(PoisonError::into_inner);
     let known = |kept: &Kept| kept.iter().position(|(one, _)| *one == key);
     let made = {
@@ -66,7 +75,7 @@ fn once(kept: &Mutex<Kept>, webp: &str, make: impl FnOnce(&str) -> Made) -> Made
         known(&kept).map(|at| kept.remove(at).1)
     };
     // Made without the lock, so other chats go on meanwhile.
-    let made = made.unwrap_or_else(|| make(webp));
+    let made = made.unwrap_or_else(|| make(data));
     let mut kept = lock();
     if known(&kept).is_none() {
         kept.push((key, made.clone()));
@@ -139,12 +148,20 @@ fn shrink(pixels: &[u8], width: u32, height: u32, channels: usize) -> (u32, u32,
 }
 
 /// The request with each picture replaced by what `change` makes of its base64, or None when nothing changes.
-fn with_pictures(body: &str, change: impl Fn(&str) -> Option<Value>) -> Option<String> {
+fn with_pictures(body: &str, change: impl FnMut(&str) -> Option<Value>) -> Option<String> {
     let mut request: Value = serde_json::from_str(body).ok()?;
-    let parts = request
-        .get_mut("messages")?
-        .as_array_mut()?
-        .iter_mut()
+    each_picture(&mut request, change).then(|| request.to_string())
+}
+
+/// Puts what `change` makes of a picture's base64 in its place, from the oldest picture on. Says whether any changed.
+pub(super) fn each_picture(
+    request: &mut Value,
+    mut change: impl FnMut(&str) -> Option<Value>,
+) -> bool {
+    let messages = request.get_mut("messages").and_then(Value::as_array_mut);
+    let parts = messages
+        .into_iter()
+        .flatten()
         .filter_map(|message| message.get_mut("content")?.as_array_mut())
         .flatten();
     let mut changed = false;
@@ -158,7 +175,7 @@ fn with_pictures(body: &str, change: impl Fn(&str) -> Option<Value>) -> Option<S
             changed = true;
         }
     }
-    changed.then(|| request.to_string())
+    changed
 }
 
 #[cfg(test)]
@@ -208,7 +225,7 @@ mod tests {
         let kept = Mutex::new(Vec::new());
         let made = std::cell::RefCell::new(Vec::new());
         let ask = |name: &str, bytes: usize| {
-            once(&kept, name, |webp| {
+            once(&kept, "png", name, |webp| {
                 made.borrow_mut().push(webp.to_owned());
                 (bytes > 0).then(|| "x".repeat(bytes).into())
             })
