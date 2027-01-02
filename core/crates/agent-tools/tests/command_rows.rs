@@ -97,6 +97,7 @@ impl CommandBlocks for Blocks {
             BlockStatus::Done => "done",
             BlockStatus::Failed => "failed",
             BlockStatus::Stopped => "stopped",
+            BlockStatus::Background => "background",
         };
         self.0.lock().unwrap().push(
             json!({ "finish": run_id, "status": status, "exitCode": end.exit_code, "shell": end.shell }),
@@ -251,7 +252,7 @@ fn a_command_moved_to_a_task_says_where_it_went() {
         vec![
             json!({ "start": "id-1", "command": "make", "shell": null }),
             json!({ "output": "id-1", "chunk": "building\n" }),
-            json!({ "finish": "id-1", "status": "stopped", "exitCode": null, "shell": "bash" }),
+            json!({ "finish": "id-1", "status": "background", "exitCode": null, "shell": "bash" }),
         ]
     );
 }
@@ -370,7 +371,7 @@ fn a_command_started_in_the_background_ends_its_block_at_once() {
         ),
         vec![
             json!({ "start": "id-1", "command": "npm run dev", "shell": null }),
-            json!({ "finish": "id-1", "status": "stopped", "exitCode": null, "shell": "bash" }),
+            json!({ "finish": "id-1", "status": "background", "exitCode": null, "shell": "bash" }),
         ]
     );
 }

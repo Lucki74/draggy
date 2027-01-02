@@ -3416,10 +3416,10 @@ declare global {
         /** Output of a running command as it arrives. */
         onOutput: (callback: (event: { runId: string; chunk: string }) => void) => () => void;
         /** A command the core runtime started, for the terminal pane and the send-to-background shortcut. */
-        onBlockStart: (callback: (event: { runId: string; command: string; shell: string | null }) => void) => () => void;
+        onBlockStart: (callback: (event: { runId: string; command: string; shell: string | null; chatId: string }) => void) => () => void;
         /** How a command the core runtime ran ended. */
         onBlockEnd: (
-          callback: (event: { runId: string; status: "done" | "failed" | "stopped"; exitCode: number | null; shell: string | null }) => void,
+          callback: (event: { runId: string; status: "done" | "failed" | "stopped" | "background"; exitCode: number | null; shell: string | null }) => void,
         ) => () => void;
       };
 

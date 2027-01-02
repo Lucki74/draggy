@@ -8,7 +8,7 @@ export function watchCoreCommands(): () => void {
   if (!api) return () => {};
   const stops = [
     api.onBlockStart((event) => {
-      startAgentBlock({ id: event.runId, command: event.command, shell: event.shell ?? undefined });
+      startAgentBlock({ id: event.runId, command: event.command, shell: event.shell ?? undefined, chatId: event.chatId });
       markForeground(event.runId);
     }),
     api.onOutput((event) => appendAgentBlock(event.runId, event.chunk)),

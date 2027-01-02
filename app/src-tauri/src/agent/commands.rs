@@ -94,8 +94,12 @@ pub fn with_command_tools(
                 workspace_id: workspace_id.to_owned(),
             })
         };
+        let blocks = WindowBlocks {
+            app: app.clone(),
+            chat_id: run.chat_id.clone(),
+        };
         let group = command_group(workspace, commands, Arc::clone(&backend), runner)
-            .with_blocks(Arc::new(WindowBlocks(app.clone())));
+            .with_blocks(Arc::new(blocks));
         registry = registry
             .with_group(group)
             .with_group(TasksGroup::new(backend));
@@ -286,17 +290,25 @@ fn background_started(result: &Value) -> Result<TaskInfo, TaskError> {
 }
 
 /// The terminal pane's blocks and the send-to-background shortcut, fed as commands.ts feeds them in the window.
-struct WindowBlocks(AppHandle);
+struct WindowBlocks {
+    app: AppHandle,
+    chat_id: String,
+}
+
+/// A started command as the window lists it, with the chat it belongs to.
+fn block_start(chat_id: &str, run_id: &str, command: &str, shell: Option<&str>) -> Value {
+    json!({ "runId": run_id, "command": command, "shell": shell, "chatId": chat_id })
+}
 
 impl CommandBlocks for WindowBlocks {
     fn start(&self, run_id: &str, command: &str, shell: Option<&str>) {
-        let block = json!({ "runId": run_id, "command": command, "shell": shell });
-        emit(&self.0, "commands:blockStart", block);
+        let block = block_start(&self.chat_id, run_id, command, shell);
+        emit(&self.app, "commands:blockStart", block);
     }
 
     fn output(&self, run_id: &str, chunk: &str) {
         emit(
-            &self.0,
+            &self.app,
             "commands:output",
             json!({ "runId": run_id, "chunk": chunk }),
         );
@@ -307,9 +319,10 @@ impl CommandBlocks for WindowBlocks {
             BlockStatus::Done => "done",
             BlockStatus::Failed => "failed",
             BlockStatus::Stopped => "stopped",
+            BlockStatus::Background => "background",
         };
         let block = json!({ "runId": run_id, "status": status, "exitCode": end.exit_code, "shell": end.shell });
-        emit(&self.0, "commands:blockEnd", block);
+        emit(&self.app, "commands:blockEnd", block);
     }
 }
 
@@ -748,6 +761,14 @@ pub(crate) mod tests {
     use draggy_agent::prompts::CommandSandbox;
 
     use super::*;
+
+    #[test]
+    fn a_started_command_names_its_chat() {
+        assert_eq!(
+            block_start("chat-1", "run-1", "npm test", None),
+            json!({ "runId": "run-1", "command": "npm test", "shell": null, "chatId": "chat-1" })
+        );
+    }
 
     /// The window's `commands:run` answer, read back the way `AppRunner` reads it.
     struct Replying(Value);

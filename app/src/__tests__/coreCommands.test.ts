@@ -27,11 +27,11 @@ describe("a command the core runtime runs", () => {
     const send = stubEvents();
     const stop = watchCoreCommands();
 
-    send("start", { runId: "run-1", command: "npm test", shell: null });
+    send("start", { runId: "run-1", command: "npm test", shell: null, chatId: "chat-1" });
     send("output", { runId: "run-1", chunk: "one\n" });
     expect(agentBlocks().at(-1)).toMatchObject({ output: "one\n", status: "running" });
     send("output", { runId: "run-1", chunk: "two\n" });
-    expect(agentBlocks().at(-1)).toEqual({ id: "run-1", command: "npm test", shell: undefined, output: "one\ntwo\n", status: "running" });
+    expect(agentBlocks().at(-1)).toEqual({ id: "run-1", command: "npm test", shell: undefined, chatId: "chat-1", output: "one\ntwo\n", status: "running" });
     expect(latestForeground()).toBe("run-1");
 
     send("end", { runId: "run-1", status: "stopped", exitCode: null, shell: "bash" });
@@ -39,7 +39,7 @@ describe("a command the core runtime runs", () => {
     expect(latestForeground()).toBeNull();
 
     stop();
-    send("start", { runId: "run-2", command: "ls", shell: "bash" });
+    send("start", { runId: "run-2", command: "ls", shell: "bash", chatId: "chat-1" });
     expect(latestForeground()).toBeNull();
   });
 });

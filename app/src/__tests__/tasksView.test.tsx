@@ -49,3 +49,11 @@ it("listens to an attached task, and no longer once it was closed before its out
   await act(async () => answer({ data: "ready" }));
   expect(listening).toBe(0);
 });
+
+it("says over an attached task how it ended", async () => {
+  render(<TasksView t={(key) => key} />);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "attachTask" })));
+  expect(screen.getByText(/^taskStatusRunning · /)).toBeTruthy();
+  act(() => applyTaskEvent({ type: "ended", chatId: "chat", wake: false, task: { ...task, status: "failed", exitCode: 3, endedAt: 23_000 } }));
+  expect(screen.getByText("taskStatusFailed · 22s")).toBeTruthy();
+});

@@ -1,21 +1,31 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { subscribeTasks, taskSnapshot } from "../tasks/taskStore";
+import { fill } from "../onboarding/text";
 import { moveAlongTabs } from "../ui/tabKeys";
-import { agentBlocks, currentTerminalView, setTerminalView, subscribeAgentBlocks, subscribeTerminalView, type PaneView } from "./terminalBus";
+import { agentBlocks, currentTerminalView, setTerminalView, subscribeAgentBlocks, subscribeTerminalView, type AgentBlock, type PaneView } from "./terminalBus";
 import TasksView from "./TasksView";
 import { allSessions, fitSession, focusSession, subscribeSessions } from "./terminalSessions";
 
 const VIEWS: PaneView[] = ["shell", "tasks"];
 
+const STATUS_KEYS = {
+  done: "terminalCommandDone",
+  failed: "terminalCommandFailed",
+  stopped: "terminalCommandStopped",
+  background: "terminalCommandBackground",
+} satisfies Record<Exclude<AgentBlock["status"], "running">, string>;
+
 interface TerminalPaneProps {
   /** The shell this dock tab shows. */
   sessionId: string;
+  /** The title of a chat that is not the one on screen. */
+  otherChatTitle?: (chatId: string) => string | undefined;
   t: (key: string) => string;
 }
 
 /** One interactive shell, and under it what the agent ran. The person types into the shell; the
  * agent's commands are shown here but never typed into. */
-export default function TerminalPane({ sessionId, t }: TerminalPaneProps) {
+export default function TerminalPane({ sessionId, otherChatTitle, t }: TerminalPaneProps) {
   const sessions = useSyncExternalStore(subscribeSessions, allSessions);
   const blocks = useSyncExternalStore(subscribeAgentBlocks, agentBlocks);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -77,20 +87,27 @@ export default function TerminalPane({ sessionId, t }: TerminalPaneProps) {
   return (
     <div className="terminal-pane">
       {tabs}
-      {view === "tasks" ? <TasksView t={t} /> : null}
+      {view === "tasks" ? <TasksView otherChatTitle={otherChatTitle} t={t} /> : null}
       <div ref={bodyRef} className="terminal-body" data-terminal-body hidden={view === "tasks"} />
       {view === "shell" && blocks.length ? (
         <div className="terminal-agent" aria-label={t("terminalAgentCommands")}>
           <p className="terminal-agent-title">{t("terminalAgentCommands")}</p>
-          {blocks.map((block) => (
-            <div key={block.id} className="terminal-agent-block" data-status={block.status}>
-              <code className="terminal-agent-command">{block.command}</code>
-              <pre className="terminal-agent-output">{block.output || (block.status === "running" ? "…" : "")}</pre>
-              {block.status !== "running" ? (
-                <span className="terminal-agent-status">{block.exitCode === undefined || block.exitCode === null ? block.status : `exit ${block.exitCode}`}</span>
-              ) : null}
-            </div>
-          ))}
+          {blocks.map((block) => {
+            const chat = block.chatId && otherChatTitle?.(block.chatId);
+            return (
+              <div key={block.id} className="terminal-agent-block" data-status={block.status}>
+                {chat ? <p className="terminal-agent-chat">{fill(t("terminalOtherChat"), { title: chat })}</p> : null}
+                <code className="terminal-agent-command">{block.command}</code>
+                <pre className="terminal-agent-output">{block.output || (block.status === "running" ? "…" : "")}</pre>
+                {block.status !== "running" ? (
+                  <span className="terminal-agent-status">
+                    {t(STATUS_KEYS[block.status])}
+                    {block.status === "failed" && block.exitCode ? ` · ${fill(t("terminalExitCode"), { code: String(block.exitCode) })}` : null}
+                  </span>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>
