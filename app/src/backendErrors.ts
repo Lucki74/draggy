@@ -3,6 +3,7 @@ import { uiFill } from "./i18n";
 /** What the backend says word for word, and the text that says it in the user's language. The replies stay in English
  * because the model reads the same ones. `backendErrors.test.ts` checks every sentence against the Rust source. */
 export const BACKEND_ERRORS: Record<string, string> = {
+  "That stopped on an internal error.": "backendBroken",
   "This conversation has no project folder.": "backendNoProjectFolder",
   "That path is outside the project.": "backendOutsideProject",
   "This repository's configuration could run programs, so Draggy will not read it.": "backendGitUnsafeConfig",

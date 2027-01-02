@@ -27,6 +27,7 @@ pub(crate) mod agent_tasks;
 pub(crate) mod api_server;
 mod app;
 pub(crate) mod aux_engine;
+mod broken;
 pub(crate) mod browser;
 mod call_log;
 mod chats;
@@ -200,16 +201,32 @@ impl Registry {
             return Err(IpcError::NotImplemented(channel.to_owned()));
         };
         if is_silent(channel) {
-            return handler(app, args).await;
+            return answered(diag, channel, handler(app, args)).await;
         }
         let stats = call_log::ArgStats::of(&args);
         let started = Instant::now();
-        let result = handler(app, args).await;
+        let result = answered(diag, channel, handler(app, args)).await;
         let dur_ms = started.elapsed().as_millis() as u64;
         let message = result.as_ref().err().map(ToString::to_string);
         call_log::finish(diag, channel, dur_ms, &stats, message.as_deref());
         result
     }
+}
+
+/// The handler's answer, or a failure when it panicked.
+async fn answered(
+    diag: &draggy_diagnostics::Diagnostics,
+    channel: &str,
+    work: impl Future<Output = Result<Value, IpcError>>,
+) -> Result<Value, IpcError> {
+    broken::caught(work).await.unwrap_or_else(|place| {
+        diag.error(
+            &scope_for(channel),
+            "a handler panicked",
+            Some(serde_json::json!({ "channel": channel, "at": place })),
+        );
+        Err(IpcError::Failed(broken::BROKEN.to_owned()))
+    })
 }
 
 async fn run(app: AppHandle, channel: String, args: Vec<Value>) -> Result<Value, String> {
@@ -265,7 +282,9 @@ pub async fn ipc_invoke(
     }
     // A popout bar runs its channels against the page it belongs to.
     if let Some(page) = browser::popout_page_of(&label) {
-        return browser::popout_bar_call(&app, &page, &channel, args)
+        let diag = Arc::clone(&app.state::<AppState>().diag);
+        let work = browser::popout_bar_call(&app, &page, &channel, args);
+        return answered(&diag, &channel, work)
             .await
             .map_err(|error| error.to_string());
     }
