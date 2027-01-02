@@ -150,6 +150,44 @@ describe("the note that a model does not think with tools", () => {
   });
 });
 
+describe("choices that can't be read", () => {
+  /** The database refuses that many reads of the choices: the first with an answer that says so, the others by failing. */
+  function refuseReads(count: number) {
+    let refused = 0;
+    const db = window.draggy!.db!;
+    const get = db.get;
+    db.get = async (key: string) => {
+      if (key !== "forcedCapabilities" || refused >= count) return get(key);
+      if (refused++ === 0) return { success: false, error: "database is locked" };
+      throw new Error("database is locked");
+    };
+  }
+
+  it("are read again, and a choice made until then joins them", async () => {
+    database.forcedCapabilities = JSON.stringify({ "other.gguf": ["thinking"] });
+    refuseReads(2);
+    const llama = await startApp();
+    await llama.forceCapability(MODEL, "tools", true);
+    expect(JSON.parse(database.forcedCapabilities)).toEqual({ "other.gguf": ["thinking"] });
+    expect((await llama.getModelInfo(MODEL))?.forced).toEqual(["tools"]);
+
+    expect((await llama.getModelInfo(MODEL))?.forced).toEqual(["tools"]);
+    expect(JSON.parse(database.forcedCapabilities)).toEqual({ "other.gguf": ["thinking"], [MODEL]: ["tools"] });
+  });
+
+  it("are never saved over when no read works", async () => {
+    const saved = JSON.stringify({ [MODEL]: ["tools"] });
+    database.forcedCapabilities = saved;
+    refuseReads(Infinity);
+    const llama = await startApp();
+    await llama.forceCapability(MODEL, "thinking", true);
+    await llama.forceCapability(MODEL, "tools", false);
+
+    expect((await llama.getModelInfo(MODEL))?.forced).toEqual(["thinking"]);
+    expect(database.forcedCapabilities).toBe(saved);
+  });
+});
+
 describe("the composer's question", () => {
   async function renderComposer(props: Record<string, unknown>) {
     const llama = await startApp();
