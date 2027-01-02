@@ -248,6 +248,11 @@ describe("projects in Chat's sidebar", () => {
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "draft" }));
     expect(listed()).toEqual(["Outline of chapter two"]);
     expect(within(sidebar()).queryByRole("button", { name: "Garden" })).toBeNull();
+    const caret = within(sidebar()).getByRole("button", { name: "Chats in Thesis" });
+    await press(caret);
+    expect([caret.getAttribute("aria-expanded"), ...listed()]).toEqual(["false"]);
+    await press(caret);
+    expect(listed()).toEqual(["Outline of chapter two"]);
     // What deleting the project would take along is still all of it.
     fireEvent.contextMenu(within(sidebar()).getByText("Thesis"));
     await press(screen.getByRole("menuitem", { name: words.deleteProject }));
