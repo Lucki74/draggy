@@ -40,6 +40,21 @@ describe("an exported chat on paper", () => {
     expect(overflow(page.replace("@media print", "@media screen"))).toEqual(["visible", "visible", "visible"]);
   });
 
+  it("keeps a short message on one sheet and lets a long one, and its code, go on over the next", () => {
+    const breaks = (content: string) => {
+      const answer = { id: "a", role: "assistant" as const, content };
+      document.documentElement.innerHTML = chatToHtml({ ...chat, messages: [answer] }).replace("@media print", "@media screen");
+      const styleOf = (part: string) => getComputedStyle(document.querySelector(part) as Element);
+      return { answer: styleOf(".ev").breakInside, code: styleOf(".prose pre").breakInside, layout: styleOf(".ev").display };
+    };
+    const code = "\n\n```\nwater()\n```";
+    // WebKit moves a grid whole, whatever its style says.
+    expect(breaks(`Water it daily.${code}`)).toEqual({ answer: "avoid", code: "auto", layout: "block" });
+    for (const long of ["Water it daily. ".repeat(60), "- Water it\n".repeat(20)]) {
+      expect(breaks(long + code)).toEqual({ answer: "auto", code: "auto", layout: "block" });
+    }
+  });
+
   it("shows an attached picture and names every attached file", () => {
     document.documentElement.innerHTML = page;
     const pictures = [...document.querySelectorAll("img")];

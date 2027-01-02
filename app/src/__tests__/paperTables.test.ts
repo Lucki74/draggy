@@ -91,6 +91,21 @@ describe("the columns of a table on paper", () => {
   });
 });
 
+describe("the rows of a table on paper", () => {
+  const sentence = "Every conflict needs a rule, and people expect one. ";
+
+  it("have the widths of the columns where each is drawn by itself", () => {
+    const table = draw([["Approach", "Meaning"], ["Keep both", sentence]]);
+    const columns = table.style.getPropertyValue("--columns").split(" ");
+    expect(columns).toEqual(shares(table).map((share) => `${share.toFixed(2)}fr`));
+  });
+
+  it("may be split only when one would fill half a page", () => {
+    expect(draw([["Approach", "Meaning"], ["Keep both", sentence.repeat(12)]]).classList).not.toContain("tall");
+    expect(draw([["Approach", "Meaning"], ["Keep both", sentence.repeat(60)]]).classList).toContain("tall");
+  });
+});
+
 describe("a name in a printed table", () => {
   const cell = (text: string) => draw([["Name"], [text]]).querySelector("td") as Element;
 
