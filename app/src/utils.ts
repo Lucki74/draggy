@@ -1,10 +1,17 @@
 import { logRendererEvent, logSwallow, swallowed } from "./logger";
 
+let copyHandler: ((text: string) => Promise<void>) | null = null;
+
+/** Has someone else write to the clipboard, for the page on a paired device: its frame may not do that itself. */
+export function setCopyHandler(handler: typeof copyHandler): void {
+  copyHandler = handler;
+}
+
 /** Puts text on the clipboard, with HTML beside it for editors that take formatting, and says whether
  * it got there, so a copy button only claims what actually happened. */
 export async function copyText(text: string, html?: string): Promise<boolean> {
   // WebKit allows the write only inside the click, so nothing may be awaited before it.
-  if (html && typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
+  if (!copyHandler && html && typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
     try {
       const item = new ClipboardItem({
         "text/plain": new Blob([text], { type: "text/plain" }),
@@ -17,7 +24,7 @@ export async function copyText(text: string, html?: string): Promise<boolean> {
     }
   }
   try {
-    await navigator.clipboard.writeText(text);
+    await (copyHandler ? copyHandler(text) : navigator.clipboard.writeText(text));
     return true;
   } catch (error) {
     logRendererEvent("clipboard", "WARN", "copy failed", { error: error instanceof Error ? error.message : String(error) });
