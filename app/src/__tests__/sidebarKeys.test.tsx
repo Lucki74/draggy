@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import Sidebar, { type SidebarProps } from "../app/Sidebar";
 import { arrangeSessions } from "../app/sessionView";
 import { translations } from "../translations";
-import { escapeIsFree } from "../ui/overlays";
+import { escapeIsFree, registerOverlay } from "../ui/overlays";
 import type { ChatSession, Workspace } from "../types";
 
 /** The session list works from the keyboard, and deleting asks first. */
@@ -80,6 +80,22 @@ describe("the session list", () => {
     fireEvent.keyDown(field, { key: "ArrowUp", altKey: true });
     expect(onSelectChat).toHaveBeenCalledTimes(2);
     field.remove();
+  });
+
+  it("leaves Alt and an arrow alone in the settings and under a dialog", () => {
+    const onSelectChat = vi.fn();
+    show({ covered: true, currentChatId: "s2", onSelectChat });
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    cleanup();
+
+    show({ currentChatId: "s2", onSelectChat });
+    const close = registerOverlay(() => null, () => document.body);
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(onSelectChat).not.toHaveBeenCalled();
+
+    close();
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(onSelectChat.mock.calls).toEqual([["s3"]]);
   });
 
   it("names the status marks", () => {
