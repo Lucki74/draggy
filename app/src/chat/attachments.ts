@@ -51,7 +51,8 @@ export const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
 
 /** Most of an hour of speech from a phone. The bytes cross to the backend, and speech recognition holds the whole recording. */
 export const MAX_SOUND_BYTES = 25 * 1024 * 1024;
-export const MAX_SOUND_SECONDS = 60 * 60;
+/** An hour with a minute of room, since the padding of an MP3 counts as well. */
+export const MAX_SOUND_SECONDS = 61 * 60;
 
 export type AttachmentKind = "image" | "video" | "sound" | "document" | "text";
 
