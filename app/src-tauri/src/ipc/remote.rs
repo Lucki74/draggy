@@ -7,7 +7,7 @@
 //! scanning a QR code or opening a link shown here.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_remote::host::{Device, Event, Host, Identity};
 use draggy_remote::message::{AppMessage, Content, DeviceMessage};
@@ -17,29 +17,30 @@ use draggy_remote::pairing::{
 use draggy_remote::wire::Frame;
 use draggy_remote::{decode, encode};
 use draggy_storage::held::Disk;
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_util::sync::CancellationToken;
 
+use self::line::{Ended, Pause, carry};
 use self::saved::{Config, Saved, UNREAD, UNSAVED, Unread};
 use super::again::{self, Changes, Start};
 use super::web::keys;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 
+mod line;
 mod saved;
 
 const STATUS: &str = "remote-status";
 const CALL: &str = "remote-call";
 /// The interface devices load. `npm run build:remote` writes it and the app embeds it with the rest of the page.
 const INTERFACE: &str = "remote-ui.js.gz";
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// How long the relay may take to answer a call. A dead network does not refuse it.
+const DIAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Info {
@@ -442,15 +443,18 @@ fn start(app: &AppHandle) -> Start {
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut backoff = Duration::from_secs(1);
+        let mut pause = Pause::new();
         while !cancel.is_cancelled() {
             let connected = tokio::select! {
                 () = cancel.cancelled() => break,
-                connected = tokio_tungstenite::connect_async(request.clone()) => connected,
+                connected = tokio::time::timeout(DIAL, tokio_tungstenite::connect_async(request.clone())) => {
+                    connected.map_err(|_| "it does not answer".to_owned())
+                        .and_then(|connected| connected.map_err(|error| error.to_string()))
+                }
             };
+            let mut held = Duration::ZERO;
             match connected {
                 Ok((socket, _)) => {
-                    backoff = Duration::from_secs(1);
                     {
                         let mut info = lock(&INFO);
                         // `stop_live` cancels before it takes this lock, so a stopped socket never writes here.
@@ -462,39 +466,18 @@ fn start(app: &AppHandle) -> Start {
                     }
                     log(&app, "relay connected", None);
                     report(&app);
-                    while frames.try_recv().is_ok() {}
-                    let (mut sink, mut stream) = socket.split();
-                    loop {
-                        tokio::select! {
-                            () = cancel.cancelled() => {
-                                // What is already queued, such as a revoke, still goes out.
-                                while let Ok(frame) = frames.try_recv() {
-                                    if sink.send(Message::Binary(frame.encode().into())).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                let _ = sink.close().await;
-                                break;
-                            }
-                            frame = frames.recv() => {
-                                let Some(frame) = frame else { break };
-                                if sink.send(Message::Binary(frame.encode().into())).await.is_err() {
-                                    break;
-                                }
-                            }
-                            message = stream.next() => match message {
-                                Some(Ok(Message::Binary(bytes))) => {
-                                    let Some(frame) = Frame::decode(&bytes) else { continue };
-                                    let seconds = SystemTime::now()
-                                        .duration_since(UNIX_EPOCH)
-                                        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-                                    let events = receive(&host, &out, frame, seconds);
-                                    apply(&app, &out, events);
-                                }
-                                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-                                Some(Ok(_)) => {}
-                            },
-                        }
+                    let began = Instant::now();
+                    let ended = carry(socket, &mut frames, &cancel, |frame| {
+                        let seconds = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+                        let events = receive(&host, &out, frame, seconds);
+                        apply(&app, &out, events);
+                    })
+                    .await;
+                    held = began.elapsed();
+                    if ended == Ended::Silent {
+                        log(&app, "relay went silent", None);
                     }
                     let events = lock(&host).relay_lost();
                     {
@@ -519,9 +502,8 @@ fn start(app: &AppHandle) -> Start {
             }
             tokio::select! {
                 () = cancel.cancelled() => break,
-                () = tokio::time::sleep(backoff) => {}
+                () = tokio::time::sleep(pause.after(held)) => {}
             }
-            backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     });
     Start::Settled
