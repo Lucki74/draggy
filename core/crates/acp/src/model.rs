@@ -174,7 +174,7 @@ impl HttpModel {
         self.sink.start_pass();
         Chunks {
             pieces,
-            decoding: Decoding::new(&self.target.protocol, self.target.provider()),
+            decoding: Decoding::new(&self.target.protocol, self.target.provider(), &self.model),
             calls: BTreeMap::new(),
             ready: VecDeque::new(),
             done: false,
@@ -380,12 +380,12 @@ enum Decoding {
 }
 
 impl Decoding {
-    fn new(protocol: &str, instance: &str) -> Self {
+    fn new(protocol: &str, instance: &str, model: &str) -> Self {
         match protocol {
             "anthropic" => Self::Anthropic(anthropic::stream(Some(instance))),
             "gemini" => Self::Gemini(gemini::stream(Some(instance))),
             "ollama" => Self::Ollama(ollama::stream()),
-            _ => Self::OpenAi(openai::stream()),
+            _ => Self::OpenAi(openai::stream(Some(instance), model)),
         }
     }
 

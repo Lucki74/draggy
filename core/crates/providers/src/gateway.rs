@@ -976,7 +976,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 return;
             }
         };
-        let mut stream = adapter_stream(adapter, instance_id);
+        let mut stream = adapter_stream(adapter, instance_id, upstream.model);
         let failure = pump(&mut *body, &mut *stream, &mut out);
         if out.reasoned && !upstream.known_to_think {
             self.learn(upstream, vec![Lesson::Thinks]);
@@ -1031,7 +1031,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             }
         };
         let answer = match adapter {
-            Adapter::OpenAi => openai::translate_json(&json),
+            Adapter::OpenAi => openai::translate_json(&json, Some(instance_id), upstream.model),
             Adapter::Ollama => Ok(ollama::translate_json(&json)),
             Adapter::Anthropic => anthropic::translate_json(&json, Some(instance_id)),
             Adapter::Gemini => gemini::translate_json(&json, Some(instance_id)),
@@ -1179,9 +1179,9 @@ fn write_event<C: FnMut() -> u64>(
     None
 }
 
-fn adapter_stream(adapter: Adapter, instance_id: &str) -> Box<dyn StreamDriver> {
+fn adapter_stream(adapter: Adapter, instance_id: &str, model_id: &str) -> Box<dyn StreamDriver> {
     match adapter {
-        Adapter::OpenAi => Box::new(Driver(openai::stream())),
+        Adapter::OpenAi => Box::new(Driver(openai::stream(Some(instance_id), model_id))),
         Adapter::Ollama => Box::new(Driver(ollama::stream())),
         Adapter::Anthropic => Box::new(Driver(anthropic::stream(Some(instance_id)))),
         Adapter::Gemini => Box::new(Driver(gemini::stream(Some(instance_id)))),

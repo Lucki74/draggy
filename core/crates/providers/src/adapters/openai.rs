@@ -1,6 +1,7 @@
 //! OpenAI-compatible chat completions, for cloud providers and local servers alike. The body is built from a
 //! whitelist: Draggy's own fields never leave, and only its function tools are sent.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value, json};
@@ -10,6 +11,7 @@ use super::common::{
     effort_named, either, function_tools, hosted, level_of, non_empty, output_limit, quirk,
     refusal, response_arguments_text, stream_piece, text_of, text_or_empty, think_of,
 };
+use super::thinking_back::{self, Arrival};
 use crate::catalog::tools_stop_thinking;
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -31,7 +33,11 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
     );
     payload.insert(
         "messages".to_owned(),
-        Value::Array(to_messages(&req.messages, conn)),
+        Value::Array(to_messages(
+            &messages_for(req, conn, model_id),
+            conn,
+            model_id,
+        )),
     );
     payload.insert("stream".to_owned(), json!(req.stream));
     if req.stream {
@@ -170,11 +176,31 @@ fn plain_level(level: &str) -> &str {
     if level == "off" { "none" } else { level }
 }
 
+/// The turns to send. A provider that refuses a reply without its thinking when tools are offered gets such a reply
+/// retold. With thinking off it does not ask for any.
+fn messages_for<'a>(
+    req: &'a ChatRequest,
+    conn: &Connection,
+    model_id: &str,
+) -> Cow<'a, [ChatMessage]> {
+    if req.tools.is_empty()
+        || think_of(req) == Some(false)
+        || !truthy(quirk(conn, "needsReasoningBack"))
+    {
+        return Cow::Borrowed(&req.messages);
+    }
+    let instance_id = conn.instance_id.as_deref();
+    Cow::Owned(thinking_back::retell_turns_without_thinking(
+        &req.messages,
+        instance_id,
+        model_id,
+    ))
+}
+
 /// The messages in the OpenAI shape. Calls and their results are paired by id, and a missing id is numbered.
-fn to_messages(messages: &[ChatMessage], conn: &Connection) -> Vec<Value> {
+fn to_messages(messages: &[ChatMessage], conn: &Connection, model_id: &str) -> Vec<Value> {
     let mut pending: VecDeque<String> = VecDeque::new();
     let mut counter = 0usize;
-    let keeps_reasoning = truthy(quirk(conn, "templateKwargs"));
     let mut out = Vec::with_capacity(messages.len());
     for message in messages {
         if message.role == "tool" {
@@ -223,26 +249,28 @@ fn to_messages(messages: &[ChatMessage], conn: &Connection) -> Vec<Value> {
                 object.insert("content".to_owned(), Value::Null);
             }
         }
-        // Reasoning goes back only to a server that reads it; DeepSeek rejects it outright.
-        if message.role == "assistant"
-            && keeps_reasoning
-            && let Some(thinking) = message.thinking.as_deref().filter(|text| !text.is_empty())
-        {
-            object.insert("reasoning_content".to_owned(), json!(thinking));
-        }
+        let thinking = thinking_back::fields_for(message, conn.instance_id.as_deref(), model_id);
+        object.extend(thinking.unwrap_or_default());
         out.push(Value::Object(object));
     }
     out
 }
 
 /// The OpenAI stream as neutral events. A hosted tool or a content filter ends the answer with an error.
-pub fn stream() -> Stream<OpenAiDecoder> {
-    Stream::new(OpenAiDecoder::default())
+pub fn stream(instance_id: Option<&str>, model_id: &str) -> Stream<OpenAiDecoder> {
+    Stream::new(OpenAiDecoder {
+        instance_id: instance_id.map(str::to_owned),
+        model_id: model_id.to_owned(),
+        ..OpenAiDecoder::default()
+    })
 }
 
 /// The line decoder for OpenAI's `data:` events.
 #[derive(Debug, Default)]
 pub struct OpenAiDecoder {
+    instance_id: Option<String>,
+    model_id: String,
+    arrival: Arrival,
     finish: Option<String>,
     done: bool,
     usage: Usage,
@@ -281,6 +309,7 @@ impl Decoder for OpenAiDecoder {
             .get("delta")
             .filter(|delta| truthy(*delta))
             .unwrap_or(&empty);
+        self.arrival.note(delta);
 
         let mut calls = Vec::new();
         for call in delta
@@ -330,6 +359,10 @@ impl Decoder for OpenAiDecoder {
             Some("tool_calls") => FinishReason::ToolCalls,
             _ => FinishReason::Stop,
         };
+        let state = self
+            .arrival
+            .state(self.instance_id.as_deref(), &self.model_id);
+        out.extend(state.map(|state| StreamEvent::ProviderState { state }));
         out.push(StreamEvent::Finish {
             reason,
             usage: self.usage,
@@ -379,7 +412,11 @@ fn words_of(value: &Value) -> String {
 }
 
 /// A non-streaming answer as neutral form. A hosted call in it is an error.
-pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
+pub fn translate_json(
+    json: &Value,
+    instance_id: Option<&str>,
+    model_id: &str,
+) -> Result<Completion, ProviderError> {
     let empty = Value::Object(Map::new());
     let choice = json
         .pointer("/choices/0")
@@ -389,6 +426,8 @@ pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
         .get("message")
         .filter(|message| truthy(*message))
         .unwrap_or(&empty);
+    let mut arrival = Arrival::default();
+    arrival.note(message);
     let calls = message
         .get("tool_calls")
         .and_then(Value::as_array)
@@ -428,7 +467,7 @@ pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
         tool_calls,
         finish: reason,
         usage: from_openai(json.get("usage")),
-        provider_state: None,
+        provider_state: arrival.state(instance_id, model_id),
     })
 }
 

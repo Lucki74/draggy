@@ -665,10 +665,10 @@
             "maxOutputTokens": null,
             "capabilities": [
               "completion",
+              "tools",
               "thinking"
             ],
             "unknown": [
-              "tools",
               "vision"
             ],
             "efforts": null,
@@ -1608,12 +1608,11 @@
             "maxOutputTokens": null,
             "capabilities": [
               "completion",
+              "tools",
+              "vision",
               "thinking"
             ],
-            "unknown": [
-              "tools",
-              "vision"
-            ],
+            "unknown": [],
             "efforts": [
               "low",
               "high",

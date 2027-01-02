@@ -313,7 +313,7 @@ fn supports_vision_follows_catalog_patterns_and_defaults_to_true() {
     assert!(supports_vision(None, "local-model"));
     let catalog = draggy_providers::catalog::Catalog::bundled();
     let entry = catalog.find("deepseek").expect("deepseek catalog entry");
-    assert!(!supports_vision(Some(entry), "deepseek-chat"));
+    assert!(!supports_vision(Some(entry), "deepseek-v4-pro"));
     let openai = catalog.find("openai").expect("openai catalog entry");
     assert!(supports_vision(Some(openai), "gpt-4o"));
     assert!(supports_vision(Some(openai), "unlisted-custom-model"));
