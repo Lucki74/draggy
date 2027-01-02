@@ -163,6 +163,7 @@ export default function ChatScreen({
     files: session.attachedFiles,
     addFile: session.addFile,
     removeFile: session.removeFile,
+    clearFiles: session.clearAttachments,
     expandCommands: session.expandCommands,
     t,
   });
@@ -326,10 +327,10 @@ export default function ChatScreen({
       onPermissionMode={onPermissionMode}
       workContext={workContext}
       onCompact={onCompact}
-      clearAttachments={session.clearAttachments}
+      clearAttachments={pastedText.clearFiles}
       onOpenUsage={onOpenUsage}
       onProjectMemory={onProjectMemory}
-      removeFile={session.removeFile}
+      removeFile={pastedText.removeFile}
       handleMicClick={session.handleMicClick}
       runSlashCommand={session.runSlashCommand}
       setSlashIndex={session.setSlashIndex}

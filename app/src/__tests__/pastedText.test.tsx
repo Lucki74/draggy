@@ -62,6 +62,9 @@ const paste = (text: string) => fireEvent.paste(box(), { clipboardData: { items:
 const press = (key: string, extra: object = {}) => fireEvent.keyDown(box(), { key, code: `Key${key.toUpperCase()}`, ctrlKey: true, ...extra });
 const undo = () => press("z");
 const redo = () => press("Z", { shiftKey: true });
+/** Keys go to whatever has the focus, as they do for a person. */
+const undoHere = () => fireEvent.keyDown(document.activeElement!, { key: "z", code: "KeyZ", ctrlKey: true });
+const redoHere = () => fireEvent.keyDown(document.activeElement!, { key: "Z", code: "KeyZ", ctrlKey: true, shiftKey: true });
 
 describe("a long paste", () => {
   it("becomes a card, and leaves the sentence it was pasted into alone", () => {
@@ -235,6 +238,181 @@ describe("undo", () => {
     type("Look here");
     expect(undo()).toBe(true);
     expect(card()).toBeTruthy();
+  });
+
+  describe("once the card was opened and closed", () => {
+    /** A click leaves the focus on the card, except on a Mac, where it leaves it nowhere. */
+    const onCard = () => card()!.focus();
+    const nowhere = () => box().blur();
+    const look = (settle: () => void, close: () => void) => {
+      settle();
+      fireEvent.click(card()!);
+      close();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    const byEscape = () => fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    const byButton = () => fireEvent.click(screen.getByRole("button", { name: t("closeDialog") }));
+    beforeEach(() => {
+      render(screenFor(chatWith()));
+      type("When did it stop?", [4, 4]);
+      paste(LOG);
+    });
+
+    it.each([
+      ["with Escape", onCard, byEscape],
+      ["with its button", onCard, byButton],
+      ["with Escape on a Mac", nowhere, byEscape],
+    ])("%s, still takes the card back and not the typed text", (_how, settle, close) => {
+      look(settle, close);
+      expect(undoHere()).toBe(false);
+      expect(card()).toBeNull();
+      expect(redoHere()).toBe(false);
+      expect(card()).toBeTruthy();
+      expect(box().value).toBe("When did it stop?");
+    });
+
+    it("does so after a second look too, also between undo and redo", () => {
+      look(onCard, byEscape);
+      look(onCard, byButton);
+      undoHere();
+      redoHere();
+      look(onCard, byEscape);
+      expect(undoHere()).toBe(false);
+      expect(card()).toBeNull();
+    });
+
+    it("types on where the caret was", () => {
+      look(onCard, byEscape);
+      expect(document.activeElement).toBe(box());
+      expect(box().selectionStart).toBe(4);
+    });
+
+  });
+
+  describe("after a card was removed by hand", () => {
+    const OTHER = LOG.replaceAll("worker", "printer");
+    const cards = () => screen.queryAllByRole("button", { name: /^Pasted text, / }).map((shown) => shown.textContent!.includes("printer") ? "second" : "first");
+    const removeFirst = () => fireEvent.click(screen.getAllByRole("button", { name: t("remove") })[0]);
+    const sent = vi.fn();
+
+    beforeEach(() => {
+      sent.mockClear();
+      render(screenFor(chatWith(), sent));
+      type("Compare them");
+      paste(LOG);
+      paste(OTHER);
+      removeFirst();
+    });
+
+    it("brings it back whole, at its old place, and redo removes it again", () => {
+      expect(cards()).toEqual(["second"]);
+      expect(undoHere()).toBe(false);
+      expect(cards()).toEqual(["first", "second"]);
+      expect(redoHere()).toBe(false);
+      expect(cards()).toEqual(["second"]);
+      undoHere();
+      fireEvent.keyDown(box(), { key: "Enter" });
+      expect(sent.mock.calls[0][1].map((file: Attachment) => file.content)).toEqual([LOG, OTHER]);
+    });
+
+    it("then goes on with the pastes before it", () => {
+      undoHere();
+      undoHere();
+      expect(cards()).toEqual(["first"]);
+      undoHere();
+      expect(cards()).toEqual([]);
+      expect(undoHere()).toBe(true);
+      for (let presses = 0; presses < 3; presses++) redoHere();
+      expect(cards()).toEqual(["second"]);
+    });
+
+    it("first undoes what was typed since", () => {
+      type("Compare them now");
+      expect(undoHere()).toBe(true);
+      expect(cards()).toEqual(["second"]);
+      type("Compare them");
+      expect(undoHere()).toBe(false);
+      expect(cards()).toEqual(["first", "second"]);
+    });
+
+    it("brings nothing back once the message was sent", () => {
+      fireEvent.keyDown(box(), { key: "Enter" });
+      type("Compare them");
+      expect(undoHere()).toBe(true);
+      expect(redoHere()).toBe(true);
+      expect(cards()).toEqual([]);
+    });
+  });
+
+  it("brings back a removed card that was pasted before a restart", () => {
+    updateDraft("draft_new_chat", () => ({ text: "Look", files: [pastedFile(LOG, t)] }));
+    render(screenFor(chatWith()));
+    fireEvent.click(screen.getByRole("button", { name: t("remove") }));
+    expect(card()).toBeNull();
+    undoHere();
+    expect(card()).toBeTruthy();
+  });
+
+  it("brings back a card that was put into the text, once that text is undone", () => {
+    render(screenFor(chatWith()));
+    type("Look");
+    paste(LOG);
+    fireEvent.click(screen.getByRole("button", { name: t("pastedPutBack") }));
+    expect(undoHere()).toBe(true);
+    type("Look");
+    expect(undoHere()).toBe(false);
+    expect(card()).toBeTruthy();
+  });
+
+  describe("with the focus outside the message box", () => {
+    beforeEach(() => {
+      render(screenFor(chatWith([{ id: "m1", role: "assistant", content: "An answer." } as Message])));
+      type("Look");
+      paste(LOG);
+    });
+
+    it.each([
+      ["a button of its row", () => screen.getByRole("button", { name: t("composerAdd") })],
+      ["its frame, where a click on a Mac leaves it", () => document.querySelector<HTMLElement>("[data-region='composer']")!],
+    ])("works from %s, and types on in the message box", (_where, find) => {
+      find().focus();
+      expect(undoHere()).toBe(false);
+      expect(card()).toBeNull();
+      expect(document.activeElement).toBe(box());
+      expect(redoHere()).toBe(false);
+      expect(card()).toBeTruthy();
+    });
+
+    it("hands what was typed since to the browser, in the message box", () => {
+      type("Look here");
+      screen.getByRole("button", { name: t("composerAdd") }).focus();
+      expect(undoHere()).toBe(true);
+      expect(card()).toBeTruthy();
+      expect(document.activeElement).toBe(box());
+    });
+
+    it("leaves the card alone while an answer is read", () => {
+      document.querySelector<HTMLElement>("[data-region='transcript']")!.focus();
+      expect(undoHere()).toBe(true);
+      expect(card()).toBeTruthy();
+      box().blur();
+      expect(undoHere()).toBe(true);
+      expect(card()).toBeTruthy();
+    });
+
+    it("leaves the card alone in another field, and under an open menu", () => {
+      fireEvent.click(screen.getByRole("button", { name: t("composerAdd") }));
+      screen.getByRole("button", { name: t("composerAdd") }).focus();
+      expect(undoHere()).toBe(true);
+      expect(card()).toBeTruthy();
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      const other = document.createElement("input");
+      document.querySelector("[data-region='composer'] form")!.append(other);
+      other.focus();
+      expect(undoHere()).toBe(true);
+      expect(card()).toBeTruthy();
+      other.remove();
+    });
   });
 
   it("does not touch the card of another chat", () => {

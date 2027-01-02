@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Attachment } from "../types";
 import { Button, Dialog, Icon, IconButton } from "../ui";
@@ -13,11 +13,14 @@ export function PastedCard({
   file,
   onPutBack,
   onRemove,
+  messageBox,
   t,
 }: {
   file: Attachment;
   onPutBack?: () => void;
   onRemove?: () => void;
+  /** Where the focus goes after a look at the text: undo takes the card back only from there. */
+  messageBox?: RefObject<HTMLTextAreaElement | null>;
   t: (key: string) => string;
 }) {
   const [open, setOpen] = useState(false);
@@ -61,6 +64,7 @@ export function PastedCard({
             title={label}
             closeLabel={t("closeDialog")}
             width={760}
+            returnTo={messageBox}
             actions={
               <Button variant="secondary" onClick={() => void copyText(file.content).then(setCopied)}>
                 <Icon name={copied ? "check" : "copy"} size={16} />

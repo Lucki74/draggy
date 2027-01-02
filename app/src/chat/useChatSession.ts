@@ -287,7 +287,8 @@ export function useChatSession({
         else if (outcome === "failed") setFileErrors([t("compactFailed")]);
     };
 
-    const addFile = (file: Attachment) => setAttachedFiles((files) => [...files, file]);
+    const addFile = (file: Attachment, at: number) =>
+        setAttachedFiles((files) => [...files.slice(0, at), file, ...files.slice(at)]);
 
     const clearAttachments = () => {
         setAttachedFiles([]);
