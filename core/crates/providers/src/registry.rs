@@ -184,7 +184,7 @@ pub struct Patch {
     pub headers: Option<BTreeMap<String, Value>>,
     pub prompt_profile: Option<String>,
     pub pinned_models: Option<Vec<String>>,
-    /// Written by the background refresh, and by the page when the last tick is taken away.
+    /// Written by the background refresh, and by the page with the first ticks.
     pub seen_models: Option<Vec<String>>,
     pub model_overrides: Option<BTreeMap<String, Value>>,
     pub enabled: Option<bool>,
@@ -204,6 +204,13 @@ pub struct InstanceConnection {
 }
 
 impl InstanceConnection {
+    /// A server the user runs, rather than a service with a key or an account, whose list runs into the hundreds.
+    pub fn is_server(&self) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|entry| entry.auth == "none" || entry.key_optional == Some(true))
+    }
+
     /// The connection the adapters take.
     pub fn adapter(&self) -> Connection {
         Connection {
@@ -418,10 +425,18 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             instance.prompt_profile = Some(profile);
         }
         if let Some(pinned) = patch.pinned_models {
+            let before = std::mem::take(&mut instance.pinned_models);
             instance.pinned_models = unique(pinned.into_iter())
                 .into_iter()
                 .take(MAX_PINNED)
                 .collect();
+            // One taken off the menu counts as seen, so the background refresh never puts it back.
+            if let Some(seen) = &mut instance.seen_models {
+                let taken_off = before
+                    .into_iter()
+                    .filter(|id| !instance.pinned_models.contains(id));
+                *seen = unique(std::mem::take(seen).into_iter().chain(taken_off));
+            }
             let mut known = self.known_of(&instance);
             known.extend(self.default_models_of(&instance.provider_type));
             instance.known_models = Some(unique(known.into_iter()));

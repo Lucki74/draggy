@@ -98,7 +98,7 @@ describe("the Providers page", () => {
     const field = await screen.findByLabelText("API key custom");
     fireEvent.change(field, { target: { value: "local-key-1" } });
     fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { enabled: true, pinnedModels: ["m-1", "m-2"] }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { enabled: true, pinnedModels: ["m-1", "m-2"], seenModels: ["m-1", "m-2"] }));
   });
 
   it("leaves the ticks the user took away when the server is switched off and on again", async () => {
@@ -288,11 +288,11 @@ describe("the Providers page", () => {
     const model = (await screen.findByRole("checkbox", { name: "m-2" })) as HTMLInputElement;
     expect(model.checked).toBe(false);
     fireEvent.click(model);
-    await waitFor(() => expect(api.update).toHaveBeenCalledWith("openai", { pinnedModels: ["m-2"] }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("openai", { pinnedModels: ["m-2"], seenModels: ["m-1", "m-2"] }));
     await waitFor(() => expect((screen.getByRole("checkbox", { name: "m-2" }) as HTMLInputElement).checked).toBe(true));
     expect(api.update).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText("m-2"));
-    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("openai", { pinnedModels: [], seenModels: ["m-1", "m-2"] }));
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("openai", { pinnedModels: [] }));
     expect(api.update).toHaveBeenCalledTimes(2);
   });
 
@@ -512,7 +512,7 @@ describe("the Providers page", () => {
     api.models.mockResolvedValueOnce(listed(["m-1", "m-2"], ["nomic-embed-text"]) as never);
     page();
     await addCustom();
-    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { enabled: true, pinnedModels: ["m-1", "m-2"] }));
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { enabled: true, pinnedModels: ["m-1", "m-2"], seenModels: ["m-1", "m-2", "nomic-embed-text"] }));
     await waitFor(() => expect(screen.getByRole("switch", { name: "custom" }).getAttribute("aria-checked")).toBe("true"));
     expect(api.update).toHaveBeenCalledTimes(1);
   });

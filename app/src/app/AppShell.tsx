@@ -111,6 +111,7 @@ import {
 } from "../workspaces";
 import { writeLocalStorage } from "../utils";
 import { provideFileLinkOpener } from "../platform/stayInApp";
+import { refreshModels } from "../providers/useProviders";
 import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
@@ -888,6 +889,13 @@ export default function AppShell({
   // Until the list of projects is read, `active` only stands in for the one that opens.
   const selected = store.sessions.find((session) => session.id === selectedChatId);
   const elsewhere = selected !== undefined && ![active.id, workspaces.activeId].includes(workspaceIdOf(selected));
+
+  // A model added to a server is in the menu once the app or a new chat is open, without a visit to the settings.
+  const newChatId = selected && !selected.temporary ? null : selectedChatId;
+  useEffect(refreshModels, []);
+  useEffect(() => {
+    if (newChatId) refreshModels();
+  }, [newChatId]);
 
   const currentChatId = store.hydrated
     ? ((elsewhere ? null : selectedChatId) ?? visibleSessions[0]?.id ?? blankChatId)
