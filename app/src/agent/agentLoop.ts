@@ -984,6 +984,75 @@ export async function measureTurn(
  * and turning it for one question would make the engine read the whole chat twice. */
 const THINKING_SWITCH_LAST = /^qwen3/;
 
+interface AskedAtEnd {
+  text: string;
+  promptTokens: number;
+  responseTokens: number;
+  responseMs: number;
+}
+
+/** Sends one small request. It gives way the moment a reply starts. */
+async function askOnce(model: string, body: Record<string, unknown>, signal: AbortSignal): Promise<AskedAtEnd | null> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort);
+  const stopWatching = onLlamaWork(() => {
+    if (llamaIsBusy()) controller.abort();
+  });
+  try {
+    const response = await loggedFetch(chatEndpoint(model), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: ggufModelName(model), stream: false, temperature: 0, ...body }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const answer = safeJsonParse<{
+      choices?: { message?: { content?: string | null; tool_calls?: unknown[] } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      timings?: { predicted_ms?: number };
+    }>(await response.text());
+    const reply = answer?.choices?.[0]?.message;
+    return {
+      // A reply that calls a tool is no answer to the question, and nothing here runs one.
+      text: reply?.tool_calls?.length ? "" : (reply?.content ?? ""),
+      promptTokens: Number(answer?.usage?.prompt_tokens) || 0,
+      responseTokens: Number(answer?.usage?.completion_tokens) || 0,
+      responseMs: Number(answer?.timings?.predicted_ms) || 0,
+    };
+  } finally {
+    stopWatching();
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+/** The same question to a server of the person's own, which may also hold one prompt. It stands where the next message
+ * will, so what the server reads for it is what that message needs read anyway. */
+export async function askAtServerChatEnd(input: TurnInput, question: string, maxTokens: number, signal: AbortSignal): Promise<AskedAtEnd | null> {
+  const { model } = input;
+  if (!isRemote(model) || llamaIsBusy()) return null;
+  const turn = await prepareTurn({ ...input, messages: [...input.messages, { id: DRAFT_ID, role: "user", content: question }] });
+  const switchLast = THINKING_SWITCH_LAST.test(ggufModelName(model).split("/").pop()!.toLowerCase());
+  const level = turn.effort.sent;
+  const thinks = turn.nativeThinking && (turn.canThink === true || level !== "auto");
+  if (turn.colibri || (thinks && !switchLast) || signal.aborted || llamaIsBusy()) return null;
+  const maxContext = turn.info?.contextLength ?? null;
+  return askOnce(
+    model,
+    {
+      max_tokens: maxTokens,
+      // Ollama loads a model again for another window.
+      options: { num_ctx: contextSizeFor(model, 0, maxContext), num_predict: maxTokens },
+      messages: toLlamaMessages([...turn.wire.slice(0, -1), { role: "user", content: question }], model),
+      ...(turn.canThink !== false && (level === "off" || switchLast) ? { think: false, chat_template_kwargs: { enable_thinking: false } } : {}),
+      // As the chat sends them, since a server that hears that none may be called can leave them out and read it all again.
+      ...(turn.nativeTools ? { tools: turn.definitionsAfter([]) } : {}),
+      draggy_once: true,
+    },
+    signal,
+  );
+}
+
 /** One question at the end of the chat's own prompt: the engine keeps one, and after another it would read the chat again.
  * `start` begins the reply, or a small model greets and calls tools. Null whenever asking would hold up a reply. */
 export async function askAtChatEnd(
@@ -992,7 +1061,7 @@ export async function askAtChatEnd(
   start: string,
   maxTokens: number,
   signal: AbortSignal,
-): Promise<{ text: string; promptTokens: number; responseTokens: number; responseMs: number } | null> {
+): Promise<AskedAtEnd | null> {
   if (isRemote(input.model) || isAux(input.model) || llamaIsBusy()) return null;
   const turn = await prepareTurn(input);
   const design = turn.info?.architecture;
@@ -1008,50 +1077,21 @@ export async function askAtChatEnd(
   );
   if ((await isLoadedAt(input.model, numCtx)) !== true || signal.aborted || llamaIsBusy()) return null;
 
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal.addEventListener("abort", abort);
-  const stopWatching = onLlamaWork(() => {
-    if (llamaIsBusy()) controller.abort();
-  });
-  try {
-    const response = await loggedFetch(chatEndpoint(input.model), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: ggufModelName(input.model),
-        stream: false,
-        temperature: 0,
-        max_tokens: maxTokens,
-        messages: toLlamaMessages(wire, input.model),
-        cache_prompt: true,
-        stop: ['"', "\n"],
-        // A model cannot think in front of a reply that has begun.
-        ...(turn.canThink !== false ? { think: false, chat_template_kwargs: { enable_thinking: false } } : {}),
-        // The tools stay in the prompt, where the engine has read them, and none may be called.
-        ...(turn.nativeTools ? { tools: definitions, parallel_tool_calls: true, tool_choice: "none" } : {}),
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    const body = safeJsonParse<{
-      choices?: { message?: { content?: string | null; tool_calls?: unknown[] } }[];
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-      timings?: { predicted_ms?: number };
-    }>(await response.text());
-    const reply = body?.choices?.[0]?.message;
-    const text = reply?.content ?? "";
-    return {
-      // A reply that calls a tool is no answer to the question, and nothing here runs one.
-      text: reply?.tool_calls?.length ? "" : text.startsWith(start) ? text.slice(start.length) : text,
-      promptTokens: Number(body?.usage?.prompt_tokens) || 0,
-      responseTokens: Number(body?.usage?.completion_tokens) || 0,
-      responseMs: Number(body?.timings?.predicted_ms) || 0,
-    };
-  } finally {
-    stopWatching();
-    signal.removeEventListener("abort", abort);
-  }
+  const asked = await askOnce(
+    input.model,
+    {
+      max_tokens: maxTokens,
+      messages: toLlamaMessages(wire, input.model),
+      cache_prompt: true,
+      stop: ['"', "\n"],
+      // A model cannot think in front of a reply that has begun.
+      ...(turn.canThink !== false ? { think: false, chat_template_kwargs: { enable_thinking: false } } : {}),
+      // The tools stay in the prompt, where the engine has read them, and none may be called.
+      ...(turn.nativeTools ? { tools: definitions, parallel_tool_calls: true, tool_choice: "none" } : {}),
+    },
+    signal,
+  );
+  return asked && { ...asked, text: asked.text.startsWith(start) ? asked.text.slice(start.length) : asked.text };
 }
 
 /** How often the speed line and the meter hear from a running turn. */

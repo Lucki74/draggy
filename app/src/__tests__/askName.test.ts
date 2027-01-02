@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { measureTurn, type TurnInput } from "../agent/agentLoop";
+import { measureTurn, prepareTurn, type TurnInput } from "../agent/agentLoop";
 import { askForChatName } from "../agent/askName";
 import { defaultSettings } from "../app/settings";
 import { NAME_START, NAME_TOKENS, nameQuestion, type FirstExchange } from "../chat/chatName";
 import { beginLlamaWork, forgetContextSize, forgetModelInfo } from "../llama";
+import { isOwnNetwork } from "../providers/providerFacts";
 import { registerTool, resetRegistry } from "../tools/registry";
 import type { MetricRow, ProviderInstance, ProviderModel } from "../types";
 
-/** The request for a chat's name: at the end of the chat's own prompt on the built-in engine, a small one of its own to
- * a provider, and none at all wherever it could hold up the person's next message. */
+/** The request for a chat's name: at the end of the chat's own prompt on the built-in engine and on a server of the
+ * person's own, a small one of its own to a company, and none wherever it could hold up the person's next message. */
 
 const LOCAL = "name-model";
 const CLOUD = "@work/some-model";
@@ -42,8 +43,8 @@ const named = (message: Record<string, unknown>) =>
     JSON.stringify({ choices: [{ message }], usage: { prompt_tokens: 900, completion_tokens: 6 }, timings: { predicted_ms: 300 } }),
     { status: 200 },
   );
-const ask = (model: string, options: { speed?: number; signal?: AbortSignal; settings?: Partial<TurnInput["settings"]> } = {}) =>
-  askForChatName(input(model, options.settings), "c1", exchange(model, options.speed), options.signal ?? new AbortController().signal);
+const ask = (model: string, options: { isLatest?: boolean; speed?: number; signal?: AbortSignal; settings?: Partial<TurnInput["settings"]> } = {}) =>
+  askForChatName(input(model, options.settings), "c1", exchange(model, options.speed), options.signal ?? new AbortController().signal, options.isLatest);
 
 beforeEach(() => {
   sent = [];
@@ -185,8 +186,7 @@ describe("asking a provider", () => {
   });
 
   it.each([
-    ["a server of the person's own", { id: "work", type: "custom", kind: "cloud" }],
-    ["a local server", { id: "work", type: "ollama", kind: "local" }],
+    ["a custom address on the internet", { id: "work", type: "custom", kind: "cloud", baseUrl: "https://llm.example.com/v1" }],
     ["a provider that is gone", { id: "other", type: "anthropic", kind: "cloud" }],
   ])("asks nothing of %s", async (_what, instance) => {
     instances = [instance as Partial<ProviderInstance>];
@@ -216,4 +216,98 @@ describe("asking a provider", () => {
     expect(sent).toHaveLength(1);
     expect(rows).toHaveLength(0);
   });
+});
+
+describe("asking a server of the person's own", () => {
+  const SERVER = "@home/qwen3-8b";
+  const server = (model: Partial<ProviderModel> = {}, type = "lmstudio") => {
+    instances = [{ id: "home", type, kind: type === "custom" ? "cloud" : "local", baseUrl: "http://192.168.1.20:1234/v1" }];
+    listed = { id: "qwen3-8b", contextLength: 16384, capabilities: ["tools", "thinking"], ...model };
+  };
+  beforeEach(() => {
+    forgetModelInfo(SERVER);
+    forgetModelInfo("@home/other-8b");
+    server();
+  });
+
+  it("puts the question where the next message will stand, so a server with one prompt reads nothing twice", async () => {
+    expect(await ask(SERVER)).toBe("Lisbon Kids Trip");
+    const chat = input(SERVER);
+    const next = await prepareTurn({ ...chat, messages: [...chat.messages, { id: "u2", role: "user", content: "And on a rainy day?" }] });
+    const shape = (messages: { role: string; content: unknown }[]) => messages.slice(0, -1).map(({ role, content }) => ({ role, content }));
+    const [asked] = sent;
+    const messages = asked.messages as { role: string; content: string }[];
+    expect(shape(messages)).toEqual(shape(next.wire));
+    expect(messages.at(-1)).toEqual({ role: "user", content: nameQuestion(QUESTION) });
+    expect(JSON.stringify(asked.tools)).toBe(JSON.stringify(next.definitionsAfter([])));
+    expect(asked).toMatchObject({ max_tokens: NAME_TOKENS, options: { num_ctx: 16384 }, think: false, draggy_once: true });
+    expect(asked.tool_choice).toBeUndefined();
+    expect(rows[0]).toMatchObject({ model: SERVER, background: true });
+  });
+
+  it.each(['"Lisbon Kids Trip"', "Topic: Lisbon Kids Trip", "**Lisbon Kids Trip**."])("reads the name out of %s", async (content) => {
+    reply = () => named({ content });
+    expect(await ask(SERVER)).toBe("Lisbon Kids Trip");
+  });
+
+  it("asks a custom one at home as well", async () => {
+    server({}, "custom");
+    expect(await ask(SERVER)).toBe("Lisbon Kids Trip");
+  });
+
+  it("asks nothing when it is slow, when another chat was answered since, or while a reply is written", async () => {
+    expect(await ask(SERVER, { speed: 24 })).toBeNull();
+    expect(await ask(SERVER, { isLatest: false })).toBeNull();
+    const end = beginLlamaWork();
+    expect(await ask(SERVER)).toBeNull();
+    end();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("leaves a thinking model alone unless it can be asked without thoughts at no cost", async () => {
+    server({ id: "other-8b" });
+    expect(await ask("@home/other-8b")).toBeNull();
+    expect(sent).toHaveLength(0);
+    expect(await ask("@home/other-8b", { settings: { effort: "off" } })).toBe("Lisbon Kids Trip");
+    expect(sent[0].think).toBe(false);
+    server({ id: "other-8b", capabilities: ["tools"] });
+    forgetModelInfo("@home/other-8b");
+    expect(await ask("@home/other-8b")).toBe("Lisbon Kids Trip");
+    expect(sent[1].think).toBeUndefined();
+  });
+
+  it("stops the moment a reply starts", async () => {
+    let stopped = false;
+    reply = (init) =>
+      new Promise((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => {
+          stopped = true;
+          reject(new DOMException("Aborted", "AbortError"));
+        }),
+      );
+    const asking = ask(SERVER).catch(() => null);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    beginLlamaWork()();
+    expect(stopped).toBe(true);
+    expect(await asking).toBeNull();
+    expect(rows).toHaveLength(0);
+  });
+});
+
+it.each([
+  ["http://localhost:11434", true],
+  ["http://[::1]:8080/v1", true],
+  ["http://192.168.1.20:1234/v1", true],
+  ["http://172.20.0.4:8000", true],
+  ["http://100.101.3.7:8000", true],
+  ["http://gpu-box:8000/v1", true],
+  ["https://llm.tail1234.ts.net/v1", true],
+  ["https://studio.local", true],
+  ["http://172.40.0.4:8000", false],
+  ["http://100.20.3.7:8000", false],
+  ["https://api.example.com/v1", false],
+  ["https://192.168.1.20.example.com", false],
+  ["not an address", false],
+])("knows whether %s is in a network of the person's own", (address, own) => {
+  expect(isOwnNetwork(address)).toBe(own);
 });
