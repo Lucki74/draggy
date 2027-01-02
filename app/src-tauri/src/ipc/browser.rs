@@ -690,18 +690,23 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
             tauri::async_runtime::spawn(async move { emit_user_tabs(&app).await });
         })
     };
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let (width, height) = panes
+        .lock()
+        .new_tab_size((f64::from(inner.width), f64::from(inner.height)));
     let webview = window
         .add_child(
             builder,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(1.0, 1.0),
+            // Beside the window, because it is only hidden after this.
+            PhysicalPosition::new(-width, -height),
+            PhysicalSize::new(width, height),
         )
         .map_err(|error| error.to_string())?;
     webview.hide().map_err(|error| error.to_string())?;
     #[cfg(windows)]
     crate::browser::adblock::install(&webview);
     #[cfg(not(windows))]
-    crate::browser::content_rules::apply(&webview);
+    crate::browser::content_rules::install(&webview);
     #[cfg(windows)]
     if owner == TabOwner::User {
         watch_new_windows(app, &webview, hook_ran);
@@ -2836,7 +2841,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         crate::unseen_menu::keep_shut(&window);
     }
     #[cfg(not(windows))]
-    crate::browser::content_rules::apply(&page);
+    crate::browser::content_rules::install(&page);
     #[cfg(target_os = "linux")]
     crate::reload_key::watch(&page);
     let resize_app = app.clone();

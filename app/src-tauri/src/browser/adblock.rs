@@ -1,6 +1,6 @@
 //! Ad and tracker blocking for the browser pane. The lists are the ones Electron fetched; they are
 //! compiled once and cached under app data. Each WebView2 pane asks the engine about every request;
-//! the macOS and Linux panes get WebKit content rules instead (`content_rules`).
+//! the macOS and Linux panes get WebKit content rules (`content_rules`) and `site_hides` instead.
 
 use std::collections::HashSet;
 use std::fs;
@@ -25,6 +25,7 @@ const STYLE_ID: &str = "draggy-cosmetic";
 /// The first-party supplement that ships with the app; the lists leave these endpoints alone.
 pub(super) const EXTRA_RULES: &str = include_str!("filters/draggy-extra.txt");
 
+/// On macOS and Linux it only knows what to hide on single sites.
 static ENGINE: RwLock<Option<Arc<Engine>>> = RwLock::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -44,6 +45,16 @@ fn engine() -> Option<Arc<Engine>> {
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
+}
+
+/// Answers from `engine` from now on.
+pub fn use_engine(engine: Engine) {
+    *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(engine));
+}
+
+/// The engine, unless blocking is off or there is none yet.
+pub(super) fn in_use() -> Option<Arc<Engine>> {
+    enabled().then(engine).flatten()
 }
 
 /// Loads the engine in the background, once, and keeps its lists fresh. Reads the saved choice, as Electron's start-up did.
@@ -92,7 +103,7 @@ pub fn start(app: &AppHandle) {
         move |mut engine| {
             // Scriptlets are not part of the cached lists, so they are attached on every start.
             engine.use_resources(scriptlets::resources());
-            *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(engine));
+            use_engine(engine);
             diag.info("net.adblock", "filter engine ready", None);
         },
         move |reason| {
@@ -145,10 +156,7 @@ pub struct PageRules {
 
 /// Site cosmetic rules for a page URL; None while blocking is off or the engine is not ready.
 pub fn page_rules(url: &str) -> Option<PageRules> {
-    if !ENABLED.load(Ordering::SeqCst) {
-        return None;
-    }
-    let resources = engine()?.url_cosmetic_resources(url);
+    let resources = in_use()?.url_cosmetic_resources(url);
     let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
     selectors.sort();
     let script = match reqwest::Url::parse(url) {

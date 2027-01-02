@@ -287,14 +287,15 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test -q
 
-      # It prints in real windows, so it needs a display. The time limit is for a window that never answers.
-      - name: PDF export on Linux
+      # They print and hide ads in real windows, so they need a display. The time limit is for a window that never
+      # answers.
+      - name: PDF export and hide rules on Linux
         if: runner.os == 'Linux'
         timeout-minutes: 8
         working-directory: app/src-tauri
         env:
           DRAGGY_PDF_TEST: "1"
-        run: xvfb-run -a cargo test -q --test pdf_export
+        run: xvfb-run -a cargo test -q --test pdf_export --test site_hides
 
   smoothness:
     name: UI benchmark against the base branch
