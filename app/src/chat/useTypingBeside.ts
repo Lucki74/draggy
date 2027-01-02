@@ -5,15 +5,30 @@ import { composing } from "../ui/shortcuts";
 import { pastes, writes } from "./typeAnywhere";
 
 const MESSAGE_BOX = "[data-region='composer'] form textarea";
+/** A question this soon after the last answer belongs to the same row of them, so a number answers it too. */
+const SAME_ROW_MS = 5000;
 
 /** While a question is `asked` in the place of the message box, typing is never lost: a letter goes into the
  * question's own field, or into the message box, brought back first when it is `away`. Returns whether a digit does too:
  * the box had the keys when it went away, and the person has not turned to the card since. */
 export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject<HTMLElement | null>, bringBack: () => void): boolean {
   const [digitsWrite, setDigitsWrite] = useState(false);
+  // When the box last got the focus from here, until the person types or clicks anything.
+  const handedBackAt = useRef(-SAME_ROW_MS);
+  useEffect(() => {
+    const used = () => {
+      handedBackAt.current = -SAME_ROW_MS;
+    };
+    for (const type of ["keydown", "pointerdown"]) window.addEventListener(type, used, true);
+    return () => {
+      for (const type of ["keydown", "pointerdown"]) window.removeEventListener(type, used, true);
+    };
+  }, []);
+
   useLayoutEffect(() => {
     // Hidden a moment ago, the box still has the focus here.
-    setDigitsWrite(away && (screen.current?.querySelector("[data-region='composer']")?.contains(document.activeElement) ?? false));
+    const hadKeys = screen.current?.querySelector("[data-region='composer']")?.contains(document.activeElement) ?? false;
+    setDigitsWrite(away && hadKeys && performance.now() - handedBackAt.current >= SAME_ROW_MS);
   }, [away, screen]);
 
   useEffect(() => {
@@ -58,7 +73,10 @@ export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject
   // The box takes the focus again when its place is free, unless something else has it.
   const wasAway = useRef(false);
   useEffect(() => {
-    if (!away && wasAway.current && document.activeElement === document.body) screen.current?.querySelector<HTMLElement>(MESSAGE_BOX)?.focus({ preventScroll: true });
+    if (!away && wasAway.current && document.activeElement === document.body) {
+      screen.current?.querySelector<HTMLElement>(MESSAGE_BOX)?.focus({ preventScroll: true });
+      handedBackAt.current = performance.now();
+    }
     wasAway.current = away;
   }, [away, screen]);
 

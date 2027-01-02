@@ -156,6 +156,27 @@ describe("a question while the message box steps aside", () => {
     expect(onApproval).toHaveBeenCalledWith("b", "once");
   });
 
+  it.each([
+    ["soon after the last one", 300, () => {}, true],
+    ["long after it", 6000, () => {}, false],
+    ["once the user typed again", 300, () => press("a"), false],
+  ])("takes a number for the next question %s", (_when, gap, meanwhile, answers) => {
+    const { rerender } = render(chat([command("a", "npm test")]));
+    wait(600);
+    press("1");
+    expect(onApproval).toHaveBeenLastCalledWith("a", "once");
+    const first = { ...command("a", "npm test"), answer: "once" as const, isComplete: true };
+    rerender(chat([first]));
+    expect(document.activeElement).toBe(box());
+    meanwhile();
+    wait(gap);
+    rerender(chat([first, command("b", "npm publish")]));
+    act(() => box().blur());
+    wait(900);
+    press("1");
+    expect(onApproval).toHaveBeenCalledTimes(answers ? 2 : 1);
+  });
+
   it("asks one after the other, says how many wait, and lets each one settle anew", () => {
     const { rerender } = render(chat([command("a", "npm test"), command("b", "npm publish")]));
     expect(screen.getByText(t("askBehind").replace("{n}", "1"))).toBeTruthy();
