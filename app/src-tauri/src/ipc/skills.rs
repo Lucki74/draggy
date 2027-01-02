@@ -27,6 +27,34 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "skills:set-enabled" => set_enabled);
     register!(registry, "skills:open" => open);
     register!(registry, "skills:save" => save);
+    register!(registry, "skills:diagnose" => diagnose);
+}
+
+/// Diagnoses installed skills via `draggy_agent::skill_doctor`.
+async fn diagnose(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let skills: Vec<draggy_agent::skill_doctor::DoctorSkill> = args
+        .first()
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| IpcError::Failed(format!("invalid skills payload: {error}")))?
+        .unwrap_or_default();
+    let bodies: BTreeMap<String, String> = args
+        .get(1)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| IpcError::Failed(format!("invalid skill bodies payload: {error}")))?
+        .unwrap_or_default();
+    let usage: draggy_agent::skill_doctor::SkillUsageMap = args
+        .get(2)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| IpcError::Failed(format!("invalid skill usage payload: {error}")))?
+        .unwrap_or_default();
+    let summary = draggy_agent::skill_doctor::diagnose_skills(&skills, &bodies, &usage);
+    Ok(json!({ "success": true, "summary": summary }))
 }
 
 /// The shipped skills: the resource folder in a packaged build, the source folder in a debug one.
