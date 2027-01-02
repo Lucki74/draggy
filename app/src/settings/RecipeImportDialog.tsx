@@ -7,6 +7,8 @@ import { serverConfig, startingValues } from "../routines/recipes";
 import { swallowed } from "../logger";
 import type { PermissionMode, Recipe } from "../types";
 import { backendError } from "../backendErrors";
+import { plainly } from "../chat/approvalDisplay";
+import { startLine } from "./startLine";
 
 type Translate = (key: string) => string;
 
@@ -182,28 +184,33 @@ export function RecipeImportDialog({
         {serverEntries.length > 0 && (
           <Section title={t("recipeServers")}>
             <p className="text-[0.8125rem] leading-5 text-text-secondary">{t("recipeServersHint")}</p>
-            {serverEntries.map(([id, server]) => (
-              <label key={id} className="flex items-start gap-2 text-[0.8125rem]">
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={servers.has(id)}
-                  onChange={(event) => toggleServer(id, event.target.checked)}
-                />
-                <span className="min-w-0">
-                  <span className="text-text-primary">{server.name ?? id}</span>
-                  <span className="block break-all font-mono text-[0.75rem] text-text-tertiary">
-                    {server.package ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(" ") ?? server.url}
-                    {server.url && !server.command && !server.package ? server.url : ""}
+            {serverEntries.map(([id, server]) => {
+              // Read from what is saved, so that nothing is added unseen.
+              const config = serverConfig(server);
+              const { name, description, url } = config;
+              const variables = Object.keys(config.env).join(", ");
+              return (
+                <label key={id} className="flex items-start gap-2 text-[0.8125rem]">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={servers.has(id)}
+                    onChange={(event) => toggleServer(id, event.target.checked)}
+                  />
+                  <span className="min-w-0">
+                    <span className="text-text-primary">{plainly(name ?? id)}</span>
+                    {name && name !== id && <span className="text-text-tertiary"> · {plainly(id)}</span>}
+                    {description && <span className="block break-words text-[0.75rem] text-text-secondary">{plainly(description)}</span>}
+                    <span className="block break-all font-mono text-[0.75rem] text-text-tertiary">{url ? plainly(url) : startLine(config)}</span>
+                    {variables && (
+                      <span className="block break-words text-[0.75rem] text-text-tertiary">
+                        {t("recipeServerNeeds").replace("{names}", () => plainly(variables))}
+                      </span>
+                    )}
                   </span>
-                  {(server.env?.length ?? 0) > 0 && (
-                    <span className="block text-[0.75rem] text-text-tertiary">
-                      {t("recipeServerNeeds").replace("{names}", (server.env ?? []).join(", "))}
-                    </span>
-                  )}
-                </span>
-              </label>
-            ))}
+                </label>
+              );
+            })}
           </Section>
         )}
 
