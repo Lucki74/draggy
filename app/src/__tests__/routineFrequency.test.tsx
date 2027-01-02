@@ -196,10 +196,16 @@ function Page({ schedule, onUpdate }: { schedule: string; onUpdate: (patch: Part
   );
 }
 
+/** Opens the routine's form from the menu at the end of its row. */
+const editFirst = () => {
+  fireEvent.click(screen.getByRole("button", { name: "More: Digest" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit" }));
+};
+
 const openPicker = (schedule: string) => {
   const onUpdate = vi.fn();
   render(<Page schedule={schedule} onUpdate={onUpdate} />);
-  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  editFirst();
   fireEvent.click(screen.getByRole("button", { name: "Set frequency" }));
   return { onUpdate, dialog: screen.getByRole("dialog", { name: "Set frequency" }) };
 };
@@ -209,7 +215,7 @@ const saveRoutine = () => fireEvent.click(screen.getAllByRole("button", { name: 
 describe("the routine form", () => {
   it("gives the prompt a labelled box of five lines", () => {
     render(<Page schedule="every day at 9" onUpdate={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    editFirst();
     expect((screen.getByRole("textbox", { name: "Prompt" }) as HTMLTextAreaElement).rows).toBe(5);
   });
 });
@@ -217,7 +223,7 @@ describe("the routine form", () => {
 describe("Set frequency dialog", () => {
   it("has no free text schedule field", () => {
     render(<Page schedule="every day at 9" onUpdate={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    editFirst();
     expect(screen.queryByRole("textbox", { name: "Schedule" })).toBeNull();
   });
 
@@ -268,7 +274,7 @@ describe("Set frequency dialog", () => {
     saveRoutine();
     expect((onUpdate.mock.calls.at(-1)?.[0].routines[0] as Routine).schedule).toBe("*/5 9-17 * * 1-5");
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    editFirst();
     fireEvent.click(screen.getByRole("button", { name: "Set frequency" }));
     fireEvent.click(screen.getByRole("radio", { name: "Hours" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));

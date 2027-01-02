@@ -183,7 +183,8 @@ describe("an installed image model", () => {
     expect(screen.getByRole("img", { name: "Image generation" })).toBeTruthy();
     expect(screen.getByText("Images")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Remove Z-Image Q4/ }));
+    fireEvent.click(screen.getByRole("button", { name: "More: Z-Image Q4" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     expect(onRemove).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog").textContent).toMatch(/Remove .*Z-Image Q4.*\?/);
 
