@@ -58,6 +58,8 @@ interface FileTabsOptions {
   /** The folder whose files the dock shows now. */
   workspaceId: string;
   chatId: string | null;
+  /** False while a chat's own folder is being looked up, when `workspaceId` names none. */
+  hasFolder: boolean;
   /** The projects and chats are read, so what is on screen is what stays there. */
   ready: boolean;
   /** False after a reload, which keeps its own place, and true after a start. */
@@ -71,7 +73,7 @@ interface FileTabsOptions {
 /** Keeps the open file tabs of each folder over a restart, until that folder is on screen again. A file that is gone or
  * cannot be read by then gets no tab.
  * `waitsFor` is the chat whose own folder has to be found first; `restored` turns true once the tabs are back. */
-export function useFileTabs({ workspaceId, chatId, ready, started, temporary, layout, onRestore }: FileTabsOptions) {
+export function useFileTabs({ workspaceId, chatId, hasFolder, ready, started, temporary, layout, onRestore }: FileTabsOptions) {
   const [waiting, setWaiting] = useState<Folders>(() => (started ? readFolders() : new Map()));
   const restore = useRef(onRestore);
   useEffect(() => {
@@ -102,8 +104,8 @@ export function useFileTabs({ workspaceId, chatId, ready, started, temporary, la
   const files = layout.panes.map(filePathOf).filter((file) => file !== null);
   const now = JSON.stringify({ files, front: layout.active && filePathOf(layout.active) } satisfies OpenFiles);
   useEffect(() => {
-    if (restored && !temporary) saveFolder(workspaceId, JSON.parse(now) as OpenFiles);
-  }, [restored, temporary, workspaceId, now]);
+    if (restored && hasFolder && !temporary) saveFolder(workspaceId, JSON.parse(now) as OpenFiles);
+  }, [restored, hasFolder, temporary, workspaceId, now]);
 
   return { restored, waitsFor };
 }
