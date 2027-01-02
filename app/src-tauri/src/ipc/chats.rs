@@ -1,12 +1,14 @@
 //! Field-level chat writes: the fields the user sets, a new or forked chat, one message, and the queues of
-//! messages waiting behind a turn. None of them rewrites a whole chat, so they cannot undo a turn's save.
+//! messages waiting behind a turn, and the files of messages not sent yet. None of them rewrites a whole chat, so they cannot undo a turn's save.
 
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use draggy_agent::task_manager::ChatSession;
 use draggy_agent::turn_history::fork_at;
-use draggy_storage::{Chat, ChatMetaPatch, Message, Storage, StorageError, StoredQueueItem};
+use draggy_storage::{
+    Chat, ChatMetaPatch, DraftFile, Message, Storage, StorageError, StoredQueueItem,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::AppHandle;
@@ -23,6 +25,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "chats:dismiss-notice" => chats_dismiss_notice);
     register!(registry, "chats:queues-load" => chats_queues_load);
     register!(registry, "chats:queues-import" => chats_queues_import);
+    register!(registry, "chats:draft-files-load" => chats_draft_files_load);
+    register!(registry, "chats:draft-files-save" => chats_draft_files_save);
 }
 
 /// Reads one argument as `T`, or answers the refusal the renderer sees.
@@ -209,6 +213,31 @@ async fn chats_queues_load(app: AppHandle, _args: Vec<Value>) -> Result<Value, I
     let empty = json!({ "success": true, "queues": {} });
     with_storage(&app, "chats", empty, |storage| {
         Ok(json!({ "success": true, "queues": storage.load_queues()? }))
+    })
+    .await
+}
+
+async fn chats_draft_files_load(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let draft = js_string(args.first());
+    with_storage(&app, "chats", closed(), move |storage| {
+        let kept = storage.load_draft_files(&draft)?;
+        Ok(json!({ "success": true, "files": kept.files, "gone": kept.gone }))
+    })
+    .await
+}
+
+/// Answers the hash of each file, or `unknown` when one came without its content and that is not stored any more.
+async fn chats_draft_files_save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let draft = js_string(args.first());
+    let files: Vec<DraftFile> = match parse(&args, 1) {
+        Ok(files) => files,
+        Err(answer) => return Ok(answer),
+    };
+    with_storage(&app, "chats", closed(), move |storage| {
+        Ok(match storage.save_draft_files(&draft, &files)? {
+            Some(hashes) => json!({ "success": true, "hashes": hashes }),
+            None => json!({ "success": false, "unknown": true }),
+        })
     })
     .await
 }

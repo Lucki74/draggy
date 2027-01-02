@@ -11,6 +11,7 @@ import type {
   LocalVoiceTtsDone,
   LocalVoiceTtsFrame,
   LocalVoiceUtterance,
+  Attachment,
 } from "../../types";
 import type { CoreAgentEvent } from "../../agent/coreBridge";
 import type { CoreTaskCommand, CoreTasksEvent } from "../../agent/coreTasks";
@@ -149,6 +150,8 @@ export interface FakeApi {
   agentTasks: Channel<CoreTasksEvent>;
   /** What `agent.task` answers as its value, by command. */
   taskValue: (command: CoreTaskCommand) => unknown;
+  /** The stored files of unsent messages, by draft. */
+  draftFiles: Map<string, (Attachment & { hash: string })[]>;
   /** The field-level chat writes the window made, in order. */
   chatCalls: { channel: "patchMeta" | "importQueues"; args: unknown[] }[];
 }
@@ -209,6 +212,7 @@ export function installFakeDraggyApi(): FakeApi {
     agentEvents,
     agentTasks,
     taskValue: () => null,
+    draftFiles: new Map(),
     chatCalls: [],
   };
   const agentCall = (channel: FakeApi["agentCalls"][number]["channel"], answer: (payload: Record<string, unknown>) => unknown) =>
@@ -369,6 +373,15 @@ export function installFakeDraggyApi(): FakeApi {
       {
         loadQueues: async () => ({ success: true, queues: {} }),
         onState: chatState.subscribe,
+        loadDraftFiles: async (draft: string) => ({ success: true, files: fake.draftFiles.get(draft) ?? [], gone: [] }),
+        saveDraftFiles: async (draft: string, files: (Omit<Attachment, "content"> & { content?: string; hash?: string })[]) => {
+          const stored = [...fake.draftFiles.values()].flat();
+          const whole = files.map((file) => ({ ...file, content: file.content ?? stored.find(({ hash }) => hash === file.hash)?.content }));
+          if (whole.some((file) => file.content === undefined)) return { success: false, unknown: true };
+          const kept = whole.map(({ name, type, content }) => ({ name, type, content: content!, hash: `hash of ${content}` }));
+          fake.draftFiles.set(draft, kept);
+          return { success: true, hashes: kept.map(({ hash }) => hash) };
+        },
         patchMeta: async (...args: unknown[]) => {
           fake.chatCalls.push({ channel: "patchMeta", args });
           return { success: true, updated: true };

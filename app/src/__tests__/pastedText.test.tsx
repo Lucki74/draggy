@@ -5,7 +5,7 @@ import ChatScreen from "../ChatScreen";
 import { toWireMessage } from "../agent/agentLoop";
 import { defaultSettings } from "../app/settings";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
-import { keepDraftFiles, MOST_SAVED_PASTE_CHARS, readDraft, updateDraft } from "../chat/composerDrafts";
+import { updateDraft } from "../chat/composerDrafts";
 import { cardText, fileNames, LONG_PASTE_CHARS, pastedFile, pastedLabel } from "../chat/pastedText";
 import { QueueCard } from "../chat/QueueCard";
 import { translations } from "../translations";
@@ -482,89 +482,15 @@ describe("what stays text in the message box", () => {
 });
 
 describe("a card after a restart", () => {
-  it("is still in an unsent message", async () => {
-    render(screenFor(chatWith()));
-    type("Why?");
-    paste(LOG);
-    cleanup();
-    vi.resetModules();
-    const drafts = await import("../chat/composerDrafts");
-    expect(drafts.readDraft("draft_new_chat").files.map((file) => file.content)).toEqual([LOG]);
-    drafts.updateDraft("draft_new_chat", () => ({ files: [] }));
-    vi.resetModules();
-    expect((await import("../chat/composerDrafts")).readDraft("draft_new_chat").files).toEqual([]);
-  });
-
-  it("comes back once after a reload, in its place among the other files", async () => {
-    installFakeDraggyApi();
-    const kept = new Map<string, string>();
-    Object.assign(window.draggy!.db!, {
-      get: async (key: string) => ({ success: true, value: kept.get(key) ?? null }),
-      set: async (key: string, value: string) => (kept.set(key, value), { success: true }),
-    });
-    const file = (name: string): Attachment => ({ name, type: "text/plain", content: name });
-    // The same text pasted twice is two cards, and the second long one is more than the browser storage takes.
-    const files = [file("plan.txt"), pastedFile(LOG, t), pastedFile(LOG, t), file("notes.txt")];
-    updateDraft("draft_c1", () => ({ files }));
-    const tooLong = pastedFile("x".repeat(MOST_SAVED_PASTE_CHARS), t);
-    updateDraft("draft_c2", () => ({ files: [tooLong] }));
-    expect(await keepDraftFiles()).toBe(true);
-    vi.resetModules();
-    const drafts = await import("../chat/composerDrafts");
-    // The chat is on screen, with the cards that survive by themselves, before the rest is read.
-    expect(drafts.readDraft("draft_c1").files).toHaveLength(2);
-    await drafts.restoreDraftFiles();
-    expect(drafts.readDraft("draft_c1").files).toEqual(files);
-    expect(drafts.readDraft("draft_c2").files).toEqual([tooLong]);
+  it("is taken over from an earlier version, which kept it in the browser storage", async () => {
+    const fake = installFakeDraggyApi();
+    localStorage.setItem("draft_old_pasted", JSON.stringify([pastedFile(LOG, t)]));
+    render(screenFor({ ...chatWith([{ id: "m1", role: "user", content: "Hi" } as Message]), id: "old" }));
+    expect(card()).toBeTruthy();
+    await waitFor(() => expect(fake.draftFiles.get("draft_old")).toMatchObject([{ content: LOG }]));
+    await waitFor(() => expect(localStorage.getItem("draft_old_pasted")).toBeNull());
+    updateDraft("draft_old", () => ({ files: [] }));
     clearFakeDraggyApi();
-    sessionStorage.clear();
-  });
-
-  it("comes back at the next reload when it could not be read at this one", async () => {
-    installFakeDraggyApi();
-    let locked = false;
-    let kept = "";
-    Object.assign(window.draggy!.db!, {
-      get: async () => (locked ? { success: false, error: "database is locked" } : { success: true, value: kept }),
-      set: async (_key: string, value: string) => ((kept = value), { success: true }),
-    });
-    const plan: Attachment = { name: "plan.txt", type: "text/plain", content: "plan" };
-    updateDraft("draft_c1", () => ({ files: [plan] }));
-    expect(await keepDraftFiles()).toBe(true);
-    for (const [unread, files] of [[true, []], [false, [plan]]] as const) {
-      locked = unread;
-      vi.resetModules();
-      const drafts = await import("../chat/composerDrafts");
-      await drafts.restoreDraftFiles();
-      expect(drafts.readDraft("draft_c1").files).toEqual(files);
-    }
-    clearFakeDraggyApi();
-    sessionStorage.clear();
-  });
-
-  const pasteInto = (key: string, length: number) => updateDraft(key, () => ({ files: [pastedFile("x".repeat(length), t)] }));
-  const savedCards = () => Object.keys(localStorage).filter((key) => key.endsWith("_pasted")).sort();
-
-  it("is left out once the drafts together hold too much, and no older card comes back for it", () => {
-    pasteInto("draft_c1", MOST_SAVED_PASTE_CHARS * 0.6);
-    pasteInto("draft_c2", MOST_SAVED_PASTE_CHARS * 0.3);
-    expect(savedCards()).toEqual(["draft_c1_pasted", "draft_c2_pasted"]);
-    pasteInto("draft_c2", MOST_SAVED_PASTE_CHARS * 0.5);
-    expect(savedCards()).toEqual(["draft_c1_pasted"]);
-    pasteInto("draft_c1", 5000);
-    pasteInto("draft_c2", MOST_SAVED_PASTE_CHARS * 0.5);
-    expect(savedCards()).toEqual(["draft_c1_pasted", "draft_c2_pasted"]);
-  });
-
-  it("does not leave an older card behind when the storage refuses the new one", () => {
-    pasteInto("draft_c1", 5000);
-    const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("quota");
-    });
-    pasteInto("draft_c1", 6000);
-    refuse.mockRestore();
-    expect(savedCards()).toEqual([]);
-    expect(readDraft("draft_c1").files[0].content).toHaveLength(6000);
   });
 
   it("is shown in a sent message, and opens there", async () => {

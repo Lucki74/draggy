@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import App from "../App";
 import { runAgentTurn } from "../agent/agentLoop";
-import { readDraft, updateDraft } from "../chat/composerDrafts";
+import { keepDraftFiles, readDraft, updateDraft } from "../chat/composerDrafts";
 import { askToReload, isReloadKey, page, providePageInPane } from "../reload/reload";
 import { ReloadGuard } from "../reload/ReloadGuard";
 import { holdReload, whileUnfinished } from "../reload/unfinished";
@@ -27,6 +27,7 @@ vi.mock("../terminal/xtermView", () => ({
 const en = translations.en;
 const load = vi.fn();
 let stops: (() => void)[] = [];
+let fake: ReturnType<typeof installFakeDraggyApi>;
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
 const press = async (keys: KeyboardEventInit = { key: "r", ctrlKey: true }, target: Element = document.body) => {
@@ -41,7 +42,7 @@ beforeEach(() => {
   vi.spyOn(page, "load").mockImplementation(load);
   system("Mozilla/5.0 (X11; Linux x86_64)");
   localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
-  installFakeDraggyApi();
+  fake = installFakeDraggyApi();
 });
 
 afterEach(async () => {
@@ -289,14 +290,20 @@ describe("the app after a reload", () => {
     act(() => updateDraft("draft_old", () => ({ files: [file] })));
     // The page's memory is gone once it loads, so only what is saved by then comes back.
     let saved: string[] = [];
-    load.mockImplementation(() => (saved = Object.values({ ...localStorage })));
+    let files = new Map();
+    load.mockImplementation(() => {
+      saved = Object.values({ ...localStorage });
+      files = new Map(fake.draftFiles);
+    });
     fireEvent.change(box(), { target: { value: "half a thought, just typed" } });
     fireEvent.keyDown(box(), { key: "r", ctrlKey: true });
     await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
     expect(saved).toContain("half a thought, just typed");
 
-    before.unmount();
     act(() => updateDraft("draft_old", () => ({ files: [] })));
+    await keepDraftFiles();
+    before.unmount();
+    fake.draftFiles = files;
     mount();
     expect(await screen.findByText("words of Older")).toBeTruthy();
     expect(box().value).toBe("half a thought, just typed");

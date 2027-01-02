@@ -10,6 +10,7 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
 use crate::js::now_millis;
+use crate::research::table_exists;
 use crate::{Storage, StorageError};
 
 static INCOMING: AtomicU64 = AtomicU64::new(0);
@@ -117,20 +118,48 @@ pub(crate) fn read_blob(blob_dir: &Path, hash: &str) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&read_bytes(blob_dir, hash)?).into_owned())
 }
 
-/// Deletes blob files and rows no attachment references any more. A file that will not delete does not stop the rest.
+/// Deletes blob files and rows that no message and no draft uses any more. A file that will not delete does not stop the rest.
 pub(crate) fn collect_garbage(conn: &Connection, blob_dir: &Path) -> Result<usize, StorageError> {
+    let drafts = match table_exists(conn, "draft_files")? {
+        true => " AND hash NOT IN (SELECT blob_hash FROM draft_files)",
+        false => "",
+    };
     let orphans: Vec<String> = {
-        let mut statement = conn.prepare(
-            "SELECT hash FROM blobs WHERE hash NOT IN (SELECT blob_hash FROM attachments)",
-        )?;
+        let mut statement = conn.prepare(&format!(
+            "SELECT hash FROM blobs WHERE hash NOT IN (SELECT blob_hash FROM attachments){drafts}"
+        ))?;
         statement
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
+    remove_blobs(conn, blob_dir, &orphans)?;
+    let videos = crate::videos::collect_video_garbage(conn, blob_dir)?;
+    Ok(orphans.len() + videos)
+}
 
+/// Deletes those of these blobs that no message and no draft uses. Needs the table of the drafts' files.
+pub(crate) fn drop_unused(
+    conn: &Connection,
+    blob_dir: &Path,
+    hashes: &[String],
+) -> Result<(), StorageError> {
+    let mut used = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM attachments WHERE blob_hash = ?1)
+             OR EXISTS (SELECT 1 FROM draft_files WHERE blob_hash = ?1)",
+    )?;
+    let mut unused = Vec::new();
+    for hash in hashes {
+        if !used.query_row([hash], |row| row.get(0))? {
+            unused.push(hash.clone());
+        }
+    }
+    remove_blobs(conn, blob_dir, &unused)
+}
+
+fn remove_blobs(conn: &Connection, blob_dir: &Path, hashes: &[String]) -> Result<(), StorageError> {
     // One commit for all. The rows go only at the end, so files a crash leaves behind are tried again.
     let tx = conn.unchecked_transaction()?;
-    for hash in &orphans {
+    for hash in hashes {
         tx.prepare_cached("DELETE FROM blobs WHERE hash = ?1")?
             .execute([hash])?;
         if let Err(error) = remove_if_present(&blob_path(blob_dir, hash)) {
@@ -138,8 +167,7 @@ pub(crate) fn collect_garbage(conn: &Connection, blob_dir: &Path) -> Result<usiz
         }
     }
     tx.commit()?;
-    let videos = crate::videos::collect_video_garbage(conn, blob_dir)?;
-    Ok(orphans.len() + videos)
+    Ok(())
 }
 
 fn remove_if_present(path: &Path) -> std::io::Result<()> {

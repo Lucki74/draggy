@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type SetStateAction } from "react";
 import type { Attachment, ChatSession } from "../types";
-import { logRendererEvent, logSwallow } from "../logger";
+import { uiFill } from "../i18n";
+import { logSwallow } from "../logger";
 import { writeLocalStorage } from "../utils";
+import { loadDraftFiles, saveDraftFiles } from "./draftFileStore";
 import { isPasted } from "./pastedText";
 
 /** What the user has typed and attached but not sent. It belongs to a chat, not to the composer on screen,
- * so it stays put when another chat opens. Typed and pasted text survives a restart, other attachments only a reload. */
+ * so it stays put when another chat opens, and is there again after a restart. */
 
 export interface Draft {
   text: string;
@@ -54,11 +56,8 @@ function storedText(key: string): string {
   }
 }
 
-const PASTED_SUFFIX = "_pasted";
-const pastedKey = (key: string) => `${key}${PASTED_SUFFIX}`;
-
-/** What the pasted text of all drafts together may take. The app's settings and typed drafts share the same few megabytes. */
-export const MOST_SAVED_PASTE_CHARS = 1_000_000;
+/** Where earlier versions kept the pasted text of a draft. */
+const pastedKey = (key: string) => `${key}_pasted`;
 
 function storedPastes(key: string): Attachment[] {
   try {
@@ -70,30 +69,7 @@ function storedPastes(key: string): Attachment[] {
   }
 }
 
-/** The characters that the pasted text of the other drafts takes. */
-function savedElsewhere(key: string): number {
-  let total = 0;
-  for (let index = 0; index < localStorage.length; index++) {
-    const other = localStorage.key(index)!;
-    if (other.endsWith(PASTED_SUFFIX) && other !== pastedKey(key)) total += localStorage.getItem(other)!.length;
-  }
-  return total;
-}
-
-function savePastes(key: string, files: Attachment[]): void {
-  if (memoryOnly(key)) return;
-  const pasted = files.filter(isPasted);
-  const saved = JSON.stringify(pasted);
-  try {
-    if (pasted.length > 0 && savedElsewhere(key) + saved.length <= MOST_SAVED_PASTE_CHARS && writeLocalStorage(pastedKey(key), saved)) return;
-    // Also when there was no room: the entry from before would bring back a card that is outdated.
-    localStorage.removeItem(pastedKey(key));
-  } catch (error) {
-    logSwallow("chat", error, "without storage no pasted text was saved either");
-  }
-}
-
-/** The files attached to all drafts together. */
+/** The files attached to all drafts that were open since the start. */
 export const draftFiles = (): Attachment[] => [...drafts.values()].flatMap((draft) => draft.files);
 
 export function readDraft(key: string): Draft {
@@ -131,8 +107,62 @@ export function updateDraft(key: string, change: (draft: Draft) => Partial<Draft
     if (after.text) pendingSaves.set(key, setTimeout(() => saveText(key), SAVE_DELAY_MS));
     else saveText(key);
   }
-  if (after.files !== before.files) savePastes(key, after.files);
+  if (after.files !== before.files && after.files.length + before.files.length > 0 && !memoryOnly(key)) {
+    unsaved.add(key);
+    void syncFiles(key);
+  }
+  tell();
+}
+
+function tell(): void {
   for (const listener of [...listeners]) listener();
+}
+
+/** Drafts whose files changed since they were last stored. */
+const unsaved = new Set<string>();
+/** Drafts whose stored files were read. Before that a save would overwrite files nobody has seen. */
+const fetched = new Set<string>();
+const syncing = new Map<string, Promise<void>>();
+
+/** Brings back the files a draft had before a restart, then stores the ones it has now. */
+function syncFiles(key: string): Promise<void> {
+  if (memoryOnly(key) || !window.draggy?.chats || (fetched.has(key) && !unsaved.has(key))) return Promise.resolve();
+  let work = syncing.get(key);
+  if (!work) {
+    work = (async () => {
+      try {
+        if (!fetched.has(key)) await fetchFiles(key);
+        while (unsaved.has(key)) {
+          unsaved.delete(key);
+          try {
+            await saveDraftFiles(key, drafts.get(key)?.files ?? []);
+          } catch (error) {
+            unsaved.add(key);
+            throw error;
+          }
+        }
+        localStorage.removeItem(pastedKey(key));
+      } catch (error) {
+        logSwallow("chat", error, "the files stay in memory, and the next change stores them again");
+      } finally {
+        syncing.delete(key);
+      }
+    })();
+    syncing.set(key, work);
+  }
+  return work;
+}
+
+async function fetchFiles(key: string): Promise<void> {
+  const { files, gone } = await loadDraftFiles(key);
+  fetched.add(key);
+  const draft = drafts.get(key);
+  if (!draft) return;
+  if (draft.files.length > 0 || gone.length > 0) unsaved.add(key);
+  if (files.length === 0 && gone.length === 0) return;
+  const refused = [...gone.map((name) => uiFill("draftFileGone", { name })), ...draft.refused];
+  drafts.set(key, { ...draft, files: [...files, ...draft.files], refused });
+  tell();
 }
 
 /** The draft of a chat that may have been left, or sent its first message, since the key was last looked up. */
@@ -160,10 +190,14 @@ export function returnToDraft(chatId: string, text: string, files: Attachment[] 
   }));
 }
 
-/** Text that is safely stored need not stay in memory. Attachments and refusals have no other place. */
+/** Text that is safely stored need not stay in memory. Attachments are big to fetch again, and refusals have no other place. */
 function releaseDraft(key: string): void {
   const draft = drafts.get(key);
-  if (saveText(key) && draft?.files.length === 0 && draft.reading.length === 0 && draft.refused.length === 0) drafts.delete(key);
+  if (!saveText(key) || unsaved.has(key) || syncing.has(key)) return;
+  if (draft?.files.length === 0 && draft.reading.length === 0 && draft.refused.length === 0) {
+    drafts.delete(key);
+    fetched.delete(key);
+  }
 }
 
 /** Writes text typed in the last moment, which the pause in typing had not saved yet. */
@@ -171,49 +205,10 @@ export function saveDraftTexts(): void {
   for (const key of [...pendingSaves.keys()]) saveText(key);
 }
 
-/** Holds the attachments of every draft while the window reloads. Local storage is too small for pictures. */
-const FILES_KEY = "draggy_reload_draft_files";
-
-/** Puts attachments where the reloaded page finds them. False when one could not be kept, as one that is still being read. */
+/** Stores the attachments of every draft before the page goes. False when one could not be, as one that is still being read. */
 export async function keepDraftFiles(): Promise<boolean> {
-  const files = Object.fromEntries([...drafts].filter(([key, draft]) => draft.files.length > 0 && !memoryOnly(key)).map(([key, draft]) => [key, draft.files]));
-  const allRead = [...drafts.values()].every((draft) => draft.reading.length === 0);
-  if (Object.keys(files).length === 0) return allRead;
-  try {
-    const answer = await window.draggy?.db?.set(FILES_KEY, JSON.stringify(files));
-    if (!answer?.success) {
-      logRendererEvent("chat", "WARN", "attachments not kept for the reload", { reason: answer?.error ?? "" });
-      return false;
-    }
-    sessionStorage.setItem(FILES_KEY, "kept");
-    return allRead;
-  } catch (error) {
-    logSwallow("chat", error, "the user is asked before the attachments are lost");
-    return false;
-  }
-}
-
-/** Gives the drafts back the attachments they had before the reload, then drops the copy. */
-export async function restoreDraftFiles(): Promise<void> {
-  try {
-    if (sessionStorage.getItem(FILES_KEY) === null) return;
-    sessionStorage.removeItem(FILES_KEY);
-    const saved = await window.draggy?.db?.get(FILES_KEY);
-    if (!saved?.success) {
-      // Unread is not "none": the copy stays, for the next reload to give back.
-      sessionStorage.setItem(FILES_KEY, "kept");
-      throw new Error(saved?.error);
-    }
-    const files = JSON.parse(saved.value || "{}") as Record<string, Attachment[]>;
-    // Pasted text also survives by itself, so its card may be back already.
-    const same = (one: Attachment) => (other: Attachment) => one.type === other.type && one.name === other.name && one.content === other.content;
-    for (const [key, kept] of Object.entries(files)) {
-      updateDraft(key, (draft) => ({ files: [...kept, ...draft.files.filter((file) => !kept.some(same(file)))] }));
-    }
-    await window.draggy?.db?.set(FILES_KEY, "");
-  } catch (error) {
-    logSwallow("chat", error, "the draft comes back without its attachments");
-  }
+  await Promise.all([...unsaved, ...syncing.keys()].map(syncFiles));
+  return unsaved.size === 0 && [...drafts.values()].every((draft) => draft.reading.length === 0);
 }
 
 const subscribe = (listener: () => void) => {
@@ -242,6 +237,7 @@ export function useDraft(chatId: string, key: string) {
   useEffect(() => {
     keyOfChat.set(chatId, key);
     deletedChats.delete(chatId);
+    void syncFiles(key);
     return () => releaseDraft(key);
   }, [chatId, key]);
 
