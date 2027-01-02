@@ -31,23 +31,24 @@ exec 3>&-
     sleep 0.5
   done
   trap '' TERM
-  kill -s TERM -- "-$run"
+  # Without the --, which the kill of busybox does not know.
+  kill -TERM "-$run"
   sleep 1
-  kill -s KILL -- "-$run"
+  kill -KILL "-$run"
   exit "$why"
 ) >/dev/null &
 watch=$!
 wait "$run"
 code=$?
 # What the command left in the background is root's as well, so the run lasts until that has ended too.
-while kill -s 0 -- "-$run" && kill -0 "$watch"; do sleep 0.2; done
+while kill -0 "-$run" && kill -0 "$watch"; do sleep 0.2; done
 kill "$watch"
 wait "$watch"
 why=$?
 # A program that left the group can hold the output open for good. The rest of it gets two seconds.
 tries=20
 while [ "$tries" -gt 0 ] && kill -0 "$output"; do tries=$((tries - 1)); sleep 0.1; done
-kill -s KILL "$output"
+kill -KILL "$output"
 wait "$output"
 echo
 echo "$token end $code $why"
