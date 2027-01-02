@@ -570,6 +570,20 @@ describe("the Providers page", () => {
     expect(api.update).toHaveBeenCalledTimes(changes + 1);
   });
 
+  it("leaves every model off when the user ticked one and took it away again while the server answered", async () => {
+    const api = stubMain({ servers: [lmStudio] });
+    let answer: (value: unknown) => void = () => {};
+    page();
+    await expand("LM Studio");
+    api.models.mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
+    fireEvent.click(await screen.findByRole("button", { name: "Use LM Studio" }));
+    await waitFor(() => expect(api.models).toHaveBeenCalled());
+    await api.update("lmstudio", { pinnedModels: [], seenModels: ["m-1", "m-2"] });
+    answer(listed(["m-1", "m-2"]));
+    await settled();
+    expect((await api.list())[0].pinnedModels).toEqual([]);
+  });
+
   it("does not switch on a keyed provider that has no key yet, even when it lists models", async () => {
     const api = stubMain({ catalog: [entry("openai")] });
     api.add.mockImplementation(async () => ({ success: true, instance: instance("openai") }) as never);
