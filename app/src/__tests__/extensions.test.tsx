@@ -403,6 +403,26 @@ describe("a server somewhere else", () => {
       expect(signIn).toHaveBeenCalledWith("tickets");
     });
 
+    it("does not show the last answer of a deleted server under a new one of the same name", async () => {
+      stubBridge({
+        reach: async () => ({ success: true, state: state("error", REFUSED) }),
+        setEnabled: () => new Promise<object>(() => {}),
+        forget: async () => ({ success: true }),
+      });
+      const list = (enabled: string[], saved = config) => <RemoteServers config={saved} enabled={enabled} t={t} onChanged={() => {}} />;
+      const { rerender } = render(list(["tickets"]));
+      expect(await screen.findByText(t("backendMcpRefused"))).toBeTruthy();
+      await act(async () => screen.getByRole("button", { name: /Actions for .*Tickets/ }).click());
+      await act(async () => screen.getByRole("menuitem", { name: "Delete" }).click());
+      await act(async () => within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }).click());
+
+      rerender(list([], {} as typeof config));
+      rerender(list([]));
+      await act(async () => screen.getByRole("switch", { name: "Tickets" }).click());
+      expect(row()).toContain("Connecting…");
+      expect(screen.queryByText(t("backendMcpRefused"))).toBeNull();
+    });
+
     it("moves the switch at once, and it can go back while the server has not answered", async () => {
       let answer = (_: object) => {};
       const setEnabled = vi.fn((_: string, on: boolean) => (on ? new Promise<object>((resolve) => (answer = resolve)) : Promise.resolve({ success: true, ids: [] })));
