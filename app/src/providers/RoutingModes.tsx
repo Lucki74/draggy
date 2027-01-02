@@ -7,7 +7,7 @@ import { setRoutingMode } from "./useProviders";
 /** The mode the chosen model runs in, switched from the chat's model picker. */
 export function RoutingModes({ instance, model, t }: { instance: ProviderInstance; model: string; t: (key: string) => string }) {
   const ref = parseRef(model);
-  if (ref.kind !== "remote") return null;
+  if (ref.kind !== "remote" || instance.routingUnread) return null;
   // The core reads the rules under the id without its web search suffix.
   const modelId = ref.modelId.replace(/:online$/, "");
   const { mode } = rulesFor(instance.routing, modelId);

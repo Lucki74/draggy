@@ -622,6 +622,33 @@
       ]
     },
     {
+      "name": "Anthropic: a full context window is a length too",
+      "input": {
+        "protocol": "anthropic",
+        "chunks": [
+          "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+          "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+          "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"cut\"}}\n\n",
+          "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"},\"usage\":{\"output_tokens\":5}}\n\n",
+          "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "cut"
+        },
+        {
+          "type": "finish",
+          "reason": "length",
+          "usage": {
+            "prompt_tokens": 10,
+            "output_tokens": 5
+          }
+        }
+      ]
+    },
+    {
       "name": "Anthropic: a redacted thinking block is kept as signed",
       "input": {
         "protocol": "anthropic",
@@ -958,6 +985,73 @@
           "usage": {
             "prompt_tokens": 0,
             "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemini: a reply its request had no room for is a length",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"cut\"}]},\"finishReason\":\"CONTINUATION\"}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "cut"
+        },
+        {
+          "type": "finish",
+          "reason": "length",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemini: a call the model garbled is an error that says so, not an empty reply",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unknown-error",
+            "status": 200,
+            "message": "The reply ended early (MALFORMED_FUNCTION_CALL).",
+            "providerMessage": "The reply ended early (MALFORMED_FUNCTION_CALL)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemini: an ending nobody knows yet is named, after the text that came",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hel\"}]},\"finishReason\":\"SOMETHING_NEW\"}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "Hel"
+        },
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unknown-error",
+            "status": 200,
+            "message": "The reply ended early (SOMETHING_NEW).",
+            "providerMessage": "The reply ended early (SOMETHING_NEW)."
           }
         }
       ]

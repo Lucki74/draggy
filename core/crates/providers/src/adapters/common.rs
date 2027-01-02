@@ -173,6 +173,18 @@ pub fn refusal(message: &str) -> ProviderError {
     }
 }
 
+/// The failure of an answer the provider ended for a reason of its own, which is named.
+pub fn ended_early(reason: &str) -> ProviderError {
+    let message = format!("The reply ended early ({reason}).");
+    ProviderError {
+        kind: ErrorKind::UnknownError,
+        status: Some(200),
+        message: Some(message.clone()),
+        provider_message: Some(message),
+        retry_after: None,
+    }
+}
+
 /// The failure of a hosted tool the model ran on its own: Draggy never offered one, so the turn ends. The reference
 /// names the tool in the message and leaves the status at 0 with an empty provider message.
 pub fn hosted(tool: &str) -> ProviderError {

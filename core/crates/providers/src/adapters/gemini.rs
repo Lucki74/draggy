@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use super::common::{
     Connection, Decoder, Flow, ListedModel, Stream, arguments_object, budget_of, cut_off,
-    function_tools, hosted, level_of, non_empty, output_limit, parse_data_url, refusal,
-    stream_piece, text_of, text_or_empty, think_of,
+    ended_early, function_tools, hosted, level_of, non_empty, output_limit, parse_data_url,
+    refusal, stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -632,8 +632,12 @@ fn finish_of(turn: &Turn) -> Result<FinishReason, ProviderError> {
     if REFUSALS.contains(&finish) {
         return Err(refusal_of(finish));
     }
-    if finish == "MAX_TOKENS" {
+    if matches!(finish, "MAX_TOKENS" | "CONTINUATION") {
         return Ok(FinishReason::Length);
+    }
+    // Any other ending is no answer: a garbled call, a reply in no language it may write, or a reason added later.
+    if !matches!(finish, "" | "STOP" | "FINISH_REASON_UNSPECIFIED") {
+        return Err(ended_early(finish));
     }
     Ok(if turn.calls.is_empty() {
         FinishReason::Stop

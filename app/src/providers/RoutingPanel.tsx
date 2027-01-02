@@ -215,6 +215,15 @@ export function RoutingPanel({ instance, models, providers, t }: { instance: Pro
   const routing = rulesFor(rules, scope);
   const order = orderOf(routing);
   const set = (patch: Partial<Routing>) => void save(withRouting(rules, scope, { ...routing, ...patch }));
+  if (instance.routingUnread) {
+    return (
+      <Section title={t("routing")}>
+        <p role="status" className="px-3.5 py-2.5 text-[0.8125rem] text-text-secondary">
+          {t("routingUnread")}
+        </p>
+      </Section>
+    );
+  }
   const setOrder = (patch: { serviceTier?: ServiceTier; sort?: RoutingSort }) => set({ ...order, ...patch, mode: "custom" });
 
   // Hundreds of models are listed, so only those in the picker or with rules already are offered.

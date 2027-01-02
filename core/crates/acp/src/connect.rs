@@ -321,7 +321,7 @@ fn direct(
                 api_key,
                 routing: instance
                     .as_ref()
-                    .and_then(|instance| instance.routing.clone()),
+                    .and_then(|instance| Some(instance.routing.as_ref()?.in_force())),
                 headers: instance
                     .and_then(|instance| instance.headers)
                     .unwrap_or_default(),
