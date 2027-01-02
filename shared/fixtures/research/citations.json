@@ -45,6 +45,12 @@
       "expected": ""
     },
     {
+      "name": "marks stay on their letters",
+      "fn": "normaliseForMatch",
+      "input": "เปลี่ยน हिन्दी ❤️ ok",
+      "expected": "เปลี่ยน हिन्दी ok"
+    },
+    {
       "name": "quote found as whole words",
       "fn": "quoteAppears",
       "input": {
@@ -153,6 +159,204 @@
       "expected": "unverified"
     },
     {
+      "name": "chinese quote on the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "海平面平均每年上升3.7毫米",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "chinese quote across a comma and a line break",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "过去十年，海平面\n平均每年上升",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "chinese quote with another number",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "海平面平均每年上升9.2毫米",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "near"
+    },
+    {
+      "name": "chinese quote made up from words of the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "科学家认为海冰面积平均每年上升",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "chinese quote joined from two sentences",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "全球气候变化是最有效的办法",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "chinese quote about something else",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "该公司去年的收入增长了百分之五",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "chinese phrase too short to prove anything",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "海平面",
+        "page": "全球气候变化正在加快。过去十年，海平面平均每年上升3.7毫米，北极海冰面积持续减少。科学家认为，减少碳排放是最有效的办法。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "japanese quote on the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "若い世代の割合は減り続けている",
+        "page": "東京都の人口は2024年に1400万人を超えた。高齢化が進み、若い世代の割合は減り続けている。コンピュータの利用は広がった。"
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "japanese quote that says the opposite",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "若い世代の割合は増え続けている",
+        "page": "東京都の人口は2024年に1400万人を超えた。高齢化が進み、若い世代の割合は減り続けている。コンピュータの利用は広がった。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "japanese quote about something else",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "大阪の観光客は過去最高を記録した",
+        "page": "東京都の人口は2024年に1400万人を超えた。高齢化が進み、若い世代の割合は減り続けている。コンピュータの利用は広がった。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "one japanese loan word is too short",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "コンピュータ",
+        "page": "東京都の人口は2024年に1400万人を超えた。高齢化が進み、若い世代の割合は減り続けている。コンピュータの利用は広がった。"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "thai quote on the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "การเปลี่ยนแปลงสภาพภูมิอากาศทำให้น้ำท่วมบ่อยขึ้น",
+        "page": "ประเทศไทยมีประชากรประมาณ ๖๖ ล้านคน การเปลี่ยนแปลงสภาพภูมิอากาศทำให้น้ำท่วมบ่อยขึ้น รัฐบาลจึงสร้างเขื่อนเพิ่มอีกสามแห่ง"
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "thai quote that says the opposite",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "น้ำท่วมทำให้รัฐบาลเปลี่ยนแปลงสภาพประเทศไทย",
+        "page": "ประเทศไทยมีประชากรประมาณ ๖๖ ล้านคน การเปลี่ยนแปลงสภาพภูมิอากาศทำให้น้ำท่วมบ่อยขึ้น รัฐบาลจึงสร้างเขื่อนเพิ่มอีกสามแห่ง"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "thai quote about something else",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "ราคาทองคำในตลาดโลกลดลงเมื่อวานนี้",
+        "page": "ประเทศไทยมีประชากรประมาณ ๖๖ ล้านคน การเปลี่ยนแปลงสภาพภูมิอากาศทำให้น้ำท่วมบ่อยขึ้น รัฐบาลจึงสร้างเขื่อนเพิ่มอีกสามแห่ง"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "thai number cut short",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "ประเทศไทยมีประชากรประมาณ ๖",
+        "page": "ประเทศไทยมีประชากรประมาณ ๖๖ ล้านคน การเปลี่ยนแปลงสภาพภูมิอากาศทำให้น้ำท่วมบ่อยขึ้น รัฐบาลจึงสร้างเขื่อนเพิ่มอีกสามแห่ง"
+      },
+      "expected": "near"
+    },
+    {
+      "name": "one thai word is too short",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "ประเทศ",
+        "page": "ประเทศไทยมีประชากรประมาณ ๖๖ ล้านคน การเปลี่ยนแปลงสภาพภูมิอากาศทำให้น้ำท่วมบ่อยขึ้น รัฐบาลจึงสร้างเขื่อนเพิ่มอีกสามแห่ง"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "khmer quote on the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "ទីក្រុងភ្នំពេញជារដ្ឋធានី",
+        "page": "ប្រទេសកម្ពុជាមានប្រជាជនប្រហែលដប់ប្រាំពីរលាននាក់ ហើយទីក្រុងភ្នំពេញជារដ្ឋធានី"
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "korean quote on the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "서울의 인구는 줄고 있다",
+        "page": "통계에 따르면 서울의 인구는 줄고 있다."
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "two korean words are too short",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "서울의 인구는",
+        "page": "통계에 따르면 서울의 인구는 줄고 있다."
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "hindi quote on the page",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "शहरों में पानी की कमी",
+        "page": "भारत की जनसंख्या तेज़ी से बढ़ रही है और शहरों में पानी की कमी है"
+      },
+      "expected": "verified"
+    },
+    {
+      "name": "two hindi words are too short",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "जनसंख्या तेज़ी",
+        "page": "भारत की जनसंख्या तेज़ी से बढ़ रही है और शहरों में पानी की कमी है"
+      },
+      "expected": "unverified"
+    },
+    {
+      "name": "mixed latin and chinese quote",
+      "fn": "judgeCitation",
+      "input": {
+        "quote": "OpenAI 在2024年发布了新模型",
+        "page": "报道称，OpenAI在 2024 年发布了新模型。"
+      },
+      "expected": "verified"
+    },
+    {
       "name": "query key drops filler and sorts",
       "fn": "normaliseQuery",
       "input": "What is the Best way to compare Rust vs Go?",
@@ -175,6 +379,36 @@
       "fn": "normaliseQuery",
       "input": "what is the",
       "expected": ""
+    },
+    {
+      "name": "query key keeps the signs of a language name",
+      "fn": "normaliseQuery",
+      "input": "C++ vs Java",
+      "expected": "c++ java"
+    },
+    {
+      "name": "query key of the plain letter",
+      "fn": "normaliseQuery",
+      "input": "C vs Java",
+      "expected": "c java"
+    },
+    {
+      "name": "query key of c sharp",
+      "fn": "normaliseQuery",
+      "input": "C# vs Java",
+      "expected": "c# java"
+    },
+    {
+      "name": "query key drops signs on their own",
+      "fn": "normaliseQuery",
+      "input": "#rust + go",
+      "expected": "go rust"
+    },
+    {
+      "name": "query key in thai keeps its marks",
+      "fn": "normaliseQuery",
+      "input": "น้ำท่วม 2026?",
+      "expected": "2026 น้ําท่วม"
     },
     {
       "name": "url tracking params",

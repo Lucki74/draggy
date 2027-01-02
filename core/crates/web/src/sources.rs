@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
+use draggy_js::words::word_key;
 use serde_json::Value;
 
 use crate::http::{HttpClient, HttpError, HttpRequest, Method};
@@ -344,16 +345,6 @@ pub fn parse_crossref(body: &str) -> Result<Vec<SourceResult>, serde_json::Error
         .collect())
 }
 
-/// The title key used when a row has no DOI: lowercase words joined by one space.
-fn title_key(title: &str) -> String {
-    title
-        .to_lowercase()
-        .split(|ch: char| !ch.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Sets an empty optional field from the duplicate, as `||=` does.
 fn fill_opt(slot: &mut Option<String>, value: &Option<String>) {
     if slot.is_none() {
@@ -362,6 +353,7 @@ fn fill_opt(slot: &mut Option<String>, value: &Option<String>) {
 }
 
 /// Interleaves the provider lists by rank, then keeps the first row for each DOI (or title when there is no DOI).
+/// A title without a letter or digit says nothing, so such a row is never merged.
 pub fn merge_papers(lists: &[Vec<SourceResult>]) -> Vec<SourceResult> {
     let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -370,10 +362,12 @@ pub fn merge_papers(lists: &[Vec<SourceResult>]) -> Vec<SourceResult> {
         for list in lists {
             let Some(row) = list.get(rank) else { continue };
             let key = match &row.doi {
-                Some(doi) => doi.clone(),
-                None => format!("t:{}", title_key(&row.title)),
+                Some(doi) => Some(doi.clone()),
+                None => Some(word_key(&row.title))
+                    .filter(|title| !title.is_empty())
+                    .map(|title| format!("t:{title}")),
             };
-            if let Some(&index) = seen.get(&key) {
+            if let Some(&index) = key.as_ref().and_then(|key| seen.get(key)) {
                 let first = &mut out[index];
                 if first.snippet.is_empty() {
                     first.snippet.clone_from(&row.snippet);
@@ -388,7 +382,9 @@ pub fn merge_papers(lists: &[Vec<SourceResult>]) -> Vec<SourceResult> {
                 }
                 continue;
             }
-            seen.insert(key, out.len());
+            if let Some(key) = key {
+                seen.insert(key, out.len());
+            }
             out.push(row.clone());
         }
     }

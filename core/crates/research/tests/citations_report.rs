@@ -140,3 +140,12 @@ fn prose_brackets_and_nested_code_fences_are_not_citations() {
     assert_eq!(check.citations, 2);
     assert!(check.passed, "{check:?}");
 }
+
+#[test]
+fn sentences_of_scripts_without_spaces_need_a_source_too() {
+    let report = "海平面平均每年上升三点七毫米。[n1]北极海冰面积在过去十年里持续减少。为什么会这样？\n\n若い世代の割合は減り続けている [n2]。";
+    let check = verify_report(report, &notes());
+    assert_eq!(check.supported, 2, "{check:?}");
+    assert_eq!(check.uncited, ["北极海冰面积在过去十年里持续减少。"]);
+    assert!(!check.passed);
+}

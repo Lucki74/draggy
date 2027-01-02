@@ -875,6 +875,44 @@ fn sources_merge_keeps_one_row_per_doi() {
     );
 }
 
+fn untraced_paper(title: &str, pdf: &str) -> sources::SourceResult {
+    sources::SourceResult {
+        title: title.to_owned(),
+        pdf: Some(pdf.to_owned()),
+        ..sources::SourceResult::default()
+    }
+}
+
+#[test]
+fn sources_merge_tells_titles_in_every_script_apart() {
+    let titles = [
+        "Глубокое обучение в медицине",
+        "Климат Арктики",
+        "История русского языка",
+        "深度学习综述",
+        "气候变化研究",
+        "การเปลี่ยนแปลงสภาพภูมิอากาศ",
+        "???",
+        "—",
+    ];
+    let rows: Vec<_> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| untraced_paper(title, &format!("https://example.org/{index}.pdf")))
+        .collect();
+    assert_eq!(sources::merge_papers(std::slice::from_ref(&rows)), rows);
+}
+
+#[test]
+fn sources_merge_finds_the_same_title_again_in_every_script() {
+    let first = ["Климат Арктики", "深度学习：综述", "Étude du climat"];
+    let again = ["КЛИМАТ АРКТИКИ.", "深度学习 综述", "E\u{301}tude du climat"];
+    let rows = |titles: [&str; 3]| titles.map(|title| untraced_paper(title, "")).to_vec();
+    let merged = sources::merge_papers(&[rows(first), rows(again)]);
+    let titles: Vec<_> = merged.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, first);
+}
+
 /// The JS `normalises DOI spellings` test.
 #[test]
 fn sources_normalise_doi_spellings() {
