@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -188,18 +188,30 @@ fn a_server_with_a_key_is_found_and_says_it_needs_one() {
 
 #[test]
 fn trying_every_port_finds_the_open_ones_and_stops_in_time() {
-    let port = serve(false, |_| Reply::HangUp);
+    let (local_v4, local_v6) = (
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    );
+    let open = [
+        (local_v4, 8001),
+        (local_v6, 8002),
+        (local_v4, 8003),
+        (local_v6, 8003),
+    ];
     let started = Instant::now();
     let asked = Mutex::new(0usize);
-    let found = sweep(Duration::from_secs(20), |tried| {
+    let found = sweep(Duration::from_secs(20), |host, port| {
         *asked.lock().unwrap() += 1;
-        tried == port
+        open.contains(&(host, port))
     });
-    let address = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    assert_eq!(found, [Listener { address, port }]);
+    // A port open at both addresses is listed once, at the one every server answers.
+    let listed = open[..3]
+        .iter()
+        .map(|&(address, port)| Listener { address, port });
+    assert_eq!(found, listed.collect::<Vec<_>>());
     assert!(*asked.lock().unwrap() > 60_000);
     // Each closed port takes 100 ms here, as on Windows, so the limit ends it long before the last one.
-    sweep(Duration::from_millis(500), |_| {
+    sweep(Duration::from_millis(500), |_, _| {
         thread::sleep(Duration::from_millis(100));
         false
     });

@@ -143,9 +143,13 @@ pub fn from_windows_netstat(text: &str) -> Vec<Listener> {
         .collect()
 }
 
-/// Where the table cannot be read: tries every port on loopback until `limit` is over, lowest first.
-/// `connects` says whether a connection to the port was accepted; nothing is sent over it.
-pub fn sweep(limit: Duration, connects: impl Fn(u16) -> bool + Sync) -> Vec<Listener> {
+/// Where the table cannot be read: tries every port on loopback until `limit` is over, lowest first, and on `::1` only
+/// where 127.0.0.1 is closed. `connects` says whether a connection was accepted; nothing is sent over it.
+pub fn sweep(limit: Duration, connects: impl Fn(IpAddr, u16) -> bool + Sync) -> Vec<Listener> {
+    let loopback = [
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(Ipv6Addr::LOCALHOST),
+    ];
     let until = Instant::now() + limit;
     let next = AtomicUsize::new(usize::from(FIRST_OPEN_PORT));
     let found = Mutex::new(Vec::new());
@@ -156,15 +160,14 @@ pub fn sweep(limit: Duration, connects: impl Fn(u16) -> bool + Sync) -> Vec<List
                     let Ok(port) = u16::try_from(next.fetch_add(1, Ordering::Relaxed)) else {
                         break;
                     };
-                    if may_ask(port) && connects(port) {
-                        let listener = Listener {
-                            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
-                            port,
-                        };
+                    if !may_ask(port) {
+                        continue;
+                    }
+                    if let Some(address) = loopback.into_iter().find(|host| connects(*host, port)) {
                         found
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
-                            .push(listener);
+                            .push(Listener { address, port });
                     }
                 }
             });
