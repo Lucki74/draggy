@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use regex::Regex;
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse, WebviewBuilder};
 use tauri::{
@@ -2590,48 +2589,6 @@ async fn type_at(cdp: &impl Cdp, index: i64, text: &str) -> Result<Value, Fail> 
     Ok(json!({ "ok": true }))
 }
 
-/// What the user typed in the address bar: an address, a bare host, or else a search.
-fn typed_url(raw: &str) -> Option<Url> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let has_scheme = Regex::new(r"(?i)^[a-z][a-z0-9+.-]*://").is_ok_and(|re| re.is_match(value));
-    if has_scheme {
-        return policy::check_typed(value).ok();
-    }
-    let bare_host = Regex::new(r"^[^\s/]+\.[^\s/]{2,}(/|$|\?)").is_ok_and(|re| re.is_match(value));
-    if bare_host {
-        return policy::check_typed(&format!("https://{value}")).ok();
-    }
-    policy::check_typed(&format!(
-        "https://duckduckgo.com/?q={}",
-        encode_query(value)
-    ))
-    .ok()
-}
-
-/// `encodeURIComponent`, for the search fallback.
-fn encode_query(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 /// The toolbar's buttons. The Tauri bar lives in the window, so it needs nothing from the pane.
 /// The bar's height in the popout, as Electron's toolbar.
 const BAR_HEIGHT: f64 = 48.0;
@@ -2730,7 +2687,7 @@ async fn bar_action_on(
             true
         }
         "navigate" => {
-            if let Some(url) = typed_url(&value) {
+            if let Some(url) = policy::typed_url(&value) {
                 load(&webview, &url).await;
             }
             true
@@ -3452,7 +3409,7 @@ mod tests {
         let opens = |raw: &str| user_opens(&Url::parse(raw).unwrap());
         for web in ["https://example.com/a", "http://192.168.1.4:8080/"] {
             assert!(opens(web), "{web}");
-            assert!(typed_url(web).is_some(), "{web}");
+            assert!(policy::typed_url(web).is_some(), "{web}");
         }
         for refused in [
             "file:///etc/passwd",
@@ -3465,8 +3422,8 @@ mod tests {
         ] {
             assert!(!opens(refused), "{refused}");
         }
-        assert!(typed_url("file:///etc/passwd").is_none());
-        assert!(typed_url("ftp://example.com/").is_none());
+        assert!(policy::typed_url("file:///etc/passwd").is_none());
+        assert!(policy::typed_url("ftp://example.com/").is_none());
     }
 
     /// A request through Tauri's closure before any Windows hook has run, which is every request before this change.
@@ -4057,25 +4014,6 @@ mod tests {
         assert!(!session.snapshot().active);
         assert!(!session.snapshot().vision_captioner);
         assert_eq!(session.snapshot().isolated, cfg!(not(windows)));
-    }
-
-    #[test]
-    fn typed_text_is_an_address_a_host_or_a_search() {
-        assert_eq!(
-            typed_url("http://localhost:3000/")
-                .map(|u| u.to_string())
-                .as_deref(),
-            Some("http://localhost:3000/")
-        );
-        assert_eq!(
-            typed_url("example.com/a").map(|u| u.to_string()).as_deref(),
-            Some("https://example.com/a")
-        );
-        let search = typed_url("how tall is everest")
-            .map(|u| u.to_string())
-            .unwrap_or_default();
-        assert!(search.starts_with("https://duckduckgo.com/?q=how%20tall%20is%20everest"));
-        assert!(typed_url("file:///etc/passwd").is_none());
     }
 }
 
