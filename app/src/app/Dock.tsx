@@ -39,6 +39,7 @@ export interface DockProps {
   start: Omit<StartPageProps, "t">;
   canvasPath: string | null;
   hasPlan: boolean;
+  chatId: string | null;
   planItems?: PlanItem[] | null;
   isRunning: boolean;
   width: number;
@@ -72,6 +73,7 @@ export function Dock({
   start,
   canvasPath,
   hasPlan: _hasPlan,
+  chatId,
   planItems,
   isRunning,
   width,
@@ -188,6 +190,7 @@ export function Dock({
       if (pane === "plan" && planItems) {
         return (
           <PlanPanel
+            chatId={chatId}
             items={planItems}
             running={isRunning}
             onChange={onPlanChange}
@@ -262,6 +265,7 @@ export function Dock({
       task,
       onTaskDone,
       onOpenParent,
+      chatId,
       planItems,
       isRunning,
       onPlanChange,

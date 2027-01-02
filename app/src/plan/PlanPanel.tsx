@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../ui/icons/Icon";
 import {
   addItem,
   editItem,
+  followStep,
   isFinished,
   moveItem,
   planProgress,
@@ -15,6 +16,8 @@ import type { PlanItem, PlanStatus } from "./plan";
 import { composing, modHeld } from "../ui/shortcuts";
 
 interface PlanPanelProps {
+  /** The chat the plan belongs to. */
+  chatId: string | null;
   items: PlanItem[];
   onChange: (items: PlanItem[]) => void;
   /** Sends the model back to work on a plan it did not finish. */
@@ -34,27 +37,66 @@ const STATUS: Record<PlanStatus, { icon: IconName; label: string; tone: string }
   done: { icon: "check-circle", label: "planStatusDone", tone: "text-ok" },
 };
 
-/** One step's text. Reads as plain text and only looks like a field while it has focus. */
-function StepText({ item, onCommit, label }: { item: PlanItem; onCommit: (text: string) => void; label: string }) {
-  const [value, setValue] = useState(item.text);
+/** The plan on show. Each step keeps its key while the model writes the plan again, so its field stays. */
+interface Shown {
+  chatId: string | null;
+  items: PlanItem[];
+  keys: number[];
+  nextKey: number;
+}
 
+/** The words typed over a step and not saved yet. `at` is where the step stands, or last stood. */
+interface Edit {
+  key: number;
+  at: number;
+  text: string;
+}
+
+function follow(shown: Shown, chatId: string | null, items: PlanItem[]): Shown {
+  const kept = new Map<number, number>();
+  if (shown.chatId === chatId) {
+    shown.items.forEach((_, index) => {
+      const at = followStep(shown.items, items, index);
+      if (at !== null) kept.set(at, shown.keys[index]);
+    });
+  }
+  let { nextKey } = shown;
+  return { chatId, items, keys: items.map((_, at) => kept.get(at) ?? nextKey++), nextKey };
+}
+
+/** One step's text. Reads as plain text and only looks like a field while it has focus. */
+function StepText({
+  value,
+  status,
+  onType,
+  onCommit,
+  onCancel,
+  label,
+}: {
+  value: string;
+  status?: PlanStatus;
+  onType: (text: string) => void;
+  onCommit: () => void;
+  onCancel: () => void;
+  label: string;
+}) {
   return (
     <input
       value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={() => (value.trim() ? onCommit(value) : setValue(item.text))}
+      onChange={(event) => onType(event.target.value)}
+      onBlur={onCommit}
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
-          setValue(item.text);
+          onCancel();
           requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
         }
       }}
       aria-label={label}
       className={`min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[0.8125rem] leading-5 outline-none transition-colors focus:border-rule-control focus:bg-surface-base ${
-        item.status === "done"
+        status === "done"
           ? "text-text-tertiary line-through focus:no-underline"
-          : item.status === "doing"
+          : status === "doing"
             ? "font-medium text-text-primary"
             : "text-text-secondary"
       }`}
@@ -65,6 +107,7 @@ function StepText({ item, onCommit, label }: { item: PlanItem; onCommit: (text: 
 /** The model's plan and progress. The user can tick, reword, add, remove and reorder while it
  * works, and the loop is told on its next pass. */
 export default function PlanPanel({
+  chatId,
   items,
   onChange,
   onContinue,
@@ -77,6 +120,37 @@ export default function PlanPanel({
 }: PlanPanelProps) {
   const [draft, setDraft] = useState("");
   const [comment, setComment] = useState("");
+
+  const [stored, setShown] = useState<Shown>(() => ({ chatId, items, keys: items.map((_, at) => at), nextKey: items.length }));
+  const [storedEdit, setEdit] = useState<Edit | null>(null);
+  let shown = stored;
+  let edit = storedEdit;
+  if (stored.items !== items || stored.chatId !== chatId) {
+    shown = follow(stored, chatId, items);
+    setShown(shown);
+    if (edit) {
+      const at = shown.keys.indexOf(edit.key);
+      edit = stored.chatId !== chatId ? null : at === -1 ? edit : { ...edit, at };
+      setEdit(edit);
+    }
+  }
+
+  const rows: { key: number; item: PlanItem | null }[] = items.map((item, at) => ({ key: shown.keys[at], item }));
+  // The model removed the step being changed. Its field stays until the user is done with it.
+  if (edit && !shown.keys.includes(edit.key)) rows.splice(edit.at, 0, { key: edit.key, item: null });
+
+  const commitEdit = (key: number, item: PlanItem | null) => {
+    if (edit?.key !== key) return;
+    const { text } = edit;
+    setEdit(null);
+    if (item) {
+      const next = editItem(items, item.id, text);
+      if (next !== items) onChange(next);
+    } else if (text.trim()) {
+      // Only the user puts a removed step back, so its words wait in the field for a new one.
+      setDraft((waiting) => (waiting.trim() ? `${waiting} ${text}` : text));
+    }
+  };
 
   const finished = isFinished(items);
   const reviewing = awaitingReview && !running && items.length > 0 && !finished;
@@ -105,10 +179,31 @@ export default function PlanPanel({
       )}
 
       <ul className="flex-1 overflow-y-auto px-2 py-1.5">
-        {items.map((item, index) => {
+        {rows.map(({ key, item }, index) => {
+          const words = (
+            <StepText
+              value={edit?.key === key ? edit.text : (item?.text ?? "")}
+              status={item?.status}
+              label={t("editStep")}
+              onType={(text) => setEdit({ key, at: index, text })}
+              onCommit={() => commitEdit(key, item)}
+              onCancel={() => setEdit(null)}
+            />
+          );
+          if (!item) {
+            return (
+              <li key={key} className="flex min-h-8 items-center gap-1 rounded-md">
+                <span className="size-7 flex-shrink-0" />
+                {words}
+                <span role="status" className="flex-shrink-0 pe-1 text-[0.6875rem] text-text-tertiary">
+                  {t("planStepGone")}
+                </span>
+              </li>
+            );
+          }
           const status = STATUS[item.status];
           return (
-            <li key={item.id} className="group/step flex min-h-8 items-center gap-1 rounded-md hover:bg-surface-raised/60">
+            <li key={key} className="group/step flex min-h-8 items-center gap-1 rounded-md hover:bg-surface-raised/60">
               <button
                 type="button"
                 onClick={() => onChange(toggleItem(items, item.id))}
@@ -120,15 +215,7 @@ export default function PlanPanel({
                 <Icon name={status.icon} size={16} filled={item.status === "done"} />
               </button>
 
-              <StepText
-                key={item.text}
-                item={item}
-                label={t("editStep")}
-                onCommit={(text) => {
-                  const next = editItem(items, item.id, text);
-                  if (next !== items) onChange(next);
-                }}
-              />
+              {words}
 
               {item.status === "doing" && (
                 <span className="flex-shrink-0 pe-1 text-[0.6875rem] text-text-tertiary group-hover/step:hidden group-focus-within/step:hidden">
