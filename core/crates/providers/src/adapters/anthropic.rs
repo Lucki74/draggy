@@ -430,7 +430,7 @@ fn is_hosted(kind: &str) -> bool {
 fn finish_of(stop: Option<&str>) -> Result<FinishReason, ProviderError> {
     match stop {
         Some("refusal") => Err(refusal("refusal")),
-        Some("max_tokens") => Ok(FinishReason::Length),
+        Some("max_tokens" | "model_context_window_exceeded") => Ok(FinishReason::Length),
         Some("tool_use") => Ok(FinishReason::ToolCalls),
         _ => Ok(FinishReason::Stop),
     }

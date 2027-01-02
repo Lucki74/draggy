@@ -1865,6 +1865,8 @@ export interface ProviderInstance {
   newModels: string[];
   /** OpenRouter only, once its rules were changed. */
   routing?: RoutingRules;
+  /** Rules are stored that this version cannot read. They are kept, and only their privacy choices apply. */
+  routingUnread?: boolean;
   /** Every stored key, listed once there is more than one or the first has a name. */
   keys?: ProviderKey[];
 }

@@ -235,7 +235,7 @@ fn routing_rules_are_kept_for_openrouter_and_refused_elsewhere() {
     let reopened = Registry::new(kv, Vault::default(), Catalog::bundled());
     let stored = reopened
         .get("openrouter")
-        .and_then(|instance| instance.routing);
+        .and_then(|instance| Some(instance.routing?.in_force()));
     let routed = stored.expect("the rules survive a restart").apply("a/b");
     assert_eq!(routed.model, "a/b:nitro");
 
@@ -244,22 +244,81 @@ fn routing_rules_are_kept_for_openrouter_and_refused_elsewhere() {
     assert!(openai.update("openai", routing_patch(rules)).is_err());
 }
 
-#[test]
-fn rules_this_version_cannot_read_do_not_lose_the_providers() {
-    let kv = Kv::default();
+/// A registry whose OpenRouter account holds `rules` as another version stored them.
+fn registry_holding(kv: &Kv, rules: &Value) -> Registry<Kv, Vault> {
     openrouter_registry(kv.clone());
-    let mut stored: Value =
-        serde_json::from_str(&kv.get("providers").expect("the provider is stored"))
-            .expect("it is JSON");
+    let mut stored = stored_providers(kv);
     assert!(stored["instances"][0].is_object());
-    stored["instances"][0]["routing"] = json!({ "defaults": { "mode": "from-the-future" } });
+    stored["instances"][0]["routing"] = rules.clone();
     kv.clone().set("providers", &stored.to_string());
+    Registry::new(kv.clone(), Vault::default(), Catalog::bundled())
+}
 
-    let registry = Registry::new(kv, Vault::default(), Catalog::bundled());
-    let instance = registry
-        .get("openrouter")
-        .expect("the provider is still there");
-    assert!(instance.routing.is_none());
+fn stored_providers(kv: &Kv) -> Value {
+    serde_json::from_str(&kv.get("providers").expect("the provider is stored")).expect("it is JSON")
+}
+
+#[test]
+fn rules_this_version_cannot_read_are_never_saved_over() {
+    let kv = Kv::default();
+    let rules = json!({ "defaults": { "mode": "from-the-future", "zdr": true }, "new": [1] });
+    let mut registry = registry_holding(&kv, &rules);
+    let view = registry.list().remove(0);
+    assert!(view.routing_unread && view.routing.is_none());
+
+    let rename = json!({ "label": "Mine" });
+    let view = registry
+        .update(
+            "openrouter",
+            serde_json::from_value(rename).expect("a patch reads"),
+        )
+        .expect("the rest can still be changed");
+    assert_eq!(view.label, "Mine");
+    let neutral = json!({ "defaults": {} });
+    assert!(
+        registry
+            .update("openrouter", routing_patch(neutral))
+            .is_err()
+    );
+    assert_eq!(stored_providers(&kv)["instances"][0]["routing"], rules);
+}
+
+#[test]
+fn rules_with_a_field_this_version_does_not_know_are_unread() {
+    let kv = Kv::default();
+    let rules = json!({ "rules": [{ "zdr": true }] });
+    let mut registry = registry_holding(&kv, &rules);
+    assert!(registry.list().remove(0).routing_unread);
+    let neutral = routing_patch(json!({ "defaults": {} }));
+    assert!(registry.update("openrouter", neutral).is_err());
+    assert_eq!(stored_providers(&kv)["instances"][0]["routing"], rules);
+}
+
+#[test]
+fn privacy_choices_hold_in_rules_this_version_cannot_read() {
+    let privacy = |rules: Value, model: &str| {
+        registry_holding(&Kv::default(), &rules)
+            .connection_for("openrouter")
+            .expect("the provider is still there")
+            .adapter()
+            .routing
+            .expect("rules are in force")
+            .privacy(model)
+    };
+    let strict = json!({ "zdr": true, "data_collection": "deny" });
+    let rules = json!({
+        "defaults": { "mode": "from-the-future", "allowTraining": false },
+        "models": { "a/b": { "zdr": "always" }, "c/d": { "zdr": false } }
+    });
+    let no_training = json!({ "data_collection": "deny" });
+    assert_eq!(privacy(rules.clone(), "x/y"), Some(no_training));
+    assert_eq!(privacy(rules.clone(), "a/b"), Some(json!({ "zdr": true })));
+    assert_eq!(privacy(rules, "c/d"), None);
+    assert_eq!(privacy(json!("another shape"), "x/y"), Some(strict.clone()));
+    let no_defaults = json!({ "rules": [{ "zdr": true }] });
+    assert_eq!(privacy(no_defaults, "x/y"), Some(strict.clone()));
+    let models_as_list = json!({ "defaults": { "zdr": false }, "models": [{ "id": "a/b" }] });
+    assert_eq!(privacy(models_as_list, "a/b"), Some(strict));
 }
 
 #[test]

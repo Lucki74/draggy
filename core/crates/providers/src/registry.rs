@@ -14,7 +14,7 @@ use crate::facts::{self, FactBook, Learned, ModelFacts};
 use crate::js::{slice_units, to_string};
 use crate::models::ConnectionSource;
 use crate::remote_catalog::InstanceUse;
-use crate::routing::{self, RoutingRules};
+use crate::routing::{self, RoutingRules, StoredRules};
 
 const KEY: &str = "providers";
 /// A fingerprint of each listed model, by address, which tells a changed entry even after a restart.
@@ -93,12 +93,8 @@ pub struct Instance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_key: Option<String>,
     /// Which hosts serve an OpenRouter request, and in what order.
-    #[serde(
-        default,
-        deserialize_with = "routing::read_stored",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub routing: Option<RoutingRules>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<StoredRules>,
 }
 
 /// A key after the first: its slot id and the name the user gave it.
@@ -150,6 +146,9 @@ pub struct ProviderView {
     pub keys: Vec<KeyView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing: Option<RoutingRules>,
+    /// Rules are stored that this version cannot read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub routing_unread: bool,
 }
 
 /// What `add` takes: the type, and optionally a label, an address and headers.
@@ -200,7 +199,7 @@ impl InstanceConnection {
             api_key: self.api_key.clone(),
             headers: self.headers.clone(),
             entry: self.entry.clone(),
-            routing: self.instance.routing.clone(),
+            routing: self.instance.routing.as_ref().map(StoredRules::in_force),
         }
     }
 }
@@ -376,7 +375,14 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             if instance.provider_type != routing::PROVIDER {
                 return Err(err("This provider has no routing rules.".to_owned()));
             }
-            instance.routing = Some(RoutingRules::checked(rules).map_err(err)?);
+            if matches!(instance.routing, Some(StoredRules::Unread(_))) {
+                return Err(err(
+                    "The stored routing rules could not be read, so they were kept.".to_owned(),
+                ));
+            }
+            instance.routing = Some(StoredRules::Read(
+                RoutingRules::checked(rules).map_err(err)?,
+            ));
         }
         if let Some(slot) = patch.active_key {
             if !self.slots_of(&instance).iter().any(|(id, _)| *id == slot) {
@@ -763,7 +769,11 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             needs_key: self.needs_key(instance),
             new_models,
             keys,
-            routing: instance.routing.clone(),
+            routing: match &instance.routing {
+                Some(StoredRules::Read(rules)) => Some(rules.clone()),
+                _ => None,
+            },
+            routing_unread: matches!(instance.routing, Some(StoredRules::Unread(_))),
         }
     }
 }

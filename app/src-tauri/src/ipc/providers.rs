@@ -710,7 +710,7 @@ fn instances_of(
 
 /// The host rules saved for a connected provider.
 pub(super) fn routing_of(app: &AppHandle, id: &str) -> Option<RoutingRules> {
-    store(app).get(id)?.routing
+    Some(store(app).get(id)?.routing?.in_force())
 }
 
 fn store(app: &AppHandle) -> Store {
