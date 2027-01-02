@@ -85,12 +85,6 @@
   height: 55px;
   color: var(--accent-ink);
 }
-.r-dragon-small {
-  width: 18px;
-  height: 17px;
-  flex: none;
-  color: var(--accent-ink);
-}
 @keyframes r-pulse {
   50% {
     opacity: 0.4;
@@ -454,6 +448,24 @@
   content: "";
   position: absolute;
   inset: -6px -2px;
+}
+/* On the narrowest phones and with large text the row does not fit, so what shapes the turn takes a line of its own.
+   With Send beside Stop that is so a little earlier. */
+@media (max-width: 22rem) {
+  .r-phone [data-testid="composer-row"] {
+    flex-wrap: wrap;
+  }
+  .r-phone [data-testid="composer-tools"] {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 24rem) {
+  .r-phone [data-testid="composer-row"]:has([data-stop]):has([type="submit"]) {
+    flex-wrap: wrap;
+  }
+  .r-phone [data-testid="composer-row"]:has([data-stop]):has([type="submit"]) > [data-testid="composer-tools"] {
+    flex-basis: 100%;
+  }
 }
 /* A dialog centres in what the keyboard leaves visible. */
 :root[data-keyboard] .fixed:has(> [role="dialog"]) {
