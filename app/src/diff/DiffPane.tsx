@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { createViewWatcher, ViewWatcherContext } from "../chat/viewWatcher";
@@ -187,17 +187,19 @@ export function DiffPane({
     };
   }, [git, workspaceId, commit, hideWhitespace, reloads, t]);
 
+  // A source that is new after each status must not ask for the next one.
+  const readStatus = useEffectEvent(() => git?.status(workspaceId));
   useEffect(() => {
-    if (!git || reloads === 0) return;
+    if (reloads === 0) return;
     let live = true;
-    git.status(workspaceId).then(
+    readStatus()?.then(
       (res) => live && res?.success && setLiveGitStatus(res),
       (err) => logSwallow("diff", err, "keep the last known status"),
     );
     return () => {
       live = false;
     };
-  }, [git, workspaceId, reloads]);
+  }, [workspaceId, reloads]);
 
   const refresh = useCallback(() => {
     setLoading(true);
