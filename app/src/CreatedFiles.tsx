@@ -14,6 +14,7 @@ import { mediaKindOf, type MediaItem } from "./media/mediaItem";
 import { useMediaSource } from "./media/mediaSource";
 import { ChatMediaContext, MediaViewerContext } from "./media/openMedia";
 import { MediaChip } from "./chat/MediaLink";
+import { fromBase64 } from "./utils";
 
 /** Everything the model wrote, read from the folder rather than a list in the app: a file deleted
  * from the desktop simply stops appearing here. */
@@ -27,8 +28,7 @@ type Outcome = Awaited<ReturnType<NonNullable<Window["draggy"]>["readCreatedFile
  * PDF comes only as its raw bytes, which are not worth hearing. */
 async function spokenText(name: string, outcome: Outcome): Promise<string> {
   if (outcome.data) {
-    const bytes = Uint8Array.from(atob(outcome.data), (char) => char.charCodeAt(0));
-    const read = await window.draggy?.readDocument(name, bytes);
+    const read = await window.draggy?.readDocument(name, fromBase64(outcome.data));
     return read?.success ? (read.text ?? "") : "";
   }
   const text = outcome.text ?? "";
