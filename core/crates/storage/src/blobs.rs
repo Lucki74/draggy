@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
@@ -12,6 +13,9 @@ use crate::js::now_millis;
 use crate::{Storage, StorageError};
 
 static INCOMING: AtomicU64 = AtomicU64::new(0);
+const INCOMING_PREFIX: &str = "incoming-";
+/// A copy nothing has been written to for this long was left by an app that was killed.
+pub(crate) const UNFINISHED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn blob_path(blob_dir: &Path, hash: &str) -> PathBuf {
     blob_dir.join(hash.get(..2).unwrap_or(hash)).join(hash)
@@ -23,12 +27,12 @@ pub(crate) fn write_incoming<T>(
     fill: impl FnOnce(&mut File) -> io::Result<T>,
 ) -> io::Result<(PathBuf, T)> {
     let path = blob_dir.join(format!(
-        "incoming-{}-{}",
+        "{INCOMING_PREFIX}{}-{}",
         now_millis(),
         INCOMING.fetch_add(1, Ordering::Relaxed)
     ));
     let filled = fs::create_dir_all(blob_dir)
-        .and_then(|()| File::create(&path))
+        .and_then(|()| File::create_new(&path))
         .and_then(|mut file| {
             let done = fill(&mut file)?;
             file.sync_all()?;
@@ -41,6 +45,23 @@ pub(crate) fn write_incoming<T>(
             Err(error)
         }
     }
+}
+
+/// Removes the copies that a killed app left. One written to lately may still be under way, here or in another process.
+pub(crate) fn remove_unfinished(blob_dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(blob_dir)?.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().starts_with(INCOMING_PREFIX) {
+            continue;
+        }
+        // Read through the path: on Windows a folder listing can show an old time for a file being written.
+        let written = fs::metadata(entry.path()).and_then(|file| file.modified());
+        let is_left = written.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > UNFINISHED_FOR));
+        if is_left && let Err(error) = remove_if_present(&entry.path()) {
+            tracing::warn!(target: "storage.blobs", error = %error, "could not remove an unfinished copy");
+        }
+    }
+    Ok(())
 }
 
 /// Moves a finished file to its name in one step, so a crash never leaves part of a file under a whole hash.
