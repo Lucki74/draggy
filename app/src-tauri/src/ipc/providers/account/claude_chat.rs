@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use draggy_providers::account::env::private_home;
-use draggy_providers::account::threads::{Threads, same_conversation, split};
+use draggy_providers::account::threads::{Start, Threads, same_conversation, split};
 use draggy_providers::claude::adapter::{
     effort_of, mcp_tools, text_of, to_content, turn_failure, usage_of,
 };
@@ -40,6 +40,8 @@ struct Turn {
     sid: String,
     messages: Vec<Value>,
     tools: Vec<Value>,
+    /// The hash of the model, the system prompt and the tools the process was started with.
+    start_hash: String,
     calls: Vec<Pending>,
     calls_made: u64,
     at: Option<String>,
@@ -108,8 +110,12 @@ async fn run(
         .cloned()
         .unwrap_or_default();
 
+    let tools = mcp_tools(call.body.get("tools").unwrap_or(&Value::Null));
+    let start = Start::new(call.model_id, &messages, tools);
+    let start_hash = start.hash();
+
     let results = trailing_results(&messages);
-    if let Some(mut waiting) = take_waiting(&results) {
+    if let Some(mut waiting) = take_waiting(&results, &start_hash) {
         answer_pending(&mut waiting, &results).await?;
         return drive(waiting, sink).await;
     }
@@ -145,12 +151,7 @@ async fn run(
     };
 
     let sid = new_session_id();
-    let system = messages
-        .iter()
-        .filter(|m| m["role"] == "system")
-        .map(|m| text_of(&m["content"]))
-        .collect::<Vec<_>>()
-        .join("\n\n");
+    let Start { system, tools, .. } = start;
     let effort = effort_of(call.body);
     let args = start_args(&SessionArgs {
         model: Some(call.model_id),
@@ -189,7 +190,8 @@ async fn run(
         session,
         sid,
         messages,
-        tools: mcp_tools(call.body.get("tools").unwrap_or(&Value::Null)),
+        tools,
+        start_hash,
         calls: Vec::new(),
         calls_made: 0,
         at: None,
@@ -455,7 +457,11 @@ fn finished(
 ) -> Result<(), Box<AccountFailure>> {
     let usage = usage_of(result.get("usage"));
     if turn.failure.is_none() && is_success(result) {
-        let recorded = Threads::new(&turn.instance, "sessionId").record(&turn.sid, &turn.messages);
+        let recorded = Threads::new(&turn.instance, "sessionId").record(
+            &turn.sid,
+            &turn.messages,
+            &turn.start_hash,
+        );
         let mut state = recorded["state"].clone();
         if let Some(at) = &turn.at {
             state["at"] = json!(at);
@@ -495,8 +501,9 @@ async fn answer_pending(turn: &mut Turn, results: &[Value]) -> Result<(), Box<Ac
     Ok(())
 }
 
-/// The parked turn these tool results belong to, taken out of the parked list.
-fn take_waiting(results: &[Value]) -> Option<Turn> {
+/// The parked turn these tool results belong to, taken out of the parked list. One started with another model, prompt
+/// or tools ends here, and the request goes on in a new process: a tool that was only just loaded is not in the old one.
+fn take_waiting(results: &[Value], start_hash: &str) -> Option<Turn> {
     if results.is_empty() {
         return None;
     }
@@ -508,7 +515,7 @@ fn take_waiting(results: &[Value]) -> Option<Turn> {
                 .any(|m| m["tool_call_id"] == call.call_id.as_str())
         })
     })?;
-    Some(parked.remove(index))
+    Some(parked.remove(index)).filter(|turn| turn.start_hash == start_hash)
 }
 
 /// Drops parked turns that were left for too long or that a new message in their conversation has moved past.
@@ -778,6 +785,45 @@ mod tests {
         assert_eq!(results.len(), 2);
         assert_eq!(results[0]["tool_call_id"], "call_a");
         assert!(trailing_results(&messages[..2]).is_empty());
+    }
+
+    /// A process that is not Claude Code, waiting on one tool call.
+    #[cfg(unix)]
+    fn park_turn(call_id: &str, start_hash: &str) {
+        PARKED.lock().expect("parked").push(Turn {
+            instance: String::new(),
+            session: Session::start("/bin/cat", "/", &Default::default(), &[]).expect("cat"),
+            sid: String::new(),
+            messages: Vec::new(),
+            tools: Vec::new(),
+            start_hash: start_hash.to_owned(),
+            calls: vec![Pending {
+                call_id: call_id.to_owned(),
+                request_id: json!("r"),
+                rpc_id: json!(1),
+            }],
+            calls_made: 1,
+            at: None,
+            length: false,
+            limit: None,
+            failure: None,
+            parked: Some(Instant::now()),
+            epoch: 0,
+        });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_result_goes_to_its_process_unless_the_model_prompt_or_tools_changed() {
+        let result = |id: &str| [json!({"role": "tool", "tool_call_id": id, "content": "1"})];
+        park_turn("same", "start");
+        assert!(take_waiting(&result("other"), "start").is_none());
+        assert!(take_waiting(&result("same"), "start").is_some());
+
+        park_turn("changed", "start");
+        assert!(take_waiting(&result("changed"), "tool loaded").is_none());
+        // Its process has ended, so asking again as before finds nothing.
+        assert!(take_waiting(&result("changed"), "start").is_none());
     }
 
     #[test]

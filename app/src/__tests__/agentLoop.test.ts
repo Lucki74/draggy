@@ -4841,6 +4841,65 @@ describe("what the permission check reads of an MCP tool with no top-level prope
   });
 });
 
+describe("what a ChatGPT or Claude account takes only as its process starts", () => {
+  // A request that brings another model, system prompt or tool list ends the process and sends the whole chat again.
+  const startOf = (body: Record<string, unknown>) => ({
+    model: body.model,
+    system: (body.messages as { role: string; content: string }[]).filter((message) => message.role === "system"),
+    tools: body.tools,
+  });
+
+  it("stays the same through a turn that reads, plans, edits and runs a command", async () => {
+    registerFileTools();
+    registerPlanTools();
+    registerCommandTools();
+    const call = (name: string, args: Record<string, unknown>) => ({ toolCalls: [{ function: { name, arguments: args } }] });
+    const { requests } = installFetch(
+      [
+        call("read_file", { path: "src/a.ts" }),
+        call("update_plan", { steps: "[x] Read it\n[>] Fix it" }),
+        call("edit_file", { path: "src/a.ts", find: "one", replace: "two" }),
+        call("run_command", { command: "npm test" }),
+        call("update_plan", { steps: "[x] Read it\n[x] Fix it" }),
+        { content: ["Done."] },
+      ],
+      ["tools"],
+    );
+    let text = "one";
+    const files = {
+      read: async (_workspace: string, path: string) => ({ success: true, path, text }),
+      edit: vi.fn(async (_workspace: string, path: string) => {
+        text = "two";
+        return { success: true, path, diff: "", added: 1, removed: 1 };
+      }),
+      blockedAliases: async () => ({ named: [], removed: [] }),
+    };
+    const command = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
+    Object.assign(window.draggy as object, { files, commands: { run: command, cancel: vi.fn(), onOutput: () => () => {} } });
+
+    let plan = parsePlan("[ ] Read it");
+    const notes = [[], ["Keep it short."]];
+    const base = makeHost();
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox: "host" },
+        messages: [userMessage("fix it")],
+        permission: { mode: "turbo", grants: [], rules: [] },
+        signal: new AbortController().signal,
+      },
+      { ...base.host, getPlan: () => plan, onPlan: (items) => (plan = items), takeSteering: () => notes.shift() ?? [] },
+    );
+
+    expect(requests).toHaveLength(6);
+    expect([files.edit.mock.calls.length, command.mock.calls.length, plan.map((item) => item.status)]).toEqual([1, 1, ["done", "done"]]);
+    expect((requests[0].tools as unknown[]).length).toBeGreaterThan(4);
+    for (const request of requests) expect(startOf(request)).toEqual(startOf(requests[0]));
+  });
+});
+
 describe("loading MCP tools on demand", () => {
   const ran: string[] = [];
   const external = (index: number): ToolSpec => {
