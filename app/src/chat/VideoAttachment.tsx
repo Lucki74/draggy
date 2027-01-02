@@ -1,7 +1,6 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { uiFill, uiText } from "../i18n";
 import { videoItem } from "../media/mediaItem";
-import { useMediaSource } from "../media/mediaSource";
 import { ChatMediaContext, useMedia } from "../media/openMedia";
 import { Icon, IconButton } from "../ui";
 import { MediaTile } from "../ui/ImagePreview";
@@ -90,94 +89,51 @@ export function VideoStepFrames({ hash, times }: { hash: string; times: number[]
   );
 }
 
-/** Composer tile, the size of an image's: the poster with a play button that plays the video muted in place.
- * A video the webview cannot decode, such as WebKitGTK without its codecs, shows its name and an icon instead. */
-export function VideoTile({
-  video,
-  onDelete,
-  t,
-}: {
-  video: VideoRef;
-  onDelete: () => void;
-  t: (key: string) => string;
-}) {
+const PlayBadge = ({ className, icon }: { className: string; icon: number }) => (
+  <span className="absolute inset-0 grid place-items-center">
+    <span className={`grid place-items-center rounded-full bg-black/60 text-white ${className}`}>
+      <Icon name="play" size={icon} />
+    </span>
+  </span>
+);
+
+/** Composer tile, the size of an image's: the poster, which opens the video large. */
+export function VideoTile({ video, onDelete, t }: { video: VideoRef; onDelete: () => void; t: (key: string) => string }) {
   const poster = usePoster(video.hash);
+  const { open } = useMedia();
   const state = useVideoIndexState(video.hash);
-  const player = useRef<HTMLVideoElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const source = useMediaSource(videoItem(video));
-  const percent = state?.status === "running" ? Math.round(state.progress * 100) : null;
-  const failed = state?.status === "failed";
-  const toggle = () => {
-    const element = player.current;
-    if (!element) return;
-    if (!element.paused) element.pause();
-    else element.play().catch((error) => logSwallow("video.tilePlay", error, "the tile stays paused"));
-  };
   return (
     <MediaTile onDelete={onDelete}>
-      {(className) =>
-        source.failed ? (
-          <span
-            role="img"
-            aria-label={`${t("videoAttached")}: ${video.name}`}
+      {(className) => (
+        <span data-testid="video-tile" className={`${className} relative block overflow-hidden`}>
+          <button
+            type="button"
+            onClick={(event) => open(videoItem(video), event.currentTarget)}
+            aria-label={t("videoPlay").replace("{name}", () => video.name)}
             title={video.name}
-            data-testid="video-tile"
-            className={`${className} flex flex-col items-center justify-center gap-1 p-1.5 bg-surface-tint text-text-secondary`}
+            className="absolute inset-0 cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2"
           >
-            <Icon name="film-strip" size={20} />
-            <span className="w-full truncate text-center text-[0.6875rem]">{video.name}</span>
-          </span>
-        ) : (
-          <span title={video.name} data-testid="video-tile" className={`${className} relative block overflow-hidden bg-surface-tint`}>
-            <video
-              ref={player}
-              src={source.src ?? undefined}
-              poster={poster ?? undefined}
-              muted
-              playsInline
-              preload="metadata"
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              onError={source.onError}
-              className="block w-full h-full object-cover"
-            />
-            {!poster && !playing && (
-              <span className="absolute inset-0 grid place-items-center text-text-secondary">
-                <Icon name="film-strip" size={20} />
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={toggle}
-              aria-label={t(playing ? "videoPause" : "videoPlay").replace("{name}", video.name)}
-              className={`absolute inset-0 grid place-items-center cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 ${
-                playing ? "opacity-0 group-hover:opacity-100 focus-visible:opacity-100" : ""
-              }`}
-            >
-              <span className="grid place-items-center w-8 h-8 rounded-full bg-black/60 text-white">
-                <Icon name={playing ? "pause" : "play"} size={16} />
-              </span>
-            </button>
-            {percent !== null && (
-              <span role="status" className="absolute bottom-1 start-1 px-1 rounded-xs bg-black/60 text-[0.625rem] text-white tabular-nums">
-                {t("videoIndexing").replace("{percent}", String(percent))}
-              </span>
-            )}
-            {failed && (
-              <span className="absolute bottom-0.5 start-0.5 rounded-full bg-surface-base">
-                <IconButton
-                  size="sm"
-                  label={t("videoRetryIndex")}
-                  title={`${t("videoIndexFailed")}: ${state.error}`}
-                  name="arrow-clockwise"
-                  onClick={() => void startVideoIndex(video.hash)}
-                />
-              </span>
-            )}
-          </span>
-        )
-      }
+            <Thumb poster={poster} className="h-full w-full" />
+            <PlayBadge className="w-8 h-8" icon={16} />
+          </button>
+          {state?.status === "running" && (
+            <span role="status" className="pointer-events-none absolute bottom-1 start-1 px-1 rounded-xs bg-black/60 text-[0.625rem] text-white tabular-nums">
+              {t("videoIndexing").replace("{percent}", String(Math.round(state.progress * 100)))}
+            </span>
+          )}
+          {state?.status === "failed" && (
+            <span className="absolute bottom-0.5 start-0.5 rounded-full bg-surface-base">
+              <IconButton
+                size="sm"
+                label={t("videoRetryIndex")}
+                title={`${t("videoIndexFailed")}: ${state.error}`}
+                name="arrow-clockwise"
+                onClick={() => void startVideoIndex(video.hash)}
+              />
+            </span>
+          )}
+        </span>
+      )}
     </MediaTile>
   );
 }
@@ -195,11 +151,7 @@ export function VideoTurnCard({ video, t }: { video: VideoRef; t: (key: string) 
       className="relative block w-[240px] h-[135px] rounded-sm overflow-hidden border border-rule hover:border-rule-strong focus-visible:outline-2 focus-visible:outline-offset-2 cursor-pointer"
     >
       <Thumb poster={poster} className="w-full h-full" />
-      <span className="absolute inset-0 grid place-items-center">
-        <span className="grid place-items-center w-10 h-10 rounded-full bg-black/60 text-white">
-          <Icon name="play" size={20} />
-        </span>
-      </span>
+      <PlayBadge className="w-10 h-10" icon={20} />
     </button>
   );
 }
