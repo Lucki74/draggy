@@ -73,6 +73,8 @@ interface Surroundings {
   installedFiles: string[];
   /** Files of the image models already installed, for spotting the image rung on disk. */
   imageFiles: string[];
+  /** The macOS the image engine needs, when this Mac runs an older one. */
+  imageNeedsMacos: number | null;
   modelsDir: string;
   /** Which recognizer weights Talk will load here, which sets the Voice download's size. */
   speechDevice: SpeechDevice;
@@ -198,7 +200,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
         const imageFiles = (images?.models ?? [])
           .filter((entry) => entry.installed)
           .flatMap((entry) => entry.files.map((file) => file.filename));
-        const loaded = { plan, installed, installedFiles, imageFiles, modelsDir: status?.modelsDir ?? "", speechDevice: device, location };
+        const loaded = { plan, installed, installedFiles, imageFiles, imageNeedsMacos: images?.needsMacos ?? null, modelsDir: status?.modelsDir ?? "", speechDevice: device, location };
         setSurroundings(loaded);
         setChoice(
           (current) =>
@@ -308,9 +310,13 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
       // Files already in the cache are served from it, so nothing tells this offer apart as installed.
       voice: { label: voice.label, sizeBytes: voice.parts.reduce((sum, part) => sum + part.bytes, 0), installed: false },
       library: offer(tiers.library),
-      image: { ...offer(tiers.image), installed: surroundings.imageFiles.includes(tiers.image.model) },
+      image: {
+        ...offer(tiers.image),
+        installed: surroundings.imageFiles.includes(tiers.image.model),
+        unavailable: surroundings.imageNeedsMacos ? fill(t("imageNeedsMacos"), { version: String(surroundings.imageNeedsMacos) }) : undefined,
+      },
     };
-  }, [surroundings, voice, choice]);
+  }, [surroundings, voice, choice, t]);
 
   const chooseMode = useCallback((next: AppMode) => {
     setMode(next);

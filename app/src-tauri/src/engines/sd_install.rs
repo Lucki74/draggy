@@ -3,24 +3,58 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use draggy_engine::binary_manager::{Downloader, Extractor};
+use draggy_engine::binary_manager::{BinaryError, Downloader, Extractor, TarExtractor};
 use draggy_engine::platform::{Arch, Os};
 use draggy_engine::sd_runner::{self, SdArchive};
 use draggy_tools::spawn::hidden_command;
 use serde_json::{Value, json};
 
 use super::colibri::download_verified;
-use super::host_platform;
-use super::locked;
 use super::sd::{self, SmokeFailure};
+use super::{RUNNER, host_platform, locked};
 
 const REPO: &str = "leejet/stable-diffusion.cpp";
 const LABEL: &str = "Image engine";
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(10);
 const SEARCH_DEPTH: u8 = 3;
+
+/// Unpacks the engine's zip archives. The tar of Windows and macOS reads them, the one of Linux doesn't.
+pub struct ZipExtractor;
+
+impl Extractor for ZipExtractor {
+    async fn extract(&self, archive: &Path, dest: &Path) -> Result<(), BinaryError> {
+        if !cfg!(target_os = "linux") {
+            return TarExtractor::for_platform(&RUNNER, &host_platform())
+                .extract(archive, dest)
+                .await;
+        }
+        let (archive, dest) = (archive.to_path_buf(), dest.to_path_buf());
+        let unpacked = tokio::task::spawn_blocking(move || {
+            zip::ZipArchive::new(fs::File::open(archive)?)?.extract(dest)
+        })
+        .await;
+        match unpacked {
+            Ok(Ok(())) => Ok(()),
+            _ => Err(BinaryError::Transfer(
+                "could not unpack the engine archive".to_owned(),
+            )),
+        }
+    }
+}
+
+/// The macOS the engine needs, when this Mac runs an older one.
+pub fn newer_macos_needed() -> Option<u32> {
+    static VERSION: LazyLock<Option<String>> = LazyLock::new(super::sysinfo::macos_version);
+    sd_runner::newer_macos_needed(host_platform().os, VERSION.as_deref())
+}
+
+/// What a download or an install that is refused for it says.
+pub fn needs_macos(version: u32) -> String {
+    format!("The image engine needs macOS {version} or newer")
+}
 
 /// Where the engine for `release` keeps its runner folders.
 pub fn engine_root(user_data: &Path, release: &str) -> PathBuf {
@@ -29,7 +63,7 @@ pub fn engine_root(user_data: &Path, release: &str) -> PathBuf {
 
 /// The folder one runner installs into.
 pub fn runner_dir(user_data: &Path, runner: &str) -> PathBuf {
-    engine_root(user_data, sd_runner::release_for(Os::Windows)).join(runner)
+    engine_root(user_data, sd_runner::release_for(host_platform().os)).join(runner)
 }
 
 /// Whether the NVIDIA driver is present.
@@ -69,7 +103,7 @@ pub struct FoundBinary {
 
 /// The installed engine binary: the preferred runner, then the other installed runners.
 pub fn find_sd_binary(user_data: &Path, preferred: Option<&str>) -> Option<FoundBinary> {
-    let root = engine_root(user_data, sd_runner::release_for(Os::Windows));
+    let root = engine_root(user_data, sd_runner::release_for(host_platform().os));
     let names: Vec<String> = fs::read_dir(&root)
         .map(|entries| {
             entries
@@ -82,7 +116,11 @@ pub fn find_sd_binary(user_data: &Path, preferred: Option<&str>) -> Option<Found
     sd::order_runners(names, preferred)
         .into_iter()
         .find_map(|runner| {
-            let server = find_server_in(&root.join(&runner), sd::server_name(true), SEARCH_DEPTH)?;
+            let server = find_server_in(
+                &root.join(&runner),
+                sd::server_name(cfg!(windows)),
+                SEARCH_DEPTH,
+            )?;
             Some(FoundBinary {
                 path: server,
                 runner,
@@ -142,7 +180,7 @@ mod lookup_tests {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join(sd::server_name(true)), b"x").unwrap();
+        fs::write(dir.path().join(sd::server_name(cfg!(windows))), b"x").unwrap();
         let mut path = vec![dir.path().to_path_buf()];
         path.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
@@ -164,11 +202,11 @@ mod lookup_tests {
             "{stdout}"
         );
 
-        let managed = engine_root(dir.path(), sd_runner::release_for(Os::Windows)).join("vulkan");
+        let managed = runner_dir(dir.path(), "vulkan");
         fs::create_dir_all(&managed).unwrap();
-        fs::write(managed.join(sd::server_name(true)), b"x").unwrap();
+        fs::write(managed.join(sd::server_name(cfg!(windows))), b"x").unwrap();
         let found = find_sd_binary(dir.path(), None).unwrap();
-        assert_eq!(found.path, managed.join(sd::server_name(true)));
+        assert_eq!(found.path, managed.join(sd::server_name(cfg!(windows))));
     }
 }
 
@@ -265,6 +303,13 @@ pub async fn ensure_engine<D: Downloader, X: Extractor>(
     progress: &(dyn Fn(Value) + Sync),
 ) -> Setup {
     let host = host_platform();
+    if let Some(version) = newer_macos_needed() {
+        return Setup::Failed {
+            runner: None,
+            kind: "unsupported-platform".into(),
+            error: needs_macos(version),
+        };
+    }
     let nvidia = has_nvidia_driver();
     let plan = runner_plan(host.os, host.arch, vram_gb, nvidia);
     let mut last = Setup::Failed {
@@ -318,7 +363,7 @@ fn reporter(total: u64, progress: &(dyn Fn(Value) + Sync)) -> impl Fn(u64) + Syn
 fn download_url(name: &str) -> String {
     format!(
         "https://github.com/{REPO}/releases/download/{}/{name}",
-        sd_runner::release_for(Os::Windows)
+        sd_runner::release_for(host_platform().os)
     )
 }
 
@@ -364,14 +409,15 @@ pub async fn install_runner<D: Downloader, X: Extractor>(
         kind: kind.into(),
         error,
     };
-    let Some(assets) = sd_runner::archives_for(Os::Windows, Arch::X64, runner) else {
+    let host = host_platform();
+    let Some(assets) = sd_runner::archives_for(host.os, host.arch, runner) else {
         return failed(
             "unsupported-platform",
             "No image engine is published for this system".into(),
         );
     };
     let target = runner_dir(user_data, runner);
-    let installed = match find_server_in(&target, sd::server_name(true), SEARCH_DEPTH) {
+    let installed = match find_server_in(&target, sd::server_name(cfg!(windows)), SEARCH_DEPTH) {
         Some(existing) => smoke(&existing).await.is_ok().then_some(existing),
         None => None,
     };
@@ -410,7 +456,7 @@ pub async fn install_runner<D: Downloader, X: Extractor>(
                 .map_err(|e| e.to_string())?;
             refuse_links(&unpacked)?;
             // The runtime archive has no server; its libraries go beside the one from the main archive.
-            let folder = find_server_in(&unpacked, sd::server_name(true), SEARCH_DEPTH)
+            let folder = find_server_in(&unpacked, sd::server_name(cfg!(windows)), SEARCH_DEPTH)
                 .and_then(|server| server.parent().map(Path::to_path_buf))
                 .unwrap_or_else(|| unpacked.clone());
             copy_tree(&folder, &out).map_err(|e| e.to_string())?;
@@ -422,7 +468,7 @@ pub async fn install_runner<D: Downloader, X: Extractor>(
             "total": total,
             "label": LABEL,
         }));
-        if find_server_in(&out, sd::server_name(true), SEARCH_DEPTH).is_none() {
+        if find_server_in(&out, sd::server_name(cfg!(windows)), SEARCH_DEPTH).is_none() {
             return Err("The image engine archive has no sd-server".into());
         }
         let _ = fs::remove_dir_all(&target);
@@ -438,7 +484,7 @@ pub async fn install_runner<D: Downloader, X: Extractor>(
         return failed("download-failed", message);
     }
 
-    let Some(binary) = find_server_in(&target, sd::server_name(true), SEARCH_DEPTH) else {
+    let Some(binary) = find_server_in(&target, sd::server_name(cfg!(windows)), SEARCH_DEPTH) else {
         return failed(
             "download-failed",
             "The image engine archive has no sd-server".into(),
@@ -459,6 +505,74 @@ pub async fn install_runner<D: Downloader, X: Extractor>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Notes what was asked for and downloads nothing.
+    #[derive(Default)]
+    struct NoNet(Mutex<Vec<String>>);
+
+    impl Downloader for NoNet {
+        async fn get_text(&self, _url: &str, _accept: Option<&str>) -> Result<String, BinaryError> {
+            unreachable!("the image engine reads no text")
+        }
+
+        async fn download(
+            &self,
+            url: &str,
+            _dest: &Path,
+            _on_bytes: &(dyn Fn(u64) + Sync),
+        ) -> Result<(), BinaryError> {
+            locked(&self.0).push(url.to_owned());
+            Err(BinaryError::Transfer("no network".into()))
+        }
+    }
+
+    impl Extractor for NoNet {
+        async fn extract(&self, _archive: &Path, _dest: &Path) -> Result<(), BinaryError> {
+            unreachable!("nothing was downloaded")
+        }
+    }
+
+    #[tokio::test]
+    async fn setup_asks_for_the_archive_of_this_system() {
+        let host = host_platform();
+        let Some(runner) = sd_runner::default_runner(host.os, host.arch, 0.0, false, false) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let net = NoNet::default();
+        install_runner(dir.path(), &net, &net, runner, &|_| {}).await;
+        let archive = sd_runner::archives_for(host.os, host.arch, runner).unwrap();
+        let expected = format!(
+            "https://github.com/{REPO}/releases/download/{}/{}",
+            sd_runner::release_for(host.os),
+            archive.main.name
+        );
+        assert_eq!(*locked(&net.0), [expected]);
+    }
+
+    #[tokio::test]
+    async fn a_zip_is_unpacked_and_its_program_can_run() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("engine.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        let program = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        zip.start_file("sd-server", program).unwrap();
+        zip.write_all(b"program").unwrap();
+        zip.finish().unwrap();
+
+        let out = dir.path().join("out");
+        ZipExtractor.extract(&archive, &out).await.unwrap();
+        let unpacked = out.join("sd-server");
+        assert_eq!(fs::read(&unpacked).unwrap(), b"program");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&unpacked).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+    }
 
     #[test]
     fn plan_starts_with_best_runner_and_lists_each_once() {

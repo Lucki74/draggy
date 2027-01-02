@@ -121,8 +121,15 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
     }
   };
 
-  const pull = (reference: string, image: boolean) =>
+  // Said before gigabytes are fetched for an engine that cannot start on this Mac.
+  const needsMacos = imageEngine.needsMacos ? fill(t("imageNeedsMacos"), { version: String(imageEngine.needsMacos) }) : "";
+  const [imageRefused, setImageRefused] = useState(false);
+  const pull = (reference: string, image: boolean) => {
+    const refused = image && needsMacos !== "";
+    setImageRefused(refused);
+    if (refused) return;
     void manager.startPull(reference, { image }).then((installed) => installed && image && imageEngine.refresh());
+  };
 
   const contextSizeOptions = [
     { id: "", label: t("automatic") },
@@ -195,6 +202,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             t={t}
           />
 
+          {imageRefused && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{needsMacos}</p>}
           {manager.error && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{downloadErrorText(manager.error, t)}</p>}
         </Block>
       </Group>
@@ -210,7 +218,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
       </Group>
 
       <Group title={t("capabilityImageGeneration")}>
-        <Row label={t("imageModel")} description={imageNote}>
+        <Row label={t("imageModel")} description={[imageNote, needsMacos].filter(Boolean).join(" ") || undefined}>
           {imageModels.length === 0 && cloudImage.length === 0 && !imageNote ? (
             <p className="text-[0.8125rem] text-text-tertiary">{t("cloudImageEmpty")}</p>
           ) : (

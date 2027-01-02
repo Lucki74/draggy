@@ -841,6 +841,8 @@ export interface ImageEngineStatus {
   installed: boolean;
   runner: string | null;
   runners: string[];
+  /** The macOS the image engine needs, when this Mac runs an older one. */
+  needsMacos?: number | null;
   defaultRunner: string | null;
   model: string;
   models: ImageModelEntry[];
