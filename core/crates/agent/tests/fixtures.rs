@@ -477,6 +477,16 @@ fn permissions(input: &Value) -> Value {
             }
             out
         }
+        "modes" => ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"]
+            .into_iter()
+            .map(|mode| {
+                let mut one = input.clone();
+                one["op"] = json!("decide");
+                one["mode"] = json!(mode);
+                (mode.to_string(), permissions(&one)["decision"].clone())
+            })
+            .collect::<serde_json::Map<String, Value>>()
+            .into(),
         "grantCovers" => json!(grant_covers(
             &grant(&input["grant"]),
             tool,

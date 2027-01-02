@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use crate::command_paths::{
     CommandPaths, covers, fits, holds_path, names_path, program_in, reads_unnamed, rule_in,
-    runs_no_word, runs_text, without_kept_text,
+    runs_no_word, runs_text, searches_folders, without_kept_text,
 };
 use crate::command_rules::{
     Dialect, command_covered, command_grant_targets, command_prefix, command_segments, dialect_for,
@@ -236,11 +236,11 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     // in the line does.
     if annotations.executes {
         // A search can print a blocked file without naming it.
-        let shows_blocked = query
+        let blocks_path = query
             .rules
             .iter()
-            .any(|rule| rule.effect == "deny" && rule.kind == "path")
-            && reads_unnamed(query.target.unwrap_or(""));
+            .any(|rule| rule.effect == "deny" && rule.kind == "path");
+        let shows_blocked = blocks_path && reads_unnamed(query.target.unwrap_or(""));
         if !annotations.outside_sandbox {
             if query.mode == PermissionMode::Turbo {
                 return verdict(
@@ -273,7 +273,7 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         if let (PermissionMode::Smart, false, false, Some(command)) = (
             query.mode,
             annotations.outside_sandbox,
-            shows_blocked,
+            shows_blocked || (blocks_path && searches_folders(query.target.unwrap_or(""))),
             query.target,
         ) {
             let outcome = smart_check(command, query.shell, query.rater.unwrap_or(&NoModel));

@@ -2147,6 +2147,18 @@ pub(crate) fn without_kept_text(command: &str) -> String {
     left.into_iter().collect()
 }
 
+/// Whether a command searches whole folders with a program that is asked about anyway, so only Smart mode needs to know.
+pub(crate) fn searches_folders(command: &str) -> bool {
+    static SEARCHES: Pattern = OnceLock::new();
+    let bare = join_lines(command).replace(['"', '\'', '\\', '^', '`'], "");
+    cached(
+        &SEARCHES,
+        r"(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[ef]?grep\b[\s\S]*\s-(?:[a-z]*r|-(?:dereference-)?recursive\b)|git\b[\s\S]*\sgrep\b)",
+        IGNORE_CASE,
+    )
+    .is_none_or(|regex| regex.is_match(&bare))
+}
+
 /// Whether a command prints files its words do not name, as a search or a comparison does.
 pub(crate) fn reads_unnamed(command: &str) -> bool {
     static READS: Pattern = OnceLock::new();

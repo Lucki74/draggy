@@ -244,6 +244,11 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         ...(settled.concern ? { concern: settled.concern } : {}),
       };
     }
+    case "modes": {
+      const decisions: Record<string, unknown> = {};
+      for (const mode of ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"]) decisions[mode] = ((await runPermissions({ ...input, op: "decide", mode })) as Verdict).decision;
+      return decisions;
+    }
     case "grantCovers":
       return grantCovers(input.grant as Grant, tool, (input.target ?? null) as string | null);
     case "addGrant":

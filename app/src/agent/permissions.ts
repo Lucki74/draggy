@@ -1,6 +1,6 @@
 import type { PermissionMode, PermissionRule } from "../types";
 import type { Concern } from "./smart";
-import { holdsPath, inFolder, namesPath, pathCovers, readsUnnamed } from "./commandPaths";
+import { holdsPath, inFolder, namesPath, pathCovers, readsUnnamed, searchesFolders } from "./commandPaths";
 import { allowedCommands, allows, denies, editsItsLine } from "./permissionRules";
 import {
   commandCovered,
@@ -466,7 +466,8 @@ export function decide(query: PermissionQuery): Verdict {
   // for every command in the line does.
   if (annotations.executes) {
     // A search can print a blocked file without naming it.
-    const showsBlocked = denied.some((rule) => rule.kind === "path") && readsUnnamed(target ?? "");
+    const blocksPath = denied.some((rule) => rule.kind === "path");
+    const showsBlocked = blocksPath && readsUnnamed(target ?? "");
     if (!annotations.outsideSandbox) {
       if (mode === "turbo") {
         return {
@@ -497,7 +498,7 @@ export function decide(query: PermissionQuery): Verdict {
       decision: "ask",
       reason:
         "This runs a command on the user's computer, so the user is asked first.",
-      ...(mode === "smart" && !annotations.outsideSandbox && !showsBlocked ? { rateable: true } : {}),
+      ...(mode === "smart" && !annotations.outsideSandbox && !showsBlocked && !(blocksPath && searchesFolders(target ?? "")) ? { rateable: true } : {}),
     };
   }
 
