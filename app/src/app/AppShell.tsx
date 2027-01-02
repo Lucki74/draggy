@@ -635,14 +635,28 @@ export default function AppShell({
     [store, t],
   );
 
+  /** The chat or page on screen, and what was last said there about a file that did not open. */
+  const placeRef = useRef("");
+  const fileProblemRef = useRef<string | null>(null);
+  const { setStorageWarning } = store;
+  const sayFileProblem = useCallback(
+    (problem: string, from: string) => {
+      if (from !== placeRef.current) return;
+      fileProblemRef.current = problem;
+      setStorageWarning(problem);
+    },
+    [setStorageWarning],
+  );
+
   // The backend finds the project from the workspace; a refusal shows in the same notice as a failed undo.
   const openOutside = useCallback(
     async (path: string, workspaceId?: string) => {
+      const from = placeRef.current;
       const answer = await window.draggy?.openFile?.(path, workspaceId ?? active.id);
       const problem = openFileProblem(t, path, answer);
-      if (problem) store.setStorageWarning(problem);
+      if (problem) sayFileProblem(problem, from);
     },
-    [active.id, store, t],
+    [active.id, sayFileProblem, t],
   );
 
   const handleNewChat = useCallback(() => {
@@ -1049,6 +1063,12 @@ export default function AppShell({
 
   if (openChatId !== currentChatId) setOpenChatId(currentChatId);
 
+  // A file that did not open concerns the chat its link is in, so the message goes when that chat is left.
+  useEffect(() => {
+    placeRef.current = `${viewMode} ${currentChatId}`;
+    return () => setStorageWarning((shown) => (shown === fileProblemRef.current ? null : shown));
+  }, [viewMode, currentChatId, setStorageWarning]);
+
   useChatGeneration({
     ready: store.hydrated && viewMode === "chat",
     chatId: currentChatId,
@@ -1397,15 +1417,16 @@ export default function AppShell({
   // A link in an answer that names a file: a project's opens in its pane, any other in its own program.
   const openFileLink = useCallback(
     async (path: string) => {
+      const from = placeRef.current;
       const inProject = active.rootPath ? await window.draggy?.files.read(active.id, path) : undefined;
       if (inProject?.success) {
         handleOpenFile(inProject.path ?? path);
         return;
       }
       const opened = await window.draggy?.openFile?.(path, active.rootPath ? active.id : `chat:${currentChatId}`);
-      if (!opened?.success) store.setStorageWarning(fileLinkProblem(t, path));
+      if (!opened?.success) sayFileProblem(fileLinkProblem(t, path), from);
     },
-    [active.id, active.rootPath, currentChatId, handleOpenFile, store, t],
+    [active.id, active.rootPath, currentChatId, handleOpenFile, sayFileProblem, t],
   );
   useEffect(() => provideFileLinkOpener((path) => void openFileLink(path)), [openFileLink]);
 
