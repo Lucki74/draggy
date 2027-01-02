@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
-import { sameGeneration, startingEffort, useChatGeneration } from "../app/useChatGeneration";
-import type { ChatSession } from "../types";
+import { pickedEffort, sameGeneration, useChatGeneration } from "../app/useChatGeneration";
+import type { ChatSession, EffortLevel } from "../types";
 
 // Each chat keeps the model and thinking level it was left on, and gets them back when reopened.
 
@@ -23,7 +23,8 @@ function open(session: ChatSession | undefined, over: Partial<Parameters<typeof 
     session,
     mode: "chat" as const,
     allowMaxInChat: true,
-    effort: "medium" as const,
+    effort: "medium" as EffortLevel,
+    startEffort: "medium" as EffortLevel,
     model: "current:8b" as string | null,
     canUseModel: async () => true,
     ...calls,
@@ -58,7 +59,7 @@ describe("reopening a chat", () => {
   });
 
   it("skips a model that is gone, and a level the mode does not allow", async () => {
-    const { applyEffort, applyModel } = open(chat("a", { model: "gone:1b", effort: "max" }), {
+    const { applyEffort, applyModel } = open(chat("a", { model: "gone:1b", effort: "max", knowsAuto: true }), {
       canUseModel: async () => false,
       allowMaxInChat: false,
     });
@@ -71,8 +72,13 @@ describe("reopening a chat", () => {
   it("gives a chat that never had settings the ones in use", () => {
     const { save, applyEffort } = open(chat("old"));
 
-    expect(save).toHaveBeenCalledWith("old", { model: "current:8b", effort: "medium" });
+    expect(save).toHaveBeenCalledWith("old", { model: "current:8b", effort: "medium", knowsAuto: true });
     expect(applyEffort).not.toHaveBeenCalled();
+  });
+
+  it("reads a Max saved before Auto existed as Auto, and one saved since as Max", () => {
+    expect(open(chat("old", { effort: "max" })).applyEffort).toHaveBeenCalledWith("auto");
+    expect(open(chat("new", { effort: "max", knowsAuto: true })).applyEffort).toHaveBeenCalledWith("max");
   });
 
   it("waits for a chat to exist before saving anything", () => {
@@ -82,9 +88,37 @@ describe("reopening a chat", () => {
 });
 
 describe("where a new chat starts", () => {
-  it("follows the rule the user picked", () => {
-    expect(startingEffort("defaults", "max", "medium")).toBe("medium");
-    expect(startingEffort("last", "max", "medium")).toBe("max");
+  it("is the last level picked, unless the user keeps a fixed one", () => {
+    expect(pickedEffort("last", "auto")).toEqual({ effort: "auto", defaultEffort: "auto" });
+    expect(pickedEffort("defaults", "max")).toEqual({ effort: "max" });
+  });
+
+  it("starts a blank chat there once, and leaves a level picked in it alone", () => {
+    const { applyEffort, view, props } = open(undefined, { effort: "max", startEffort: "low" });
+    expect(applyEffort).toHaveBeenCalledExactlyOnceWith("low");
+
+    view.rerender({ ...props, effort: "high" });
+    expect(applyEffort).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not moved by the level of an old chat that was opened in between", () => {
+    const { applyEffort, view, props } = open(undefined, { effort: "low", startEffort: "low" });
+    view.rerender({ ...props, effort: "low", chatId: "a", session: chat("a", { effort: "high" }) });
+    expect(applyEffort).toHaveBeenLastCalledWith("high");
+
+    view.rerender({ ...props, effort: "high" });
+    expect(applyEffort).toHaveBeenLastCalledWith("low");
+  });
+
+  it("puts an old chat back on its level after a look at a new one", () => {
+    const old = chat("a", { effort: "high", knowsAuto: true });
+    const { applyEffort, view, props } = open(old, { effort: "auto", startEffort: "auto" });
+    expect(applyEffort).toHaveBeenLastCalledWith("high");
+
+    view.rerender({ ...props, effort: "high", chatId: "new", session: undefined });
+    expect(applyEffort).toHaveBeenLastCalledWith("auto");
+    view.rerender({ ...props, effort: "auto" });
+    expect(applyEffort.mock.calls).toEqual([["high"], ["auto"], ["high"]]);
   });
 
   it("compares the model, the level and No limits", () => {

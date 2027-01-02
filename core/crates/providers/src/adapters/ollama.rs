@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, count, cut_off, function_tools, non_empty,
-    output_limit, text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, count, cut_off, effort_named, function_tools,
+    non_empty, output_limit, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -50,7 +50,12 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         payload.insert("options".to_owned(), Value::Object(options));
     }
     if let Some(on) = think_of(req) {
-        payload.insert("think".to_owned(), json!(on));
+        // A picked level goes by its name; `/api/show` says which ones a model has.
+        let level = req.thinking_level.as_deref().filter(|_| on);
+        payload.insert(
+            "think".to_owned(),
+            level.map_or(json!(on), |level| json!(level)),
+        );
     }
     if let Some(schema) = req
         .response_format
@@ -362,7 +367,11 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
 /// What a model can do and its window, from `/api/show`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelShow {
-    pub capabilities: Vec<String>,
+    /// None from an Ollama too old to say.
+    pub capabilities: Option<Vec<String>>,
+    /// The values its `think` takes, `none` for false. None where it takes no level or does not say.
+    pub efforts: Option<Vec<String>>,
+    pub default_effort: Option<String>,
     pub context_length: Option<u64>,
 }
 
@@ -391,14 +400,34 @@ pub fn parse_show(json: &Value) -> ModelShow {
     let capabilities = json
         .get("capabilities")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|c| ["tools", "vision", "thinking"].contains(c))
-        .map(str::to_owned)
-        .collect();
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|c| ["tools", "vision", "thinking"].contains(c))
+                .map(str::to_owned)
+                .collect()
+        });
+    let values = json
+        .pointer("/thinking/values")
+        .and_then(Value::as_array)
+        .filter(|values| values.iter().any(Value::is_string));
+    let efforts = values.map(|values| {
+        values
+            .iter()
+            .filter_map(|value| match value {
+                Value::Bool(false) => Some("none".to_owned()),
+                other => other.as_str().map(str::to_owned),
+            })
+            .collect()
+    });
     ModelShow {
         capabilities,
+        default_effort: json
+            .pointer("/thinking/default")
+            .filter(|_| efforts.is_some())
+            .and_then(effort_named),
+        efforts,
         context_length,
     }
 }

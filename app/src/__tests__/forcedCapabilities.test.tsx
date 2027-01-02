@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 
 const MODEL = "plain-7b.gguf";
 const TOOLS_QUESTION = /can use tools.*Yes lets it try anyway/;
@@ -69,6 +69,84 @@ describe("turning on what a model was detected without", () => {
     expect(info?.capabilities).toEqual(["completion"]);
     expect(info?.forced).toBeUndefined();
     expect(JSON.parse(database.forcedCapabilities)).toEqual({});
+  });
+});
+
+describe("what the composer asks about", () => {
+  /** What a chat with a provider's model holds the model to be without. */
+  async function unavailable(listed: { capabilities: string[]; unknown: string[] }) {
+    const models = vi.fn(async () => ({ success: true, models: [{ id: "m", contextLength: 8192, ...listed }] }));
+    Object.assign(window.draggy!, { providers: { list: async () => [], models } });
+    await startApp();
+    const { useChatSession } = await import("../chat/useChatSession");
+    const nothing = () => {};
+    const chat = { id: "c", title: "", messages: [], updatedAt: 0 } as never;
+    const { result } = renderHook(() =>
+      useChatSession({ model: "@c1/m", chat, surface: "chat", settings: {} as never, skills: [], onNewChat: nothing, onOpenSettings: nothing, onPatchSettings: nothing, t: (key) => key }),
+    );
+    await waitFor(() => expect(result.current.modelInfo).not.toBeNull());
+    return { thinking: result.current.thinkingUnavailable, tools: result.current.toolsUnavailable };
+  }
+
+  it("is only what a model is known to lack, never what nobody knows", async () => {
+    expect(await unavailable({ capabilities: ["completion"], unknown: ["tools", "thinking"] })).toEqual({ thinking: false, tools: false });
+    expect(await unavailable({ capabilities: ["completion"], unknown: [] })).toEqual({ thinking: true, tools: true });
+  });
+});
+
+describe("the note that a model does not think with tools", () => {
+  const NOTE = "effortAutoStopsWithTools";
+
+  /** A composer on the real chat session, over a provider whose listing the test decides. */
+  async function openChat(model: string, stopped: string[]) {
+    const listing = async () => ({
+      success: true,
+      models: ["plain", "strict"].map((id) => ({ id, contextLength: 8192, capabilities: ["completion", "tools", "thinking"], ...(stopped.includes(id) && { toolsStopAuto: true }) })),
+    });
+    Object.assign(window.draggy!, { providers: { list: async () => [], models: vi.fn(listing) } });
+    const llama = await startApp();
+    const { useChatSession } = await import("../chat/useChatSession");
+    const { ComposerPreview } = await import("../ui/gallery/ComposerPreview");
+    const { translations } = await import("../translations");
+    const nothing = () => {};
+    const chat = { id: "c", title: "", messages: [], updatedAt: 0 } as never;
+    const settings = { effort: "auto" } as never;
+    function Chat({ model }: { model: string }) {
+      const { modelInfo } = useChatSession({ model, chat, surface: "chat", settings, skills: [], onNewChat: nothing, onOpenSettings: nothing, onPatchSettings: nothing, t: (key) => key });
+      return <ComposerPreview model={model} modelInfo={modelInfo} effort="auto" />;
+    }
+    const words = translations.en[NOTE];
+    const { rerender } = render(<Chat model={model} />);
+    return {
+      llama,
+      infoButton: () => screen.findByRole("button", { name: words }),
+      noInfoButton: () => waitFor(() => expect(screen.queryByRole("button", { name: words })).toBeNull()),
+      openNote: () => screen.queryAllByRole("status").some((status) => status.textContent === words),
+      switchTo: (next: string) => rerender(<Chat model={next} />),
+    };
+  }
+
+  it("stays closed when the app starts on such a model, and when one is switched to", async () => {
+    const chat = await openChat("@c1/strict", ["strict"]);
+    await chat.infoButton();
+    expect(chat.openNote()).toBe(false);
+
+    chat.switchTo("@c1/plain");
+    await chat.noInfoButton();
+    chat.switchTo("@c1/strict");
+    await chat.infoButton();
+    expect(chat.openNote()).toBe(false);
+  });
+
+  it("opens by itself when an answer teaches it about the model in use", async () => {
+    const stopped: string[] = [];
+    const chat = await openChat("@c1/strict", stopped);
+    await waitFor(() => expect(window.draggy!.providers!.models).toHaveBeenCalled());
+    await act(async () => {});
+    stopped.push("strict");
+    act(() => chat.llama.forgetRemoteModelInfo());
+    await chat.infoButton();
+    expect(chat.openNote()).toBe(true);
   });
 });
 

@@ -908,8 +908,8 @@ fn turn_request(
             } else {
                 ToolAccess::Native
             },
-            probed: true,
-            has_thinking: false,
+            can_think: None,
+            efforts: None,
             thinking_allowed: true,
             // Known text-only catalog models degrade cleanly; unknown/local models let images through.
             native_vision,
@@ -922,7 +922,7 @@ fn turn_request(
         },
         workspace_id: WORKSPACE.to_owned(),
         settings: PromptSettings {
-            effort: Effort::Medium,
+            effort: Effort::Auto,
             allow_max_in_chat: false,
             web_mode: if offered.iter().any(|spec| spec.name() == "search_web") {
                 WebMode::On

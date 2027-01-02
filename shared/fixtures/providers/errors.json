@@ -406,6 +406,62 @@
         "now": 1000000000000
       },
       "expected": null
+    },
+    {
+      "name": "Google words a bad key its own way, with a 400",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"code\": 400, \"message\": \"API key not valid. Please pass a valid API key.\", \"status\": \"INVALID_ARGUMENT\"}}"
+      },
+      "expected": {
+        "kind": "provider-invalid-key",
+        "status": 400,
+        "message": "API key not valid. Please pass a valid API key.",
+        "providerMessage": "API key not valid. Please pass a valid API key."
+      }
+    },
+    {
+      "name": "Google words a long conversation its own way",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"code\": 400, \"message\": \"The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).\", \"status\": \"INVALID_ARGUMENT\"}}"
+      },
+      "expected": {
+        "kind": "provider-context-too-long",
+        "status": 400,
+        "message": "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+        "providerMessage": "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."
+      }
+    },
+    {
+      "name": "Anthropic counts the answer's room into a long conversation",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"type\": \"error\", \"error\": {\"type\": \"invalid_request_error\", \"message\": \"input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again\"}}"
+      },
+      "expected": {
+        "kind": "provider-context-too-long",
+        "status": 400,
+        "message": "input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again",
+        "providerMessage": "input length and `max_tokens` exceed context limit: 199000 + 8192 > 200000, decrease input length or `max_tokens` and try again"
+      }
+    },
+    {
+      "name": "a list of refused fields is shown as it came",
+      "input": {
+        "op": "response",
+        "status": 422,
+        "body": "{\"detail\": [{\"loc\": [\"body\", \"reasoning_effort\"], \"msg\": \"Extra inputs are not permitted\"}]}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 422,
+        "message": "[{\"loc\":[\"body\",\"reasoning_effort\"],\"msg\":\"Extra inputs are not permitted\"}]",
+        "providerMessage": "[{\"loc\":[\"body\",\"reasoning_effort\"],\"msg\":\"Extra inputs are not permitted\"}]"
+      }
     }
   ]
 }

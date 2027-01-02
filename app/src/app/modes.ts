@@ -71,6 +71,7 @@ const CODE_KEYS = {
   modelName: "codeModel",
   customInstructions: "codeInstructions",
   effort: "codeEffort",
+  defaultEffort: "codeDefaultEffort",
   webMode: "codeWebMode",
 } as const satisfies Partial<Record<keyof AppSettings, keyof AppSettings>>;
 
@@ -84,6 +85,7 @@ export function settingsForMode(settings: AppSettings, mode: AppMode): AppSettin
     modelName: settings.codeModel || settings.modelName,
     customInstructions: settings.codeInstructions ?? [],
     effort: settings.codeEffort ?? settings.effort,
+    defaultEffort: settings.codeDefaultEffort ?? settings.defaultEffort,
     webMode: settings.codeWebMode ?? settings.webMode,
   };
 }

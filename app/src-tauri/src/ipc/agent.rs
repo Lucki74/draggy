@@ -100,8 +100,9 @@ pub(crate) struct TurnMemories {
 #[serde(rename_all = "camelCase")]
 struct ProfilePayload {
     tool_access: Access,
-    probed: bool,
-    has_thinking: bool,
+    /// Null while nobody knows.
+    can_think: Option<bool>,
+    efforts: Option<Vec<String>>,
     thinking_allowed: bool,
     native_vision: bool,
     prompt_profile: Profile,
@@ -485,8 +486,8 @@ impl ProfilePayload {
                 Access::Text => ToolAccess::Text,
                 Access::Unavailable => ToolAccess::Unavailable,
             },
-            probed: self.probed,
-            has_thinking: self.has_thinking,
+            can_think: self.can_think,
+            efforts: self.efforts.clone(),
             thinking_allowed: self.thinking_allowed,
             native_vision: self.native_vision,
             prompt_profile: match self.prompt_profile {
@@ -793,7 +794,7 @@ mod tests {
             "correlationId": "c-1",
             "model": "@p/model",
             "profile": {
-                "toolAccess": "native", "probed": true, "hasThinking": true, "thinkingAllowed": true,
+                "toolAccess": "native", "canThink": true, "efforts": ["low", "high"], "thinkingAllowed": true,
                 "nativeVision": false, "promptProfile": "full", "loopLimit": null, "maxContext": 32768,
                 "fixedContext": "max", "constrainedToolCalls": true, "colibri": false
             },

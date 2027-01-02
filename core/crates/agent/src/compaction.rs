@@ -4,9 +4,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent_loop::is_binary;
+use crate::agent_loop::{is_binary, is_remote};
 use crate::context_fit::shrink_text;
-use crate::js::{CaseFold, Flags, JsRegex, cached, trim_js, utf16_len, utf16_suffix};
+use crate::js::{trim_js, utf16_len, utf16_suffix};
+use crate::parsing::strip_thought;
 use crate::task_manager::{Attachment, Message};
 
 /// Characters a token is worth before anything was counted. Code, JSON and non-English text run well under four,
@@ -366,15 +367,20 @@ pub fn build_condense_messages(older: &str, room_chars: Option<usize>) -> Vec<Su
 /// The chat request that asks for notes, in at most `reply_tokens`. Thinking is off, so a reasoning model writes the
 /// notes directly.
 pub fn summary_request_body(model: &str, messages: &[SummaryMessage], reply_tokens: u64) -> Value {
-    json!({
+    let mut body = json!({
         "model": gguf_model_name(model),
         "stream": false,
-        "temperature": 0.2,
         "max_tokens": reply_tokens,
         "messages": messages,
         "chat_template_kwargs": { "enable_thinking": false },
         "think": false,
-    })
+    });
+    // Some providers' models refuse any temperature but their own.
+    if !is_remote(model) {
+        body["temperature"] = json!(0.2);
+        body["thinking_budget_tokens"] = json!(0);
+    }
+    body
 }
 
 /// A `gguf:` prefix names a local file, which the server does not know by that name.
@@ -452,30 +458,6 @@ pub fn compaction_survives<'a>(
     Some(state)
 }
 
-/// Removes reasoning as the reference does: closed `<think>` pairs, then an unclosed tail, then all up to a lone closer,
-/// since some templates open the reasoning in the prompt.
-fn strip_thinking(text: &str) -> String {
-    static PAIR: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
-    static OPEN_TAIL: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
-    static CLOSER: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
-    let flags = Flags {
-        case: CaseFold::AsciiOnly,
-        dot_all: false,
-    };
-
-    let mut out = text.to_string();
-    if let Some(pair) = cached(&PAIR, "<think>[\\s\\S]*?</think>", flags) {
-        out = pair.replace_all(&out, "");
-    }
-    if let Some(tail) = cached(&OPEN_TAIL, "<think>[\\s\\S]*$", flags) {
-        out = tail.replace_all(&out, "");
-    }
-    if let Some(closer) = cached(&CLOSER, "^[\\s\\S]*</think>", flags) {
-        out = closer.replace_all(&out, "");
-    }
-    out
-}
-
 /// What a summary request brought: notes, or why there are none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SummaryReply {
@@ -498,11 +480,18 @@ pub fn read_summary_reply(ok: bool, body: &str) -> SummaryReply {
             .unwrap_or_default()
     };
     let content = text_of("content");
-    let notes = strip_thinking(&content);
+    let thought_apart = ["reasoning_content", "reasoning"]
+        .iter()
+        .any(|key| !text_of(key).is_empty());
+    let notes = if thought_apart {
+        content.clone()
+    } else {
+        strip_thought(&content)
+    };
     let notes = trim_js(&notes);
     if !notes.is_empty() {
         SummaryReply::Notes(notes.to_string())
-    } else if content.is_empty() && text_of("reasoning_content").is_empty() {
+    } else if content.is_empty() && !thought_apart {
         SummaryReply::Failed
     } else {
         SummaryReply::OnlyThoughts
@@ -548,8 +537,8 @@ mod tests {
 
     #[test]
     fn thinking_tags_are_removed_before_the_notes_are_kept() {
-        assert_eq!(strip_thinking("<think>x</think>kept"), "kept");
-        assert_eq!(strip_thinking("kept<think>open"), "kept");
-        assert_eq!(strip_thinking("a</THINK>b"), "b");
+        assert_eq!(strip_thought("<think>x</think>kept"), "kept");
+        assert_eq!(strip_thought("kept<think>open"), "kept");
+        assert_eq!(strip_thought("a</THINK>b"), "b");
     }
 }

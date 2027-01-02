@@ -461,6 +461,7 @@ Draggy envió al modelo sus herramientas, como la búsqueda web y la ejecución 
 - Si el servidor puede llamar herramientas, actívalo y vuelve a enviar el mensaje.
 - Si no, abre `Ajustes → Proveedores`, abre el proveedor y desactiva **Herramientas** junto al modelo. Code funciona entonces en **Solo planificar** con ese modelo.
 - O elige un modelo que sepa usar herramientas.
+- Si el mensaje dice que el modelo no acepta herramientas con un nivel de razonamiento, pon el razonamiento en **Desactivado** o **Auto**.
 
 ### La conversación es demasiado larga para este modelo {#provider-context-too-long}
 

@@ -1,14 +1,15 @@
 import { useEffect, useEffectEvent, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { AppMode } from "../app/modes";
 import { allowedEfforts, EFFORT_ORDER } from "../ai/effort";
-import { EFFORT_LABELS } from "../settings/pages";
+import { EFFORT_LABELS, effortName } from "../settings/pages";
 import type { EffortLevel } from "../types";
+import { Icon } from "../ui/icons/Icon";
 import { keyLabel } from "../ui/shortcuts";
 
 /** Length of the Ignition sequence; index.css times the cells, the flare and the spark inside it. */
 export const IGNITION_MS = 720;
 const CAP_NOTE_MS = 6000;
-/** The cells, start to end. Off is no cell lit. */
+/** The cells, start to end. Off is no cell lit, and so is Auto, which has its own button beside them. */
 const CELLS = EFFORT_ORDER.slice(1);
 /** Ember tone per cell: the two lowest, High, then Max. */
 const TONES = [1, 1, 2, 3];
@@ -33,8 +34,12 @@ export interface EffortGaugeProps {
     sent: EffortLevel;
     mode: AppMode;
     allowMaxInChat: boolean;
+    /** The level the endpoint runs at when none is asked for, in its own word. */
+    endpointDefault?: string | null;
     /** The provider takes tools from this model only with thinking off, so no level is sent. */
     toolsStopThinking?: boolean;
+    /** The same, but found out from a refusal: only Auto gives thinking up. Undefined until the model is known. */
+    toolsStopAuto?: boolean;
     /** Why the model cannot think. The gauge then shows nothing lit and changes no level. */
     unavailable?: string;
     /** Asks to turn thinking on at a level. Without it an unavailable gauge takes no input at all. */
@@ -51,10 +56,13 @@ interface Drag {
     moved: boolean;
 }
 
-const indexOf = (level: EffortLevel) => EFFORT_ORDER.indexOf(level);
+/** A level's place on the slider: Auto is one below Off. */
+const indexOf = (level: EffortLevel) => (level === "auto" ? -1 : EFFORT_ORDER.indexOf(level));
+/** How many cells a level lights. */
+const cellsOf = (level: EffortLevel) => Math.max(0, indexOf(level));
 
-/** The composer's effort control: a row of cells that fill from the start, Off to Max. */
-export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinking, unavailable, onEnableThinking, onChange, onAllowMax, t }: EffortGaugeProps) {
+/** The composer's effort control: cells that fill from the start, Off to Max, beside a button for Auto. */
+export function EffortGauge({ value, sent, mode, allowMaxInChat, endpointDefault, toolsStopThinking, toolsStopAuto, unavailable, onEnableThinking, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
     const disabled = Boolean(unavailable);
@@ -62,6 +70,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
     const [drag, setDrag] = useState<Drag | null>(null);
     const [capNote, setCapNote] = useState(false);
     const [toolsNote, setToolsNote] = useState(false);
+    const [knownToStop, setKnownToStop] = useState(toolsStopAuto);
     const [announce, setAnnounce] = useState("");
     const [igniting, setIgniting] = useState(false);
     const [ignition, setIgnition] = useState(0);
@@ -71,10 +80,17 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
     /** A rise in level: new cells dither in and the top one sheds embers, more the higher it goes. */
     const [burst, setBurst] = useState<{ n: number; from: number; to: number } | null>(null);
 
+    // The note opens by itself only when an answer taught this, so false turned true. Going from undefined to true is
+    // an app start or a switch to a model already known for it.
+    if (knownToStop !== toolsStopAuto) {
+        setKnownToStop(toolsStopAuto);
+        setToolsNote(knownToStop === false && toolsStopAuto === true);
+    }
+
     // Ignition plays on a change into Max only, never on the first render with a saved Max.
     if (last !== value) {
-        const from = indexOf(last);
-        const to = indexOf(value);
+        const from = cellsOf(last);
+        const to = cellsOf(value);
         setLast(value);
         setFlash((n) => n + 1);
         if (to > from && !disabled) setBurst((b) => ({ n: (b?.n ?? 0) + 1, from, to }));
@@ -124,7 +140,8 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
     }, [toolsNote]);
 
     /** The highest allowed level at or under the given one. */
-    const clampDown = (level: EffortLevel) => {
+    const clampDown = (level: EffortLevel): EffortLevel => {
+        if (level === "auto") return level;
         let at = indexOf(level);
         while (at > 0 && !allowed.includes(EFFORT_ORDER[at])) at--;
         return EFFORT_ORDER[at];
@@ -168,7 +185,10 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
     const step = (offset: number) => {
         let at = indexOf(value) + offset;
         while (at > 0 && at < EFFORT_ORDER.length && !allowed.includes(EFFORT_ORDER[at])) at += offset;
-        if (at < 0) return;
+        if (at < 0) {
+            commit("auto");
+            return;
+        }
         if (at >= EFFORT_ORDER.length) {
             if (capped && offset > 0) setCapNote(true);
             return;
@@ -192,7 +212,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
             ArrowDown: () => step(-1),
             ArrowLeft: () => step(-right),
             PageDown: () => step(-1),
-            Home: () => commit("off"),
+            Home: () => commit("auto"),
             End: () => commit(allowed[allowed.length - 1]),
             Escape: () => setCapNote(false),
         };
@@ -203,15 +223,17 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
     };
 
     const shown = drag?.moved ? clampDown(drag.current) : value;
-    const shownAt = disabled ? 0 : indexOf(shown);
-    const sentAt = indexOf(sent);
-    const label = t(EFFORT_LABELS[value]);
+    const shownAt = disabled ? 0 : cellsOf(shown);
+    const sentAt = cellsOf(sent);
+    const label = effortName(t, value, endpointDefault);
     const why = toolsStopThinking ? t("effortStopsWithTools") : t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sent]));
     const sentNote = sent !== value ? ` · ${why}` : "";
+    const stops = toolsStopThinking ? value !== "off" : toolsStopAuto === true && value === "auto";
+    const toolsWords = stops && !disabled ? t(toolsStopThinking ? "effortStopsWithTools" : "effortAutoStopsWithTools") : "";
     const title = unavailable ?? `${t("effort")}: ${label} (${keyLabel("Mod+Shift+E")})${sentNote}`;
 
     return (
-        <div className="relative">
+        <div className="relative flex items-center">
             {shownAt > 0 && (flash > 0 || drag?.moved) && (
                 <span
                     aria-hidden="true"
@@ -227,7 +249,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
                 tabIndex={disabled && !canAsk ? -1 : 0}
                 aria-label={t("effort")}
                 aria-orientation="horizontal"
-                aria-valuemin={0}
+                aria-valuemin={-1}
                 aria-valuemax={EFFORT_ORDER.length - 1}
                 aria-valuenow={indexOf(value)}
                 aria-valuetext={`${label}${sentNote}`}
@@ -282,6 +304,31 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
                     );
                 })}
             </div>
+            <button
+                type="button"
+                tabIndex={-1}
+                aria-pressed={!disabled && value === "auto"}
+                title={effortName(t, "auto", endpointDefault)}
+                disabled={disabled}
+                onClick={() => commit("auto")}
+                data-testid="effort-auto"
+                className={`rounded-sm px-1 text-[0.6875rem] leading-4 ${
+                    !disabled && value === "auto" ? "text-text-primary" : "text-text-muted enabled:hover:text-text-primary"
+                }`}
+            >
+                {t("effortAuto")}
+            </button>
+            {toolsWords && (
+                <button
+                    type="button"
+                    aria-label={toolsWords}
+                    title={toolsWords}
+                    onClick={() => setToolsNote((shown) => !shown)}
+                    className="flex text-text-muted hover:text-text-primary"
+                >
+                    <Icon name="info" size={12} />
+                </button>
+            )}
             {burst && (
                 <span
                     key={burst.n}
@@ -300,9 +347,9 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, toolsStopThinki
                     ))}
                 </span>
             )}
-            {toolsNote && toolsStopThinking && (
+            {toolsNote && toolsWords && (
                 <div role="status" className={NOTE}>
-                    {t("effortStopsWithTools")}
+                    {toolsWords}
                 </div>
             )}
             {capNote && (

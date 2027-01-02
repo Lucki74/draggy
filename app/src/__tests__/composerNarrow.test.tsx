@@ -27,7 +27,7 @@ describe("the narrow composer", () => {
     render(<ComposerPreview attachedFiles={[]} />);
 
     const form = screen.getByRole("textbox").closest("form")!;
-    const stops = [...form.querySelectorAll<HTMLElement>('textarea, button, [role="slider"]')].map((stop) => stop.getAttribute("aria-label") ?? stop.textContent);
+    const stops = [...form.querySelectorAll<HTMLElement>('textarea, button:not([tabindex="-1"]), [role="slider"]')].map((stop) => stop.getAttribute("aria-label") ?? stop.textContent);
     expect(stops).toEqual([
       "Message",
       "Add context",

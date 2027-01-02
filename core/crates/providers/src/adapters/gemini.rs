@@ -6,9 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
-    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, stream_piece, text_of,
-    text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, budget_of, cut_off,
+    function_tools, hosted, level_of, non_empty, output_limit, parse_data_url, refusal,
+    stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -96,23 +96,29 @@ pub fn model_of(model_id: &str) -> ModelOf {
     ModelOf { version, family }
 }
 
-fn budget_of(level: &str) -> i64 {
-    if level == "high" { 24_576 } else { 8_192 }
-}
-
 /// The thinking config for a model, or none where the model has no switch.
 fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>> {
-    let think = think_of(req);
-    let level = level_of(req);
-    let on = think == Some(true) && level != "low";
     let ModelOf { version, family } = model_of(model);
-    if version < 2.5 || (think.is_none() && version < 3.0) {
+    if version < 2.5 {
         return None;
     }
     let mut config = Map::new();
+    let Some(think) = think_of(req) else {
+        // Nothing is asked of a model that thinks by itself but to see it: Gemini hides its thoughts otherwise.
+        // A Gemini name without a version, such as `gemini-flash-latest`, is a new one too.
+        let is_gemini = version < 99.0 || model.to_lowercase().starts_with("gemini-");
+        let thinks_by_default =
+            is_gemini && !(version < 3.0 && family == "lite") && !model.contains("image");
+        if req.hide_thoughts || !thinks_by_default {
+            return None;
+        }
+        config.insert("includeThoughts".to_owned(), json!(true));
+        return Some(config);
+    };
+    let level = level_of(req);
     if version < 3.0 {
         // 2.5 Pro cannot stop thinking; 128 tokens is the least it takes.
-        if !on {
+        if !think {
             config.insert(
                 "thinkingBudget".to_owned(),
                 json!(if family == "pro" { 128 } else { 0 }),
@@ -123,7 +129,7 @@ fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>>
         }
         return Some(config);
     }
-    if on {
+    if think {
         config.insert("thinkingLevel".to_owned(), json!(level));
         config.insert("includeThoughts".to_owned(), json!(true));
     } else {
@@ -770,6 +776,7 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             (!id.is_empty()).then(|| ListedModel {
                 id,
                 context_length: js::count_or_none(model.get("inputTokenLimit")),
+                thinks: model.get("thinking").and_then(Value::as_bool),
                 ..ListedModel::default()
             })
         })

@@ -240,6 +240,8 @@
           "tools",
           "vision"
         ],
+        "efforts": null,
+        "defaultEffort": null,
         "contextLength": 131072
       }
     },
@@ -250,7 +252,9 @@
         "json": {}
       },
       "expected": {
-        "capabilities": [],
+        "capabilities": null,
+        "efforts": null,
+        "defaultEffort": null,
         "contextLength": null
       }
     },
@@ -271,6 +275,8 @@
         "capabilities": [
           "thinking"
         ],
+        "efforts": null,
+        "defaultEffort": null,
         "contextLength": null
       }
     },
@@ -821,6 +827,79 @@
         "model": "claude-opus-4-123"
       },
       "expected": "budget"
+    },
+    {
+      "name": "Ollama: the levels its think takes, false being none",
+      "input": {
+        "op": "parse_show",
+        "json": {
+          "capabilities": [
+            "thinking"
+          ],
+          "thinking": {
+            "values": [
+              false,
+              "low",
+              "high"
+            ],
+            "default": "high"
+          }
+        }
+      },
+      "expected": {
+        "capabilities": [
+          "thinking"
+        ],
+        "efforts": [
+          "none",
+          "low",
+          "high"
+        ],
+        "defaultEffort": "high",
+        "contextLength": null
+      }
+    },
+    {
+      "name": "Ollama: a plain switch has no levels",
+      "input": {
+        "op": "parse_show",
+        "json": {
+          "capabilities": [
+            "thinking"
+          ],
+          "thinking": {
+            "values": [
+              true,
+              false
+            ],
+            "default": true
+          }
+        }
+      },
+      "expected": {
+        "capabilities": [
+          "thinking"
+        ],
+        "efforts": null,
+        "defaultEffort": null,
+        "contextLength": null
+      }
+    },
+    {
+      "name": "only Sonnet 5.5 thinks between tools",
+      "input": {
+        "op": "thinking_style",
+        "model": "claude-sonnet-5-6"
+      },
+      "expected": "adaptive-only"
+    },
+    {
+      "name": "Haiku 5.5 can be switched off",
+      "input": {
+        "op": "thinking_style",
+        "model": "claude-haiku-5-5"
+      },
+      "expected": "adaptive"
     }
   ]
 }

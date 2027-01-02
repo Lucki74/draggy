@@ -243,7 +243,7 @@ describe("a command typed while a reply is written", () => {
 
     it("/think steps to the next thinking level", async () => {
       const level = () => screen.getByTestId("effort-gauge").getAttribute("aria-valuetext");
-      expect(level()).toBe("Max");
+      expect(level()).toBe("Auto");
       await type("/think");
       expect(level()).toBe("Off");
       await type("/think");

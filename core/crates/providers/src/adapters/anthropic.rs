@@ -6,9 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
-    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, stream_piece, text_of,
-    text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, budget_of, cut_off,
+    function_tools, hosted, level_of, non_empty, output_limit, parse_data_url, refusal,
+    stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::catalog::capabilities_for;
 use crate::errors::from_response_value;
@@ -70,27 +70,39 @@ pub fn thinking_style(model_id: &str) -> &'static str {
         return "adaptive-off-by-default";
     }
     if version >= 5.5 {
-        // Sonnet 5.5 alone takes "between_tools".
+        // Sonnet 5.5 alone takes "between_tools", and Haiku alone still takes "disabled".
         return match family {
             "sonnet" if version < 5.6 => "between-tools",
+            "haiku" => "adaptive",
             _ => "adaptive-only",
         };
     }
     "adaptive"
 }
 
+/// Whether a model thinks when a request says nothing. An id that is not a full Claude name proves nothing.
+fn thinks_by_default(model: &str, style: &str) -> bool {
+    let named = model.starts_with("claude-") && model.contains(|c: char| c.is_ascii_digit());
+    named && !matches!(style, "budget" | "adaptive-off-by-default")
+}
+
 /// The thinking fields for a request, and whether the interleaved beta header goes with them.
 fn thinking_of(req: &ChatRequest, model: &str, max_tokens: i64) -> (Map<String, Value>, bool) {
-    let think = think_of(req);
-    let level = level_of(req);
-    let on = think == Some(true) && level != "low";
-    let style = thinking_style(model);
     let mut fields = Map::new();
+    let style = thinking_style(model);
+    let adaptive = json!({ "type": "adaptive", "display": "summarized" });
+    let Some(think) = think_of(req) else {
+        // Nothing is asked of a model that thinks by itself but to see it: these hide it unless told otherwise.
+        if !req.hide_thoughts && thinks_by_default(model, style) {
+            fields.insert("thinking".to_owned(), adaptive);
+        }
+        return (fields, false);
+    };
     if style == "budget" {
-        if !on || max_tokens <= 2 * MIN_BUDGET {
+        if !think || max_tokens <= 2 * MIN_BUDGET {
             return (fields, false);
         }
-        let asked = if level == "high" { 24_576 } else { 8_192 };
+        let asked = budget_of(level_of(req));
         let budget = asked.min(max_tokens - MIN_BUDGET).max(MIN_BUDGET);
         fields.insert(
             "thinking".to_owned(),
@@ -98,13 +110,14 @@ fn thinking_of(req: &ChatRequest, model: &str, max_tokens: i64) -> (Map<String, 
         );
         return (fields, true);
     }
-    let adaptive = json!({ "type": "adaptive", "display": "summarized" });
-    if on {
+    if think {
+        // These models take Max by its own name; the listing tells which levels each one has.
+        let level = match req.thinking_level.as_deref() {
+            Some("max") => "max",
+            _ => level_of(req),
+        };
         fields.insert("thinking".to_owned(), adaptive);
         fields.insert("output_config".to_owned(), json!({ "effort": level }));
-        return (fields, false);
-    }
-    if think.is_none() && style == "adaptive-off-by-default" {
         return (fields, false);
     }
     // Where "disabled" is refused, the least thinking the model allows is asked for instead.
@@ -703,13 +716,49 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
         .flatten()
         .filter_map(|model| {
             let id = text_or_empty(model.get("id"));
-            (!id.is_empty()).then(|| ListedModel {
-                id,
+            if id.is_empty() {
+                return None;
+            }
+            let capabilities = model.get("capabilities");
+            let says = |path: &str| {
+                capabilities
+                    .and_then(|all| all.pointer(path))
+                    .and_then(stated)
+            };
+            let mut efforts: Vec<String> = ["low", "medium", "high", "max"]
+                .into_iter()
+                .filter(|level| says(&format!("/effort/{level}")) == Some(true))
+                .map(str::to_owned)
+                .collect();
+            if !efforts.is_empty()
+                && says("/thinking/types/disabled").unwrap_or_else(|| can_disable_thinking(&id))
+            {
+                efforts.insert(0, "none".to_owned());
+            }
+            let thinks = says("/thinking").or_else(|| {
+                ["adaptive", "between_tools", "enabled"]
+                    .iter()
+                    .any(|kind| says(&format!("/thinking/types/{kind}")) == Some(true))
+                    .then_some(true)
+            });
+            Some(ListedModel {
                 context_length: crate::js::count_or_none(model.get("max_input_tokens")),
+                input_modalities: says("/image_input")
+                    .map(|sees| sees.then(|| "image".to_owned()).into_iter().collect()),
+                thinks,
+                efforts: (!efforts.is_empty()).then_some(efforts),
+                id,
                 ..ListedModel::default()
             })
         })
         .collect()
+}
+
+/// A capability as the listing states it: a plain yes or no, or an object with `supported`.
+fn stated(value: &Value) -> Option<bool> {
+    value
+        .as_bool()
+        .or_else(|| value.get("supported").and_then(Value::as_bool))
 }
 
 #[cfg(test)]
@@ -719,7 +768,9 @@ mod disable_tests {
     #[test]
     fn adaptive_only_models_cannot_switch_thinking_off() {
         assert!(can_disable_thinking("claude-sonnet-4-5"));
+        assert!(can_disable_thinking("claude-haiku-5-5"));
         assert!(!can_disable_thinking("claude-sonnet-5-5"));
+        assert!(!can_disable_thinking("claude-sonnet-5-6"));
         assert!(!can_disable_thinking("claude-fable-5"));
     }
 }

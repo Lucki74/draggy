@@ -139,12 +139,15 @@ const MAX_THINKING_PROMPT =
   "REASONING EFFORT: MAXIMUM (target: use the full reasoning budget). Be exhaustive: enumerate every possibility, re-derive the result by a second independent method, test it against every constraint one by one, and consider alternative readings of the problem. If the two derivations disagree, find the error before answering, then stop re-checking.";
 
 /** The instruction for each level that reasons. */
-export const THINKING_PROMPTS: Record<Exclude<AppSettings["effort"], "off">, string> = {
+export const THINKING_PROMPTS: Record<Exclude<AppSettings["effort"], "auto" | "off">, string> = {
   low: LOW_THINKING_PROMPT,
   medium: MEDIUM_THINKING_PROMPT,
   high: HIGH_THINKING_PROMPT,
   max: MAX_THINKING_PROMPT,
 };
+
+const REASONING_INTERNAL =
+  "Reasoning is internal. Always output your actual answer and response to the user clearly after reasoning.";
 
 /** Stops the repeated doubt loops open-weight models fall into at Medium and High. */
 const CONVERGENCE_GUARDRAIL =
@@ -445,15 +448,15 @@ export function buildSystemPrompt(
   const level = mode.effort ?? settings.effort;
   if (level === "off") {
     parts.push(FAST_PROMPT);
+  } else if (level === "auto") {
+    parts.push(REASONING_INTERNAL);
   } else if (!mode.nativeThinking) {
     parts.push(THINK_TAG_PROMPT);
     parts.push(THINKING_PROMPTS[level]);
   } else {
     parts.push(THINKING_PROMPTS[level]);
     if (level === "medium" || level === "high") parts.push(CONVERGENCE_GUARDRAIL);
-    parts.push(
-      "Reasoning is internal. Always output your actual answer and response to the user clearly after reasoning.",
-    );
+    parts.push(REASONING_INTERNAL);
   }
 
   if (settings.customInstructions.length > 0) {

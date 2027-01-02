@@ -679,6 +679,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       test: (id) => ipc.invoke("providers:test", id),
       models: (id, options) => ipc.invoke("providers:models", id, options),
       hosts: (id) => ipc.invoke("providers:hosts", id),
+      levelPicked: (model, level) => ipc.invoke("providers:level-picked", model, level),
       scan: () => ipc.invoke("providers:scan"),
       accountSignIn: (id) => ipc.invoke("providers:account-sign-in", id),
       accountCancel: (id) => ipc.invoke("providers:account-cancel", id),

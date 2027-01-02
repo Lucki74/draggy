@@ -4,6 +4,7 @@
 //! Answers are written to a `ReplySink` as they are made, so a stream reaches the renderer chunk by chunk and a
 //! reader that goes away stops the upstream request.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ use crate::adapters::gemini;
 use crate::adapters::ollama;
 use crate::adapters::openai;
 use crate::errors::{from_network, from_response_text, is_retryable};
-use crate::facts::{Learned, Lesson};
+use crate::facts::{Learned, Lesson, blames_thinking, levels_named};
 use crate::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, Whole, read_text,
 };
@@ -273,6 +274,7 @@ struct SseAnswer<'a, C: FnMut() -> u64> {
     writer: SseWriter<C>,
     sink: &'a mut dyn ReplySink,
     reader_gone: bool,
+    reasoned: bool,
 }
 
 impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
@@ -281,6 +283,7 @@ impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
             writer: SseWriter::new(clock),
             sink,
             reader_gone: false,
+            reasoned: false,
         }
     }
 
@@ -337,6 +340,7 @@ impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
 
 impl<C: FnMut() -> u64> AccountSink for SseAnswer<'_, C> {
     fn delta(&mut self, delta: Delta) {
+        self.reasoned |= delta.reasoning.is_some();
         self.writer.delta(delta);
         self.flush();
     }
@@ -436,14 +440,103 @@ pub struct Gateway<'a, K: KvStore, S: Keystore, H: HttpClient> {
     pub learned: RefCell<Vec<Learned>>,
 }
 
-/// A request and, where it says something about thinking, the same request without that.
-struct Upstream {
-    request: HttpRequest,
-    plain: Option<HttpRequest>,
-    /// What it says about thinking: the level, or the switch alone.
-    wish: String,
-    base_url: String,
-    model: String,
+/// What a provider is asked, and how that becomes a request, so a refused part can be left out and asked again.
+struct Upstream<'a> {
+    chat: ChatRequest,
+    build: &'a dyn Fn(&ChatRequest) -> HttpRequest,
+    base_url: &'a str,
+    model: &'a str,
+    /// The model has been seen reasoning before, so there is nothing to learn from it doing so again.
+    known_to_think: bool,
+    /// OpenAI's chat endpoint, where newer models take tools only with thinking off.
+    may_need_off_for_tools: bool,
+    /// The user picked a level to think at, so it is never switched off for them.
+    picked: bool,
+}
+
+/// What a request says about thinking: the level, the switch alone, or else the wish to see it, which only some
+/// adapters put in words. None when it says nothing.
+fn wish_of(chat: &ChatRequest) -> Option<String> {
+    let switch = |on: bool| format!("switch {}", if on { "on" } else { "off" });
+    chat.thinking_level
+        .clone()
+        .or_else(|| think_of(chat).map(switch))
+        .or_else(|| (!chat.hide_thoughts).then(|| "see".to_owned()))
+}
+
+/// The request without its wish. Without a level the thoughts are still shown, unless they were what was refused or
+/// thinking was not wanted.
+fn without_wish(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        hide_thoughts: think_of(chat) != Some(true),
+        think: None,
+        thinking_level: None,
+        chat_template_kwargs: None,
+        ..chat.clone()
+    }
+}
+
+fn switched_off(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        think: Some(false),
+        thinking_level: Some("off".to_owned()),
+        ..chat.clone()
+    }
+}
+
+/// The level a request carries, in the provider's own word for it.
+fn level_sent(request: &HttpRequest) -> Option<String> {
+    let body: Value = serde_json::from_str(request.body.as_deref()?).ok()?;
+    [
+        "/reasoning_effort",
+        "/reasoning/effort",
+        "/output_config/effort",
+        "/generationConfig/thinkingConfig/thinkingLevel",
+        "/think",
+    ]
+    .iter()
+    .find_map(|path| body.pointer(path)?.as_str().map(str::to_owned))
+}
+
+/// The levels a refusal names instead of the one sent, or none when it names no list.
+fn levels_in(refusal: &ProviderError, sent: Option<&str>) -> Vec<String> {
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    sent.map_or_else(Vec::new, |sent| levels_named(words, sent))
+}
+
+/// Whether the model refuses tools together with thinking, and not one of the two alone.
+fn blames_the_pair(chat: &ChatRequest, refusal: &ProviderError, sent: Option<&str>) -> bool {
+    let words = refusal
+        .provider_message
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    !chat.tools.is_empty()
+        && sent != Some("none")
+        && matches!(refusal.status, Some(400 | 422))
+        // One that lists the levels a model takes is about the level, whatever else it names.
+        && levels_in(refusal, sent).is_empty()
+        && ["reasoning", "tool"].iter().all(|word| words.contains(word))
+}
+
+/// The request without its wish about thinking, where the refusal can be about that. What it teaches is kept only when
+/// the refusal says so: any other error can be gone by the second try.
+fn without_refused_wish(
+    chat: &ChatRequest,
+    refusal: &ProviderError,
+    sent: Option<&str>,
+) -> Option<(ChatRequest, Vec<Lesson>)> {
+    let wish = wish_of(chat).filter(|_| may_refuse_a_field(refusal))?;
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    let mut lessons = Vec::new();
+    if blames_thinking(words, sent) {
+        lessons.push(Lesson::RefusesThinking(wish));
+    }
+    let levels = levels_in(refusal, sent);
+    if !levels.is_empty() {
+        lessons.push(Lesson::TakesLevels(levels));
+    }
+    Some((without_wish(chat), lessons))
 }
 
 /// Whether a refusal can be about a field the server does not take, and not about the conversation or the account.
@@ -453,6 +546,8 @@ fn may_refuse_a_field(failure: &ProviderError) -> bool {
             failure.kind,
             ErrorKind::ContextTooLong
                 | ErrorKind::ToolsUnsupported
+                | ErrorKind::InvalidKey
+                | ErrorKind::Refused
                 | ErrorKind::NoCredit
                 | ErrorKind::RegionUnavailable
                 | ErrorKind::RateLimited
@@ -687,16 +782,6 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             }
         };
         let request = build(&chat);
-        let wish = chat.thinking_level.clone().unwrap_or_else(|| {
-            let on = think_of(&chat).unwrap_or(true);
-            format!("switch {}", if on { "on" } else { "off" })
-        });
-        let plain = build(&ChatRequest {
-            think: None,
-            thinking_level: None,
-            chat_template_kwargs: None,
-            ..chat
-        });
         let allowed = self
             .registry
             .enabled_base_urls()
@@ -708,18 +793,28 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         debug!(target: "providers.gateway", provider = %connection.instance.id, protocol = %protocol, stream = truthy(body.get("stream")), "routing to provider");
         let instance_id = connection.instance.id.clone();
         let facts = self.registry.facts_of(&connection.base_url, model_id);
-        let (request, plain) = if facts.refuses_thinking(&wish, (self.clock)()) {
-            (plain, None)
-        } else {
-            let says_more = plain.body != request.body;
-            (request, says_more.then_some(plain))
+        let now = (self.clock)();
+        let picked = think_of(&chat) == Some(true);
+        let mut chat = ChatRequest {
+            levels_named: facts.levels(now).unwrap_or_default(),
+            ..chat
         };
+        if !picked && !chat.tools.is_empty() && facts.tools_stop_thinking(now) {
+            chat = switched_off(&chat);
+        }
+        let refused = wish_of(&chat).is_some_and(|wish| facts.refuses_thinking(&wish, now));
         let upstream = Upstream {
-            request,
-            plain,
-            wish,
-            base_url: connection.base_url.clone(),
-            model: model_id.to_owned(),
+            chat: if refused { without_wish(&chat) } else { chat },
+            build: &build,
+            base_url: &connection.base_url,
+            model: model_id,
+            known_to_think: facts.thinks,
+            may_need_off_for_tools: connection
+                .entry
+                .as_ref()
+                .and_then(|entry| entry.quirks.as_ref()?.get("reasoningEffort"))
+                .is_some_and(|quirk| truthy(Some(quirk))),
+            picked,
         };
         if truthy(body.get("stream")) {
             return self.stream_answer(adapter, &instance_id, &upstream, cid, cors, &label, sink);
@@ -727,29 +822,66 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         self.answer_once(adapter, &instance_id, &upstream, cid, cors, &label, sink);
     }
 
-    /// The answer to a request. A server that refuses the thinking fields is asked once more without them, and only
-    /// an answer to that blames the fields.
+    /// The answer to a request. A server that refuses a wish about thinking is asked once more without it, and only an
+    /// answer to that blames the wish. A picked level is not given up for the tools: the user hears of it instead.
     fn fetch(
         &self,
-        upstream: &Upstream,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         mut on_retry: impl FnMut(u64, f64) -> bool,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
-        let refused = match self.fetch_with_retries(&upstream.request, cid, &mut on_retry) {
-            Err(Stopped::Failed(failure)) if may_refuse_a_field(&failure) => failure,
-            settled => return settled,
-        };
-        let Some(plain) = &upstream.plain else {
-            return Err(Stopped::Failed(refused));
-        };
-        let answer = self.fetch_with_retries(plain, cid, on_retry)?;
-        warn!(target: "providers.gateway", model = %upstream.model, status = refused.status, "the server refuses the thinking fields, answered without them");
-        self.learned.borrow_mut().push(Learned {
-            base_url: upstream.base_url.clone(),
-            model: upstream.model.clone(),
-            lesson: Lesson::RefusesThinking(upstream.wish.clone()),
-        });
-        Ok(answer)
+        let mut chat = Cow::Borrowed(&upstream.chat);
+        let mut request = (upstream.build)(&chat);
+        let mut lessons = Vec::new();
+        let mut asked = Vec::new();
+        loop {
+            let refusal = match self.fetch_with_retries(&request, cid, &mut on_retry) {
+                Ok(answer) => {
+                    self.learn(upstream, lessons);
+                    return Ok(answer);
+                }
+                Err(Stopped::Failed(refusal)) => refusal,
+                gone => return gone,
+            };
+            // Switching thinking off for the tools did not help, so that is not what was wrong.
+            lessons.retain(|lesson| *lesson != Lesson::ToolsStopThinking);
+            let sent = level_sent(&request);
+            let leaner = if upstream.may_need_off_for_tools
+                && blames_the_pair(&chat, &refusal, sent.as_deref())
+            {
+                if upstream.picked {
+                    return Err(Stopped::Failed(ProviderError {
+                        kind: ErrorKind::ToolsOrThinking,
+                        ..refusal
+                    }));
+                }
+                Some((switched_off(&chat), vec![Lesson::ToolsStopThinking]))
+            } else {
+                without_refused_wish(&chat, &refusal, sent.as_deref())
+            };
+            let Some((next, taught)) = leaner else {
+                return Err(Stopped::Failed(refusal));
+            };
+            let retry = (upstream.build)(&next);
+            asked.push(request.body);
+            if asked.contains(&retry.body) {
+                return Err(Stopped::Failed(refusal));
+            }
+            warn!(target: "providers.gateway", model = %upstream.model, status = refusal.status, lessons = ?taught, "refused, asking once more without that part");
+            lessons.extend(taught);
+            chat = Cow::Owned(next);
+            request = retry;
+        }
+    }
+
+    fn learn(&self, upstream: &Upstream<'_>, lessons: Vec<Lesson>) {
+        self.learned
+            .borrow_mut()
+            .extend(lessons.into_iter().map(|lesson| Learned {
+                base_url: upstream.base_url.to_owned(),
+                model: upstream.model.to_owned(),
+                lesson,
+            }));
     }
 
     /// One upstream request with the retry rule; `on_retry` sees each wait before it starts. Returns the answer's
@@ -807,7 +939,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        upstream: &Upstream,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
@@ -834,6 +966,9 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         };
         let mut stream = adapter_stream(adapter, instance_id);
         let failure = pump(&mut *body, &mut *stream, &mut out);
+        if out.reasoned && !upstream.known_to_think {
+            self.learn(upstream, vec![Lesson::Thinks]);
+        }
         if let Some(failure) = failure {
             out.error(&failure, label);
         }
@@ -845,7 +980,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        upstream: &Upstream,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
@@ -891,6 +1026,9 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         };
         match answer {
             Ok(answer) => {
+                if !answer.reasoning.is_empty() && !upstream.known_to_think {
+                    self.learn(upstream, vec![Lesson::Thinks]);
+                }
                 let mut out = completion_value(&answer);
                 if let Some(state) = answer.provider_state {
                     out["provider_state"] = json!(state);

@@ -285,14 +285,12 @@
       "expected": []
     },
     {
-      "name": "effort: thinking unset is adaptive",
+      "name": "effort: thinking unset leaves it to the runtime",
       "input": {
         "fn": "effortOf",
         "body": {}
       },
-      "expected": {
-        "thinking": true
-      }
+      "expected": {}
     },
     {
       "name": "effort: thinking off is a switch",

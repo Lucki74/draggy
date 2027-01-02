@@ -17,6 +17,8 @@ use crate::remote_catalog::InstanceUse;
 use crate::routing::{self, RoutingRules};
 
 const KEY: &str = "providers";
+/// A fingerprint of each listed model, by address, which tells a changed entry even after a restart.
+const LISTINGS_KEY: &str = "providerListings";
 const PROFILES: [&str; 3] = ["auto", "compact", "full"];
 const FLAG_NAMES: [&str; 3] = ["tools", "vision", "thinking"];
 const MAX_PINNED: usize = 500;
@@ -559,15 +561,29 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
 
     /// What a model's own answers have taught about it.
     pub fn facts_of(&self, base_url: &str, model: &str) -> ModelFacts {
-        FactBook::read(self.storage.get(facts::KEY).as_deref()).of(base_url, model)
+        self.fact_book().of(base_url, model)
     }
 
     pub fn learn(&mut self, learned: Vec<Learned>, now: u64) {
-        let mut book = FactBook::read(self.storage.get(facts::KEY).as_deref());
+        let mut book = self.fact_book();
         for lesson in learned {
             book.learn(lesson, now);
         }
-        if let Ok(text) = serde_json::to_string(&book) {
+        self.save_facts(&book);
+    }
+
+    /// The user picked a level for a model, so it is tried even if the model refused it lately.
+    pub fn level_picked(&mut self, base_url: &str, model: &str, level: &str) {
+        // Auto wishes for nothing but to see the thoughts.
+        let wish = if level == "auto" { "see" } else { level };
+        let mut book = self.fact_book();
+        if book.allow(base_url, model, wish) {
+            self.save_facts(&book);
+        }
+    }
+
+    fn save_facts(&mut self, book: &FactBook) {
+        if let Ok(text) = serde_json::to_string(book) {
             self.storage.set(facts::KEY, &text);
         }
     }
@@ -755,6 +771,35 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
 impl<K: KvStore, S: Keystore> ConnectionSource for Registry<K, S> {
     fn connection_for(&self, instance_id: &str) -> Option<InstanceConnection> {
         Registry::connection_for(self, instance_id)
+    }
+
+    fn fact_book(&self) -> FactBook {
+        FactBook::read(self.storage.get(facts::KEY).as_deref())
+    }
+
+    fn note_listing(&mut self, base_url: &str, prints: BTreeMap<String, String>) {
+        let mut listings: BTreeMap<String, BTreeMap<String, String>> = self
+            .storage
+            .get(LISTINGS_KEY)
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let known = listings.entry(base_url.to_owned()).or_default();
+        let changed: Vec<String> = prints
+            .iter()
+            .filter(|(model, print)| known.get(*model).is_some_and(|before| before != *print))
+            .map(|(model, _)| model.clone())
+            .collect();
+        let news = !changed.is_empty() || prints.keys().any(|model| !known.contains_key(model));
+        // A model missing from this listing keeps its print, for when it comes back as another one.
+        known.extend(prints);
+        if !changed.is_empty() {
+            let mut book = self.fact_book();
+            book.forget(base_url, &changed);
+            self.save_facts(&book);
+        }
+        if news && let Ok(text) = serde_json::to_string(&listings) {
+            self.storage.set(LISTINGS_KEY, &text);
+        }
     }
 }
 

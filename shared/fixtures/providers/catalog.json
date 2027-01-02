@@ -668,7 +668,8 @@
         ],
         "defaultModels": [],
         "quirks": {
-          "reasoningContent": true
+          "reasoningContent": true,
+          "thinkingType": true
         }
       }
     },
@@ -704,7 +705,8 @@
         ],
         "defaultModels": [],
         "quirks": {
-          "reasoningContent": true
+          "reasoningContent": true,
+          "thinkingType": true
         }
       }
     },
@@ -996,7 +998,8 @@
         "defaultModels": [],
         "quirks": {
           "templateKwargs": true,
-          "reasoningContent": true
+          "reasoningContent": true,
+          "levelSetsSwitch": true
         }
       }
     },

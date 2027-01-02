@@ -214,7 +214,6 @@ describe("a turn as it runs", () => {
 
   it("starts from a count taken just before it, instead of an estimate", async () => {
     const request = input();
-    const turn = await prepareTurn(request);
     installGguf({
       loadedAt: () => null,
       chat: () =>
@@ -228,6 +227,7 @@ describe("a turn as it runs", () => {
         ]),
     });
 
+    const turn = await prepareTurn(request);
     const seen: LiveTurn[] = [];
     await runAgentTurn(
       { ...request, contextBase: { tokens: 777, chars: estimateChars(turn.wire) }, signal: new AbortController().signal },

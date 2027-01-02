@@ -30,6 +30,7 @@ use draggy_agent::subagent::{
 };
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition, read_arguments};
+use draggy_providers::types::TokenUsage;
 use serde_json::{Map, Value, json};
 
 const AREA: &str = "agentturn";
@@ -275,6 +276,10 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
             prompt_eval_duration_ns: prompt_ms * 1e6,
             eval_duration_ns: eval_ms * 1e6,
             total_duration_ns: (prompt_ms + eval_ms) * 1e6,
+            usage: counts["reasoning"].as_u64().map(|reasoning| TokenUsage {
+                reasoning,
+                ..TokenUsage::default()
+            }),
             ..FinalCounts::default()
         }),
         ..ModelChunk::default()
@@ -333,6 +338,12 @@ fn request_shape(request: &ChatRequest, window_details: bool) -> Value {
             .map(wire_message)
             .collect::<Vec<_>>(),
     });
+    if let Some(level) = &request.thinking_level {
+        shape["thinkingLevel"] = json!(level);
+    }
+    if let Some(budget) = request.thinking_budget {
+        shape["thinkingBudget"] = json!(budget);
+    }
     if window_details {
         shape["numCtx"] = json!(request.num_ctx);
         shape["grammar"] = json!(request.grammar.is_some());
@@ -1348,6 +1359,9 @@ fn step_shape(step: &SearchStep) -> Value {
     shape.insert("type".into(), full["type"].clone());
     shape.insert("content".into(), full["content"].clone());
     shape.insert("isComplete".into(), full["isComplete"].clone());
+    if !full["hiddenTokens"].is_null() {
+        shape.insert("hiddenTokens".into(), full["hiddenTokens"].clone());
+    }
     if let Some(answer) = full["answer"].as_str().filter(|value| !value.is_empty()) {
         shape.insert("answer".into(), json!(answer));
     }
@@ -1477,8 +1491,8 @@ fn turn_request(input: &Value) -> TurnRequest {
                 .then(|| profile["maxContext"].as_i64().unwrap_or(32768)),
             model,
             tool_access,
-            probed: flag(profile, "probed"),
-            has_thinking: flag(profile, "hasThinking"),
+            can_think: profile["canThink"].as_bool(),
+            efforts: serde_json::from_value(profile["efforts"].clone()).unwrap_or_default(),
             // The reference keeps a slow model from thinking until the settings allow it.
             thinking_allowed: !slow || flag(settings, "slowModelThinking"),
             native_vision: flag(profile, "nativeVision"),
@@ -1497,7 +1511,7 @@ fn turn_request(input: &Value) -> TurnRequest {
         workspace_id: "default".to_string(),
         // The app's defaults, as `defaultSettings` gives them to the TypeScript driver.
         settings: PromptSettings {
-            effort: Effort::from_name(settings["effort"].as_str().unwrap_or("max"))
+            effort: Effort::from_name(settings["effort"].as_str().unwrap_or("auto"))
                 .expect("a known effort"),
             allow_max_in_chat: true,
             web_mode: web_mode(settings["webMode"].as_str().unwrap_or("on")),

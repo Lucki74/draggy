@@ -667,8 +667,8 @@ fn profile(access: ToolAccess) -> ModelProfile {
     ModelProfile {
         model: MODEL.to_string(),
         tool_access: access,
-        probed: true,
-        has_thinking: false,
+        can_think: Some(false),
+        efforts: None,
         thinking_allowed: true,
         native_vision: false,
         prompt_profile: PromptProfile::Compact,
@@ -1234,7 +1234,7 @@ fn text_mode_keeps_the_reasoning_as_a_thinking_step() {
 
 fn native_thinking_request(messages: Vec<Message>, mode: Effort) -> TurnRequest {
     let mut turn = native_request(messages);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     turn.settings.effort = mode;
     turn
 }
@@ -1665,7 +1665,7 @@ fn reasoning_goes_back_with_the_history_to_a_model_that_reasons_natively() {
         ],
         Effort::Medium,
     );
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     run_ok(&mut h, &turn);
 
     let sent = h.model.requests[0]
@@ -1709,7 +1709,7 @@ fn reasoning_behind_a_tool_call_is_kept_for_the_pass_after_it() {
         reply(&["Paris."]),
     ]));
     let mut turn = native_request(vec![user("capital of France?")]);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     turn.settings.effort = Effort::Medium;
     run_ok(&mut h, &turn);
 
@@ -3630,7 +3630,7 @@ fn remote_request(model: &str, messages: Vec<Message>) -> TurnRequest {
 fn the_thinking_level_reaches_a_provider_which_maps_it_to_its_own_parameter() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
     let mut turn = remote_request("@openai/thinker", vec![user("hi")]);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     turn.settings.effort = Effort::High;
     run_ok(&mut h, &turn);
 
@@ -3642,7 +3642,7 @@ fn the_thinking_level_reaches_a_provider_which_maps_it_to_its_own_parameter() {
 fn the_thinking_level_never_reaches_the_engine_whose_body_stays_as_it_was() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
     let mut turn = native_thinking_request(vec![user("hi")], Effort::High);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     run_ok(&mut h, &turn);
 
     assert_eq!(h.model.requests[0].think, Some(true));
@@ -4560,7 +4560,7 @@ fn a_model_whose_probe_answered_and_cannot_think_is_run_without_thinking() {
     let mut skills = FakeSkills::default();
     let mut turn = request(vec![user("hello")]);
     turn.settings.effort = Effort::High;
-    turn.profile.has_thinking = false;
+    turn.profile.can_think = Some(false);
     let prepared = prepared(&turn, &mut skills);
 
     assert_eq!(prepared.effective_effort, Effort::Off);
@@ -4572,12 +4572,11 @@ fn a_model_whose_probe_failed_keeps_the_thinking_it_was_asked_for() {
     let mut skills = FakeSkills::default();
     let mut turn = request(vec![user("hello")]);
     turn.settings.effort = Effort::High;
-    turn.profile.has_thinking = false;
-    turn.profile.probed = false;
+    turn.profile.can_think = None;
     let prepared = prepared(&turn, &mut skills);
 
     assert_eq!(prepared.effective_effort, Effort::High);
-    assert!(!prepared.native_thinking);
+    assert!(prepared.native_thinking);
     assert!(!prepared.wire[0].content.contains("Answer immediately."));
 }
 
@@ -4645,7 +4644,7 @@ fn a_window_that_has_grown_is_sent_again_on_the_next_turn_without_giving_it_back
 fn a_model_whose_probe_failed_still_gets_its_tools_in_the_prompt() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Four."])]));
     let mut turn = text_request(vec![user("2+2")]);
-    turn.profile.probed = false;
+    turn.profile.can_think = None;
     run_ok(&mut h, &turn);
 
     assert!(system_of(&h.model.requests[0]).contains("AVAILABLE TOOLS"));

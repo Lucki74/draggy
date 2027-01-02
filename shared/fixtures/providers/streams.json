@@ -1306,6 +1306,146 @@
           }
         }
       ]
+    },
+    {
+      "name": "OpenAI: reasoning named `reasoning`, as vLLM sends it",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Capital\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\" of France.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Capital"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " of France."
+        },
+        {
+          "type": "text_delta",
+          "text": "Paris."
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: Mistral's content as a list, thinking first and then text",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Capital\"}]}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\" of France.\"}]},{\"type\":\"text\",\"text\":\"Pa\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Capital"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " of France."
+        },
+        {
+          "type": "text_delta",
+          "text": "Pa"
+        },
+        {
+          "type": "text_delta",
+          "text": "ris."
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: `reasoning_details`, an encrypted one among them",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Capital\"},{\"type\":\"reasoning.encrypted\",\"data\":\"Zm9v\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.summary\",\"summary\":\" of France.\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Capital"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " of France."
+        },
+        {
+          "type": "text_delta",
+          "text": "Paris."
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: the same reasoning in two fields counts once",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Hm\",\"reasoning_content\":\"Hm\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Hm\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Hm"
+        },
+        {
+          "type": "text_delta",
+          "text": "Paris."
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
     }
   ]
 }

@@ -42,7 +42,7 @@ import { canSwitchVersions } from "../agent/turnHistory";
 import { copyPendingText, copyText, generateId, titleFromContent } from "../utils";
 import type { Utterance } from "../voice/conversation";
 import { listInstalledModels, modelLabel } from "../llama";
-import { isRemote } from "../ai/providers";
+import { isRemote, levelPicked } from "../ai/providers";
 import { CompareView } from "../compare/CompareView";
 import { startCompare } from "../compare/startCompare";
 import { newTemporaryChat } from "../chat/temporaryChat";
@@ -121,7 +121,7 @@ import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type Tr
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
 import { startAgentSend, type AgentTurn } from "../chat/agentPolicy";
-import { sameGeneration, startingEffort, useChatGeneration, type Generation } from "./useChatGeneration";
+import { keptEffort, pickedEffort, sameGeneration, useChatGeneration, type Generation } from "./useChatGeneration";
 import { takePendingNoLimits } from "../noLimits/chatFlag";
 import { presetIdOf, setPendingPreset, takePendingPreset, usePendingPreset } from "../ai/sampling";
 import { useNoLimits } from "../noLimits/useNoLimits";
@@ -341,10 +341,13 @@ export default function AppShell({
 
   const patchFromComposer = useCallback(
     (patch: Partial<AppSettings>) => {
-      updateSettings(patchForMode(mode, patch));
-      if (patch.effort) rememberGeneration({ effort: patch.effort });
+      const picked = patch.effort ? pickedEffort(settings.newChatStart, patch.effort) : {};
+      updateSettings(patchForMode(mode, { ...patch, ...picked }));
+      if (!patch.effort) return;
+      levelPicked(turnModel, patch.effort);
+      rememberGeneration(keptEffort(patch.effort));
     },
-    [mode, updateSettings, rememberGeneration],
+    [mode, turnModel, settings.newChatStart, updateSettings, rememberGeneration],
   );
 
   const selectModelHere = useCallback(
@@ -634,11 +637,7 @@ export default function AppShell({
     setSelectedChatId(generateId());
     setViewMode("chat");
     focusChatBox();
-    // By the user's rule, a new chat starts at the default level or stays where the last one was moved to.
-    const effort = startingEffort(settings.newChatStart, settings.effort, settings.defaultEffort);
-    const codeEffort = startingEffort(settings.newChatStart, settings.codeEffort, settings.codeDefaultEffort);
-    if (settings.effort !== effort || settings.codeEffort !== codeEffort) updateSettings({ effort, codeEffort });
-  }, [settings.newChatStart, settings.effort, settings.defaultEffort, settings.codeEffort, settings.codeDefaultEffort, updateSettings]);
+  }, []);
 
   // Global hotkeys for palette, shortcuts, sidebar, new session and settings.
   useEffect(() => {
@@ -1045,6 +1044,7 @@ export default function AppShell({
     mode,
     allowMaxInChat: settings.allowMaxInChat,
     effort: effectiveSettings.effort,
+    startEffort: effectiveSettings.defaultEffort,
     model: turnModel,
     canUseModel: async (name) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name),
     applyEffort: (effort) => updateSettings(patchForMode(mode, { effort })),

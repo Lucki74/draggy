@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use super::common::{
     Connection, Decoder, Flow, ListedModel, Stream, arguments_text, content_value, count, cut_off,
-    either, function_tools, hosted, level_of, non_empty, output_limit, quirk, refusal,
-    response_arguments_text, stream_piece, text_of, text_or_empty, think_of,
+    effort_named, either, function_tools, hosted, level_of, non_empty, output_limit, quirk,
+    refusal, response_arguments_text, stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::catalog::tools_stop_thinking;
 use crate::errors::from_response_value;
@@ -74,8 +74,21 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         payload.insert("top_p".to_owned(), json!(top_p));
     }
 
-    // A reasoning model always reasons; "low" is the least the pill can ask, never an omitted default.
     let think = think_of(req);
+    let level = req.thinking_level.as_deref();
+    // The engines and servers behind these entries all read this field alone. Some refuse it next to a template switch.
+    let takes_level = !["reasoningEffort", "reasoningObject", "enableThinking"]
+        .iter()
+        .any(|name| truthy(quirk(conn, name)));
+    // Kimi and GLM have a field of their own for Off. Their models that always think refuse it.
+    let has_off_field = truthy(quirk(conn, "thinkingType"));
+    if level == Some("off") && has_off_field {
+        payload.insert("thinking".to_owned(), json!({ "type": "disabled" }));
+    } else if let Some(level) = level.filter(|_| takes_level) {
+        payload.insert("reasoning_effort".to_owned(), json!(plain_level(level)));
+    }
+    // Many of these models take "none"; the others refuse it and name the levels they have. A call of Draggy's
+    // own asks for "low", which they all take.
     if no_thinking {
         // Chat Completions takes this model's tools with no other level, and most default to medium.
         payload.insert("reasoning_effort".to_owned(), json!("none"));
@@ -84,19 +97,25 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
     {
         payload.insert(
             "reasoning_effort".to_owned(),
-            json!(if on { level_of(req) } else { "low" }),
+            json!(match level {
+                Some("off") => "none",
+                // Few of these models have Max, so it is sent only to one that has named it.
+                Some("max") if req.levels_named.iter().any(|level| level == "max") => "max",
+                _ if on => level_of(req),
+                _ => "low",
+            }),
         );
     }
-    // OpenRouter takes one reasoning object for every vendor; off asks for the least and hides it.
+    // OpenRouter takes one reasoning object for every vendor; a call of Draggy's own asks for the least and hides it.
     if truthy(quirk(conn, "reasoningObject"))
         && let Some(on) = think
     {
         payload.insert(
             "reasoning".to_owned(),
-            if on {
-                json!({ "effort": level_of(req) })
-            } else {
-                json!({ "effort": "low", "exclude": true })
+            match level {
+                Some(level) => json!({ "effort": plain_level(level) }),
+                None if on => json!({ "effort": level_of(req) }),
+                None => json!({ "effort": "low", "exclude": true }),
             },
         );
     }
@@ -104,9 +123,16 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         && let Some(on) = think
     {
         payload.insert("enable_thinking".to_owned(), json!(on));
+        if let Some(level) = level.filter(|_| on) {
+            payload.insert("reasoning_effort".to_owned(), json!(level));
+        }
     }
     if truthy(quirk(conn, "templateKwargs")) {
-        if let Some(kwargs) = &req.chat_template_kwargs {
+        // Off goes both ways, since an older server reads only the switch. vLLM derives the switch from the level.
+        let switch_too = level == Some("off") && !truthy(quirk(conn, "levelSetsSwitch"));
+        if let Some(kwargs) = &req.chat_template_kwargs
+            && (level.is_none() || switch_too)
+        {
             payload.insert(
                 "chat_template_kwargs".to_owned(),
                 Value::Object(kwargs.clone()),
@@ -137,6 +163,11 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         timeout_ms: None,
         silence_ms: None,
     }
+}
+
+/// The pill's level by the name the field has for it.
+fn plain_level(level: &str) -> &str {
+    if level == "off" { "none" } else { level }
 }
 
 /// The messages in the OpenAI shape. Calls and their results are paired by id, and a missing id is numbered.
@@ -272,15 +303,13 @@ impl Decoder for OpenAiDecoder {
                 arguments: response_arguments_text(function.and_then(|f| f.get("arguments"))),
             });
         }
-        let content = text_or_empty(delta.get("content"));
-        let reasoning = either(text_or_empty(delta.get("reasoning_content")), || {
-            text_or_empty(delta.get("reasoning"))
-        });
-        if !content.is_empty() {
-            out.push(StreamEvent::TextDelta { text: content });
-        }
+        let (content, reasoning) = said_and_thought(delta);
+        // One chunk can hold the end of the reasoning and the start of the answer.
         if !reasoning.is_empty() {
             out.push(StreamEvent::ReasoningDelta { text: reasoning });
+        }
+        if !content.is_empty() {
+            out.push(StreamEvent::TextDelta { text: content });
         }
         out.extend(calls);
         if let Some(reason) = choice.get("finish_reason").filter(|reason| truthy(*reason)) {
@@ -306,6 +335,46 @@ impl Decoder for OpenAiDecoder {
             usage: self.usage,
         });
         Ok(())
+    }
+}
+
+/// The answer and the reasoning in a message or a delta. Servers put reasoning in one of three fields, or, as
+/// Mistral does, among the parts of the content.
+fn said_and_thought(message: &Value) -> (String, String) {
+    let mut said = String::new();
+    let mut thought = String::new();
+    match message.get("content") {
+        Some(Value::Array(parts)) => {
+            for part in parts {
+                match part.get("type").and_then(Value::as_str) {
+                    Some("thinking" | "reasoning") => thought.push_str(&words_of(part)),
+                    _ => said.push_str(&words_of(part)),
+                }
+            }
+        }
+        content => said = text_or_empty(content),
+    }
+    // Servers that fill several of these repeat the same words in each, so only the first counts.
+    let named = ["reasoning_content", "reasoning", "reasoning_details"]
+        .into_iter()
+        .filter_map(|field| message.get(field))
+        .map(words_of)
+        .find(|words| !words.is_empty());
+    (said, named.unwrap_or(thought))
+}
+
+/// The words in a text, a part or a list of parts. A part that holds none, such as an encrypted one, is empty.
+fn words_of(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => parts.iter().map(words_of).collect(),
+        Value::Object(part) => ["text", "thinking", "reasoning", "summary", "content"]
+            .into_iter()
+            .filter_map(|field| part.get(field))
+            .map(words_of)
+            .find(|words| !words.is_empty())
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }
 
@@ -352,11 +421,9 @@ pub fn translate_json(json: &Value) -> Result<Completion, ProviderError> {
         Some("tool_calls") => FinishReason::ToolCalls,
         _ => FinishReason::Stop,
     };
-    let reasoning = either(text_or_empty(message.get("reasoning_content")), || {
-        text_or_empty(message.get("reasoning"))
-    });
+    let (content, reasoning) = said_and_thought(message);
     Ok(Completion {
-        content: text_or_empty(message.get("content")),
+        content,
         reasoning,
         tool_calls,
         finish: reason,
@@ -393,6 +460,104 @@ fn listing_request(conn: &Connection, path: &str) -> HttpRequest {
     }
 }
 
+/// Whether the server behind a listing is llama.cpp's or one that copies its `/props`.
+pub fn tells_its_template(listing: &Value) -> bool {
+    listing
+        .pointer("/data/0/owned_by")
+        .and_then(Value::as_str)
+        .is_some_and(|owner| ["llamacpp", "strata", "basalt"].contains(&owner))
+}
+
+/// `/props` sits beside `/v1`, not under it.
+pub fn props_request(conn: &Connection) -> HttpRequest {
+    let mut request = listing_request(conn, "props");
+    let origin = conn.base_url.strip_suffix("/v1").unwrap_or(&conn.base_url);
+    request.url = format!("{origin}/props");
+    request
+}
+
+/// Fills in what the chat template shows. It can only say yes: a template may think in a way not known here.
+pub fn read_props(props: &Value, model: &mut ListedModel) {
+    let template = props
+        .get("chat_template")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let has_switch = template.contains("enable_thinking");
+    let thinks = ["<think>", "[THINK]", "reasoning_effort"]
+        .iter()
+        .any(|mark| template.contains(mark));
+    if thinks || has_switch {
+        model.thinks = model.thinks.or(Some(true));
+    }
+    let levels = props
+        .pointer("/chat_template_caps/reasoning_effort_levels")
+        .and_then(Value::as_array)
+        .filter(|levels| !levels.is_empty());
+    if let Some(levels) = levels
+        && model.efforts.is_none()
+    {
+        let mut efforts: Vec<String> = levels
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if has_switch && !efforts.iter().any(|effort| effort == "none") {
+            efforts.push("none".to_owned());
+        }
+        model.efforts = Some(efforts);
+    }
+}
+
+/// The words of a list, or none where it has none.
+fn words_in(list: Option<&Value>) -> Option<Vec<String>> {
+    let words: Vec<String> = list?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    (!words.is_empty()).then_some(words)
+}
+
+/// What a listing says about reasoning: whether there is any, and its levels. OpenRouter, Basalt and Splash have a
+/// `reasoning` object, xAI and Mistral put it under `capabilities`, and DeepSeek under `effort`.
+fn listed_reasoning(model: &Value) -> (Option<bool>, Option<Vec<String>>) {
+    if let Some(efforts) = words_in(model.pointer("/capabilities/reasoning_effort")) {
+        return (Some(true), Some(efforts));
+    }
+    if let Some(mut efforts) = words_in(model.pointer("/effort/supported_levels")) {
+        // DeepSeek takes "none" on every model and leaves it out of the list.
+        if !efforts.iter().any(|effort| effort == "none") {
+            efforts.push("none".to_owned());
+        }
+        return (Some(true), Some(efforts));
+    }
+    let Some(reasoning) = model.get("reasoning").filter(|value| value.is_object()) else {
+        let said = model
+            .pointer("/capabilities/reasoning")
+            .and_then(Value::as_bool);
+        return (said, None);
+    };
+    let mut efforts: Vec<String> = ["supported_efforts", "efforts"]
+        .into_iter()
+        .find_map(|field| reasoning.get(field).and_then(Value::as_array))
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let can_stop = reasoning.get("mandatory").and_then(Value::as_bool) == Some(false);
+    if can_stop && !efforts.is_empty() && !efforts.iter().any(|effort| effort == "none") {
+        efforts.push("none".to_owned());
+    }
+    // Splash's null means that a request cannot change it, not that the model does not reason.
+    let thinks = match reasoning.get("thinks") {
+        Some(said) => said.as_bool(),
+        None => (!efforts.is_empty()).then_some(true),
+    };
+    (thinks, (!efforts.is_empty()).then_some(efforts))
+}
+
 /// The models in a listing. A model with no id is left out.
 pub fn parse_models(json: &Value) -> Vec<ListedModel> {
     let list = json
@@ -422,17 +587,41 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             .flatten()
             .find(|value| truthy(*value))
             .and_then(|value| crate::js::count_or_none(Some(value)));
+            let (thinks, efforts) = listed_reasoning(model);
+            let default_effort = [
+                "/capabilities/default_reasoning_effort",
+                "/default_reasoning_effort",
+                "/effort/default_level",
+                "/reasoning/default_effort",
+                "/reasoning/default",
+            ]
+            .iter()
+            .find_map(|path| model.pointer(path).and_then(effort_named));
+            // Mistral states each capability as yes or no.
+            let says = |flag: &str, name: &str| {
+                let said = model.get("capabilities")?.get(flag)?.as_bool()?;
+                Some(
+                    said.then(|| name.to_owned())
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                )
+            };
             Some(ListedModel {
                 id,
+                thinks,
+                efforts,
+                default_effort,
                 context_length,
                 supported: model
                     .get("supported_parameters")
                     .and_then(Value::as_array)
-                    .map(|items| items.iter().map(to_string).collect()),
+                    .map(|items| items.iter().map(to_string).collect())
+                    .or_else(|| says("function_calling", "tools")),
                 input_modalities: model
                     .pointer("/architecture/input_modalities")
                     .and_then(Value::as_array)
-                    .map(|items| items.iter().map(to_string).collect()),
+                    .map(|items| items.iter().map(to_string).collect())
+                    .or_else(|| says("vision", "image")),
                 ..ListedModel::default()
             })
         })

@@ -20,7 +20,9 @@ use crate::context_fit::{
     LearnedRatios, MAX_FIT_RETRIES, REPLY_HEADROOM_TOKENS, fit_wire, keep_tool_results,
     read_overflow, window_filled, wire_texts,
 };
-use crate::effort::{Effort, EffortInput, Surface, effective_effort};
+use crate::effort::{
+    Effort, EffortInput, Surface, effective_effort, effort_on_wire, local_budget, supported_efforts,
+};
 use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len, utf16_suffix};
 use crate::live_turn::LiveTurn;
@@ -782,10 +784,12 @@ pub struct ChatRequest {
     pub messages: Vec<WireMessage>,
     /// `None` when the model is sent no tool schemas at all; `Some(vec![])` when it is sent an empty list.
     pub tools: Option<Vec<ToolDefinition>>,
-    /// `None` for a model without a thinking capability, which is sent no thinking option.
+    /// `None` when nothing is asked about thinking, as under Auto.
     pub think: Option<bool>,
     /// Only a provider takes a level; the built-in engine's body stays as it was.
     pub thinking_level: Option<String>,
+    /// The reasoning tokens the built-in engine allows before it moves on to the answer.
+    pub thinking_budget: Option<u64>,
     /// The GBNF grammar a text-channel reply is decoded against, for the built-in engine.
     pub grammar: Option<String>,
 }
@@ -1310,9 +1314,10 @@ pub fn chars_per_token(checkpoint: Option<ContextBase>) -> f64 {
 pub struct ModelProfile {
     pub model: String,
     pub tool_access: ToolAccess,
-    /// Whether the probe answered at all. A model it could not reach keeps the thinking setting it was asked for.
-    pub probed: bool,
-    pub has_thinking: bool,
+    /// Whether the model thinks, or none while nobody knows: it is then treated as one that may.
+    pub can_think: Option<bool>,
+    /// The thinking levels it takes, in its endpoint's names, where they are known.
+    pub efforts: Option<Vec<String>>,
     /// Whether the settings allow reasoning for this model at all.
     pub thinking_allowed: bool,
     pub native_vision: bool,
@@ -1454,7 +1459,8 @@ pub struct PreparedTurn {
     pub definitions: Vec<ToolDefinition>,
     pub native_tools: bool,
     pub native_thinking: bool,
-    pub has_thinking: bool,
+    pub can_think: Option<bool>,
+    pub efforts: Option<Vec<String>>,
     pub clean_stream: bool,
     pub settings: PromptSettings,
     /// The level the turn runs at, after the rules in [`effective_effort`] have applied.
@@ -1484,25 +1490,26 @@ pub fn prepare_turn(
     let remote = is_remote(&profile.model);
     let unavailable = profile.tool_access == ToolAccess::Unavailable;
 
-    // A model that cannot think is run as if thinking were off. A probe that got no answer proves nothing, so the setting stands.
+    // Only a model known not to think is run as if thinking were off.
     let surface = if request.environment.has_folder {
         Surface::Code
     } else {
         Surface::Chat
     };
+    let supported = supported_efforts(profile.efforts.as_deref());
     let outcome = effective_effort(EffortInput {
         asked: request.settings.effort,
         surface,
         allow_max_in_chat: request.settings.allow_max_in_chat,
-        can_think: profile.probed.then_some(profile.has_thinking),
-        supported: None,
+        can_think: profile.can_think,
+        supported: supported.as_deref(),
         // A slow model does not think until the settings allow it.
         slow_blocks_thinking: !profile.thinking_allowed,
     });
     let sent = outcome.sent;
     let native_tools = profile.tool_access == ToolAccess::Native;
-    let native_thinking = profile.has_thinking && sent.is_thinking();
-    let clean_stream = native_tools && native_thinking;
+    let native_thinking = sent.is_thinking();
+    let clean_stream = native_tools && native_thinking && profile.can_think == Some(true);
 
     // A model that cannot call tools is offered none, is told web access is off, and loses the prompt sections that
     // describe its tools. The folder stays, since its rules are still text.
@@ -1689,7 +1696,8 @@ pub fn prepare_turn(
         definitions,
         native_tools,
         native_thinking,
-        has_thinking: profile.has_thinking,
+        can_think: profile.can_think,
+        efforts: profile.efforts.clone(),
         clean_stream,
         settings,
         effective_effort: sent,
@@ -1980,6 +1988,8 @@ struct Pass {
     raw: String,
     thinking_text: String,
     current_thought: String,
+    /// Reasoning the provider counted. It is shown where the text of it never came.
+    hidden_tokens: u64,
     text_content: String,
     tool_match: Option<String>,
     maybe_tool_call: bool,
@@ -2837,7 +2847,7 @@ impl<'a> Turn<'a> {
 
         let mut messages = scope_to_target(&self.wire, &self.model);
         if self.prepared.effective_effort == Effort::Off
-            && self.prepared.has_thinking
+            && self.prepared.can_think == Some(true)
             && !self.remote
             && !self.is_continuation
             && messages.last().map(|m| m.role.as_str()) != Some("assistant")
@@ -2845,6 +2855,9 @@ impl<'a> Turn<'a> {
             messages.push(WireMessage::text("assistant", "Answer:\n"));
         }
 
+        // Auto says nothing about thinking.
+        let level = Some(self.prepared.effective_effort)
+            .filter(|level| *level != Effort::Auto && self.prepared.can_think != Some(false));
         let request = ChatRequest {
             model: self.model.clone(),
             num_ctx: self.num_ctx,
@@ -2853,12 +2866,13 @@ impl<'a> Turn<'a> {
                 .prepared
                 .native_tools
                 .then(|| self.prepared.definitions.clone()),
-            think: self
-                .prepared
-                .has_thinking
-                .then_some(self.prepared.native_thinking),
-            thinking_level: (self.remote && self.prepared.has_thinking)
-                .then(|| self.prepared.effective_effort.name().to_string()),
+            think: level.map(|_| self.prepared.native_thinking),
+            thinking_level: level
+                .filter(|_| self.remote)
+                .map(|level| effort_on_wire(level, self.prepared.efforts.as_deref()).to_string()),
+            thinking_budget: level
+                .filter(|_| !self.remote)
+                .and_then(|level| local_budget(level, self.num_ctx.max(0) as u64)),
             grammar: self.grammar(),
         };
         pass.request_start = self.ports.clock.now_ms();
@@ -3234,6 +3248,7 @@ impl<'a> Turn<'a> {
             if let Some(metrics) = &turn_metrics {
                 debug!(target: "agent.loop", tokens = metrics.response_tokens, tps = metrics.tokens_per_second, "generation metrics");
             }
+            pass.hidden_tokens = counts.usage.map_or(0, |usage| usage.reasoning);
             self.metrics = merge_metrics(self.metrics.take(), turn_metrics.clone());
 
             let written = counts.eval_count;
@@ -4636,7 +4651,15 @@ impl<'a> Turn<'a> {
             return;
         };
         if trim_js(&pass.current_thought).is_empty() {
-            self.steps.remove(index);
+            if pass.hidden_tokens == 0 {
+                self.steps.remove(index);
+                return;
+            }
+            let entry = &mut self.steps[index];
+            entry
+                .extra
+                .insert("hiddenTokens".into(), json!(pass.hidden_tokens));
+            entry.is_complete = Some(true);
             return;
         }
         let entry = &mut self.steps[index];

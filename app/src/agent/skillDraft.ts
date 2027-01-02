@@ -1,6 +1,7 @@
 import { beginLlamaWork } from "../llama";
 import { ggufModelName } from "../ai/engineAdapter";
-import { chatEndpoint } from "../ai/providers";
+import { chatEndpoint, isRemote } from "../ai/providers";
+import { stripThought } from "../toolParsing";
 import { loggedFetch } from "../logger";
 import { safeJsonParse } from "../utils";
 import type { AppSettings, Message, SearchStep, SkillDraftSource } from "../types";
@@ -10,6 +11,8 @@ export const SKILL_DRAFT_MIN_TOOL_CALLS = 5;
 const MAX_TOOL_LINES = 40;
 const MAX_ASK_CHARS = 1500;
 const DRAFT_TOKENS = 1200;
+/** Added on a provider, whose model may reason first whatever it is asked. */
+const DRAFT_THINKING_TOKENS = 4096;
 export const SKILL_NAME_MAX = 64;
 
 /** Fired on window by the skill card when its offer is finished with. Detail: { chatId, messageId }. */
@@ -96,9 +99,7 @@ export function slugify(text: string): string {
 
 /** Reads the model's reply as a draft. Tolerates a code fence and a think block; returns null without a name, description and body. */
 export function parseSkillDraft(raw: string): SkillDraft | null {
-  let text = raw
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<think>[\s\S]*$/gi, "")
+  let text = stripThought(raw)
     .replace(/\r\n/g, "\n")
     .trim();
   const fence = /^```[a-z]*\n([\s\S]*?)\n```$/i.exec(text);
@@ -128,8 +129,10 @@ export async function requestSkillDraft(model: string, source: SkillDraftSource,
       body: JSON.stringify({
         model: ggufModelName(model),
         stream: false,
-        temperature: 0.3,
-        max_tokens: DRAFT_TOKENS,
+        // Some providers' models refuse any temperature but their own.
+        ...(isRemote(model)
+          ? { max_tokens: DRAFT_TOKENS + DRAFT_THINKING_TOKENS }
+          : { max_tokens: DRAFT_TOKENS, temperature: 0.3, thinking_budget_tokens: 0 }),
         messages: draftMessages(source),
         chat_template_kwargs: { enable_thinking: false },
         think: false,
@@ -137,9 +140,8 @@ export async function requestSkillDraft(model: string, source: SkillDraftSource,
       signal,
     });
     if (!response.ok) return null;
-    const parsed = safeJsonParse<{ choices?: [{ message?: { content?: string; reasoning_content?: string } }] }>(await response.text());
-    const choice = parsed?.choices?.[0]?.message;
-    return parseSkillDraft(choice?.content?.trim() || choice?.reasoning_content?.trim() || "");
+    const parsed = safeJsonParse<{ choices?: [{ message?: { content?: string } }] }>(await response.text());
+    return parseSkillDraft(parsed?.choices?.[0]?.message?.content?.trim() ?? "");
   } finally {
     end();
   }

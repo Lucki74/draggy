@@ -632,7 +632,8 @@ pub fn capabilities_from_template(template: Option<&str>) -> Vec<&'static str> {
     if let Some(text) = template
         && (text.contains("<think>")
             || text.contains("enable_thinking")
-            || text.contains("reasoning_effort"))
+            || text.contains("reasoning_effort")
+            || text.contains("[THINK]"))
     {
         capabilities.push("thinking");
     }
@@ -816,6 +817,10 @@ mod tests {
         assert_eq!(capabilities_from_template(Some("")), ["completion"]);
         assert_eq!(
             capabilities_from_template(Some("<think>")),
+            ["completion", "thinking"]
+        );
+        assert_eq!(
+            capabilities_from_template(Some("[THINK]{{ thinking }}[/THINK]")),
             ["completion", "thinking"]
         );
     }

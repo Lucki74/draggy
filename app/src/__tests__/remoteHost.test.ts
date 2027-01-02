@@ -97,6 +97,25 @@ describe("requests from a paired device", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
+  it("remembers a level picked on the phone as the last pick, for its own side only", async () => {
+    const { call, deps } = setup();
+    await call("composer.set", { mode: "chat", effort: "auto" });
+    await call("composer.set", { mode: "code", effort: "low" });
+    expect(vi.mocked(deps.updateSettings).mock.calls).toEqual([
+      [{ effort: "auto", defaultEffort: "auto" }],
+      [{ codeEffort: "low", codeDefaultEffort: "low" }],
+    ]);
+  });
+
+  it("has a level picked on the phone tried again, for the model of that side", async () => {
+    const picked = vi.fn(async () => ({ success: true }));
+    const { call } = setup([], { codeModel: "@openai/gpt-5.5" });
+    Object.assign(window.draggy!, { providers: { levelPicked: picked } });
+    await call("composer.set", { mode: "code", effort: "high" });
+    await call("composer.set", { mode: "chat", effort: "high" });
+    expect(picked.mock.calls).toEqual([["@openai/gpt-5.5", "high"]]);
+  });
+
   it("refuses anything it does not name", async () => {
     const { call } = setup();
     for (const name of ["settings.set", "constructor", "__proto__", "toString", "keys.get"])
@@ -356,6 +375,22 @@ describe("turning on what a model was detected without", () => {
 
     const off = (await call("models.force", { model: model.ref, capability: "tools", on: false })).value as RemoteModelGroup[];
     expect(off[0].models[0]).toMatchObject({ tools: false, forced: [] });
+  });
+
+  it("is not needed for what nobody knows about a provider's model", async () => {
+    const { call } = setup();
+    const model = (id: string, unknown: string[]) => ({ id, ref: `@c1/${id}`, name: id, capabilities: ["completion"], unknown, cloud: true, pinned: true, noise: false, override: null });
+    Object.assign(window.draggy!, {
+      providers: {
+        list: async () => [{ id: "c1", label: "Mine", kind: "cloud", type: "custom", enabled: true, pinnedModels: ["unlisted", "plain"] }],
+        models: async () => ({ success: true, models: [model("unlisted", ["tools", "thinking"]), model("plain", [])] }),
+      },
+    });
+    const groups = (await call("models.list")).value as RemoteModelGroup[];
+    expect(groups.flatMap((group) => group.models)).toMatchObject([
+      { name: "unlisted", tools: true, thinking: true },
+      { name: "plain", tools: false, thinking: false },
+    ]);
   });
 
   it("refuses a model that is not listed and anything but tools and thinking", async () => {

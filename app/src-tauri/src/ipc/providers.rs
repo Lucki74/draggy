@@ -15,6 +15,7 @@ use draggy_diagnostics::Diagnostics;
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::{Discovery, targets};
+use draggy_providers::gateway::parse_ref;
 use draggy_providers::models::{ListError, ModelInfo, ModelLister};
 use draggy_providers::registry::{
     AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
@@ -66,6 +67,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:remove-key" => remove_key);
     register!(registry, "providers:models" => models);
     register!(registry, "providers:hosts" => hosts);
+    register!(registry, "providers:level-picked" => level_picked);
     register!(registry, "providers:test" => test);
     register!(registry, "providers:scan" => scan);
     register!(registry, "providers:account-sign-in" => account::sign_in);
@@ -161,6 +163,11 @@ async fn remove_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError>
     .await
 }
 
+/// Tells every open screen that an instance's models are to be asked about again.
+pub fn models_changed(app: &AppHandle, id: &str) {
+    emit(app, MODELS_CHANGED, json!({ "id": id, "added": [] }));
+}
+
 async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let refresh = arg(&args, 1)
@@ -174,7 +181,7 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         std::thread::spawn(move || {
             let before = kv(&worker).get(&worker_key);
             let result = with_lister(&worker_id, |lister| {
-                lister.list(&store(&worker), &worker_id, refresh, now_ms())
+                lister.list(&mut store(&worker), &worker_id, refresh, now_ms())
             });
             if land(
                 &mut kv(&worker),
@@ -184,11 +191,7 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
                 result,
                 &sender,
             ) {
-                emit(
-                    &worker,
-                    MODELS_CHANGED,
-                    json!({ "id": worker_id, "added": [] }),
-                );
+                models_changed(&worker, &worker_id);
             }
         });
         let result = match answer.recv_timeout(LISTING_WAIT) {
@@ -247,6 +250,21 @@ fn land(
     waiting.send(result).is_err() && news
 }
 
+/// A thinking level the user picked for a model is tried again, though the model refused it lately.
+async fn level_picked(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (model, level) = (text(&args, 0), text(&args, 1));
+    blocking(move || {
+        let mut store = store(&app);
+        if let Some((id, model_id)) = parse_ref(&model)
+            && let Some(connection) = store.connection_for(id)
+        {
+            store.level_picked(&connection.base_url, model_id, &level);
+        }
+        json!({ "success": true })
+    })
+    .await
+}
+
 /// The hosts behind an OpenRouter account, for the host rules in its settings.
 async fn hosts(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
@@ -263,7 +281,9 @@ async fn hosts(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     blocking(move || {
-        match with_lister(&id, |lister| lister.list(&store(&app), &id, true, now_ms())) {
+        match with_lister(&id, |lister| {
+            lister.list(&mut store(&app), &id, true, now_ms())
+        }) {
             Ok(infos) => {
                 diag(&app).info(
                     "providers.ipc",
@@ -437,7 +457,7 @@ fn set_active_catalog(catalog: Catalog) {
 }
 
 fn refresh_one(app: &AppHandle, providers: &mut Store, id: &str) -> Option<()> {
-    let listed = with_lister(id, |lister| lister.list(&*providers, id, true, now_ms())).ok()?;
+    let listed = with_lister(id, |lister| lister.list(providers, id, true, now_ms())).ok()?;
     let ids: Vec<String> = listed.into_iter().map(|model| model.id).collect();
     let stored = providers.get(id)?;
     let conn = providers.connection_for(id)?;
@@ -606,7 +626,7 @@ pub(crate) struct CloudModel {
 /// where a listing has them.
 pub(crate) fn routable_cloud_models(
     sources: &[CloudSource],
-    known: impl Fn(&str) -> Vec<draggy_providers::models::ModelInfo>,
+    mut known: impl FnMut(&str) -> Vec<draggy_providers::models::ModelInfo>,
 ) -> Vec<CloudModel> {
     let mut out = Vec::new();
     for source in sources {
@@ -635,7 +655,7 @@ pub(crate) fn routable_cloud_models(
 
 /// The cloud models `/v1/models` lists. A provider whose listing fails still lists its pinned names.
 pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
-    let providers = store(app);
+    let mut providers = store(app);
     let sources: Vec<CloudSource> = providers
         .list()
         .into_iter()
@@ -649,7 +669,10 @@ pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
         })
         .collect();
     routable_cloud_models(&sources, |id| {
-        with_lister(id, |lister| lister.list(&providers, id, false, now_ms())).unwrap_or_default()
+        with_lister(id, |lister| {
+            lister.list(&mut providers, id, false, now_ms())
+        })
+        .unwrap_or_default()
     })
 }
 
@@ -740,6 +763,10 @@ mod tests {
             context_length: None,
             max_output_tokens: None,
             capabilities: Vec::new(),
+            unknown: Vec::new(),
+            efforts: None,
+            default_effort: None,
+            tools_stop_auto: false,
             cloud: false,
             pinned: false,
             noise: false,
@@ -896,6 +923,10 @@ mod tests {
                 context_length: Some(2000),
                 max_output_tokens: None,
                 capabilities: vec!["vision".to_owned()],
+                unknown: Vec::new(),
+                efforts: None,
+                default_effort: None,
+                tools_stop_auto: false,
                 cloud: true,
                 pinned: true,
                 noise: false,

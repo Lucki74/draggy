@@ -1,5 +1,5 @@
 import { chooseChannel } from "./toolChannel";
-import { getModelInfo, hasCapability, needsTextModeTools, recalledCapabilities } from "../llama";
+import { getModelInfo, hasCapability, knownCapability, needsTextModeTools, recalledCapabilities } from "../llama";
 import { colibriEngine, thinkingAllowed, toolLoopLimit } from "../slowMode";
 import { loadProjectMemory } from "../project/load";
 import type { ProjectMemory } from "../project/memory";
@@ -18,8 +18,9 @@ import type { SamplingValues } from "../ai/sampling";
 /** How the renderer's probe found the model: `ModelProfile` of the Rust loop. */
 export interface CoreModelProfile {
   toolAccess: "native" | "text" | "unavailable";
-  probed: boolean;
-  hasThinking: boolean;
+  /** Null while nobody knows. */
+  canThink: boolean | null;
+  efforts: string[] | null;
   thinkingAllowed: boolean;
   nativeVision: boolean;
   promptProfile: "compact" | "full";
@@ -174,13 +175,13 @@ async function hookSet(workspaceId: string, settings: AppSettings): Promise<Core
 async function modelProfile(model: string, settings: AppSettings): Promise<CoreModelProfile> {
   const info = await getModelInfo(model);
   // A probe that failed proves nothing, so what the model said last time stands in, as in `prepareTurn`.
-  const nativeTools = info ? hasCapability(info, "tools") : chooseChannel(await recalledCapabilities(model)) === "native";
+  const nativeTools = info ? !needsTextModeTools(info) : chooseChannel(await recalledCapabilities(model)) === "native";
   const { colibri, slow } = await colibriEngine(model);
   const loopLimit = toolLoopLimit(slow, Infinity);
   return {
     toolAccess: needsTextModeTools(info) ? "unavailable" : nativeTools ? "native" : "text",
-    probed: info !== null,
-    hasThinking: hasCapability(info, "thinking"),
+    canThink: knownCapability(info, "thinking"),
+    efforts: info?.efforts ?? null,
     thinkingAllowed: thinkingAllowed(slow, settings),
     nativeVision: hasCapability(info, "vision"),
     promptProfile: info?.promptProfile ?? "compact",

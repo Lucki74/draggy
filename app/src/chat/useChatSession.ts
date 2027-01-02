@@ -19,6 +19,7 @@ import { sendablePicture } from "./sendablePicture";
 import {
     foldWindow,
     getModelInfo,
+    knownCapability,
     needsTextModeTools,
     onModelInfoChange,
     windowCeiling,
@@ -194,7 +195,7 @@ export function useChatSession({
     }, [model]);
 
     const modelInfo = probedModel.model === model ? probedModel.info : null;
-    const thinkingUnavailable = modelInfo !== null && !modelInfo.capabilities.includes("thinking");
+    const thinkingUnavailable = modelInfo !== null && knownCapability(modelInfo, "thinking") === false;
     const toolsUnavailable = needsTextModeTools(modelInfo);
 
     const gone = useRef(false);

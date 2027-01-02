@@ -1260,6 +1260,10 @@
             "body": {
               "model": "claude-opus-5-5",
               "max_tokens": 32000,
+              "thinking": {
+                "type": "adaptive",
+                "display": "summarized"
+              },
               "messages": [
                 {
                   "role": "user",
@@ -1271,14 +1275,7 @@
                   ]
                 }
               ],
-              "stream": true,
-              "thinking": {
-                "type": "adaptive",
-                "display": "summarized"
-              },
-              "output_config": {
-                "effort": "low"
-              }
+              "stream": true
             }
           }
         ],
@@ -1351,6 +1348,10 @@
             "body": {
               "model": "claude-opus-5-5",
               "max_tokens": 32000,
+              "thinking": {
+                "type": "adaptive",
+                "display": "summarized"
+              },
               "messages": [
                 {
                   "role": "user",
@@ -1361,14 +1362,7 @@
                     }
                   ]
                 }
-              ],
-              "thinking": {
-                "type": "adaptive",
-                "display": "summarized"
-              },
-              "output_config": {
-                "effort": "low"
-              }
+              ]
             }
           }
         ],
@@ -1458,6 +1452,11 @@
               "x-goog-api-key": "AIza-test"
             },
             "body": {
+              "generationConfig": {
+                "thinkingConfig": {
+                  "includeThoughts": true
+                }
+              },
               "contents": [
                 {
                   "role": "user",
@@ -1467,12 +1466,7 @@
                     }
                   ]
                 }
-              ],
-              "generationConfig": {
-                "thinkingConfig": {
-                  "thinkingLevel": "minimal"
-                }
-              }
+              ]
             }
           }
         ],
@@ -1536,6 +1530,11 @@
               "x-goog-api-key": "AIza-test"
             },
             "body": {
+              "generationConfig": {
+                "thinkingConfig": {
+                  "includeThoughts": true
+                }
+              },
               "contents": [
                 {
                   "role": "user",
@@ -1545,12 +1544,7 @@
                     }
                   ]
                 }
-              ],
-              "generationConfig": {
-                "thinkingConfig": {
-                  "thinkingLevel": "minimal"
-                }
-              }
+              ]
             }
           }
         ],

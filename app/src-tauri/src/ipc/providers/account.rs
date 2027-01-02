@@ -761,6 +761,9 @@ fn to_listed(value: &Value) -> Option<ListedModel> {
         supported: None,
         input_modalities: modalities,
         capabilities: None,
+        thinks: None,
+        efforts: None,
+        default_effort: None,
         cloud: true,
     })
 }

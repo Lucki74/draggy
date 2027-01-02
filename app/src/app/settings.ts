@@ -37,8 +37,9 @@ export const defaultSettings: AppSettings = {
   personas: [],
   effort: EFFORT_DEFAULT,
   defaultEffort: EFFORT_DEFAULT,
+  knowsAuto: true,
   allowMaxInChat: true,
-  newChatStart: "defaults",
+  newChatStart: "last",
   slowModelThinking: false,
   smartApprovals: false,
   memoryEnabled: true,
@@ -258,6 +259,20 @@ export function loadSettings(): AppSettings {
       legacy[key] = EFFORT_DEFAULT;
       migrated = true;
     }
+  }
+  // Max was every new chat's level without anyone choosing it. It becomes Auto once; a later choice sticks.
+  if (!parsed.knowsAuto) {
+    const followedLastPick = parsed.newChatStart === "last";
+    for (const [currentKey, defaultKey] of [["effort", "defaultEffort"], ["codeEffort", "codeDefaultEffort"]] as const) {
+      const neverSet = (legacy[defaultKey] ?? "max") === "max";
+      if (neverSet && (legacy[currentKey] ?? "max") === "max") legacy[currentKey] = "auto";
+      // Any other level in use was picked, so new chats go on with it, unless a fixed default was set for them.
+      if (neverSet || followedLastPick) legacy[defaultKey] = legacy[currentKey] ?? legacy[defaultKey];
+    }
+    // Starting at the fixed level was the default too, so new chats now follow the last pick.
+    parsed.newChatStart = "last";
+    parsed.knowsAuto = true;
+    migrated = true;
   }
   // Text size was Small, Medium or Large for chat text only. The old key stays for older builds.
   const legacySize = LEGACY_TEXT_SIZES[String((parsed as { fontSize?: unknown }).fontSize)];

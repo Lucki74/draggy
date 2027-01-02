@@ -1,6 +1,7 @@
 import { beginLlamaWork } from "../llama";
 import { ggufModelName } from "../ai/engineAdapter";
-import { chatEndpoint } from "../ai/providers";
+import { chatEndpoint, isRemote } from "../ai/providers";
+import { stripThought } from "../toolParsing";
 import { loggedFetch } from "../logger";
 import { safeJsonParse } from "../utils";
 
@@ -11,6 +12,8 @@ export interface RoutineDraft {
 }
 
 const DRAFT_TOKENS = 800;
+/** Added on a provider, whose model may reason first whatever it is asked. */
+const DRAFT_THINKING_TOKENS = 4096;
 
 /** Lists only formats parseSchedule accepts, so the form can read the reply. */
 const SYSTEM =
@@ -21,7 +24,7 @@ const SYSTEM =
 
 /** Reads the model's reply, tolerating think blocks and text around the object. */
 export function parseRoutineDraft(raw: string): RoutineDraft | null {
-  const text = raw.replace(/<think>[\s\S]*?(<\/think>|$)/gi, "");
+  const text = stripThought(raw);
   const parsed = safeJsonParse<Record<string, unknown>>(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
   const field = (key: string) => {
     const value = parsed?.[key];
@@ -41,8 +44,10 @@ export async function requestRoutineDraft(model: string, sentence: string, signa
       body: JSON.stringify({
         model: ggufModelName(model),
         stream: false,
-        temperature: 0.2,
-        max_tokens: DRAFT_TOKENS,
+        // Some providers' models refuse any temperature but their own.
+        ...(isRemote(model)
+          ? { max_tokens: DRAFT_TOKENS + DRAFT_THINKING_TOKENS }
+          : { max_tokens: DRAFT_TOKENS, temperature: 0.2, thinking_budget_tokens: 0 }),
         messages: [
           { role: "system", content: SYSTEM },
           { role: "user", content: sentence },
@@ -53,9 +58,8 @@ export async function requestRoutineDraft(model: string, sentence: string, signa
       signal,
     });
     if (!response.ok) return null;
-    const reply = safeJsonParse<{ choices?: [{ message?: { content?: string; reasoning_content?: string } }] }>(await response.text());
-    const message = reply?.choices?.[0]?.message;
-    return parseRoutineDraft(message?.content?.trim() || message?.reasoning_content?.trim() || "");
+    const reply = safeJsonParse<{ choices?: [{ message?: { content?: string } }] }>(await response.text());
+    return parseRoutineDraft(reply?.choices?.[0]?.message?.content?.trim() ?? "");
   } finally {
     end();
   }
