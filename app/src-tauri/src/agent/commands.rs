@@ -359,6 +359,7 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
         output,
         notes,
         files: result.get("files").cloned(),
+        left: result["left"] == true,
     })
 }
 

@@ -79,11 +79,15 @@ const runAsAdmin: ToolSpec = {
   name: "run_as_admin",
   group: "shell",
   description:
-    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. The user sees the command first and can decline, and then the system asks. On Windows it runs in cmd: one line of at most about 1,500 characters, with & between steps. On macOS and Linux it runs in sh as root, so files it makes belong to root. Use run_command for everything else.",
+    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. The user sees the whole command first and can decline, and then the system asks, so it has to be short: at most 10 lines and about 700 characters. On Windows it runs in cmd: one line, with & between steps. On macOS and Linux it runs in sh as root, so files it makes belong to root, with few environment variables and only the system's own folders in PATH. Programs it leaves in the background there are ended with it. Use run_command for everything else.",
   parameters: {
     command: { type: "string", description: "The command line to run, as it would be typed in cmd on Windows or in sh elsewhere." },
     reason: { type: "string", description: "One line telling the user why administrator rights are needed." },
-    timeout_seconds: runCommand.parameters.timeout_seconds,
+    timeout_seconds: {
+      type: "integer",
+      description:
+        "Optional. How long it may run, up to 600. Defaults to 120. Then it is ended, never moved to the background. Ask for up to 600 for an install, since one that is cut off can leave things broken. On Windows it cannot be ended and may run on unseen.",
+    },
   },
   required: ["command", "reason"],
   usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → the user agrees, then it runs as administrator',
@@ -232,7 +236,7 @@ async function runInBox(
     if (result.cancelled) return "TOOL RESULT (run_command): The user stopped the command.";
 
     const status = result.timedOut
-      ? `The command was still running after ${seconds} seconds and was stopped.${sandboxed ? " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants." : ""}`
+      ? `The command was still running after ${seconds} seconds ${result.left ? "and cannot be ended from here, so it may still be running as administrator." : "and was stopped."}${sandboxed ? " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants." : ""}`
       : `Exit code ${result.exitCode}.`;
     const outsideNote = result.outside
       ? `\nIt ended in ${result.outside}, outside the project, so the next command starts in the project folder.`

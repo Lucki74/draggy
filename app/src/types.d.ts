@@ -324,7 +324,8 @@ export interface CommandResult {
   sandbox?: SandboxStatus;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
-  /** With `detached`: the command itself ended, and what runs on is a program it started. */
+  /** With `detached`: the command itself ended, and what runs on is a program it started. With `timedOut`: the command
+   * may run on, since nothing here can end one that has administrator rights on Windows. */
   left?: boolean;
   background?: boolean;
   taskId?: string;
