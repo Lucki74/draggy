@@ -173,6 +173,19 @@ fn a_send_over_the_limit_fails_before_the_window_or_the_model_is_asked() {
 }
 
 #[test]
+fn a_limit_of_zero_stops_the_first_paid_send() {
+    let harness = harness_with(Vec::new(), TestMoney::default());
+    harness.cap(0.0);
+    harness.send("Hello");
+    harness.ended(1);
+    failed_with(
+        &harness,
+        "Budget reached: $0.00 of $0.00 daily limit spent.",
+    );
+    assert!(harness.gateway.bodies().is_empty());
+}
+
+#[test]
 fn a_pass_that_spends_the_rest_stops_the_turn_before_the_next_and_saves_its_row() {
     let answers = vec![read_call()];
     let harness = harness_with(answers, TestMoney::default());
