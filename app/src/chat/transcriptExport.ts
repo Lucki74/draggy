@@ -575,6 +575,7 @@ details.fold[open] > summary::before, details.step[open] > summary .tn::before {
 .prose table { border-collapse: collapse; font-size: 0.92em; display: block; overflow-x: auto; }
 .prose th, .prose td { border-bottom: 1px solid var(--rule); padding: 5px 14px 5px 0; text-align: start; overflow-wrap: break-word; }
 .prose .long-word { display: inline-block; min-width: 16ch; overflow-wrap: anywhere; text-decoration: inherit; }
+.prose code:has(> .long-word) { display: inline-block; }
 .prose th { font-weight: 600; color: var(--fg2); }
 .prose blockquote { padding-inline-start: 12px; border-inline-start: 3px solid var(--rule); color: var(--fg2); }
 .prose hr { border: 0; border-top: 1px solid var(--rule); }
