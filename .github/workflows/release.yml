@@ -774,6 +774,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev file rpm
 
+      # The AppImage brings its own GStreamer plugins and uses no others. linuxdeploy copies them from this folder.
+      - name: Build the decoders the AppImage plays MP4 with
+        run: |
+          sudo apt-get install -y libgstreamer-plugins-base1.0-dev gstreamer1.0-tools meson nasm
+          bash scripts/build-gst-libav-linux.sh "$RUNNER_TEMP/gst-libav"
+          sudo install -m 644 "$RUNNER_TEMP/gst-libav/libgstlibav.so" /usr/lib/x86_64-linux-gnu/gstreamer-1.0/
+
       - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -887,7 +894,7 @@ jobs:
 
       # The runners have no FUSE, so the AppImage is unpacked. Started as draggy, AppRun runs the tool, not the app,
       # with the environment the AppImage runtime and AppRun set when ~/.local/bin/draggy starts it.
-      - name: Check the command line tool in each package
+      - name: Check the command line tool in each package, and the AppImage's decoders
         env:
           N: ${{ needs.prepare.outputs.n }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -911,6 +918,11 @@ jobs:
           started="$(APPIMAGE="$appimage" APPDIR="$root" ARGV0=draggy PATH="$root/usr/bin:/usr/bin:/bin" \
             LD_LIBRARY_PATH="$root/usr/lib" "$root/AppRun" --version)"
           expect "the AppImage started as draggy" "$started"
+          for decoder in avdec_h264 avdec_h265 avdec_aac; do
+            LD_LIBRARY_PATH="$root/usr/lib" GST_PLUGIN_SYSTEM_PATH_1_0="$root/usr/lib/gstreamer-1.0" \
+              GST_REGISTRY_1_0="$RUNNER_TEMP/gst-registry" gst-inspect-1.0 --exists "$decoder" \
+              || { echo "::error::the AppImage has no $decoder, so it cannot play MP4"; exit 1; }
+          done
 
       # An ACP client unpacks this archive and starts draggy from its root.
       - name: Package and check the ACP archive

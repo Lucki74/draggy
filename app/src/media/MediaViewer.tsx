@@ -11,7 +11,7 @@ import { modHeld } from "../ui/shortcuts";
 import { hostnameOf } from "../utils";
 import { copyPicture } from "./copyPicture";
 import { isVector, mediaKey, type MediaItem, type MediaKind } from "./mediaItem";
-import { useMediaSource } from "./mediaSource";
+import { startsOnceLoaded, useMediaSource } from "./mediaSource";
 import { savedAs } from "./saveMedia";
 import { useGrowth } from "./useGrowth";
 import { usePictureView } from "./usePictureView";
@@ -202,12 +202,14 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
   }, [drawn, src, measure]);
 
   const layer = leaving ? "leave" : "arrive";
+  // Pressing play in the chat opened it. One that is stepped to waits.
+  const startsItself = opener !== null;
+  const waitsForStart = startsOnceLoaded(src);
   const player = {
     ref: playerRef,
     src: src ?? undefined,
     controls: true,
-    // Pressing play in the chat opened it. One that is stepped to waits.
-    autoPlay: opener !== null,
+    autoPlay: startsItself && !waitsForStart,
     onError,
     "aria-label": name,
   };
@@ -267,6 +269,10 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
                 key={key}
                 {...player}
                 playsInline
+                preload={waitsForStart ? "metadata" : undefined}
+                onLoadedData={(event) => {
+                  if (startsItself && waitsForStart) event.currentTarget.play().catch((error) => logSwallow("media.play", error, "it stays paused"));
+                }}
                 style={waits ? { visibility: "hidden" } : undefined}
                 poster={thumbnail?.src}
                 onLoadedMetadata={(event) => {

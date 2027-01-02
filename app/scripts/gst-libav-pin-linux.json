@@ -1,0 +1,4 @@
+{
+  "ffmpeg": { "url": "https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz", "sha256": "d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f" },
+  "gst-libav": { "url": "https://gstreamer.freedesktop.org/src/gst-libav/gst-libav-1.24.13.tar.xz", "sha256": "150e2b70588fa32a1294f42665756f2175417ce4b5988e2c2081b683719aa6c1" }
+}
