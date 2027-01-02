@@ -20,6 +20,7 @@ use crate::engines::sd::{self as sdlogic, Init, Placement};
 use crate::engines::sd_install::{self, Setup, ZipExtractor};
 use crate::engines::sysinfo;
 use crate::engines::{Engines, host_platform, locked, now_ms, to_fixed1};
+use crate::images::cloud::jobs::Jobs;
 use crate::models::hub;
 use draggy_models::download::{
     Cancel, DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
@@ -810,12 +811,15 @@ pub(crate) async fn sd_generate(app: AppHandle, args: Vec<Value>) -> Result<Valu
     Ok(saved)
 }
 
+/// The cloud pictures being drawn, for `sd:cancel`.
+static CLOUD_JOBS: LazyLock<Jobs> = LazyLock::new(Jobs::default);
+
 /// The reply for a failed cloud job. A provider that no longer makes pictures names the saved model as gone.
-fn cloud_failure(code: &str, model: &str) -> Value {
-    if code != "unknown-provider" {
-        return failure("E_CLOUD", code);
+fn cloud_failure(failed: Value, model: &str) -> Value {
+    if failed["code"] != "unknown-provider" {
+        return failed;
     }
-    let mut reply = failure("E_MODEL_GONE", code);
+    let mut reply = failure("E_MODEL_GONE", "unknown-provider");
     reply["params"] = json!({ "model": model });
     reply
 }
@@ -838,32 +842,28 @@ async fn cloud_job(
     progress: &impl Fn(Value),
 ) -> Value {
     let prompt = parsed.input["prompt"].as_str().unwrap_or("").to_owned();
-    let size = |name: &str, fallback: i64| {
-        parsed.input[name]
-            .as_i64()
-            .unwrap_or(fallback)
-            .clamp(64, 2048)
-    };
-    let (default_w, default_h) = resolution.unwrap_or((1024, 1024));
-    let (width, height) = (size("width", default_w), size("height", default_h));
+    let (width, height) = cloud_size(&parsed.input, resolution);
     progress(json!({ "status": "generating" }));
-    let bytes = match super::images::render(
-        app,
-        &cloud.provider,
-        &cloud.model,
-        &prompt,
-        width as u32,
-        height as u32,
-    )
-    .await
-    {
-        Ok(bytes) => bytes,
-        Err(code) => {
-            progress(json!({ "status": "error", "error": code }));
-            return cloud_failure(code, &cloud.model);
+    let drawing = super::images::render(app, &cloud.provider, &cloud.model, &prompt, width, height);
+    let bytes = match CLOUD_JOBS.run(&parsed.request_id, drawing).await {
+        Some(Ok(bytes)) => bytes,
+        None => {
+            progress(json!({ "status": "cancelled" }));
+            return failure("E_CANCELLED", "Cancelled");
+        }
+        Some(Err(failed)) => {
+            let failure = cloud_failure(failed, &cloud.model);
+            let why = failure.get("kind").or(failure.get("code"));
+            app.state::<AppState>().diag.warn(
+                "sd",
+                "cloud picture failed",
+                Some(json!({ "why": why })),
+            );
+            progress(json!({ "status": "error", "error": failure["error"] }));
+            return failure;
         }
     };
-    let meta = json!({ "width": width, "height": height, "model": cloud.model });
+    let meta = cloud_meta(&cloud.model, &parsed.init, &bytes);
     let saved = save_picture(
         app,
         engines,
@@ -877,6 +877,46 @@ async fn cloud_job(
         progress(json!({ "status": "done" }));
     }
     saved
+}
+
+/// The size to ask a provider for: the request's own, else the one from Settings. A batch asks for the size of the
+/// picture it varies, and one over the limit keeps its shape.
+fn cloud_size(input: &Value, resolution: Option<(i64, i64)>) -> (u32, u32) {
+    let (width, height) = resolution.unwrap_or((1024, 1024));
+    let asked = |name: &str, fallback: i64| input[name].as_f64().unwrap_or(fallback as f64);
+    let (width, height) = (asked("width", width), asked("height", height));
+    let shrink = (2048.0 / width.max(height)).min(1.0);
+    let side = |length: f64| (length * shrink).round().clamp(64.0, 2048.0) as u32;
+    (side(width), side(height))
+}
+
+/// What a cloud picture's reply says about it. Providers may draw another size than they were asked for, take no
+/// seed from Draggy, and are sent the text alone.
+fn cloud_meta(model: &str, init: &Init, bytes: &[u8]) -> Value {
+    let mut meta = json!({ "model": model, "referenceDropped": *init != Init::None });
+    if let Some((width, height)) = crate::images::size::size_of(bytes) {
+        meta["width"] = json!(width);
+        meta["height"] = json!(height);
+    }
+    meta
+}
+
+/// `target` with the ending of the format the picture came in. A path that changes takes a free name: the request
+/// allowed replacing `target` alone.
+fn path_for_format(target: &str, ext: &str, exists: impl Fn(&str) -> bool) -> String {
+    let (stem, ending) = target.rsplit_once('.').unwrap_or((target, ""));
+    let ending = ending.to_ascii_lowercase();
+    if ending == ext || (ending == "jpeg" && ext == "jpg") {
+        return target.to_owned();
+    }
+    let first = format!("{stem}.{ext}");
+    if !exists(&first) {
+        return first;
+    }
+    (2..)
+        .map(|count| format!("{stem}-{count}.{ext}"))
+        .find(|path| !exists(path))
+        .unwrap_or(first)
 }
 
 /// Writes a finished picture to the project target or the created folder and merges `meta` into the reply.
@@ -895,15 +935,12 @@ fn save_picture(
         }
         reply
     };
+    // A cloud provider may send JPEG or WebP; the file keeps the format it came in.
+    let (mime, ext) = crate::images::cloud::format_of(bytes).unwrap_or(("image/png", "png"));
     if let Some((workspace, target)) = project_out {
-        let lower = target.to_ascii_lowercase();
-        let mime = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-            "image/jpeg"
-        } else if lower.ends_with(".webp") {
-            "image/webp"
-        } else {
-            "image/png"
-        };
+        let target = path_for_format(&target, ext, |path| {
+            super::files::project_target(&workspace, path).is_ok_and(|file| file.exists())
+        });
         let data_url = format!(
             "data:{mime};base64,{}",
             base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -948,8 +985,6 @@ fn save_picture(
         return failure("E_FAILED", error.to_string());
     }
     let stamp = sdlogic::stamp_of(now_ms() / 1000);
-    // A cloud provider may send JPEG or WebP; the file keeps the format it came in.
-    let ext = crate::images::cloud::format_of(bytes).map_or("png", |(_, ext)| ext);
     let name = image_models::requests::output_name(prompt, &stamp, |candidate| {
         out_dir.join(candidate).with_extension(ext).exists()
     });
@@ -973,7 +1008,8 @@ fn save_picture(
 pub(crate) async fn sd_cancel(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
-    Ok(json!({ "success": engines.sd.cancel(&id).await }))
+    let stopped = CLOUD_JOBS.cancel(&id) || engines.sd.cancel(&id).await;
+    Ok(json!({ "success": stopped }))
 }
 
 /// Stops the image server and frees its memory.
@@ -1064,10 +1100,11 @@ mod tests {
 
     #[test]
     fn a_provider_without_pictures_names_the_saved_model() {
-        let gone = cloud_failure("unknown-provider", "black-forest-labs/FLUX.2-pro");
+        let failed = |code: &str| json!({ "success": false, "code": code });
+        let gone = cloud_failure(failed("unknown-provider"), "black-forest-labs/FLUX.2-pro");
         assert_eq!(gone["code"], "E_MODEL_GONE");
         assert_eq!(gone["params"]["model"], "black-forest-labs/FLUX.2-pro");
-        assert_eq!(cloud_failure("no-key", "m")["code"], "E_CLOUD");
+        assert_eq!(cloud_failure(failed("E_CLOUD"), "m"), failed("E_CLOUD"));
     }
 }
 
@@ -1109,5 +1146,56 @@ mod running_tests {
             ["flux.gguf"]
         );
         assert_eq!(unwanted(&names, &Downloads::new()).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod cloud_tests {
+    use super::*;
+    use crate::images::cloud::decode_b64;
+
+    #[test]
+    fn a_provider_is_asked_for_the_size_the_request_names() {
+        let input = |extra: Value| {
+            let mut raw = json!({ "requestId": "r1", "prompt": "a fox" });
+            let raw = raw.as_object_mut().expect("object");
+            raw.extend(extra.as_object().expect("object").clone());
+            let raw = Value::Object(raw.clone());
+            sdlogic::parse_request(&raw).expect("request").input
+        };
+        let wide = input(json!({ "width": 1536, "height": 864 }));
+        assert_eq!(cloud_size(&wide, Some((512, 512))), (1536, 864));
+        let large = input(json!({ "width": 4096, "height": 2304 }));
+        assert_eq!(cloud_size(&large, None), (2048, 1152), "it keeps its shape");
+        assert_eq!(cloud_size(&input(json!({})), Some((512, 768))), (512, 768));
+        assert_eq!(cloud_size(&input(json!({})), None), (1024, 1024));
+    }
+
+    #[test]
+    fn a_picture_is_saved_under_the_ending_of_its_format() {
+        let path = |target: &str, ext: &str| {
+            path_for_format(target, ext, |path| matches!(path, "a/b.jpg" | "a/b-2.jpg"))
+        };
+        assert_eq!(path("a/fox.png", "webp"), "a/fox.webp");
+        assert_eq!(path("a.b/fox.v2.png", "jpg"), "a.b/fox.v2.jpg");
+        assert_eq!(path("a/b.png", "jpg"), "a/b-3.jpg", "another file is kept");
+        // The request named these itself, so whether they may be replaced was checked before.
+        for (target, ext) in [("a/b.JPG", "jpg"), ("a/b.jpeg", "jpg"), ("a/b.png", "png")] {
+            assert_eq!(path(target, ext), target);
+        }
+    }
+
+    #[test]
+    fn a_cloud_picture_tells_its_real_size_and_that_the_reference_was_not_used() {
+        let png = decode_b64("iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxL").expect("base64");
+        let reference = Init::Created("fox.png".to_owned());
+        assert_eq!(
+            cloud_meta("m", &reference, &png),
+            json!({ "model": "m", "referenceDropped": true, "width": 48, "height": 32 })
+        );
+        assert_eq!(
+            cloud_meta("m", &Init::None, b"?"),
+            json!({ "model": "m", "referenceDropped": false })
+        );
     }
 }

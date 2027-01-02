@@ -33,6 +33,24 @@
       }
     },
     {
+      "name": "a cloud model's picture, which has no seed",
+      "input": {
+        "imageId": "img_2",
+        "reference": "img_1",
+        "result": {
+          "success": true,
+          "path": "/p/fox.png",
+          "width": 1536,
+          "height": 1024,
+          "model": "gpt-image",
+          "referenceDropped": true
+        }
+      },
+      "expected": {
+        "text": "TOOL RESULT (generate_image): Saved /p/fox.png as img_2 (1536x1024). The user sees the picture below your answer once you finish, so do not describe it as if they cannot see it. To place it inside your answer instead, put {image}img_2|A short title{image} on a line of its own. The reference img_1 was not used, because this image model cannot start from a picture or the file was gone, so it was drawn from the prompt alone. Tell the user."
+      }
+    },
+    {
       "name": "a reference that was not used",
       "input": {
         "imageId": "img_2",

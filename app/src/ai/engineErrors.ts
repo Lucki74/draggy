@@ -127,6 +127,9 @@ export function imageFailure(
   result: { code?: string; kind?: string; error?: string; params?: Record<string, string> },
   options: Options = {},
 ): string {
+  // A cloud model's provider fails as it does in a chat, so the chat's sentences tell it.
+  if (result.code === "E_CLOUD") return engineFailure(result, options);
+
   const language = languageNow();
   const known = IMAGE_ERRORS[result.code ?? ""] ?? IMAGE_ERRORS[result.kind ?? ""];
   const params = { ...(result.params ?? {}), reason: result.params?.reason || result.error || "" };
