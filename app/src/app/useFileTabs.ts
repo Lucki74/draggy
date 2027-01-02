@@ -4,23 +4,43 @@ import { filePane, filePathOf, type DockLayout } from "./dockLayout";
 
 const KEY = "draggy_open_files";
 
-/** The file tabs that were on screen last, which a restart brings back. */
+/** The file tabs that were on screen last in one folder: a project, or `chat:<id>` for a chat's own. */
 interface OpenFiles {
-  /** The folder they are in: a project, or `chat:<id>` for a chat's own. */
-  workspaceId: string;
   files: string[];
   /** The one in front, when the front tab was a file. */
   front: string | null;
 }
 
-function readOpenFiles(): OpenFiles | null {
+/** Each folder's tabs, the one seen last at the end. */
+type Folders = ReadonlyMap<string, OpenFiles>;
+
+/** More folders than anyone goes back to. The oldest go first, so the names of a deleted chat's files do not stay for good. */
+const MAX_FOLDERS = 20;
+
+function readFolders(): Folders {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<OpenFiles> | null;
-    const files = Array.isArray(saved?.files) ? saved.files.filter((file) => typeof file === "string") : [];
-    return typeof saved?.workspaceId === "string" && files.length ? { workspaceId: saved.workspaceId, files, front: saved.front ?? null } : null;
+    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return new Map(
+      (Array.isArray(saved) ? saved : []).flatMap((entry): [string, OpenFiles][] => {
+        const [folder, open] = Array.isArray(entry) ? (entry as [unknown, Partial<OpenFiles> | null]) : [];
+        const files = Array.isArray(open?.files) ? open.files.filter((file) => typeof file === "string") : [];
+        return typeof folder === "string" && files.length ? [[folder, { files, front: open?.front ?? null }]] : [];
+      }),
+    );
   } catch (error) {
     logSwallow("app", error, "the files of last time stay closed");
-    return null;
+    return new Map();
+  }
+}
+
+function saveFolder(folder: string, open: OpenFiles): void {
+  const folders = new Map(readFolders());
+  folders.delete(folder);
+  if (open.files.length) folders.set(folder, open);
+  try {
+    localStorage.setItem(KEY, JSON.stringify([...folders].slice(-MAX_FOLDERS)));
+  } catch (error) {
+    logSwallow("app", error, "a restart opens without these files");
   }
 }
 
@@ -45,19 +65,20 @@ interface FileTabsOptions {
   onRestore: (files: string[], front: string | null) => void;
 }
 
-/** Keeps the open file tabs over a restart. A file that is gone or cannot be read by then gets no tab.
+/** Keeps the open file tabs of each folder over a restart, until that folder is on screen again. A file that is gone or
+ * cannot be read by then gets no tab.
  * `waitsFor` is the chat whose own folder has to be found first; `restored` turns true once the tabs are back. */
 export function useFileTabs({ workspaceId, chatId, ready, started, temporary, layout, onRestore }: FileTabsOptions) {
-  const [saved, setSaved] = useState(() => (started ? readOpenFiles() : null));
+  const [waiting, setWaiting] = useState<Folders>(() => (started ? readFolders() : new Map()));
   const restore = useRef(onRestore);
   useEffect(() => {
     restore.current = onRestore;
   });
 
-  const here = ready && saved?.workspaceId === workspaceId;
-  const waitsFor = ready && !here && saved?.workspaceId === `chat:${chatId}` ? chatId : null;
+  const saved = ready ? waiting.get(workspaceId) : undefined;
+  const waitsFor = ready && !saved && waiting.has(`chat:${chatId}`) ? chatId : null;
   useEffect(() => {
-    if (!here || !saved) return;
+    if (!saved) return;
     let live = true;
     const canRead = async (file: string) => {
       const found = await window.draggy?.files.read(workspaceId, file).catch((error) => logSwallow("files", error, "its tab stays closed"));
@@ -67,24 +88,19 @@ export function useFileTabs({ workspaceId, chatId, ready, started, temporary, la
       if (!live) return;
       const files = saved.files.filter((_, at) => readable[at]);
       if (files.length) restore.current(files, saved.front !== null && files.includes(saved.front) ? saved.front : null);
-      setSaved(null);
+      setWaiting((folders) => new Map([...folders].filter(([folder]) => folder !== workspaceId)));
     });
     return () => {
       live = false;
     };
-  }, [here, saved, workspaceId]);
+  }, [saved, workspaceId]);
 
-  const restored = ready && !here && !waitsFor;
+  const restored = ready && !saved && !waitsFor;
   const files = layout.panes.map(filePathOf).filter((file) => file !== null);
-  const now = JSON.stringify({ workspaceId, files, front: layout.active && filePathOf(layout.active) } satisfies OpenFiles);
+  const now = JSON.stringify({ files, front: layout.active && filePathOf(layout.active) } satisfies OpenFiles);
   useEffect(() => {
-    if (!restored || temporary) return;
-    try {
-      localStorage.setItem(KEY, now);
-    } catch (error) {
-      logSwallow("app", error, "a restart opens without these files");
-    }
-  }, [restored, temporary, now]);
+    if (restored && !temporary) saveFolder(workspaceId, JSON.parse(now) as OpenFiles);
+  }, [restored, temporary, workspaceId, now]);
 
   return { restored, waitsFor };
 }
