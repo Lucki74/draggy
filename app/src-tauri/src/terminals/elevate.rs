@@ -406,10 +406,12 @@ fn without_result(ended: &Ended) -> Option<Value> {
         Ended::Exit(_) | Ended::TimedOut => None,
         Ended::Declined => Some(refused(SAID_NO)),
         Ended::Failed(error) => Some(refused(error)),
+        // With an error and no exit code the window would call it a command that could not run.
         Ended::Stopped => Some(json!({
             "success": false,
             "cancelled": true,
-            "error": "The command was cancelled.",
+            "exitCode": null,
+            "output": "",
         })),
     }
 }
@@ -531,6 +533,15 @@ mod tests {
     fn cancel_in_draggys_dialog_says_declined() {
         assert!(says_declined(&Ended::Declined));
         assert!(!says_declined(&Ended::Stopped));
+    }
+
+    /// The shape that the shared fixture "a command the user stopped says Stopped" reads in both loops.
+    #[test]
+    fn a_stopped_run_is_not_one_that_failed() {
+        let result = without_result(&Ended::Stopped).expect("nothing to show");
+        let stopped =
+            json!({ "success": false, "cancelled": true, "exitCode": null, "output": "" });
+        assert_eq!(result, stopped);
     }
 
     #[cfg(unix)]
