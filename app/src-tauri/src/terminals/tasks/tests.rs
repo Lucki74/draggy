@@ -285,8 +285,9 @@ fn pty_runs_a_quoted_cmd_line() {
     assert!(read["output"].as_str().unwrap_or_default().contains("a b"));
 }
 
-/// The shell of the task has ended; what it started ignores the end of the terminal and runs on.
-#[cfg(unix)]
+/// The shell of the task has ended; what it started ignores the end of the terminal and runs on. macOS takes the
+/// terminal away from every program once the shell ends, so nothing holds it there.
+#[cfg(target_os = "linux")]
 #[test]
 fn stop_ends_what_a_task_left_running() {
     let (manager, events) = manager("left");
