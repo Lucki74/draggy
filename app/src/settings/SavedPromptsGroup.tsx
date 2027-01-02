@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Block, Button, FIELD, Group, Row } from "./Controls";
+import { Block, Button, ConfirmDialog, FIELD, Group } from "./Controls";
+import { ListRow } from "./ListRow";
 import { promptName } from "../chat/savedPrompts";
 import { takenCommandIds } from "../chat/slashCommands";
 import type { SavedPrompt } from "../types";
@@ -16,6 +17,7 @@ export function SavedPromptsGroup({
   const [editing, setEditing] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [body, setBody] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const id = promptName(name);
   const taken = takenCommandIds().has(id) || prompts.some((prompt) => prompt.name === id && prompt.name !== editing);
@@ -38,28 +40,45 @@ export function SavedPromptsGroup({
 
   return (
     <Group title={t("savedPrompts")} description={t("savedPromptsHint")}>
+      {removing !== null && (
+        <ConfirmDialog
+          title={t("deleteFileTitle").replace("{name}", `/${removing}`)}
+          body={t("promptRemoveBody")}
+          confirmLabel={t("remove")}
+          cancelLabel={t("cancel")}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            onChange(prompts.filter((prompt) => prompt.name !== removing));
+            if (editing === removing) reset();
+            setRemoving(null);
+          }}
+        />
+      )}
       {prompts.map((prompt) => (
-        <Row key={prompt.name} label={`/${prompt.name}`} description={<span className="line-clamp-1">{prompt.body}</span>}>
-          <div className="flex items-center gap-2">
-            <Button
-              onClick={() => {
+        <ListRow
+          key={prompt.name}
+          title={`/${prompt.name}`}
+          actions={[
+            {
+              id: "edit",
+              label: t("promptEdit"),
+              onSelect: () => {
                 setEditing(prompt.name);
                 setName(prompt.name);
                 setBody(prompt.body);
-              }}
-            >
-              {t("promptEdit")}
-            </Button>
-            <Button
-              onClick={() => {
-                onChange(prompts.filter((other) => other.name !== prompt.name));
-                if (editing === prompt.name) reset();
-              }}
-            >
-              {t("remove")}
-            </Button>
-          </div>
-        </Row>
+              },
+            },
+            {
+              id: "remove",
+              label: t("remove"),
+              danger: true,
+              onSelect: () => setRemoving(prompt.name),
+            },
+          ]}
+          t={t}
+        >
+          <span className="line-clamp-1">{prompt.body}</span>
+        </ListRow>
       ))}
       <Block>
         <div className="space-y-2">

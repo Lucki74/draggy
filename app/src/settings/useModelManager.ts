@@ -292,6 +292,8 @@ export function useModelManager(page?: string): ModelManager {
       setError("");
       try {
         await unloadModel(name);
+        // Gone at once, so nothing calls it loaded until the list is read again.
+        setLoaded((current) => current.filter((one) => one !== name));
         refresh();
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ModelsPage from "../settings/ModelsPage";
 import type { ModelManager } from "../settings/useModelManager";
 import { defaultSettings } from "../app/settings";
@@ -159,8 +159,8 @@ describe("removing an installed model", () => {
       />,
     );
 
-    const removeBtn = screen.getByRole("button", { name: "Remove qwen3:8b" });
-    fireEvent.click(removeBtn);
+    fireEvent.click(screen.getByRole("button", { name: "More: qwen3:8b" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     expect(removeFn).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole("dialog");
@@ -192,11 +192,29 @@ describe("removing an installed model", () => {
       />,
     );
 
-    const removeBtn = screen.getByRole("button", { name: "Remove qwen3:8b" });
-    expect((removeBtn as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(removeBtn);
+    fireEvent.click(screen.getByRole("button", { name: "More: qwen3:8b" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(onSelectChatModel).toHaveBeenCalledWith("llama:3b"));
   });
 });
 
+it("says in the row that a model is being unloaded, since the menu closes", async () => {
+  let done = () => {};
+  const unload = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
+  const installed = [{ name: "a.gguf", size: 1024, capabilities: ["completion"] }] as unknown as ModelManager["installed"];
+  const page = (loaded: string[]) => <ModelsPage manager={{ ...manager, installed, loaded, unload }} settings={defaultSettings} chatModel="" onUpdate={vi.fn()} t={t} />;
+  const { rerender } = render(page(["a.gguf"]));
+  const row = document.querySelector<HTMLElement>('[data-setting="a"]')!;
+  expect(row.textContent).toContain("In memory");
+
+  fireEvent.click(within(row).getByRole("button", { name: "More: a" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Unload" }));
+  expect(unload).toHaveBeenCalledExactlyOnceWith("a.gguf");
+  expect(row.textContent).toContain("Unloading…");
+  expect(row.textContent).not.toContain("In memory");
+
+  rerender(page([]));
+  await act(async () => done());
+  expect(row.textContent).not.toMatch(/Unloading|In memory/);
+});

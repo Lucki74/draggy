@@ -1,4 +1,5 @@
 import { uiLocale } from "../i18n";
+import { timeText } from "../routines/frequency";
 import type { UpdaterState } from "../types";
 
 type Translate = (key: string) => string;
@@ -17,7 +18,7 @@ export function updatesKind(state: UpdaterState | null): UpdatesKind {
 
 /** "today at 14:32", "yesterday at 22:40" or "on 28 Nov at 09:05", in the reader's clock. */
 export function whenText(ms: number, t: Translate, now = new Date()): string {
-  return t("updatesAtTime").replace("{day}", dayText(ms, t, now)).replace("{time}", timeText(ms));
+  return t("updatesAtTime").replace("{day}", dayText(ms, t, now)).replace("{time}", timeText(new Date(ms).getHours(), new Date(ms).getMinutes(), uiLocale()));
 }
 
 export function dayText(ms: number, t: Translate, now: Date): string {
@@ -29,8 +30,4 @@ export function dayText(ms: number, t: Translate, now: Date): string {
   const year = when.getFullYear() === now.getFullYear() ? undefined : "numeric";
   const date = new Intl.DateTimeFormat(uiLocale(), { day: "numeric", month: "short", year }).format(when);
   return t("updatesOnDate").replace("{date}", date);
-}
-
-function timeText(ms: number): string {
-  return new Date(ms).toLocaleTimeString(uiLocale(), { hour: "numeric", minute: "2-digit" });
 }

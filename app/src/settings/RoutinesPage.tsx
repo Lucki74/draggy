@@ -1,12 +1,15 @@
 import { Fragment, useState } from "react";
 import { Block, Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Toggle } from "./Controls";
+import { ListRow } from "./ListRow";
+import { whenText as pastText } from "./updatesState";
+import { Icon } from "../ui";
 import { FrequencyDialog } from "./FrequencyDialog";
 import { RecipeImportDialog } from "./RecipeImportDialog";
 import DescribeRoutine from "./DescribeRoutine";
 import PermissionChoice from "./PermissionChoice";
 import { RoutineHistory } from "./RoutineHistory";
-import { describeFrequency, readFrequency } from "../routines/frequency";
-import { parseSchedule } from "../routines/schedule";
+import { describeFrequency, readFrequency, whenText } from "../routines/frequency";
+import { nextRun, parseSchedule } from "../routines/schedule";
 import { recipeFromRoutine } from "../routines/recipes";
 import { DEFAULT_ROUTINE_MODE, type CatchUp, type Routine } from "../routines/store";
 import { swallowed } from "../logger";
@@ -31,7 +34,6 @@ interface RoutinesPageProps {
   sessions?: ChatSession[];
   t: Translate;
 }
-
 
 const appLanguage = () => document.documentElement.lang || "en";
 
@@ -177,11 +179,65 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
     <Button onClick={() => void importRecipe()}>{t("recipeImport")}</Button>
   );
 
-  const statusText = (routine: Routine) => {
-    if (!routine.lastRunAt) return t("routineNeverRun");
-    const when = new Date(routine.lastRunAt).toLocaleString();
-    const state = routine.lastStatus === "running" ? t("routineRunning") : routine.lastStatus === "failed" ? t("routineFailed") : t("routineDone");
-    return `${state} · ${when}`;
+  const [now] = useState(() => Date.now());
+  const hasChat = (chatId: string) => !sessions || sessions.some((one) => one.id === chatId);
+  const turn = (routine: Routine, enabled: boolean) => save(routines.map((one) => (one.id === routine.id ? { ...one, enabled, ...(enabled && one.catchUp === "all" ? { caughtUpTo: Date.now() } : {}) } : one)));
+  const edit = (routine: Routine) =>
+    setDraft({
+      id: routine.id,
+      name: routine.name,
+      prompt: routine.prompt,
+      schedule: routine.schedule,
+      workspaceId: routine.workspaceId,
+      permissionMode: routine.permissionMode,
+      enabled: routine.enabled,
+      catchUp: routine.catchUp ?? "once",
+      since: routine.lastRunAt ?? routine.createdAt,
+      recipe: routine.recipe,
+      recipePrompt: routine.prompt,
+    });
+  /** How the last run went, and when the next one is due. A failure stands out; a click opens its chat. */
+  const runs = (routine: Routine) => {
+    const failed = routine.lastStatus === "failed";
+    const state = routine.lastStatus === "running" ? t("routineRunning") : failed ? t("routineFailed") : t("routineDone");
+    const last = (
+      <>
+        {failed && <Icon name="warning" size={14} className="me-1 inline align-[-0.1875rem]" />}
+        {routine.lastRunAt ? `${state} ${pastText(routine.lastRunAt, t)}` : t("routineNeverRun")}
+      </>
+    );
+    // A run while the page is open is later than `now`, and the next one comes after it.
+    const next = routine.enabled && routine.cron ? nextRun(routine.cron, Math.max(now, routine.lastRunAt ?? 0)) : null;
+    return (
+      <>
+        <span className={failed ? "text-danger" : ""}>
+          {routine.lastChatId && hasChat(routine.lastChatId) ? (
+            <button
+              type="button"
+              onClick={() => onOpenChat(routine.lastChatId as string)}
+              className="rounded-xs text-start underline decoration-rule-control underline-offset-2 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              {last}
+            </button>
+          ) : (
+            last
+          )}
+        </span>
+        {next !== null && ` · ${t("routineNextRun").replace("{when}", whenText(next, appLanguage()))}`}
+        {/* The one moment people want it at once; otherwise it waits in the row's menu. */}
+        {failed && "\u00a0 "}
+        {failed && (
+          <button
+            type="button"
+            aria-label={`${t("routineRunAgain")}: ${routine.name}`}
+            onClick={() => onRunNow(routine.id)}
+            className="rounded-xs px-1.5 font-medium text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            {t("routineRunAgain")}
+          </button>
+        )}
+      </>
+    );
   };
 
   const defaultWorkspace = workspaces[0]?.id ?? "";
@@ -208,77 +264,25 @@ export default function RoutinesPage({ settings, onUpdate, workspaces, model, on
         ) : (
           routines.map((routine) => (
             <Fragment key={routine.id}>
-              <Row
-                label={routine.name}
-                description={
-                  <>
-                    <span className="block">
-                      {meaningText(routine.schedule, t) ?? t("routineBadSchedule")} · {nameOf(routine.workspaceId)}
-                    </span>
-                    <span className="block">
-                      {routine.lastChatId ? (
-                        <button
-                          type="button"
-                          className="text-accent-ink underline-offset-2 hover:underline"
-                          onClick={() => onOpenChat(routine.lastChatId as string)}
-                        >
-                          {statusText(routine)}
-                        </button>
-                      ) : (
-                        statusText(routine)
-                      )}
-                    </span>
-                  </>
-                }
+              <ListRow
+                title={routine.name}
+                toggle={{ label: t("routineEnabled"), checked: routine.enabled, disabled: !routine.cron, onChange: (enabled) => turn(routine, enabled) }}
+                actions={[
+                  { id: "run", label: t("routineRunNow"), disabled: routine.lastStatus === "running", onSelect: () => onRunNow(routine.id) },
+                  { id: "edit", label: t("routineEdit"), onSelect: () => edit(routine) },
+                  { id: "history", label: t("routineHistory"), toggle: true, checked: historyOf === routine.id, onSelect: () => setHistoryOf(historyOf === routine.id ? null : routine.id) },
+                  { id: "export", label: t("recipeExport"), onSelect: () => void exportRecipe(routine) },
+                  { id: "delete", label: t("routineDelete"), danger: true, onSelect: () => setDeleting(routine) },
+                ]}
+                t={t}
               >
-                <div className="flex flex-wrap items-center gap-3">
-                  <Toggle
-                    label={t("routineEnabled")}
-                    checked={routine.enabled}
-                    disabled={!routine.cron}
-                    onChange={(enabled) =>
-                      save(routines.map((one) => (one.id === routine.id ? { ...one, enabled, ...(enabled && one.catchUp === "all" ? { caughtUpTo: Date.now() } : {}) } : one)))
-                    }
-                  />
-                  <Button onClick={() => onRunNow(routine.id)} disabled={routine.lastStatus === "running"}>
-                    {t("routineRunNow")}
-                  </Button>
-                  <Button
-                    onClick={() =>
-                      setDraft({
-                        id: routine.id,
-                        name: routine.name,
-                        prompt: routine.prompt,
-                        schedule: routine.schedule,
-                        workspaceId: routine.workspaceId,
-                        permissionMode: routine.permissionMode,
-                        enabled: routine.enabled,
-                        catchUp: routine.catchUp ?? "once",
-                        since: routine.lastRunAt ?? routine.createdAt,
-                        recipe: routine.recipe,
-                        recipePrompt: routine.prompt,
-                      })
-                    }
-                  >
-                    {t("routineEdit")}
-                  </Button>
-                  <Button expanded={historyOf === routine.id} onClick={() => setHistoryOf(historyOf === routine.id ? null : routine.id)}>
-                    {t("routineHistory")}
-                  </Button>
-                  <Button onClick={() => void exportRecipe(routine)}>{t("recipeExport")}</Button>
-                  <Button tone="danger" onClick={() => setDeleting(routine)}>
-                    {t("routineDelete")}
-                  </Button>
-                </div>
-              </Row>
+                <span className="block">
+                  {meaningText(routine.schedule, t) ?? t("routineBadSchedule")} · {nameOf(routine.workspaceId)}
+                </span>
+                <span className="mt-0.5 block">{runs(routine)}</span>
+              </ListRow>
               {historyOf === routine.id && (
-                <RoutineHistory
-                  routine={routine}
-                  onRetry={() => onRunNow(routine.id)}
-                  onOpenChat={onOpenChat}
-                  hasChat={(chatId) => !sessions || sessions.some((one) => one.id === chatId)}
-                  t={t}
-                />
+                <RoutineHistory routine={routine} onRetry={() => onRunNow(routine.id)} onOpenChat={onOpenChat} hasChat={hasChat} t={t} />
               )}
             </Fragment>
           ))

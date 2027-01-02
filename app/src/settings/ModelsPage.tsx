@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { type CloudImageList, cloudImageProblem, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
-import { Button as UiButton } from "../ui/Button";
 import { CapabilityIcons } from "../providers/CapabilityIcons";
 import { ModelIcon } from "../providers/ModelIcon";
+import { ListRow } from "./ListRow";
 import { downloadErrorText } from "../downloadErrors";
 import { formatBytes } from "../formatBytes";
-import { Icon } from "../ui/icons/Icon";
 import { fill } from "../onboarding/text";
 import { Badge, Block, ConfirmDialog, Group, Page, Row, Select, Toggle } from "./Controls";
 import ModelSearch from "./ModelSearch";
@@ -329,118 +328,87 @@ function InstalledRow({
   onRemove: () => void;
   t: (key: string) => string;
 }) {
-  const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
   const name = displayName || displayModelName(entry.name);
   const abilities = entry.capabilities.filter((ability) => ABILITY_LABELS[ability]);
-  const detailsId = `model-details-${entry.name.replace(/[^\w-]/g, "-")}`;
+
+  const unload = () => {
+    setSwitching(true);
+    onUnload().finally(() => setSwitching(false));
+  };
+  const confirm = confirmingRemove && (
+    <ConfirmDialog
+      title={fill(t("removeModelTitle"), { name })}
+      body={t("removeModelBody")}
+      confirmLabel={t("remove")}
+      cancelLabel={t("cancel")}
+      onCancel={() => setConfirmingRemove(false)}
+      onConfirm={() => {
+        setConfirmingRemove(false);
+        onRemove();
+      }}
+    />
+  );
+  const details = (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-sm bg-surface-raised px-3 py-2.5 text-[0.75rem] leading-4">
+      <dt className="text-text-secondary">{t("modelFile")}</dt>
+      <dd className="min-w-0 break-all font-mono text-text-primary">{entry.name}</dd>
+      {entry.format === "mlx" && (
+        <>
+          <dt className="text-text-secondary">{t("modelFormat")}</dt>
+          <dd className="text-text-primary">MLX</dd>
+        </>
+      )}
+      {entry.family && (
+        <>
+          <dt className="text-text-secondary">{t("modelFamily")}</dt>
+          <dd className="text-text-primary">{entry.family}</dd>
+        </>
+      )}
+      {Boolean(entry.contextLength) && (
+        <>
+          <dt className="text-text-secondary">{t("contextCeiling")}</dt>
+          <dd className="text-text-primary">{formatContextCeiling(entry.contextLength!)}</dd>
+        </>
+      )}
+      {abilities.length > 0 && (
+        <>
+          <dt className="text-text-secondary">{t("modelAbilities")}</dt>
+          <dd className="text-text-primary">{abilities.map((ability) => t(ABILITY_LABELS[ability])).join(", ")}</dd>
+        </>
+      )}
+    </dl>
+  );
 
   return (
-    <div className="px-[var(--row-inset,1rem)] py-3">
-      <div className="flex items-center gap-3">
-        <button
-          type="button"
-          onClick={() => setOpen((current) => !current)}
-          aria-expanded={open}
-          aria-controls={detailsId}
-          aria-label={fill(t("showModelDetails"), { model: name })}
-          className="-mx-1 flex min-w-0 items-center gap-3 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
-        >
-          <ModelIcon model={entry.name} name={name} size="w-5 h-5" />
-          <span className="min-w-0">
-            <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
-              <span className="truncate">{name}</span>
-              <CapabilityIcons capabilities={entry.capabilities} t={t} />
-              <Icon
-                name="caret-down"
-                size={12}
-                className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`}
-              />
+    <>
+      <ListRow
+        title={name}
+        leading={<ModelIcon model={entry.name} name={name} size="w-5 h-5" />}
+        beside={<CapabilityIcons capabilities={entry.capabilities} t={t} />}
+        details={details}
+        actions={[
+          ...(loaded ? [{ id: "unload", label: t("unloadModelShort"), disabled: switching, onSelect: unload }] : []),
+          { id: "remove", label: t("remove"), danger: true, onSelect: () => setConfirmingRemove(true) },
+        ]}
+        t={t}
+      >
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="tabular-nums">{[formatBytes(entry.size), quantizationOf(entry.name)].filter(Boolean).join(" · ")}</span>
+          {usedBy.map((label) => (
+            <Badge key={label}>{label}</Badge>
+          ))}
+          {loaded && switching && t("unloadingModel")}
+          {loaded && !switching && (
+            <span className="flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full bg-ok" />
+              {t("modelInMemory")}
             </span>
-            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
-              <span className="tabular-nums">{[formatBytes(entry.size), quantizationOf(entry.name)].filter(Boolean).join(" · ")}</span>
-              {usedBy.map((label) => (
-                <Badge key={label} strong>
-                  {label}
-                </Badge>
-              ))}
-            </span>
-          </span>
-        </button>
-
-        {loaded && (
-          <UiButton
-            variant="secondary"
-            size="dense"
-            disabled={switching}
-            icon={switching ? <Icon name="circle-notch" size={12} className="animate-spin" /> : undefined}
-            onClick={() => {
-              setSwitching(true);
-              onUnload().finally(() => setSwitching(false));
-            }}
-            aria-label={`${t("unloadModelShort")} ${name}`}
-          >
-            {switching ? t("unloadingModel") : t("unloadModelShort")}
-          </UiButton>
-        )}
-        <button
-          type="button"
-          onClick={() => setConfirmingRemove(true)}
-          aria-label={`${t("remove")} ${name}`}
-          title={t("remove")}
-          className="rounded-sm p-2 text-text-tertiary outline-none transition-colors hover:bg-surface-raised hover:text-danger focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-text-tertiary"
-        >
-          <Icon name="trash" size={16} />
-        </button>
-      </div>
-      {confirmingRemove && (
-        <ConfirmDialog
-          title={fill(t("removeModelTitle"), { name })}
-          body={t("removeModelBody")}
-          confirmLabel={t("remove")}
-          cancelLabel={t("cancel")}
-          onCancel={() => setConfirmingRemove(false)}
-          onConfirm={() => {
-            setConfirmingRemove(false);
-            onRemove();
-          }}
-        />
-      )}
-
-      {open && (
-        <dl
-          id={detailsId}
-          className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-sm bg-surface-raised px-3 py-2.5 text-[0.75rem] leading-4"
-        >
-          <dt className="text-text-secondary">{t("modelFile")}</dt>
-          <dd className="min-w-0 break-all font-mono text-text-primary">{entry.name}</dd>
-          {entry.format === "mlx" && (
-            <>
-              <dt className="text-text-secondary">{t("modelFormat")}</dt>
-              <dd className="text-text-primary">MLX</dd>
-            </>
           )}
-          {entry.family && (
-            <>
-              <dt className="text-text-secondary">{t("modelFamily")}</dt>
-              <dd className="text-text-primary">{entry.family}</dd>
-            </>
-          )}
-          {Boolean(entry.contextLength) && (
-            <>
-              <dt className="text-text-secondary">{t("contextCeiling")}</dt>
-              <dd className="text-text-primary">{formatContextCeiling(entry.contextLength!)}</dd>
-            </>
-          )}
-          {abilities.length > 0 && (
-            <>
-              <dt className="text-text-secondary">{t("modelAbilities")}</dt>
-              <dd className="text-text-primary">{abilities.map((ability) => t(ABILITY_LABELS[ability])).join(", ")}</dd>
-            </>
-          )}
-        </dl>
-      )}
-    </div>
+        </span>
+      </ListRow>
+      {confirm}
+    </>
   );
 }

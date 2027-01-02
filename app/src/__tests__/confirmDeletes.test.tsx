@@ -17,6 +17,7 @@ import ProvidersPage from "../settings/ProvidersPage";
 import RemoteAccessPage from "../settings/RemoteAccessPage";
 import { ResearchPage } from "../settings/ResearchPage";
 import RoutinesPage from "../settings/RoutinesPage";
+import { SavedPromptsGroup } from "../settings/SavedPromptsGroup";
 import { SETTINGS_KEY } from "../storage";
 import { translations } from "../translations";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
@@ -58,6 +59,11 @@ async function asksFirst(press: () => void | Promise<void>, title: string, confi
   expect(screen.queryByRole("dialog")).toBeNull();
 }
 
+/** Picks an action from the menu at the end of a row in one of the lists in Settings. */
+const pick = (row: string, action: string) => () => {
+  fireEvent.click(screen.getByRole("button", { name: `${t("more")}: ${row}` }));
+  fireEvent.click(screen.getByRole("menuitem", { name: action }));
+};
 const click = (name: string) => async () => void fireEvent.click(await screen.findByRole("button", { name }));
 
 const remoteStatus = {
@@ -149,10 +155,10 @@ it("asks before a routine is deleted, and keeps what changed while it asked", as
     <RoutinesPage settings={{ ...defaultSettings, routines }} onUpdate={onUpdate} workspaces={[]} model="" onRunNow={vi.fn()} onOpenChat={vi.fn()} t={t} />
   );
   const { rerender } = render(page([routine("r1", "Digest")]));
-  await asksFirst(click(t("routineDelete")), t("deleteServerTitle").replace("{name}", "Digest"), t("routineDelete"), onUpdate);
+  await asksFirst(pick("Digest", t("routineDelete")), t("deleteServerTitle").replace("{name}", "Digest"), t("routineDelete"), onUpdate);
   expect(onUpdate).toHaveBeenLastCalledWith({ routines: [] });
 
-  await click(t("routineDelete"))();
+  pick("Digest", t("routineDelete"))();
   const added = routine("r2", "Backup");
   rerender(page([routine("r1", "Digest"), added]));
   answer(t("routineDelete"));
@@ -164,8 +170,7 @@ it("asks before a hook is deleted", async () => {
   const kept = { ...hook, command: "npm run lint" };
   const onUpdate = vi.fn();
   render(<HooksPage settings={{ ...defaultSettings, hooks: [hook, kept] }} onUpdate={onUpdate} projects={[]} t={t} />);
-  const press = async () => void fireEvent.click(screen.getAllByRole("button", { name: t("hooksDelete") })[0]);
-  await asksFirst(press, t("hooksDeleteTitle"), t("hooksDelete"), onUpdate);
+  await asksFirst(pick("npm test", t("hooksDelete")), t("hooksDeleteTitle"), t("hooksDelete"), onUpdate);
   expect(onUpdate).toHaveBeenCalledWith({ hooks: [kept] });
 });
 
@@ -296,4 +301,11 @@ it("shows that question in the running app", async () => {
   expect(await screen.findByRole("dialog", { name: t("commandTrustTitle") })).toBeTruthy();
   cleanup();
   clearFakeDraggyApi();
+});
+
+it("a saved prompt", async () => {
+  const onChange = vi.fn();
+  render(<SavedPromptsGroup prompts={[{ name: "letter", body: "Write it." }, { name: "plain", body: "Say it." }]} onChange={onChange} t={t} />);
+  await asksFirst(pick("/letter", t("remove")), "Delete /letter?", t("remove"), onChange);
+  expect(onChange).toHaveBeenCalledWith([{ name: "plain", body: "Say it." }]);
 });
