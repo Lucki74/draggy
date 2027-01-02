@@ -73,6 +73,9 @@ afterEach(async () => {
   // A save still waiting would write this test's chats into the next one.
   await flushSessionSaves();
   resetSessions();
+  // Both remember chats and commands outside the window; a chat deleted in one test is back in the next.
+  resetTaskStore();
+  resetTerminalBus();
   clearFakeDraggyApi();
   localStorage.clear();
 });
@@ -96,6 +99,8 @@ async function restart(mode: "chat" | "code") {
   cleanup();
   await flushSessionSaves();
   resetSessions();
+  resetTaskStore();
+  resetTerminalBus();
   install();
   await open(mode);
 }
@@ -376,7 +381,6 @@ describe("the panes", () => {
     await goTo("Chat second");
     await paneShows(text.terminal);
     expect(shown()).toEqual([["npm test", "From the chat “Chat first”"], ["npm run dev", undefined], ["ls", undefined]]);
-    resetTerminalBus();
   });
 
   it("name the chat a background task belongs to, unless it is the one on screen", async () => {
@@ -396,8 +400,6 @@ describe("the panes", () => {
     await goTo("Chat second");
     await paneShows(text.terminal);
     expect(shown()).toEqual([["npm test", "From the chat “Chat first”"], ["npm run dev", undefined], ["ls", undefined]]);
-    resetTaskStore();
-    resetTerminalBus();
   });
 
   it("forget a terminal that cannot start, so it is said once", async () => {
