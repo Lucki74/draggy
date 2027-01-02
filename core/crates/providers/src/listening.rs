@@ -22,8 +22,9 @@ const NEVER_ASKED: [u16; 48] = [
     2345, 5037, 5555, 5678, 8009, 9222, 9229, 9230, 1099, 62078,
 ];
 
-/// How many ports `sweep` tries at once. On Windows each closed one costs its whole wait.
-const SWEEPERS: usize = 256;
+/// How many ports `sweep` tries at once. On Windows each closed one costs its whole wait. macOS refuses a port in no time,
+/// and with 32 at once it ran out of room for connections, which then also failed for the servers that were found.
+const SWEEPERS: usize = if cfg!(windows) { 256 } else { 8 };
 /// The most addresses one port is asked at.
 const MAX_HOSTS: usize = 3;
 
@@ -115,6 +116,30 @@ pub fn from_macos_netstat(text: &str) -> Vec<Listener> {
             let address = match address.split('%').next()? {
                 "*" if family == "tcp4" => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 "*" => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                address => address.parse().ok()?,
+            };
+            Some(Listener {
+                address,
+                port: port.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+/// macOS, where `netstat` shows an app nothing: the sockets that `lsof -nP -iTCP -sTCP:LISTEN -F tn` names, one field a
+/// line. It shows only the user's own programs, so a server run by a service account is missing from it.
+pub fn from_macos_lsof(text: &str) -> Vec<Listener> {
+    let mut is_v6 = false;
+    text.lines()
+        .filter_map(|line| {
+            if let Some(family) = line.strip_prefix('t') {
+                is_v6 = family == "IPv6";
+                return None;
+            }
+            let (address, port) = line.strip_prefix('n')?.rsplit_once(':')?;
+            let address = match address.trim_matches(['[', ']']).split('%').next()? {
+                "*" if is_v6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                "*" => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
                 address => address.parse().ok()?,
             };
             Some(Listener {

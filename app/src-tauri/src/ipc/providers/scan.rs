@@ -50,11 +50,17 @@ fn read_table() -> Vec<Listener> {
         .collect()
 }
 
-/// `lsof` shows only the user's own programs, so a server run by a service account would be missing from it.
+/// `netstat` names every user's sockets, but macOS 27 gives it nothing when an app starts it. `lsof` still names those of
+/// the user's own programs then, and trying every port instead would leave the system without room for connections.
 #[cfg(target_os = "macos")]
 fn read_table() -> Vec<Listener> {
-    let text = output_of("/usr/sbin/netstat", &["-anW", "-p", "tcp"]);
-    draggy_providers::listening::from_macos_netstat(&text)
+    use draggy_providers::listening::{from_macos_lsof, from_macos_netstat};
+    let table = from_macos_netstat(&output_of("/usr/sbin/netstat", &["-anW", "-p", "tcp"]));
+    if !table.is_empty() {
+        return table;
+    }
+    let asked = ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "tn"];
+    from_macos_lsof(&output_of("/usr/sbin/lsof", &asked))
 }
 
 #[cfg(windows)]
