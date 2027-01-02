@@ -316,23 +316,11 @@ fn finish_import(
 
 /// The Add files picker. Every file comes back as a path, so a video of any size is copied by the backend;
 /// files small enough for the renderer to attach also carry their bytes.
-async fn pick(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let extensions: Vec<String> = request(&args)
-        .get("extensions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|ext| !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()))
-        .map(str::to_owned)
-        .collect();
+async fn pick(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let picker = app.clone();
     let chosen = super::storage::blocking(move || {
-        let filter: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        // No filter by extension: a Dockerfile or a LICENSE has none, and what a file holds decides if it is taken.
         let mut dialog = picker.dialog().file();
-        if !filter.is_empty() {
-            dialog = dialog.add_filter("Files", &filter);
-        }
         if let Some(window) = picker.get_webview_window("main") {
             dialog = dialog.set_parent(&window);
         }

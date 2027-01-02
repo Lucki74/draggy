@@ -239,6 +239,24 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
             ..ModelChunk::default()
         }));
     }
+    // The first call's arguments a piece at a time: the text so far, as the engine's stream gathers it.
+    let mut so_far = String::new();
+    for piece in strings(&pass["argumentPieces"]) {
+        let first = so_far.is_empty();
+        so_far.push_str(&piece);
+        chunks.push(Ok(ModelChunk {
+            tool_call_deltas: vec![ToolCallDelta {
+                id: calls[0].id.clone().filter(|_| first),
+                name: first.then(|| calls[0].name.clone()),
+                arguments: Some(piece),
+            }],
+            streaming_calls: Some(vec![StreamingCall {
+                args_string: so_far.clone(),
+                ..streaming_call(&calls[0])
+            }]),
+            ..ModelChunk::default()
+        }));
+    }
     // The engine's stream hands calls over only on a tool-call finish; a reply cut off before that leaves them
     // still arriving.
     let (calls, streaming_calls) = if reason == "tool_calls" || calls.is_empty() {
@@ -893,6 +911,9 @@ struct FakeObserver {
     /// Records what the row of a load or a prompt being read says, for a case that sets `recordWaits`.
     record_waits: bool,
     shown_wait: Value,
+    /// Records what the row of a call still being written says, for a case that sets `recordLive`.
+    record_live: bool,
+    shown_live: Value,
 }
 
 impl FakeObserver {
@@ -913,6 +934,37 @@ impl FakeObserver {
             log.events.push(json!({"type": "modelWait", "shows": wait}));
         }
     }
+
+    fn note_live(&mut self, log: &mut EventLog, steps: &[SearchStep]) {
+        let Some(step) = steps.iter().find(|step| step.kind == "tool_call") else {
+            return;
+        };
+        let Some(args) = step.extra.get("liveArgs").filter(|_| self.record_live) else {
+            return;
+        };
+        let entries: Vec<Value> = args["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                json!({
+                    "key": entry["key"],
+                    "value": entry["value"],
+                    "kind": entry["kind"],
+                    "open": entry["open"],
+                })
+            })
+            .collect();
+        let live = json!({
+            "tool": step.extra.get("tool"),
+            "entries": entries,
+            "complete": args["complete"],
+        });
+        if live != self.shown_live {
+            self.shown_live = live.clone();
+            log.events.push(json!({"type": "liveCall", "shows": live}));
+        }
+    }
 }
 
 impl TurnObserver for FakeObserver {
@@ -924,6 +976,7 @@ impl TurnObserver for FakeObserver {
                 TurnEvent::Patch(patch) => {
                     log.shown = patch.clone();
                     self.note_wait(&mut log, &patch.steps);
+                    self.note_live(&mut log, &patch.steps);
                     // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
                     let streaming = patch.steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
@@ -964,6 +1017,7 @@ impl TurnObserver for FakeObserver {
                 TurnEvent::Steps(steps) => {
                     log.shown.steps = steps.clone();
                     self.note_wait(&mut log, steps);
+                    self.note_live(&mut log, steps);
                     let streaming = steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
                             && step.is_complete != Some(true)
@@ -1619,6 +1673,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         shown_kinds: Value::Null,
         record_waits: flag(input, "recordWaits"),
         shown_wait: Value::Null,
+        record_live: flag(input, "recordLive"),
+        shown_live: Value::Null,
     };
     if flag(input, "abortBeforeStart") {
         cancel.abort();

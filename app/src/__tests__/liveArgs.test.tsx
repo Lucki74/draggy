@@ -55,7 +55,7 @@ describe("LiveArgs", () => {
       liveArgs: { entries: [{ key: "url", value: "https://www.reddit.com/r/x/comments/1", kind: "string", open: true }], invalid: false, complete: false },
     };
     render(<LiveArgs step={step} t={t} />);
-    expect(screen.getByTestId("live-args").textContent).toBe("Readreddit.com");
+    expect(screen.getByTestId("live-args").textContent).toBe("readingSitereddit.com");
     expect(screen.queryByTestId("step-details-toggle")).toBeNull();
     expect(document.querySelector("dl")).toBeNull();
   });

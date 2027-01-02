@@ -21,8 +21,8 @@ export interface FileDiff {
   hunks: DiffHunk[];
   added: number;
   removed: number;
-  /** Set when the change was too big to line up, with a count instead. */
-  summary?: string;
+  /** Set when the change was too big to line up, so only the counts are known. */
+  tooBig?: true;
 }
 
 /** How much unchanged text is shown either side of a change. */
@@ -160,7 +160,7 @@ export function diffLines(beforeText: string, afterText: string, every = false):
       hunks: [],
       added: afterMiddle.length,
       removed: beforeMiddle.length,
-      summary: `${beforeMiddle.length} lines replaced with ${afterMiddle.length}`,
+      tooBig: true,
     };
   }
 
@@ -200,7 +200,6 @@ export function diffLines(beforeText: string, afterText: string, every = false):
 
 /** "+4 -1", the way a change reads at a glance. */
 export function describeDiff(diff: FileDiff): string {
-  if (diff.summary) return diff.summary;
   if (diff.added === 0 && diff.removed === 0) return "";
 
   const parts: string[] = [];

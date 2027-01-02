@@ -5,6 +5,7 @@ import {
   MAX_TEXT_FILE_BYTES,
   MAX_VIDEO_BYTES,
   planAttachment,
+  SAVE_AS,
   type AttachmentKind,
   type FileFacts,
 } from "./attachments";
@@ -17,14 +18,6 @@ const LIMITS: Record<AttachmentKind, { bytes: number; sentence: string }> = {
   document: { bytes: MAX_DOCUMENT_BYTES, sentence: "documentTooLarge" },
   image: { bytes: MAX_IMAGE_BYTES, sentence: "pictureTooLarge" },
   video: { bytes: MAX_VIDEO_BYTES, sentence: "videoTooLarge" },
-};
-
-/** Formats Draggy can't read, and the one nearly every program that writes them can save instead. */
-const SAVE_AS: Record<string, string> = {
-  doc: "docx", odt: "docx", rtf: "docx", pages: "docx",
-  xls: "xlsx", ods: "xlsx", numbers: "xlsx",
-  ppt: "pptx", odp: "pptx",
-  heic: "jpg", heif: "jpg",
 };
 
 function amount(value: number, unit: "megabyte" | "gigabyte"): string {

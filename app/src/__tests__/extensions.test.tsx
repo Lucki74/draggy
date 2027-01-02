@@ -5,6 +5,7 @@ import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import SkillsTab from "../extensions/SkillsTab";
 import RemoteServers from "../extensions/RemoteServers";
 import McpPanel from "../settings/McpPanel";
+import { setUiLanguage } from "../i18n";
 import { translations } from "../translations";
 import { ES } from "../extensions/descriptions.es";
 import { FR } from "../extensions/descriptions.fr";
@@ -58,6 +59,7 @@ function stubBridge(overrides: Record<string, unknown> = {}) {
 
 afterEach(() => {
   cleanup();
+  setUiLanguage("en");
   vi.unstubAllGlobals();
 });
 
@@ -523,6 +525,21 @@ describe("adding an npm server from the registry", () => {
 
     expect(screen.queryByText("Interfaces")).toBeNull();
     expect(screen.queryByText("Let this server answer with a small interface instead of text.")).toBeNull();
+  });
+
+  it("says in the user's language what a server is missing", async () => {
+    const env = [{ key: "KEY", label: "API key", secret: true, required: true }];
+    const server = (id: string) => ({ id, name: id, description: "", package: id, args: [], env });
+    stubBridge({
+      catalogue: async () => ({ success: true, servers: [server("failed"), server("waiting")] }),
+      config: async () => ({ config: { waiting: { enabled: true, env: {}, arguments: {} } } }),
+      running: async () => ({ success: true, servers: [{ id: "failed", status: "error", error: "Not configured yet: API key.", tools: [] }] }),
+    });
+    setUiLanguage("fr");
+    await act(async () => {
+      render(<McpPanel t={(key) => translations.fr[key]} />);
+    });
+    expect(screen.getAllByText("Pas encore configuré : API key.")).toHaveLength(2);
   });
 
   it("hides stale not configured error once the required secret is typed in", async () => {

@@ -339,9 +339,9 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
             const hasConfig = Boolean(entry.arguments?.length || entry.env?.length);
             const problem =
               live?.status === "error" && live.error
-                ? live.error
+                ? backendError(live.error)
                 : current.enabled && missing.length > 0
-                  ? `Not configured yet: ${missing.join(", ")}.`
+                  ? t("backendMcpNotConfigured").replace("{1}", missing.join(", "))
                   : null;
 
             // Typing a missing value clears the "not configured" failure it caused.

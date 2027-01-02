@@ -56,8 +56,10 @@ describe("a file of a kind Draggy can't read", () => {
   });
 
   it("says only that the kind isn't supported when there is nothing to save it as", () => {
-    expect(refused("archive.zip", 1000)).toBe("archive.zip - unsupported file type");
     // A name from outside must not reach the methods every object has.
-    expect(refused("odd.constructor", 1000)).toBe("odd.constructor - unsupported file type");
+    for (const name of ["archive.zip", "odd.constructor"]) {
+      const said = refusalText({ name, size: 1000, type: "" }, "unsupportedFile", { visionSupported: true }, (key) => translations.en[key]);
+      expect(said).toBe(`${name} - unsupported file type`);
+    }
   });
 });

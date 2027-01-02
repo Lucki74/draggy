@@ -4,6 +4,7 @@ import {
     DOCUMENT_EXTENSIONS,
     IMAGE_EXTENSIONS,
     MAC_ONLY_EXTENSIONS,
+    MAX_TEXT_FILE_BYTES,
     VIDEO_EXTENSIONS,
     extensionOf,
     looksLikeImage,
@@ -473,9 +474,16 @@ export function useChatSession({
                     continue;
                 }
 
-                const content = decodeText(new Uint8Array(await file.arrayBuffer()));
-                if (isBinary(content)) {
+                const tooLarge = file.size > MAX_TEXT_FILE_BYTES;
+                const read = tooLarge ? file.slice(0, 4096) : file;
+                const content = decodeText(new Uint8Array(await read.arrayBuffer()));
+                // The start of a large file may end inside a letter, which reads as up to three marks.
+                if (isBinary(tooLarge ? content.slice(0, -3) : content)) {
                     rejected.push(`${file.name} - ${t("unsupportedFile")}`);
+                    continue;
+                }
+                if (tooLarge) {
+                    rejected.push(refusalText(file, "fileTooLarge", { visionSupported }, t));
                     continue;
                 }
 
@@ -508,7 +516,7 @@ export function useChatSession({
     const pickFiles = async () => {
         const api = window.draggy?.video;
         if (!api) return;
-        const picked = await api.pick(acceptedExtensions).catch((error: unknown) => {
+        const picked = await api.pick().catch((error: unknown) => {
             logRendererError("chat", "file picker failed", error);
             return { success: false as const, cancelled: false };
         });
