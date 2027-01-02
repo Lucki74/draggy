@@ -36,7 +36,7 @@ import { formatTokenCount } from "../agent/contextBreakdown";
 import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
 import { awaitsApproval } from "../agent/allSteps";
-import { mayHoldDrawing } from "./rawHtml";
+import { mayBeginAgain } from "./rawHtml";
 import { logSwallow } from "../logger";
 import {
   MARKDOWN_COMPONENTS,
@@ -135,7 +135,7 @@ function ReplyText({ text, live, streaming, animateOnMount }: { text: string; li
   const isStreaming = live && streaming;
   // Models often begin with blank lines, and the finished text has none. Its blocks are known by where they start.
   const source = withImageTokens(withoutControlChars(text).trimStart(), isStreaming);
-  return live || (wasLive && mayHoldDrawing(source)) ? (
+  return live || (wasLive && mayBeginAgain(source)) ? (
     <StreamingMarkdown source={source} streaming={isStreaming} animateOnMount={live && animateOnMount} whole={!live} components={REPLY_COMPONENTS} drawsPages />
   ) : (
     <SettledMarkdown source={source} components={REPLY_COMPONENTS} />

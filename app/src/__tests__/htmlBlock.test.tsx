@@ -132,9 +132,9 @@ describe("an HTML block in a finished reply", () => {
 
 describe("a whole reply with HTML", () => {
   const ignore = () => undefined;
-  const turn = (isGenerating: boolean, isLast = true) => {
-    const message: Message = { id: "a1", role: "assistant", content: `${fenced(CARD)}\n\nDone.` };
-    const step = { id: "s1", type: "text" as const, content: fenced(CARD), isComplete: true };
+  const turn = (isGenerating: boolean, isLast = true, placed = fenced(CARD)) => {
+    const message: Message = { id: "a1", role: "assistant", content: `${placed}\n\nDone.` };
+    const step = { id: "s1", type: "text" as const, content: placed, isComplete: true };
     return (
       <AssistantTurn msg={message} displayMsg={message} idx={1} text={message.content} steps={[step]} live={isLast} isGenerating={isGenerating}
         isLast={isLast} onRegenerate={ignore} onSwitchVersion={ignore} copiedIndex={null} copyToClipboard={ignore}
@@ -153,6 +153,23 @@ describe("a whole reply with HTML", () => {
     rerender(turn(false, false));
     expect([...frames()]).toEqual(before);
     expect(before.every((frame) => frame.isConnected)).toBe(true);
+  });
+
+  it.each([
+    ["a picture", "![House](media/house.jpg)", "house.jpg", "img"],
+    ["a picture the chat numbered or drew", "{image}created/house.png|The house{image}", "house.png", "img"],
+    ["a sound", '<audio controls src="song.mp3"></audio>', "song.mp3", "audio"],
+  ])("keeps %s as it is when the next message is sent, and does not look for it again", async (_, placed, name, tag) => {
+    const open = vi.fn(async () => ({ success: true, path: `/project/${name}`, address: `media/${name}`, bytes: 1 }));
+    vi.stubGlobal("draggy", { media: { open } });
+    const { rerender } = render(turn(false, true, placed));
+    await waitFor(() => expect(document.querySelectorAll(tag)).toHaveLength(2));
+    const before = [...document.querySelectorAll(tag)];
+    const asked = open.mock.calls.length;
+    rerender(turn(false, false, placed));
+    expect([...document.querySelectorAll(tag)]).toEqual(before);
+    expect(before.every((element) => element.isConnected)).toBe(true);
+    expect(open).toHaveBeenCalledTimes(asked);
   });
 
   describe("when the answer ends", () => {
