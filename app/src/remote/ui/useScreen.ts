@@ -13,8 +13,6 @@ export function useMedia(query: string): boolean {
 
 /** Room for the sidebar beside the session. */
 export const WIDE = "(min-width: 900px)";
-/** Room for the project's column too. */
-export const WIDEST = "(min-width: 1180px)";
 export const DARK = "(prefers-color-scheme: dark)";
 /** A mouse, which comes with a keyboard whose Enter key can send. */
 export const MOUSE = "(hover: hover)";

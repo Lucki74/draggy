@@ -7,14 +7,15 @@ import { Button, Icon } from "../../ui";
 import type { RemoteChatSummary, RemoteModelGroup } from "../protocol";
 import { ExtensionsPage, ModelsPage } from "./Catalog";
 import type { ConnectionStatus, RemoteConnection } from "./connection";
+import { Desk } from "./Desk";
 import { ChatList, NewButton } from "./Lists";
 import { type Draft, EMPTY_DRAFT } from "./draft";
 import { RemoteContext, type RemoteTools } from "./remoteContext";
 import { type Route, type Tab, useRoute } from "./route";
-import { Segments } from "./Segments";
 import { Session } from "./Session";
+import { type ProjectGit, WithGit } from "./useGit";
 import { useRemote } from "./useRemote";
-import { DARK, useMedia, useVisibleHeight, WIDE, WIDEST } from "./useScreen";
+import { DARK, useMedia, useVisibleHeight, WIDE } from "./useScreen";
 import { refusalText } from "./words";
 
 const TABS = [
@@ -63,7 +64,6 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
   const shownKey = useRef("");
   const [lastMode, setLastMode] = useState<AppMode>(isMode(route.tab) ? route.tab : "chat");
   const wide = useMedia(WIDE);
-  const widest = useMedia(WIDEST);
   const dark = useMedia(DARK);
   const language = state?.language ?? navigator.language.slice(0, 2);
   // Dates and counts read the language while children render, so it is set before them.
@@ -100,7 +100,11 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
     go({ tab: route.tab, open: null }, "replace");
   }, [missing, fail, go, route.tab]);
 
-  const tools = useMemo<RemoteTools | null>(() => state && { connection, state, models, setModels, modelsFailed, t, fail }, [connection, state, models, modelsFailed, t, fail]);
+  const openPage = useCallback((tab: "models" | "extensions") => go({ tab, open: null }, "push"), [go]);
+  const tools = useMemo<RemoteTools | null>(
+    () => state && { connection, state, models, setModels, modelsFailed, openPage, t, fail },
+    [connection, state, models, modelsFailed, openPage, t, fail],
+  );
 
   const mode = isMode(route.tab) ? route.tab : lastMode;
   // A wide window always has a session in the middle, so with none picked it offers a new one.
@@ -136,14 +140,14 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
   const setDraft = (key: string, next: Draft | ((current: Draft) => Draft)) =>
     setDrafts((all) => ({ ...all, [key]: typeof next === "function" ? next(all[key] ?? EMPTY_DRAFT) : next }));
 
-  const send = async () => {
+  const send = async (text: string) => {
     if (!open) return;
     const draft = drafts[draftKey] ?? EMPTY_DRAFT;
     // A double tap sends the same draft twice, and a chat being created takes its next words once it exists.
     if (sending.current.draft === draft || sending.current.creating.has(draftKey)) return;
     sending.current.draft = draft;
     if (!open.chatId) sending.current.creating.add(draftKey);
-    const words = { text: draft.text.trim(), attachments: draft.photos };
+    const words = { text, attachments: draft.photos };
     setDraft(draftKey, EMPTY_DRAFT);
     try {
       if (open.chatId) await connection.call("chats.send", { chatId: open.chatId, ...words });
@@ -174,7 +178,7 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
     ) : route.tab === "extensions" ? (
       <ExtensionsPage />
     ) : null;
-  const session = open && (
+  const session = (git: ProjectGit, dock?: { open: boolean; show: () => void }) => open && (
     <Session
       mode={mode}
       chatId={open.chatId}
@@ -182,12 +186,14 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
       chat={chat}
       summary={chats.find((one) => one.id === open.chatId)}
       draft={drafts[draftKey] ?? EMPTY_DRAFT}
+      git={git}
       wide={wide}
-      widest={widest}
+      dockOpen={dock?.open ?? false}
+      onShowDock={() => dock?.show()}
       onDraft={(next) => setDraft(draftKey, next)}
       chatFailed={chatFailed}
       onRetry={retry}
-      onSend={() => void send()}
+      onSend={(text) => void send(text)}
       onBack={wide ? () => show({ tab: mode, open: null }, "replace") : leave}
     />
   );
@@ -197,6 +203,7 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
     </ErrorBoundary>
   );
   const place = `${route.tab} ${draftKey}`;
+  const openProject = state.projects.find((one) => one.id === open?.workspaceId)?.id ?? null;
 
   const failed = status === "connected" && (startFailed || chatFailed);
   const banner = (status !== "connected" || failed) && (
@@ -225,39 +232,24 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
       <RemoteContext value={tools}>
         <div className="r-app r-wide">
           {banner}
-          <nav className="r-side" aria-label={t("sessions")}>
-            <div className="r-brand">
-              <Logo className="r-dragon-small" />
-              Draggy
-            </div>
-            <div className="r-sub">
-              <Segments
-                label={t("sessions")}
-                value={mode}
-                onChange={(next) => show({ tab: next, open: null }, "replace")}
-                options={[
-                  { value: "chat", label: t("chatMode") },
-                  { value: "code", label: t("codeMode") },
-                ]}
-              />
-            </div>
-            <NewButton mode={mode} wide onNew={startNew} />
-            <div className="r-scroll">{list}</div>
-            <h2 className="r-group">{t("remoteYourPc")}</h2>
-            {TABS.slice(2).map((one) => (
-              <button key={one.tab} type="button" className="r-row" aria-current={route.tab === one.tab || undefined} onClick={() => pickTab(one.tab)}>
-                <Icon name={one.icon} size={20} />
-                <span className="r-t">{t(one.label)}</span>
-              </button>
-            ))}
-            <p className="r-linked">
-              <span className="r-dot" data-status={status === "connected" && !failed ? "running" : undefined} />
-              {t(status !== "connected" ? BANNER[status] : failed ? "remoteErrorFailed" : "remoteLinked")}
-            </p>
-          </nav>
-          <ErrorBoundary scope="area" resetKey={place} className="r-session">
-            {session ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}
-          </ErrorBoundary>
+          <Desk
+            mode={mode}
+            chats={chats}
+            open={open}
+            page={isMode(route.tab) ? null : route.tab}
+            running={chat?.running ?? false}
+            onMode={(next) => show({ tab: next, open: null }, "replace")}
+            onOpen={openChat}
+            onNew={startNew}
+            onPage={openPage}
+            onGone={() => show({ tab: mode, open: null }, "replace")}
+          >
+            {(git, dock) => (
+              <ErrorBoundary scope="area" resetKey={place} className="r-session">
+                {session(git, dock) ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}
+              </ErrorBoundary>
+            )}
+          </Desk>
           {alert}
         </div>
       </RemoteContext>
@@ -269,21 +261,24 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
       <div className="r-app r-phone">
         {banner}
         <ErrorBoundary scope="area" resetKey={place} onClose={open ? leave : undefined} className="r-view">
-          {session ?? (
-            <main className="r-view">
-              {page ?? (
-                <>
-                  <header className="r-bar r-bar-end">
-                    <NewButton mode={mode} wide={false} onNew={startNew} />
-                  </header>
-                  <div className="r-scroll">
-                    <h1 className="r-big">{t(mode === "chat" ? "chatMode" : "codeMode")}</h1>
-                    {list}
-                  </div>
-                </>
+          <WithGit workspaceId={openProject} running={chat?.running ?? false}>
+            {(git) =>
+              session(git) ?? (
+                <main className="r-view">
+                  {page ?? (
+                    <>
+                      <header className="r-bar r-bar-end">
+                        <NewButton mode={mode} onNew={startNew} />
+                      </header>
+                      <div className="r-scroll">
+                        <h1 className="r-big">{t(mode === "chat" ? "chatMode" : "codeMode")}</h1>
+                        {list}
+                      </div>
+                    </>
+                  )}
+                </main>
               )}
-            </main>
-          )}
+          </WithGit>
         </ErrorBoundary>
         {alert}
         <nav className="r-tabs">

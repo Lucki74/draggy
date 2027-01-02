@@ -5,8 +5,8 @@ import type { WorkContext } from "./Composer";
 
 interface WorkTabProps {
     work: WorkContext;
-    /** Share of the context window in use, 0 to 100. */
-    percent: number;
+    /** Share of the context window in use, 0 to 100, where it is known. */
+    percent?: number;
     /** Reasons the turn may not run as expected, besides the sandbox: an unavailable model, a model without tools. */
     warnings: string[];
     yolo: boolean;
@@ -41,7 +41,7 @@ export function WorkTab({ work, percent, warnings, yolo, t }: WorkTabProps) {
                 </>
             )}
             {/* Next to a warning the number would read as its progress. */}
-            {!warn && <span className="shrink-0 text-text-tertiary tabular-nums">{Math.round(percent)}%</span>}
+            {!warn && percent !== undefined && <span className="shrink-0 text-text-tertiary tabular-nums">{Math.round(percent)}%</span>}
         </>
     );
     const tone = warn ? "text-warn" : "text-text-primary";

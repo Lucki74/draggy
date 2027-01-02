@@ -2,7 +2,7 @@ import Logo from "../Logo";
 import { IconButton } from "../ui/IconButton";
 import { Icon } from "../ui/icons/Icon";
 import { WindowControls } from "./WindowControls";
-import { NATIVE_CONTROLS, SIDEBAR_SURFACE, TITLE_BAR_END, TITLE_BAR_HEIGHT, useTitleBarStart } from "./windowChrome";
+import { NATIVE_CONTROLS, SIDEBAR_SURFACE, TITLE_BAR_END, TITLE_BAR_HEIGHT, TITLE_IN_TOP_ROW, useTitleBarStart } from "./windowChrome";
 import { keyLabel } from "../ui/shortcuts";
 
 export interface TitleBarProps {
@@ -16,7 +16,7 @@ export interface TitleBarProps {
   onToggleDock?: () => void;
   /** Settings covers the sidebar, so the row above it is plain. */
   sidebarCovered?: boolean;
-  /** The open chat's title, which macOS shows in this row. */
+  /** The open chat's title, which macOS and the page of a paired device show in this row. */
   title?: string;
   /** Changed-file counts from git status, not line counts. */
   diffStats?: { added: number; modified?: number; removed: number } | null;
@@ -73,7 +73,14 @@ export function TitleBar({
       {/* Left side: dragon mark, sidebar toggle and the update indicator */}
       <div
         data-tauri-drag-region
-        style={NATIVE_CONTROLS ? { minWidth: sidebarAbove ? "var(--sidebar-width)" : "0px" } : undefined}
+        // The title starts where the sidebar ends, past this row's own padding of 12px.
+        style={
+          NATIVE_CONTROLS
+            ? { minWidth: sidebarAbove ? "var(--sidebar-width)" : "0px" }
+            : TITLE_IN_TOP_ROW && title && sidebarOpen
+              ? { minWidth: "calc(var(--sidebar-width) - 12px)" }
+              : undefined
+        }
         className={`flex items-center gap-2 ${NATIVE_CONTROLS ? `relative shrink-0 transition-[min-width] duration-240 ease-out motion-reduce:transition-none ${titleBarStart}` : "min-w-0"}`}
       >
         <div data-tauri-drag-region className={`${NATIVE_CONTROLS ? "order-1 " : ""}w-4 h-4 shrink-0 flex items-center justify-center no-drag`}>
@@ -96,7 +103,7 @@ export function TitleBar({
         )}
       </div>
 
-      {NATIVE_CONTROLS && title && (
+      {TITLE_IN_TOP_ROW && title && (
         <span
           data-tauri-drag-region
           title={title}

@@ -78,22 +78,15 @@ export function ChatList({ mode, chats, openId, onOpen }: ListProps) {
 
 interface NewButtonProps {
   mode: AppMode;
-  /** Beside its words in the sidebar, or the pencil alone on a phone. */
-  wide: boolean;
   onNew: (workspaceId: string) => void;
 }
 
-/** Starts a chat, or a session in the project picked when there are several. */
-export function NewButton({ mode, wide, onNew }: NewButtonProps) {
+/** The pencil on a phone. Starts a chat, or a session in the project picked when there are several. */
+export function NewButton({ mode, onNew }: NewButtonProps) {
   const { state, t } = useRemoteTools();
   const label = mode === "chat" ? t("newDiscussion") : t("newSession");
-  const look = wide ? { className: "r-row" } : { className: "r-ib", "aria-label": label };
-  const inside = (
-    <>
-      <Icon name="pencil-simple" size={wide ? 20 : 24} />
-      {wide && <span className="r-t">{label}</span>}
-    </>
-  );
+  const look = { className: "r-ib", "aria-label": label };
+  const inside = <Icon name="pencil-simple" size={24} />;
   if (mode === "chat" || state.projects.length < 2) {
     const target = mode === "chat" ? state.defaultWorkspaceId : state.projects[0]?.id;
     return (
@@ -105,8 +98,7 @@ export function NewButton({ mode, wide, onNew }: NewButtonProps) {
   return (
     <Menu
       label={label}
-      align={wide ? "start" : "end"}
-      className={wide ? "r-menu-wide" : ""}
+      align="end"
       items={state.projects.map((project) => ({
         id: project.id,
         label: project.name,

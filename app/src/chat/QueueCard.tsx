@@ -19,9 +19,10 @@ export interface QueueCardProps {
     queue: QueuedMessage[];
     editing: { id: string; text: string } | null;
     setEditing: (editing: { id: string; text: string } | null) => void;
-    saveEdit: () => void;
-    onMove: (id: string, offset: number) => void;
-    onSendNow: (id: string) => void;
+    /** Missing where the text of a waiting message cannot be changed, as are the two below where they cannot be done. */
+    saveEdit?: () => void;
+    onMove?: (id: string, offset: number) => void;
+    onSendNow?: (id: string) => void;
     onRemove: (id: string) => void;
     onClear: () => void;
     /** Notes the running turn has not read yet, shown above the queue. */
@@ -61,7 +62,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
         const to = queue.findIndex((item) => item.id === targetId);
         setDragId(null);
         if (from === -1 || to === -1 || from === to) return;
-        onMove(queue[from].id, to - from);
+        onMove?.(queue[from].id, to - from);
     };
 
     const sendNow = (send: () => void) => (
@@ -113,7 +114,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                 {queue.map((item, index) => (
                     <li
                         key={item.id}
-                        draggable={editing?.id !== item.id}
+                        draggable={Boolean(onMove) && editing?.id !== item.id}
                         onDragStart={() => setDragId(item.id)}
                         onDragOver={(e) => {
                             if (dragId) e.preventDefault();
@@ -126,7 +127,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         tabIndex={0}
                         aria-label={`${index + 1}. ${[typedLine(item), filesOf(item, t)].filter(Boolean).join(", ")}`}
                         onKeyDown={(e) => {
-                            if (e.target !== e.currentTarget || !e.altKey) return;
+                            if (e.target !== e.currentTarget || !e.altKey || !onMove) return;
                             const offset = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
                             if (!offset) return;
                             e.preventDefault();
@@ -153,7 +154,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                         setEditing(null);
                                     } else if (e.key === "Enter" && !e.shiftKey) {
                                         e.preventDefault();
-                                        saveEdit();
+                                        saveEdit?.();
                                     }
                                 }}
                                 className="min-w-0 flex-1 resize-none bg-transparent py-1.5 focus:outline-none"
@@ -171,16 +172,18 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         )}
                         {editing?.id !== item.id && (
                             <span className="ms-auto flex shrink-0 items-center">
-                                {sendNow(() => onSendNow(item.id))}
-                                {index > 0 && (
+                                {onSendNow && sendNow(() => onSendNow(item.id))}
+                                {onMove && index > 0 && (
                                     <IconButton name="caret-up" label={t("queueMoveUp")} size="dense" onClick={() => onMove(item.id, -1)} />
                                 )}
-                                <IconButton
-                                    name="pencil-simple"
-                                    label={t("edit")}
-                                    size="dense"
-                                    onClick={() => setEditing({ id: item.id, text: typedLine(item) })}
-                                />
+                                {saveEdit && (
+                                    <IconButton
+                                        name="pencil-simple"
+                                        label={t("edit")}
+                                        size="dense"
+                                        onClick={() => setEditing({ id: item.id, text: typedLine(item) })}
+                                    />
+                                )}
                                 <IconButton
                                     name="trash"
                                     label={t("queueRemove")}

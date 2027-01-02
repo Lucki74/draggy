@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RemoteGitStatus } from "../protocol";
 import { useRemoteTools } from "./remoteContext";
 
@@ -49,4 +49,9 @@ export function useGit(workspaceId: string | null, running: boolean): ProjectGit
 
   const current = held?.workspaceId === workspaceId ? held : null;
   return { status: current?.status ?? null, failed: failedId !== null && failedId === workspaceId, revision: current?.revision ?? 0, refresh };
+}
+
+/** Hands the git status to what is drawn inside, for a screen that stands above the remote tools itself. */
+export function WithGit({ workspaceId, running, children }: { workspaceId: string | null; running: boolean; children: (git: ProjectGit) => ReactNode }) {
+  return children(useGit(workspaceId, running));
 }

@@ -12,6 +12,8 @@ export const BELOW_TITLE_BAR = NATIVE_CONTROLS ? "top-[var(--top-row-height)]" :
 /** The sidebar's color and edge. On macOS the color alone sets it apart, in the top row as well. */
 export const SIDEBAR_SURFACE = NATIVE_CONTROLS ? "bg-surface-base" : "bg-surface-canvas";
 export const SIDEBAR_EDGE = NATIVE_CONTROLS ? "" : "border-e";
+/** Whether the top row names the open chat. */
+export const TITLE_IN_TOP_ROW = NATIVE_CONTROLS;
 /** The title bar's end padding: room for the caption buttons where the page draws them. */
 export const TITLE_BAR_END = NATIVE_CONTROLS ? "pe-3" : "pe-[140px]";
 

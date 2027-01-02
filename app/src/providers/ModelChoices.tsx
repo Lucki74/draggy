@@ -22,6 +22,12 @@ type Translate = (key: string) => string;
  * listing starts its vendor's runtime, which takes a second or two. */
 let remembered: ModelGroup[] = [];
 
+/** Models listed somewhere else, for a page that cannot ask the app itself. */
+export interface GivenModels {
+  installed: Pick<InstalledModel, "name" | "capabilities">[];
+  groups: ModelGroup[];
+}
+
 interface Choice {
   name: string;
   label: string;
@@ -57,6 +63,7 @@ export default function ModelChoices({
   onPick,
   favorites,
   onToggleFavorite,
+  given,
   t,
 }: {
   open: boolean;
@@ -68,10 +75,14 @@ export default function ModelChoices({
   favorites?: readonly string[];
   /** Without it the rows have no star. */
   onToggleFavorite?: (name: string) => void;
+  given?: GivenModels;
   t: Translate;
 }) {
-  const [allInstalled, setInstalled] = useState<InstalledModel[]>([]);
-  const [allGroups, setGroups] = useState<ModelGroup[]>(remembered);
+  const [foundInstalled, setInstalled] = useState<InstalledModel[]>([]);
+  const [foundGroups, setGroups] = useState<ModelGroup[]>(remembered);
+  const allInstalled: (GivenModels["installed"][number] & { size?: number })[] = given?.installed ?? foundInstalled;
+  const allGroups = given?.groups ?? foundGroups;
+  const asks = open && !given;
   const installed = seeing ? allInstalled.filter((entry) => canSee(entry.capabilities)) : allInstalled;
   const groups = seeing
     ? allGroups
@@ -89,7 +100,7 @@ export default function ModelChoices({
   const picked = (name: string) => (Array.isArray(model) ? model.includes(name) : name === model);
 
   useEffect(() => {
-    if (!open) return;
+    if (!asks) return;
     let live = true;
     const load = () => {
       listInstalledModels()
@@ -109,7 +120,7 @@ export default function ModelChoices({
       live = false;
       stop();
     };
-  }, [open]);
+  }, [asks]);
 
   useEffect(() => {
     if (open && seeing) listRef.current?.focus();

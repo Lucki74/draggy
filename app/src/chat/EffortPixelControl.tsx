@@ -280,9 +280,11 @@ export function EffortPixelControl(props: EffortControlProps) {
             {effort.capNote && (
                 <Note>
                     {t("effortMaxOffInChat")}{" "}
-                    <button type="button" onClick={() => { effort.setCapNote(false); props.onAllowMax(); }} className="text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current">
-                        {t("effortAllowInSettings")}
-                    </button>
+                    {props.onAllowMax && (
+                        <button type="button" onClick={() => { effort.setCapNote(false); props.onAllowMax!(); }} className="text-text-primary underline underline-offset-2 decoration-rule-strong hover:decoration-current">
+                            {t("effortAllowInSettings")}
+                        </button>
+                    )}
                 </Note>
             )}
         </div>

@@ -15,10 +15,11 @@ export function mentionAt(text: string, caret: number): Mention | null {
   return { start: match.index + match[1].length, query: match[2] };
 }
 
-/** Replaces the @word with the chosen path and puts the caret after it. */
+/** Replaces the @word with the chosen path and puts the caret after it. A folder's path ends in a slash and stays open for the next name. */
 export function insertMention(text: string, mention: Mention, caret: number, path: string) {
-  const written = `@${path} `;
-  const after = text.slice(caret).replace(/^\s+/, "");
+  const isFolder = path.endsWith("/");
+  const written = isFolder ? `@${path}` : `@${path} `;
+  const after = isFolder ? text.slice(caret) : text.slice(caret).replace(/^\s+/, "");
   return {
     text: text.slice(0, mention.start) + written + after,
     caret: mention.start + written.length,

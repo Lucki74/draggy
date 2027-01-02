@@ -198,6 +198,31 @@ describe("RemoteApp", () => {
     vi.unstubAllGlobals();
   });
 
+  it("puts a wide page into the app's sidebar and title bar, in a frame without storage", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query !== "(prefers-color-scheme: dark)", addEventListener: ignore, removeEventListener: ignore }));
+    const refuse = () => {
+      throw new DOMException("no storage", "SecurityError");
+    };
+    vi.stubGlobal("localStorage", { getItem: refuse, setItem: refuse });
+    const composer = { model: "", effort: "medium", webMode: "off" };
+    const state = { language: "en", defaultWorkspaceId: "default", projects: [], commandsOutside: false, composer: { chat: composer, code: composer } };
+    const summary = { id: "c1", title: "Sky", workspaceId: "default", updatedAt: 1, status: "waiting" };
+    const chat = { chat: { ...summary, running: false, outOfContext: false, queue: [] }, order: [], messages: [] };
+    const remote = link({ start: { state, chats: [summary] }, "models.list": [], "chats.open": chat, "chats.pin": null });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    const sidebar = within(document.querySelector<HTMLElement>("[data-region=sidebar]")!);
+    expect(sidebar.getByRole("img", { name: translations.en.approvalNeeded })).toBeTruthy();
+    expect(sidebar.queryByText(translations.en.settings)).toBeNull();
+    await act(async () => fireEvent.click(sidebar.getByText("Sky")));
+    expect(remote.call).toHaveBeenCalledWith("chats.open", expect.objectContaining({ chatId: "c1" }));
+    fireEvent.click(sidebar.getByRole("button", { name: translations.en.sessionActions }));
+    const actions = screen.getAllByRole("menuitem").map((item) => item.textContent);
+    expect(actions.join()).not.toContain(translations.en.sessionTagsEllipsis);
+    await act(async () => fireEvent.click(screen.getByText(translations.en.pinSession)));
+    expect(remote.call).toHaveBeenCalledWith("chats.pin", { chatId: "c1", pinned: true });
+    vi.unstubAllGlobals();
+  });
+
   it("shows a research plan that waits, and sends the answer", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: ignore, removeEventListener: ignore }));
     const composer = { model: "", effort: "medium", webMode: "off" };
@@ -422,7 +447,7 @@ describe("RemoteComposer with a model detected without tools", () => {
     } as unknown as RemoteTools;
     render(
       <RemoteContext.Provider value={tools}>
-        <RemoteComposer mode="chat" workspaceId="default" draft={{ text: "", photos: [] }} running={false} queue={[]} wide onDraft={ignore} onSend={ignore} onStop={ignore} onUnqueue={ignore} />
+        <RemoteComposer mode="chat" workspaceId="default" chatId={null} empty draft={{ text: "", photos: [] }} running={false} queue={[]} onShowFiles={ignore} onDraft={ignore} onSend={ignore} onStop={ignore} onUnqueue={ignore} />
       </RemoteContext.Provider>,
     );
     return { connection, setModels };
@@ -430,7 +455,7 @@ describe("RemoteComposer with a model detected without tools", () => {
 
   it("asks first, then turns tools on before the web", async () => {
     const { connection, setModels } = composer();
-    fireEvent.click(screen.getByLabelText("webSearchPage"));
+    fireEvent.click(screen.getByLabelText("webAccess"));
     expect(connection.call).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(screen.getByText("answerYes")));
     expect(vi.mocked(connection.call).mock.calls).toEqual([
@@ -440,25 +465,45 @@ describe("RemoteComposer with a model detected without tools", () => {
     expect(setModels).toHaveBeenCalledWith([]);
   });
 
-  it("asks before a level this model lacks, but not before Auto", async () => {
+  it("asks before a model thinks that was detected without it", async () => {
     const { connection } = composer();
-    const pick = async (level: string) => {
-      fireEvent.click(screen.getByLabelText(/^effort: /));
-      await act(async () => fireEvent.click(screen.getByText(level)));
-    };
-    await pick("effortAuto");
-    expect(connection.call).toHaveBeenCalledWith("composer.set", { mode: "chat", effort: "auto" });
-    await pick("effortHigh");
-    expect(connection.call).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("slider"));
+    expect(connection.call).not.toHaveBeenCalled();
     expect(screen.getByText("forceThinkingTitle")).toBeTruthy();
   });
 
   it("changes nothing after a no", () => {
     const { connection } = composer();
-    fireEvent.click(screen.getByLabelText("webSearchPage"));
+    fireEvent.click(screen.getByLabelText("webAccess"));
     fireEvent.click(screen.getByText("answerNo"));
     expect(connection.call).not.toHaveBeenCalled();
     expect(screen.queryByText("forceToolsTitle")).toBeNull();
+  });
+});
+
+describe("RemoteComposer during a reply", () => {
+  it("hands over what is typed, commands it cannot run too, and can only take back what waits", () => {
+    const tools = {
+      connection: link({}).connection,
+      state: { composer: { chat: { model: "gemma", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail: ignore,
+    } as unknown as RemoteTools;
+    const onSend = vi.fn();
+    const onUnqueue = vi.fn();
+    render(
+      <RemoteContext.Provider value={tools}>
+        <RemoteComposer mode="chat" workspaceId="default" chatId="c1" empty={false} draft={{ text: "/clear", photos: [] }} running queue={[{ id: "q1", content: "and Spain" }]} onShowFiles={ignore} onDraft={ignore} onSend={onSend} onStop={ignore} onUnqueue={onUnqueue} />
+      </RemoteContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "send" }));
+    expect(onSend).toHaveBeenCalledWith("/clear");
+    expect(screen.queryByText("queueSendNow")).toBeNull();
+    expect(screen.queryByRole("button", { name: "edit" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "queueRemove" }));
+    expect(onUnqueue).toHaveBeenCalledWith("q1");
   });
 });
 
@@ -470,21 +515,21 @@ describe("Enter on the phone's page", () => {
     const chat = { id: "c1", title: "Trip", workspaceId: "default", running: false, queue: [], messages: [{ id: "m1", role: "user", content: "A week in Portugal" }] };
     const tools = {
       connection,
-      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false, language: "en", showMetrics: false },
+      state: { composer: { chat: { model: "gemma", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false, language: "en", showMetrics: false },
       models: [],
       setModels: ignore,
       t,
       fail: ignore,
     } as unknown as RemoteTools;
     const onSend = vi.fn();
-    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, wide: false, widest: false };
+    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, git: { status: null, failed: false, revision: 0, refresh: ignore }, wide: false, dockOpen: false, onShowDock: ignore };
     render(
       <RemoteContext.Provider value={tools}>
         <Session {...(props as unknown as Parameters<typeof Session>[0])} onRetry={ignore} onDraft={ignore} onSend={onSend} onBack={ignore} />
       </RemoteContext.Provider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    return { message: screen.getByLabelText("composerReply"), edit: screen.getByRole("textbox", { name: "Edit" }), onSend, call };
+    return { message: screen.getByLabelText("messageModel"), edit: screen.getByRole("textbox", { name: "Edit" }), onSend, call };
   }
 
   afterEach(() => {
@@ -537,7 +582,7 @@ describe("RemoteComposer with photos", () => {
     };
     const { container } = render(
       <RemoteContext.Provider value={tools}>
-        <RemoteComposer mode="chat" workspaceId="default" draft={draft} running={false} queue={[]} wide onDraft={onDraft} onSend={ignore} onStop={ignore} onUnqueue={ignore} />
+        <RemoteComposer mode="chat" workspaceId="default" chatId={null} empty draft={draft} running={false} queue={[]} onShowFiles={ignore} onDraft={onDraft} onSend={ignore} onStop={ignore} onUnqueue={ignore} />
       </RemoteContext.Provider>,
     );
     const picker = container.querySelector("input[type=file]") as HTMLInputElement;

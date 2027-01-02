@@ -28,10 +28,20 @@ import { focusChatBox, isChatBox } from "../chat/typeAnywhere";
 import { topModal } from "../ui/overlays";
 import { composing, keyLabel } from "../ui/shortcuts";
 import { SIDEBAR_EDGE, SIDEBAR_SURFACE } from "./windowChrome";
+import { writeLocalStorage } from "../utils";
 
 type ExportFormat = ChatExportFormat;
 /** The exports that are text, so they can go to the clipboard as well as to a file. */
 type CopyFormat = Exclude<ExportFormat, "pdf" | "recipe">;
+
+/** The list on the page of a paired device, which can open, rename, pin and delete, and has no settings. */
+export interface SidebarRemote {
+  /** Chats that wait for an answer. Their steps stay on the computer until one is opened. */
+  waitingIds: string[];
+  onNewIn: (projectId: string) => void;
+  /** Stand where the app has Settings. */
+  pages: { id: string; icon: IconName; label: string; current: boolean; onOpen: () => void }[];
+}
 
 export interface SidebarProps {
   mode: AppMode;
@@ -78,6 +88,7 @@ export interface SidebarProps {
   onToggleOpen: () => void;
   onOpenPalette?: () => void;
   className?: string;
+  remote?: SidebarRemote;
 }
 
 const NO_PROJECTS: Workspace[] = [];
@@ -90,6 +101,7 @@ function NavRow({
   label,
   shortcut,
   badge,
+  current = false,
   onClick,
 }: {
   icon: IconName;
@@ -97,13 +109,16 @@ function NavRow({
   shortcut?: string;
   /** A small tag after the label, with a longer explanation on hover. */
   badge?: { text: string; title: string };
+  /** The page this row opens is on screen. */
+  current?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+      aria-current={current ? "page" : undefined}
+      className={`w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${current ? "bg-surface-raised" : ""}`}
     >
       <span className="flex items-center gap-2.5 min-w-0">
         <Icon name={icon} size={16} className="shrink-0 text-text-secondary" />
@@ -134,6 +149,18 @@ function ChatTitle({ title, className }: { title: string; className: string }) {
       {title}
     </span>
   );
+}
+
+const WIDTH_KEY = "draggy_sidebar_width";
+
+/** The page of a paired device runs in a frame without storage, where a read throws. */
+function savedWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_SIDEBAR_WIDTH;
+    return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, saved));
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
 }
 
 // Session navigation sidebar hosting mode switcher, project/time grouping and settings.
@@ -173,12 +200,9 @@ export function Sidebar({
   covered = false,
   onOpenPalette,
   className = "",
+  remote,
 }: SidebarProps) {
-  const [width, setWidth] = useState<number>(() => {
-    const saved = localStorage.getItem("draggy_sidebar_width");
-    const num = saved ? Number(saved) : DEFAULT_SIDEBAR_WIDTH;
-    return isNaN(num) ? DEFAULT_SIDEBAR_WIDTH : Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, num));
-  });
+  const [width, setWidth] = useState(savedWidth);
 
   const view = useSessionView(mode);
   const emptyText = t(loading ? "loading" : "noSessionsYet");
@@ -236,7 +260,7 @@ export function Sidebar({
 
   const resizeTo = useCallback((next: number) => {
     setWidth(next);
-    localStorage.setItem("draggy_sidebar_width", String(next));
+    writeLocalStorage(WIDTH_KEY, String(next));
   }, []);
 
   const handleStartResize = useCallback(
@@ -367,7 +391,7 @@ export function Sidebar({
     [view.groupBy, view.sortBy, groups, view.assignments, filteredSessions, runningSessionIds, t],
   );
 
-  const viewMenu = (
+  const viewMenu = !remote && (
     <span className="inline-flex items-center">
       {onImportSession && <IconButton name="tray-arrow-down" label={t("importSession")} size="sm" onClick={onImportSession} />}
       <SessionFilterMenu
@@ -408,6 +432,7 @@ export function Sidebar({
   };
 
   const needsApprovalOf = (session: ChatSession) =>
+    remote?.waitingIds.includes(session.id) ||
     session.messages?.some((m) => awaitsApproval(m.steps));
 
   // Rows in the order they show, for arrow keys and the one row Tab lands on.
@@ -548,12 +573,16 @@ export function Sidebar({
       ...(onExportChat
         ? [{ id: "export", label: t("exportEllipsis"), icon: <Icon name="download-simple" size={16} />, onSelect: () => setExportFor(session.id) }]
         : []),
-      {
-        id: "tags",
-        label: t("sessionTagsEllipsis"),
-        icon: <Icon name="pencil-simple" size={16} />,
-        onSelect: () => setTagsFor(session.id),
-      },
+      ...(remote
+        ? []
+        : [
+            {
+              id: "tags",
+              label: t("sessionTagsEllipsis"),
+              icon: <Icon name="pencil-simple" size={16} />,
+              onSelect: () => setTagsFor(session.id),
+            },
+          ]),
       ...(onMoveChat && mode === "chat"
         ? [
             {
@@ -577,14 +606,16 @@ export function Sidebar({
               },
             },
           ]
-        : [
-            {
-              id: "move-to-group",
-              label: t("moveToGroupEllipsis"),
-              icon: <Icon name="folder-simple" size={16} />,
-              onSelect: () => setMoveFor(session.id),
-            },
-          ]),
+        : remote
+          ? []
+          : [
+              {
+                id: "move-to-group",
+                label: t("moveToGroupEllipsis"),
+                icon: <Icon name="folder-simple" size={16} />,
+                onSelect: () => setMoveFor(session.id),
+              },
+            ]),
       ...(onChangeChatView ? transcriptEntries(session, onChangeChatView) : []),
       { type: "separator", id: "sep" },
       {
@@ -753,7 +784,8 @@ export function Sidebar({
               <NavRow
                 icon="plus"
                 label={mode === "code" ? (codeHome ? t("newProject") : t("newSession")) : t("newDiscussion")}
-                shortcut={keyLabel("Mod+N")}
+                // A browser keeps this key for a window of its own.
+                shortcut={remote ? undefined : keyLabel("Mod+N")}
                 onClick={mode === "code" && codeHome ? onNewProject : onNewChat}
               />
               {onOpenPalette && <NavRow icon="magnifying-glass" label={t("search")} shortcut={keyLabel("Mod+K")} onClick={onOpenPalette} />}
@@ -916,6 +948,7 @@ export function Sidebar({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (remote) return remote.onNewIn(project.id);
                               onSelectWorkspace(project.id);
                               onNewChat();
                             }}
@@ -925,7 +958,7 @@ export function Sidebar({
                           >
                             <Icon name="plus" size={12} />
                           </button>
-                          {!isDefault(project) && (
+                          {!isDefault(project) && !remote && (
                             <Menu
                               label={t("projectActions")}
                               align="end"
@@ -1001,19 +1034,22 @@ export function Sidebar({
 
           {/* Footer: Settings */}
           <div className={`p-2 border-t border-rule space-y-1 shrink-0 ${SIDEBAR_SURFACE}`}>
+            {remote?.pages.map((page) => <NavRow key={page.id} icon={page.icon} label={page.label} current={page.current} onClick={page.onOpen} />)}
             {/* Settings Row */}
-            <button
-              onClick={() => onOpenSettings("general")}
-              aria-label={t("settings")}
-              title={`${t("settings")} (${keyLabel("Mod+,")})`}
-              className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
-            >
-              <div className="flex items-center gap-2.5">
-                <Icon name="gear-six" size={16} className="text-text-secondary" />
-                <span>{t("settings")}</span>
-              </div>
-              <span className="text-[0.6875rem] text-text-tertiary">{keyLabel("Mod+,")}</span>
-            </button>
+            {!remote && (
+              <button
+                onClick={() => onOpenSettings("general")}
+                aria-label={t("settings")}
+                title={`${t("settings")} (${keyLabel("Mod+,")})`}
+                className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Icon name="gear-six" size={16} className="text-text-secondary" />
+                  <span>{t("settings")}</span>
+                </div>
+                <span className="text-[0.6875rem] text-text-tertiary">{keyLabel("Mod+,")}</span>
+              </button>
+            )}
           </div>
         </div>
 
