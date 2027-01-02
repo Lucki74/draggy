@@ -370,7 +370,7 @@ for (const { code: lang } of LANGS) {
     writeFileSync(file, page);
     pages++;
     sitemap.push({ lang, slug });
-    search.push({ t: title, s: tab ? t[`tab.${tab}`] : "", u: urlOf(lang, slug) || "/", h: toc.map((x) => ({ i: x.id, t: x.text })), x: plain(subst(d.body)).slice(0, 4000) });
+    search.push({ t: title, s: tab ? t[`tab.${tab}`] : "", u: urlOf(lang, slug) || "/", h: toc.map((x) => ({ i: x.id, t: x.text })), x: plain(subst(d.body)) });
     if (lang === "en" && slug !== "index") llms.push(`- [${title}](${SITE}/${slug}): ${description}`);
   }
 
