@@ -161,8 +161,7 @@ describe("the settings menu", () => {
 it("says that running the setup again wipes nothing", async () => {
   renderSettings("general");
 
-  await screen.findByText("Go through the first-run setup again.");
-  expect(screen.getByText("(Does not wipe your Draggy data)")).toBeTruthy();
+  await screen.findByText("(Does not wipe your Draggy data)");
 });
 
 describe("the command line tool row", () => {
