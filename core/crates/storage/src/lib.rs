@@ -198,6 +198,10 @@ impl Storage {
         });
         tracing::info!(target: "storage.open", schema_version = ?version, migrated, "storage opened");
 
+        if let Err(error) = blobs::remove_unfinished(&blob_dir) {
+            tracing::warn!(target: "storage.open", error = %error, "could not look for unfinished copies");
+        }
+
         let background_check = if depth == Depth::Tables && set_aside.is_none() {
             BackgroundCheck::start(&db_path, delay)
                 .inspect_err(|error| {
