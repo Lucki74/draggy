@@ -311,6 +311,8 @@ export interface CommandResult {
   sandbox?: SandboxStatus;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
+  /** With `detached`: the command itself ended, and what runs on is a program it started. */
+  left?: boolean;
   background?: boolean;
   taskId?: string;
   task?: BackgroundTask;
@@ -366,7 +368,8 @@ export interface TaskInboxItem {
 
 export type TaskEvent =
   | { type: "started"; chatId: string; task: BackgroundTask }
-  | { type: "output"; chatId: string; uid: string; chunk: string }
+  /** `total` counts the task's output up to the end of this chunk, in characters. */
+  | { type: "output"; chatId: string; uid: string; chunk: string; total: number }
   | { type: "ended"; chatId: string; task: BackgroundTask; wake: boolean };
 
 export interface RunnerProbe {
@@ -3283,12 +3286,12 @@ declare global {
         /** Keystrokes from the user's terminal view. No reply. */
         input: (chatId: string, id: string, data: string) => void;
         resize: (uid: string, cols: number, rows: number) => Promise<{ success: boolean }>;
-        snapshot: (uid: string) => Promise<{ success: boolean; error?: string; task?: BackgroundTask; data?: string }>;
+        snapshot: (uid: string) => Promise<{ success: boolean; error?: string; task?: BackgroundTask; data?: string; total?: number }>;
         /** Tasks that ended since the model last looked; each is returned once. */
         takeInbox: (chatId: string) => Promise<{ success: boolean; items?: TaskInboxItem[] }>;
         hasRunning: (chatId: string) => Promise<{ success: boolean; running?: boolean }>;
         forget: (chatId: string) => Promise<{ success: boolean }>;
-        onEvent: (callback: (event: TaskEvent) => void) => () => void;
+        onEvent: (callback: (event: TaskEvent) => void) => (() => void) & { ready?: Promise<unknown> };
       };
 
       shell: {
@@ -3304,8 +3307,9 @@ declare global {
         close: (id: string) => Promise<{ success: boolean }>;
         /** The terminals with a program running in them. */
         busy?: () => Promise<string[]>;
-        onData: (callback: (event: { id: string; data: string }) => void) => () => void;
-        onExit: (callback: (event: { id: string; exitCode: number }) => void) => () => void;
+        /** `ready` settles once the listener is in place, so a shell started after it loses no output. */
+        onData: (callback: (event: { id: string; data: string }) => void) => (() => void) & { ready?: Promise<unknown> };
+        onExit: (callback: (event: { id: string; exitCode: number }) => void) => (() => void) & { ready?: Promise<unknown> };
       };
 
       runner: {

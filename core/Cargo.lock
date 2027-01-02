@@ -1474,6 +1474,7 @@ dependencies = [
  "known-folders",
  "nix 0.30.1",
  "regex",
+ "rustix",
  "ruzstd",
  "serde",
  "serde_json",

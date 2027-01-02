@@ -94,6 +94,13 @@ describe("a chat with a folder", () => {
     expect(names(CHAT)).toContain("request_outside_sandbox");
     expect(names(CHAT)).not.toContain("run_as_admin");
   });
+
+  it("gets the task tools with its commands, since a long command moves to a task", () => {
+    const tasks = (environment: ToolEnvironment) => names(environment).filter((name) => name.startsWith("task_"));
+    expect(tasks(CHAT)).toEqual(["task_output", "task_list", "task_stop", "task_wait", "task_input"]);
+    expect(tasks({ ...CHAT, readOnlyTools: true })).toEqual([]);
+    expect(tasks({ ...CHAT, chatFolder: false })).toEqual([]);
+  });
 });
 
 describe("running as administrator", () => {

@@ -498,7 +498,7 @@ impl<R: GitRunner> Git<R> {
         argv.extend(words(&[
             "--topo-order",
             "--no-show-signature",
-            "--decorate=short",
+            "--decorate=full",
         ]));
         if all {
             argv.push("--all".to_owned());
@@ -751,23 +751,28 @@ fn log_count(limit: Option<f64>) -> usize {
     value.clamp(1.0, MAX_LOG_ENTRIES as f64) as usize
 }
 
-/// The names in a `%D` decoration: "HEAD -> main, origin/main, tag: v1" gives each ref with its kind.
+/// The names in a full `%D` decoration: "HEAD -> refs/heads/main, refs/remotes/origin/main, tag: refs/tags/v1" gives
+/// each ref with its short name and its kind. A local branch may have a slash in its name too.
 fn ref_list(text: &str) -> Vec<Value> {
     text.split(", ")
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .map(|part| {
-            if let Some(name) = part.strip_prefix("HEAD -> ") {
-                json!({ "name": name, "kind": "head" })
+            let (name, kind) = if let Some(name) = part.strip_prefix("HEAD -> ") {
+                (name.strip_prefix("refs/heads/").unwrap_or(name), "head")
             } else if part == "HEAD" {
-                json!({ "name": "HEAD", "kind": "head" })
+                (part, "head")
             } else if let Some(name) = part.strip_prefix("tag: ") {
-                json!({ "name": name, "kind": "tag" })
-            } else if part.contains('/') {
-                json!({ "name": part, "kind": "remote" })
+                (name.strip_prefix("refs/tags/").unwrap_or(name), "tag")
+            } else if let Some(name) = part.strip_prefix("refs/remotes/") {
+                (name, "remote")
             } else {
-                json!({ "name": part, "kind": "branch" })
-            }
+                let name = part
+                    .strip_prefix("refs/heads/")
+                    .or(part.strip_prefix("refs/"));
+                (name.unwrap_or(part), "branch")
+            };
+            json!({ "name": name, "kind": kind })
         })
         .collect()
 }
@@ -946,6 +951,28 @@ mod tests {
         }
         let after = Git::new(SpawnRunner).status(&d, &root).await;
         assert_eq!(after["branch"], "main");
+    }
+
+    #[tokio::test]
+    async fn the_log_tells_a_local_branch_with_a_slash_from_a_remote_one() {
+        let (dir, root) = repo().await;
+        run(&root, &["branch", "feature/x"]).await;
+        run(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]).await;
+        run(&root, &["tag", "v1/beta"]).await;
+        let log = Git::new(SpawnRunner)
+            .log(&diag(dir.path()), &root, None, true)
+            .await;
+        let mut refs = log["commits"][0]["refs"].as_array().cloned().unwrap();
+        refs.sort_by_key(|entry| entry["name"].to_string());
+        assert_eq!(
+            Value::Array(refs),
+            json!([
+                { "name": "feature/x", "kind": "branch" },
+                { "name": "main", "kind": "head" },
+                { "name": "origin/main", "kind": "remote" },
+                { "name": "v1/beta", "kind": "tag" },
+            ])
+        );
     }
 
     #[tokio::test]

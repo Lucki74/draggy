@@ -349,7 +349,11 @@ impl Shared {
             cwd: &launch.cwd,
             env: &launch.env,
         };
-        match pipe::spawn(&plain, on_chunk, on_exit) {
+        let on_left = {
+            let shared = Arc::clone(self);
+            move || shared.left_running()
+        };
+        match pipe::spawn_watched(&plain, on_chunk, on_left, on_exit) {
             Ok(process) => {
                 let cancelled = {
                     let mut live = self.locked();
@@ -382,14 +386,7 @@ impl Shared {
             live.output.push_str(chunk);
             // Kept bounded while it runs: the start, and a generous end.
             if live.output.len() > MAX_OUTPUT_CHARS * 3 {
-                let total = live.output.chars().count();
-                let head: String = live.output.chars().take(HEAD_CHARS).collect();
-                let tail: String = live
-                    .output
-                    .chars()
-                    .skip(total.saturating_sub(MAX_OUTPUT_CHARS * 2))
-                    .collect();
-                live.output = head + &tail;
+                bound(&mut live.output);
             }
         }
         match &self.shown {
@@ -475,8 +472,27 @@ impl Shared {
         (shown, note)
     }
 
-    /// Hands the running process to the task manager. The output so far goes with it, and the run resolves at once.
+    /// The command ended, but a program it started, such as a dev server, still runs: that becomes a task. With no
+    /// place for one more task the run goes on, up to its time limit.
+    fn left_running(self: &Arc<Self>) {
+        let output = {
+            let live = self.locked();
+            if live.settled || live.cancelled || live.timed_out || live.sink.is_some() {
+                return;
+            }
+            live.output.clone()
+        };
+        self.record_state(&output);
+        self.hand_over(true);
+    }
+
     fn detach(self: &Arc<Self>) -> Value {
+        self.hand_over(false)
+    }
+
+    /// Hands the running process to the task manager. The output so far goes with it, and the run resolves at once.
+    /// `left` says that the command itself has ended.
+    fn hand_over(self: &Arc<Self>, left: bool) -> Value {
         let mut guard = self.locked();
         let live = &mut *guard;
         if live.settled || live.sink.is_some() {
@@ -510,6 +526,7 @@ impl Shared {
         self.finish(json!({
             "success": true,
             "detached": true,
+            "left": left,
             "taskId": id,
             "output": output,
             "truncated": false,
@@ -569,6 +586,22 @@ impl Shared {
             let _ = reply.send(Value::Object(body));
         }
     }
+}
+
+/// Keeps the start and a generous end of an output that has grown past three times what the model reads.
+fn bound(output: &mut String) {
+    let total = output.chars().count();
+    if total <= MAX_OUTPUT_CHARS * 3 {
+        return;
+    }
+    let place = |nth: usize| {
+        output
+            .char_indices()
+            .nth(nth)
+            .map_or(output.len(), |(at, _)| at)
+    };
+    let (head, tail) = (place(HEAD_CHARS), place(total - MAX_OUTPUT_CHARS * 2));
+    output.drain(head..tail);
 }
 
 /// Moves a running command to the background. Fails when it has already finished or cannot move.
@@ -895,6 +928,81 @@ mod run_tests {
             .expect("answered");
         let seen = seen.lock().unwrap().clone();
         (result, seen)
+    }
+
+    #[cfg(unix)]
+    fn sh(command: &str, root: &Path, chat: &str) -> Request {
+        let mut request = request(command, root.to_path_buf());
+        request.shell = Some("sh".to_owned());
+        request.chat_id = chat.to_owned();
+        request
+    }
+
+    #[cfg(unix)]
+    async fn ends(tasks: &TaskManager, chat: &str, id: &str) -> Value {
+        let ended = tasks.wait(chat, id, 60.0, None, &CancelToken::new()).await;
+        ended.expect("a task").task
+    }
+
+    /// Started with `&` on purpose, so it must run on, be seen and be stoppable.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_the_command_left_running_becomes_a_task_that_can_be_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let tasks = manager();
+        let command = "mkdir sub; cd sub; sleep 60 & echo $!";
+        let result = run(tasks, sh(command, root.path(), "left-chat")).await;
+        assert_eq!(result["detached"], json!(true), "{result}");
+        assert_eq!(result["left"], json!(true), "{result}");
+        let id = result["taskId"].as_str().expect("a task");
+        let pid = result["output"].as_str().unwrap_or_default().trim();
+        let pid: u32 = pid.parse().expect("the program's number");
+        assert!(draggy_tools::spawn::pid_alive(pid));
+        // The command itself ended, so the next one starts where it ended.
+        let folder = last_folder("left-chat").expect("a folder");
+        assert!(folder.ends_with("sub"), "{}", folder.display());
+
+        tasks.stop("left-chat", id).expect("stops");
+        let task = ends(tasks, "left-chat", id).await;
+        assert_eq!(task["status"], json!("stopped"), "{task}");
+        assert!(pipe::left_tests::is_gone(pid));
+    }
+
+    /// Fifty thousand characters, most of two bytes: past the limit in bytes, not in characters.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn long_output_in_another_alphabet_keeps_its_start_once() {
+        let root = tempfile::tempdir().unwrap();
+        let tasks = manager();
+        let command = "echo first; yes ééééé | head -n 8500; echo last; sleep 60";
+        let mut request = sh(command, root.path(), "letters-chat");
+        request.timeout = Some(3_000.0);
+        let result = run(tasks, request).await;
+        assert_eq!(result["detached"], json!(true), "{result}");
+        let output = result["output"].as_str().unwrap_or_default();
+        assert_eq!(output.matches("first").count(), 1);
+        assert!(output.trim_end().ends_with("last"));
+        let id = result["taskId"].as_str().expect("a task");
+        tasks.stop("letters-chat", id).expect("stops");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn with_no_place_for_a_task_the_time_limit_ends_what_was_left() {
+        let root = tempfile::tempdir().unwrap();
+        let tasks = manager();
+        let mut others = Vec::new();
+        for _ in 0..crate::terminals::tasks::MAX_RUNNING_PER_CHAT {
+            let other = tasks.adopt("full-chat", "make", "sh", "", || {});
+            others.push(other.unwrap_or_else(|error| panic!("{error}")));
+        }
+        let mut request = sh("sleep 60 & echo $!", root.path(), "full-chat");
+        request.timeout = Some(2_000.0);
+        let result = run(tasks, request).await;
+        assert_eq!(result["timedOut"], json!(true), "{result}");
+        assert!(result["durationMs"].as_u64() < Some(30_000), "{result}");
+        let pid = result["output"].as_str().unwrap_or_default().trim();
+        assert!(pipe::left_tests::is_gone(pid.parse().expect("a number")));
     }
 
     #[cfg(target_os = "linux")]

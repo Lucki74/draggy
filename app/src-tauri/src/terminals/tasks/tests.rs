@@ -284,3 +284,153 @@ fn pty_runs_a_quoted_cmd_line() {
         .expect("output");
     assert!(read["output"].as_str().unwrap_or_default().contains("a b"));
 }
+
+/// The shell of the task has ended; what it started ignores the end of the terminal and runs on.
+#[cfg(unix)]
+#[test]
+fn stop_ends_what_a_task_left_running() {
+    let (manager, events) = manager("left");
+    let started = manager.start(&StartOptions {
+        chat_id: "chat",
+        cwd: &std::env::temp_dir(),
+        command: "trap '' HUP; sleep 60 & echo pid=$!=",
+        shell: Some("sh"),
+        default_shell: None,
+        cols: 120,
+        rows: 30,
+    });
+    let task = started.unwrap_or_else(|error| panic!("{error}")).task;
+    let id = task["id"].as_str().expect("an id").to_owned();
+    let next = || {
+        let event = events.recv_timeout(Duration::from_secs(20));
+        event.expect("an event in time")
+    };
+    let mut said = String::new();
+    while said.matches('=').count() < 2 {
+        said.push_str(next()["chunk"].as_str().unwrap_or_default());
+    }
+    let pid: u32 = said.split('=').nth(1).unwrap().parse().expect("a number");
+    // Long enough for the shell to have ended.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(draggy_tools::spawn::pid_alive(pid));
+    assert_eq!(manager.list("chat")[0]["status"], json!("running"));
+
+    manager.stop("chat", &id).expect("stops");
+    let ended = loop {
+        let event = next();
+        if event["type"] == "ended" {
+            break event;
+        }
+    };
+    assert_eq!(ended["task"]["status"], json!("stopped"), "{ended}");
+    assert!(pipe::left_tests::is_gone(pid));
+}
+
+#[test]
+fn forget_stops_what_still_runs_and_drops_it_once_it_has_ended() {
+    let (manager, events) = manager("forget-running");
+    let (tx, killed) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let kill = move || {
+        let _ = tx.lock().unwrap().send(());
+    };
+    let adopted = manager
+        .adopt("c", "x", "cmd", "hello\n", kill)
+        .expect("adopt");
+    let log = manager.lock().tasks["c/t1"]
+        .log_path
+        .clone()
+        .expect("a log");
+    manager.forget("c");
+    assert_eq!(killed.try_recv(), Ok(()));
+    assert!(manager.list("c").is_empty());
+
+    adopted.push("last words\n");
+    adopted.exit(Exit::default());
+    assert!(manager.lock().tasks.is_empty());
+    assert!(!log.exists());
+    assert!(manager.take_inbox("c").is_empty());
+    assert!(events.try_iter().all(|event| event["type"] != "ended"));
+}
+
+#[test]
+fn a_wait_looks_only_at_what_comes_after_it_began() {
+    let (manager, _rx) = manager("wait-new");
+    let adopted = manager
+        .adopt("c", "x", "cmd", "ready ", || {})
+        .expect("adopt");
+    let abort = CancelToken::new();
+    let wait = |until| {
+        let waited = manager.wait("c", "t1", 1.0, Some(until), &abort);
+        tauri::async_runtime::block_on(waited).expect("wait").reason
+    };
+    assert_eq!(wait("ready"), "timeout");
+    let writer = std::thread::spawn(move || {
+        for piece in ["été 1\n", "été 2\n", "do", "ne\n"] {
+            std::thread::sleep(Duration::from_millis(20));
+            adopted.push(piece);
+        }
+    });
+    assert_eq!(wait("1\\nété 2\\ndone"), "matched");
+    writer.join().expect("writer");
+}
+
+/// Each stop comes when the task is on the list already, but the program it is for has only just started.
+#[cfg(unix)]
+#[test]
+fn a_stop_that_comes_while_a_task_starts_ends_it() {
+    let stops: [fn(&Manager); 3] = [
+        |manager| drop(manager.stop("chat", "t1").expect("stops")),
+        Manager::stop_all,
+        |manager| manager.forget("chat"),
+    ];
+    for stop in stops {
+        let (manager, _events) = manager("starting");
+        let uid = manager
+            .register("chat", "x", "sh", Mode::Pipe, Handle::None)
+            .expect("a place");
+        stop(&manager);
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let env = shells::build_env(&[]);
+        let args = ["-c".to_owned(), "echo $$ > pid; exec sleep 60".to_owned()];
+        let plain = Plain::direct(&Spawn {
+            file: Path::new("/bin/sh"),
+            args: &args,
+            verbatim: false,
+            cwd: folder.path(),
+            env: &env,
+        });
+        tauri::async_runtime::block_on(async { manager.begin_piped(&uid, &plain) });
+
+        let started = std::time::Instant::now();
+        let runs = || {
+            let state = manager.lock();
+            let task = state.tasks.get(&uid);
+            task.is_some_and(|task| task.status == Status::Running)
+        };
+        while runs() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!runs());
+        let pid = fs::read_to_string(folder.path().join("pid")).unwrap_or_default();
+        if let Ok(pid) = pid.trim().parse() {
+            assert!(pipe::left_tests::is_gone(pid));
+        }
+    }
+}
+
+/// A pane that listens first and then reads can tell which pieces the reading already held.
+#[test]
+fn every_piece_of_output_says_where_it_ends() {
+    let (manager, events) = manager("places");
+    let adopted = manager.adopt("c", "x", "sh", "é1\n", || {}).expect("adopt");
+    let shown = manager.snapshot("c/t1").expect("a snapshot");
+    adopted.push("two\n");
+    let totals: Vec<Value> = events
+        .try_iter()
+        .filter(|event| event["type"] == "output")
+        .map(|event| event["total"].clone())
+        .collect();
+    assert_eq!(shown["total"], json!(3));
+    assert_eq!(totals, [json!(3), json!(7)]);
+}

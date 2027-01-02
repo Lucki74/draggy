@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use draggy_agent::task_manager::CancelSignal;
@@ -18,7 +18,7 @@ use super::terminals::text;
 use super::{IpcError, Registry};
 use crate::terminals::launch::{Launch, Spawn};
 use crate::terminals::shells::{self, Env, build_env};
-use draggy_tools::spawn::{kill_tree, spawn_hidden_with_input};
+use draggy_tools::spawn::{STOP_GRACE, end_now, ended, kill_tree, spawn_hidden_with_input};
 
 const OUTPUT_CAP: usize = 64 * 1024;
 const DEFAULT_TIMEOUT_MS: f64 = 60_000.0;
@@ -44,28 +44,43 @@ fn expect_run(run_id: &str) {
 
 /// Ends the hook run with this id and its process tree. Returns false when nothing was running under it.
 async fn cancel_run(run_id: &str) -> bool {
-    let run = RUNNING
-        .lock()
-        .ok()
-        .and_then(|mut running| running.remove(run_id));
-    match run {
-        Some(Some(pid)) => {
-            kill_tree(pid, false).await;
-            true
+    let (found, slow) = {
+        let Ok(mut running) = RUNNING.lock() else {
+            return false;
+        };
+        match running.remove(run_id) {
+            // Under the lock, since a hook that ended is collected once its number is off this list.
+            Some(Some(pid)) => (true, (!end_now(pid)).then_some(pid)),
+            Some(None) => (true, None),
+            None => (false, None),
         }
-        Some(None) => true,
-        None => false,
+    };
+    if let Some(pid) = slow {
+        kill_tree(pid, false).await;
+    }
+    found
+}
+
+/// Takes the number of a hook off the list, before the hook is collected and the number may go to another process.
+fn release_run(run_id: &str) {
+    if let Ok(mut running) = RUNNING.lock()
+        && let Some(slot) = running.get_mut(run_id)
+    {
+        *slot = None;
     }
 }
 
 /// Ends every hook still running, with its whole tree, and keeps any not yet started from starting. For the quit: the
 /// window's hooks have no turn whose stop would end them.
 pub(crate) async fn stop_all() {
-    let runs: Vec<Option<u32>> = RUNNING
+    let slow: Vec<u32> = RUNNING
         .lock()
-        .map(|mut running| running.drain().map(|(_, pid)| pid).collect())
+        .map(|mut running| {
+            let pids = running.drain().filter_map(|(_, pid)| pid);
+            pids.filter(|pid| !end_now(*pid)).collect()
+        })
         .unwrap_or_default();
-    for pid in runs.into_iter().flatten() {
+    for pid in slow {
         kill_tree(pid, false).await;
     }
 }
@@ -343,88 +358,102 @@ pub(crate) async fn run_hook_for(
     }
     #[cfg(windows)]
     let job = child.raw_handle().and_then(Job::adopt);
-    let stdin = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let body = async {
-        let feed = async move {
-            if let Some(mut stdin) = stdin {
-                // A hook that never reads stdin closes the pipe early; that is not a failure.
-                let _ = stdin.write_all(payload.as_bytes()).await;
-            }
-        };
-        let reap = async {
-            let status = child.wait().await;
-            // The hook is done: end whatever it left behind so the pipes reach their end.
-            #[cfg(windows)]
-            if let Some(job) = &job {
-                job.end();
-            }
-            status
-        };
-        let read = async { tokio::join!(read_capped(stdout), read_capped(stderr)) };
-        let ((), (out, err), status) = tokio::join!(feed, read, reap);
-        // The process is gone and its id may be reused, so a later stop must not signal it.
-        if let Ok(mut running) = RUNNING.lock()
-            && let Some(slot) = running.get_mut(run_id)
-        {
-            *slot = None;
-        }
-        (out, err, status)
-    };
-
-    match tokio::time::timeout(limit, body).await {
-        Ok((stdout, stderr, status)) => {
-            let code = status.ok().and_then(|status| status.code());
-            if let Some(code) = code.filter(|code| command_missing(shell, *code)) {
-                // The shell's own line names the command, such as "./g.sh: 3: jq: not found".
-                return match stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
-                    Some(said) => cannot_start(said),
-                    None => cannot_start(&format!(
-                        "{shell} could not find or run the command (exit {code})."
-                    )),
-                };
-            }
-            json!({
-                "success": code == Some(0),
-                "exitCode": code,
-                "stdout": stdout,
-                "stderr": stderr,
-                "timedOut": false,
-            })
-        }
-        Err(_) => {
-            if let Some(pid) = pid {
-                kill_tree(pid, false).await;
-            }
-            json!({ "success": false, "exitCode": null, "stdout": "", "stderr": "", "timedOut": true })
-        }
+    if let Some(mut stdin) = child.stdin.take() {
+        let payload = payload.to_owned();
+        tauri::async_runtime::spawn(async move {
+            // A hook that never reads stdin closes the pipe early; that is not a failure.
+            let _ = stdin.write_all(payload.as_bytes()).await;
+        });
     }
+    let mut stdout = Reading::start(child.stdout.take());
+    let mut stderr = Reading::start(child.stderr.take());
+
+    if tokio::time::timeout(limit, ended(&mut child))
+        .await
+        .is_err()
+    {
+        if let Some(pid) = pid
+            && !end_now(pid)
+        {
+            kill_tree(pid, false).await;
+        }
+        release_run(run_id);
+        return json!({ "success": false, "exitCode": null, "stdout": "", "stderr": "", "timedOut": true });
+    }
+    // The hook is done: end whatever it left behind so the pipes reach their end.
+    #[cfg(windows)]
+    if let Some(job) = &job {
+        job.end();
+    }
+    // Elsewhere a program it left on purpose keeps running and may hold the pipes open; the hook's answer is in.
+    let rest = async { tokio::join!(stdout.finished(), stderr.finished()) };
+    let _ = tokio::time::timeout(STOP_GRACE, rest).await;
+    release_run(run_id);
+    let code = child.wait().await.ok().and_then(|status| status.code());
+    let (stdout, stderr) = (stdout.text(), stderr.text());
+    if let Some(code) = code.filter(|code| command_missing(shell, *code)) {
+        // The shell's own line names the command, such as "./g.sh: 3: jq: not found".
+        return match stderr.lines().map(str::trim).find(|line| !line.is_empty()) {
+            Some(said) => cannot_start(said),
+            None => cannot_start(&format!(
+                "{shell} could not find or run the command (exit {code})."
+            )),
+        };
+    }
+    json!({
+        "success": code == Some(0),
+        "exitCode": code,
+        "stdout": stdout,
+        "stderr": stderr,
+        "timedOut": false,
+    })
 }
 
-/// Reads a stream to its end so the child never blocks, keeping at most the cap and noting a cut.
-async fn read_capped<R: AsyncRead + Unpin>(stream: Option<R>) -> String {
-    let Some(mut stream) = stream else {
-        return String::new();
-    };
-    let mut kept = Vec::new();
-    let mut cut = false;
-    let mut chunk = [0u8; 8_192];
-    loop {
-        match stream.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(read) => {
-                let room = OUTPUT_CAP.saturating_sub(kept.len());
-                kept.extend_from_slice(&chunk[..read.min(room)]);
-                cut |= read > room;
-            }
+/// A stream read to its end so the child never blocks, keeping at most the cap and noting a cut. The reading goes on
+/// after this is dropped, for a program the hook left running.
+struct Reading {
+    kept: Arc<Mutex<Kept>>,
+    reader: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Kept {
+    bytes: Vec<u8>,
+    cut: bool,
+}
+
+impl Reading {
+    fn start<R: AsyncRead + Unpin + Send + 'static>(stream: Option<R>) -> Self {
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        let reader = stream.map(|mut stream| {
+            let kept = Arc::clone(&kept);
+            tauri::async_runtime::spawn(async move {
+                let mut chunk = [0u8; 8_192];
+                while let Ok(read @ 1..) = stream.read(&mut chunk).await {
+                    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                    let room = OUTPUT_CAP.saturating_sub(kept.bytes.len());
+                    kept.bytes.extend_from_slice(&chunk[..read.min(room)]);
+                    kept.cut |= read > room;
+                }
+            })
+        });
+        Self { kept, reader }
+    }
+
+    async fn finished(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            let _ = reader.await;
         }
     }
-    let mut text = String::from_utf8_lossy(&kept).into_owned();
-    if cut {
-        text.push_str("\n[output cut]");
+
+    fn text(&self) -> String {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut text = String::from_utf8_lossy(&kept.bytes).into_owned();
+        if kept.cut {
+            text.push_str("\n[output cut]");
+        }
+        text
     }
-    text
 }
 
 #[cfg(test)]
@@ -659,10 +688,28 @@ mod tests {
         assert_eq!(turn["exitCode"], json!(3), "{turn}");
     }
 
+    /// A hook may start a program on purpose, such as a daemon. Its answer does not wait for that, or for the limit.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_hook_that_leaves_a_program_running_answers_and_the_program_runs_on() {
+        let launch = direct("sh", &["-c", "sleep 20 & echo $!; exit 2"], false);
+        let started = std::time::Instant::now();
+        let result = run_hook(&launch, "{}", LIMIT).await;
+        assert!(started.elapsed() < Duration::from_secs(15), "{result}");
+        assert_eq!(result["timedOut"], json!(false), "{result}");
+        assert_eq!(result["exitCode"], json!(2), "{result}");
+        let pid = result["stdout"].as_str().unwrap_or_default().trim();
+        let pid: u32 = pid.parse().expect("the program's number");
+        assert!(draggy_tools::spawn::pid_alive(pid));
+        let _ = draggy_tools::spawn::exec_hidden("kill", &[pid.to_string()], |_| {}).await;
+    }
+
     #[tokio::test]
     async fn output_is_capped_and_marked() {
         let big = vec![b'a'; OUTPUT_CAP + 1_000];
-        let text = read_capped(Some(big.as_slice())).await;
+        let mut reading = Reading::start(Some(std::io::Cursor::new(big)));
+        reading.finished().await;
+        let text = reading.text();
         assert!(text.ends_with("[output cut]"));
         assert_eq!(text.len(), OUTPUT_CAP + "\n[output cut]".len());
     }

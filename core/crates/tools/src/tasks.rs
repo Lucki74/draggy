@@ -18,7 +18,8 @@ use regex::RegexBuilder;
 
 use crate::shell::{HostLookup, ShellError, command_env, shell_invocation};
 use crate::spawn::{
-    CancelToken, StdChild as Child, StdChildStdin as ChildStdin, spawn_task_blocking,
+    CancelToken, Left, STOP_GRACE, StdChild as Child, StdChildStdin as ChildStdin, end_now,
+    ended_blocking, spawn_task_blocking,
 };
 use crate::task_match::OutputSearch;
 use crate::task_text::{
@@ -32,6 +33,8 @@ pub const MAX_WAIT: Duration = Duration::from_secs(120);
 /// How much output stays in memory. The log file keeps all of it.
 const MEMORY_CHARS: usize = 1_000_000;
 const MAX_COMMAND_CHARS: usize = 20_000;
+/// How often a task whose shell has ended looks whether it was stopped.
+const STOP_LOOK: Duration = Duration::from_millis(50);
 
 #[derive(Debug, thiserror::Error)]
 pub enum TaskError {
@@ -58,8 +61,9 @@ pub enum TaskError {
 }
 
 /// Where a task stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
+    #[default]
     Running,
     Exited,
     Failed,
@@ -126,6 +130,7 @@ pub struct WaitResult {
     pub next: usize,
 }
 
+#[derive(Default)]
 struct Run {
     /// The end of the output, as raw text.
     buf: String,
@@ -185,6 +190,11 @@ impl Task {
     fn total(run: &Run) -> usize {
         run.dropped + run.buf.chars().count()
     }
+
+    /// True once a stop has waited long enough for the output to close. `since` is when it began to wait.
+    fn stop_is_over(&self, since: &mut Option<Instant>) -> bool {
+        self.lock().stop_requested && since.get_or_insert_with(Instant::now).elapsed() >= STOP_GRACE
+    }
 }
 
 #[derive(Default)]
@@ -230,26 +240,8 @@ impl TaskManager {
             .ok_or_else(|| TaskError::Unknown(id.to_string()))
     }
 
-    /// Starts a command in the background and returns right away.
-    pub fn start(
-        &self,
-        chat: &str,
-        command: &str,
-        shell: Option<&str>,
-        cwd: &Path,
-        env: Option<Vec<(OsString, OsString)>>,
-    ) -> Result<TaskInfo, TaskError> {
-        if command.trim().is_empty() {
-            return Err(TaskError::NoCommand);
-        }
-        if command.chars().count() > MAX_COMMAND_CHARS {
-            return Err(TaskError::TooLong);
-        }
-        if !cwd.exists() {
-            return Err(TaskError::NoFolder);
-        }
-        let invocation = shell_invocation(command, shell, &HostLookup::current())?;
-
+    /// The next task's id, its log and the open log file. Fails when the chat has as many running tasks as it may.
+    fn register(&self, chat: &str) -> Result<(String, PathBuf, Option<File>), TaskError> {
         let (id, log) = {
             let mut chats = self.chats();
             let entry = chats.entry(chat.to_string()).or_default();
@@ -275,6 +267,30 @@ impl TaskManager {
                 tracing::warn!(target: "tools.tasks", error_kind = ?error.kind(), "task log unavailable, output not kept");
             })
             .ok();
+        Ok((id, log, file))
+    }
+
+    /// Starts a command in the background and returns right away.
+    pub fn start(
+        &self,
+        chat: &str,
+        command: &str,
+        shell: Option<&str>,
+        cwd: &Path,
+        env: Option<Vec<(OsString, OsString)>>,
+    ) -> Result<TaskInfo, TaskError> {
+        if command.trim().is_empty() {
+            return Err(TaskError::NoCommand);
+        }
+        if command.chars().count() > MAX_COMMAND_CHARS {
+            return Err(TaskError::TooLong);
+        }
+        if !cwd.exists() {
+            return Err(TaskError::NoFolder);
+        }
+        let invocation = shell_invocation(command, shell, &HostLookup::current())?;
+
+        let (id, log, file) = self.register(chat)?;
 
         let base = env.unwrap_or_else(|| std::env::vars_os().collect());
         let mut child = spawn_task_blocking(
@@ -295,15 +311,7 @@ impl TaskManager {
             started: Instant::now(),
             pid: child.id(),
             log,
-            state: Mutex::new(Run {
-                buf: String::new(),
-                dropped: 0,
-                dropped_bytes: 0,
-                status: Status::Running,
-                exit_code: None,
-                ended_at: None,
-                stop_requested: false,
-            }),
+            state: Mutex::new(Run::default()),
             changed: Condvar::new(),
             stdin: Mutex::new(stdin),
         });
@@ -329,6 +337,60 @@ impl TaskManager {
         Ok(task.info())
     }
 
+    /// Takes over what a command left running when it ended, with the output so far. Hands it back when the chat has as
+    /// many running tasks as it may.
+    pub fn adopt(
+        &self,
+        chat: &str,
+        command: &str,
+        shell: &str,
+        output: &str,
+        mut left: Left,
+    ) -> Result<TaskInfo, (TaskError, Left)> {
+        let (Some(pid), Ok(runtime)) = (left.pid(), tokio::runtime::Handle::try_current()) else {
+            return Err((TaskError::NotRunning(command.to_owned()), left));
+        };
+        let (id, log, file) = match self.register(chat) {
+            Ok(registered) => registered,
+            Err(error) => return Err((error, left)),
+        };
+        let task = Arc::new(Task {
+            id,
+            command: command.to_owned(),
+            shell: shell.to_owned(),
+            started: Instant::now(),
+            pid,
+            log,
+            state: Mutex::new(Run::default()),
+            changed: Condvar::new(),
+            stdin: Mutex::new(None),
+        });
+        self.chats()
+            .entry(chat.to_owned())
+            .or_default()
+            .tasks
+            .push(task.clone());
+        let sink = Mutex::new(file);
+        append(&task, &sink, output);
+        let info = task.info();
+        let (manager, owner) = (self.clone(), chat.to_owned());
+        runtime.spawn(async move {
+            let mut look = tokio::time::interval(STOP_LOOK);
+            let mut give_up = None;
+            loop {
+                tokio::select! {
+                    text = left.next() => match text {
+                        Some(text) => append(&task, &sink, &text),
+                        None => break,
+                    },
+                    _ = look.tick() => if task.stop_is_over(&mut give_up) { break },
+                }
+            }
+            manager.record_end(&owner, &task, || left.release());
+        });
+        Ok(info)
+    }
+
     /// Waits for the process, then for its output to drain, then records how it ended.
     fn watch(
         &self,
@@ -337,26 +399,35 @@ impl TaskManager {
         mut child: Child,
         readers: Vec<std::thread::JoinHandle<()>>,
     ) {
-        let status = child
-            .wait()
-            .inspect_err(|error| {
-                tracing::warn!(target: "tools.tasks", error_kind = ?error.kind(), "task wait failed");
-            })
-            .ok();
-        for reader in readers {
-            // A grandchild holding the pipe open would block this forever after a stop; give up on it.
-            if task.lock().stop_requested {
-                break;
-            }
-            let _ = reader.join();
+        ended_blocking(&mut child);
+        // What the shell left running can hold the output open, and a stop still has to reach it.
+        let mut give_up = None;
+        while !readers.iter().all(std::thread::JoinHandle::is_finished)
+            && !task.stop_is_over(&mut give_up)
+        {
+            std::thread::sleep(STOP_LOOK);
         }
+        self.record_end(chat, task, || {
+            child
+                .wait()
+                .inspect_err(|error| {
+                    tracing::warn!(target: "tools.tasks", error_kind = ?error.kind(), "task wait failed");
+                })
+                .ok()
+                .and_then(|status| status.code())
+        });
+    }
+
+    /// Records how a task ended and queues the report about it. `collect` gives the process up and its exit code back.
+    fn record_end(&self, chat: &str, task: &Arc<Task>, collect: impl FnOnce() -> Option<i32>) {
         *task.stdin.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
         {
-            // The report is queued under the same locks that mark the end, so whoever sees the end can take it.
+            // The report is queued under the same locks that mark the end, so whoever sees the end can take it. A stop
+            // holds the task's lock too, so it never reaches for a process that was given up here.
             let mut chats = self.chats();
             let mut run = task.lock();
-            run.exit_code = status.and_then(|s| s.code());
+            run.exit_code = collect();
             run.ended_at = Some(Instant::now());
             run.status = if run.stop_requested {
                 Status::Stopped
@@ -504,8 +575,9 @@ impl TaskManager {
                 return Err(TaskError::NotRunning(id.to_string()));
             }
             run.stop_requested = true;
+            // Under the lock, because the process is given up under it too.
+            kill_tree(task.pid);
         }
-        kill_tree(task.pid);
         // The watcher records the end; give it a moment so the answer shows the final state.
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut run = task.lock();
@@ -542,7 +614,6 @@ impl TaskManager {
             let mut run = task.lock();
             if run.status.is_running() {
                 run.stop_requested = true;
-                drop(run);
                 kill_tree(task.pid);
             }
         }
@@ -650,20 +721,18 @@ fn append(task: &Task, sink: &Mutex<Option<File>>, text: &str) {
     task.changed.notify_all();
 }
 
-/// Stops a process and everything it started.
+/// Stops a process and everything it started. Only while its `watch` has not given it up.
 fn kill_tree(pid: u32) {
-    #[cfg(unix)]
-    crate::spawn::kill_group_blocking(pid);
-    #[cfg(windows)]
-    if !crate::spawn::end_job(pid) {
-        let args = [
-            "/pid".to_string(),
-            pid.to_string(),
-            "/T".to_string(),
-            "/F".to_string(),
-        ];
-        let _ = crate::spawn::output_blocking("taskkill", &args);
+    if end_now(pid) {
+        return;
     }
+    let args = [
+        "/pid".to_string(),
+        pid.to_string(),
+        "/T".to_string(),
+        "/F".to_string(),
+    ];
+    let _ = crate::spawn::output_blocking("taskkill", &args);
 }
 
 /// What the model reads when tasks ended since it last looked.
@@ -777,6 +846,22 @@ mod tests {
         assert!(found.matched && found.info.status.is_running());
         let stopped = m.stop("chat", &info.id).expect("stop");
         assert_eq!(stopped.status, Status::Stopped);
+    }
+
+    /// The shell ends at once and the program it left holds the output; `setsid` also takes it out of the group.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_task_whose_shell_has_ended_can_still_be_stopped() {
+        for command in ["sleep 8 & echo ready", "setsid sleep 8 & echo ready"] {
+            let (m, dir) = manager();
+            let info = start(&m, dir.path(), command);
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(m.list("chat")[0].status.is_running(), "{command}");
+            m.stop("chat", &info.id).expect("stop");
+            let begun = Instant::now();
+            assert_eq!(settle(&m, &info.id).info.status, Status::Stopped);
+            assert!(begun.elapsed() < Duration::from_secs(3), "{command}");
+        }
     }
 
     #[test]

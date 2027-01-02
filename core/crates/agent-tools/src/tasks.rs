@@ -9,7 +9,7 @@ use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::commands::input_for;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
-use draggy_tools::spawn::CancelToken;
+use draggy_tools::spawn::{CancelToken, Left};
 use draggy_tools::tasks::{
     MAX_WAIT, OutputQuery, OutputRead, TaskError, TaskInfo, TaskManager, WaitResult, describe_task,
 };
@@ -25,6 +25,16 @@ const DEFAULT_WAIT: Duration = Duration::from_secs(30);
 /// The tasks of one chat, wherever they run.
 pub trait TaskBackend: Send + Sync {
     fn start(&self, command: &str, shell: Option<&str>) -> Result<TaskInfo, TaskError>;
+    /// Takes over what `command` left running when it ended, or hands it back when it cannot.
+    fn adopt(
+        &self,
+        _command: &str,
+        _shell: &str,
+        _output: &str,
+        left: Left,
+    ) -> Result<TaskInfo, Left> {
+        Err(left)
+    }
     fn list(&self) -> Vec<TaskInfo>;
     fn output(&self, id: &str, query: &OutputQuery) -> Result<OutputRead, TaskError>;
     /// Blocks until the task ends, its new output matches `pattern`, `timeout` passes or `cancel` fires.
@@ -70,6 +80,18 @@ impl TaskBackend for CoreTaskBackend {
             &self.workspace.root,
             Some(self.workspace.base_env()),
         )
+    }
+
+    fn adopt(
+        &self,
+        command: &str,
+        shell: &str,
+        output: &str,
+        left: Left,
+    ) -> Result<TaskInfo, Left> {
+        self.manager
+            .adopt(&self.chat_id, command, shell, output, left)
+            .map_err(|(_, left)| left)
     }
 
     fn list(&self) -> Vec<TaskInfo> {

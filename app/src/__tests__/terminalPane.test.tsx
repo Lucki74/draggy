@@ -14,7 +14,7 @@ import { translations } from "../translations";
 
 const t = (key: string) => translations.en[key] || key;
 
-const views: Array<{ write: ReturnType<typeof vi.fn> }> = [];
+const views: Array<{ write: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> }> = [];
 
 vi.mock("../terminal/xtermView", () => ({
   createTerminalView: vi.fn(async () => {
@@ -157,6 +157,107 @@ describe("shell tabs", () => {
 
     act(() => closeSession("pty-1"));
     expect(shell.close).toHaveBeenCalledWith("pty-1");
+  });
+
+  it("shows what a shell printed before its id was known", async () => {
+    shell.open = vi.fn(async () => {
+      data({ id: "pty-1", data: "Welcome\r\n" });
+      data({ id: "pty-other", data: "not ours" });
+      data({ id: "pty-1", data: "$ " });
+      return { success: true, id: "pty-1", shell: "bash" };
+    });
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(views).toHaveLength(1));
+
+    await waitFor(() => expect(views[0].write.mock.calls).toEqual([["Welcome\r\n"], ["$ "]]));
+  });
+
+  it("starts a shell only once its output can be heard", async () => {
+    let heard = () => {};
+    const ready = new Promise<void>((resolve) => (heard = resolve));
+    shell.onData = vi.fn((cb) => {
+      data = cb;
+      return Object.assign(() => {}, { ready });
+    });
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(shell.onData).toHaveBeenCalled());
+    await act(async () => {});
+    expect(shell.open).not.toHaveBeenCalled();
+
+    await act(async () => heard());
+    await waitFor(() => expect(shell.open).toHaveBeenCalledTimes(1));
+  });
+
+  it("knows a shell that ended before its id was known, and shows why", async () => {
+    shell.open = vi.fn(async () => {
+      data({ id: "pty-1", data: "no such profile" });
+      exit({ id: "pty-1", exitCode: 1 });
+      return { success: true, id: "pty-1", shell: "bash" };
+    });
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(views).toHaveLength(1));
+
+    expect(allSessions()[0]).toMatchObject({ exited: true, exitCode: 1 });
+    await waitFor(() => expect(views[0].write.mock.calls).toEqual([["no such profile"], ["\r\n[exit 1]\r\n"]]));
+  });
+
+  it("goes on listening for a shell that is starting while the last one closes", async () => {
+    const stop = vi.fn();
+    shell.onData = vi.fn((cb) => {
+      data = cb;
+      return stop;
+    });
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(views).toHaveLength(1));
+    let answer: (value: unknown) => void = () => {};
+    shell.open = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(shell.open).toHaveBeenCalled());
+
+    act(() => closeSession("pty-1"));
+    expect(stop).not.toHaveBeenCalled();
+    await act(async () => answer({ success: true, id: "pty-2", shell: "bash" }));
+    act(() => closeSession("pty-2"));
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops listening when the only shell cannot start", async () => {
+    const stop = vi.fn();
+    shell.onData = vi.fn(() => stop);
+    shell.open = vi.fn(async () => ({ success: false, error: "no shell" }));
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+
+    await waitFor(() => expect(messages).toHaveLength(1));
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves between Shell and Tasks with the arrow keys and stays on the tabs", async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(views).toHaveLength(1));
+    const tab = (name: string) => screen.getByRole("tab", { name });
+    await waitFor(() => expect(views[0].focus).toHaveBeenCalled());
+    views[0].focus.mockClear();
+
+    act(() => tab("Shell").focus());
+    fireEvent.keyDown(tab("Shell"), { key: "ArrowRight" });
+    expect(tab("Tasks").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Tasks"));
+    expect([tab("Shell").tabIndex, tab("Tasks").tabIndex]).toEqual([-1, 0]);
+
+    fireEvent.keyDown(tab("Tasks"), { key: "ArrowLeft" });
+    expect(tab("Shell").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("Shell"));
+    expect(views[0].focus).not.toHaveBeenCalled();
+
+    fireEvent.click(tab("Tasks"));
+    fireEvent.click(tab("Shell"));
+    expect(views[0].focus).toHaveBeenCalled();
   });
 
   it("marks a shell that ended so its tab can say so", async () => {
