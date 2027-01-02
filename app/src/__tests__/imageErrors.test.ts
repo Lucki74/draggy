@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { imageFailure } from "../ai/engineErrors";
 import { languages, translations } from "../translations";
+import cloudFailures from "../../../shared/fixtures/tools/image-cloud-failure.json";
 
 /** Image engine failures in the reader's words, each linked to its article where the site has one. */
 
@@ -45,6 +46,12 @@ describe("imageFailure", () => {
 
   it("keeps the engine's own words for a failure it has no message for", () => {
     expect(imageFailure({ code: "E_FAILED", error: "generate_image returned empty results" })).toContain("generate_image returned empty results");
+  });
+
+  it.each(cloudFailures.cases)("tells a cloud model's failure as a chat does: $name", ({ input, expected }) => {
+    const { provider, text } = expected.params;
+    const sentence = translations.en[expected.key].replace("{provider}", provider).replace("{text}", text);
+    expect(imageFailure(input, { markdown: true })).toBe(`${sentence} [More about this error](https://docs.draggy.org/error#${expected.article})`);
   });
 
   it("links to the article in the reader's language", () => {

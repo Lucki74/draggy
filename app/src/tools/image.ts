@@ -136,7 +136,7 @@ const generateImage: ToolSpec = {
         workspaceId: inProject ? workspaceId : undefined,
       };
       ctx.images = [...images, tracked];
-      const size = result.width && result.height ? ` (${result.width}x${result.height}, seed ${result.seed})` : "";
+      const size = result.width && result.height ? ` (${result.width}x${result.height}${result.seed === undefined ? "" : `, seed ${result.seed}`})` : "";
       const dropped = result.referenceDropped
         ? ` The reference ${reference?.image.id ?? "picture"} was not used, because this image model cannot start from a picture or the file was gone, so it was drawn from the prompt alone. Tell the user.`
         : "";

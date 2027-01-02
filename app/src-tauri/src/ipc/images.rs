@@ -52,7 +52,18 @@ fn listed(catalog: &Catalog, has_key: impl Fn(&str) -> bool) -> Value {
     json!({ "providers": providers, "unconnected": unconnected })
 }
 
-/// One picture from a cloud provider with its stored key. The error is a short code the renderer translates.
+/// Why there is no picture, as `imageFailure` in the window reads it: the chat's name for the failure, the provider's
+/// own words and its name.
+pub(super) fn cloud_failure(provider: &str, error: CloudError) -> Value {
+    let (kind, words) = error.told();
+    let mut failure = failure("E_CLOUD");
+    failure["kind"] = json!(kind);
+    failure["error"] = json!(words);
+    failure["params"] = json!({ "provider": provider });
+    failure
+}
+
+/// One picture from a cloud provider with its stored key, or the failure to answer with.
 pub(super) async fn render(
     app: &AppHandle,
     provider: &str,
@@ -60,15 +71,15 @@ pub(super) async fn render(
     prompt: &str,
     width: u32,
     height: u32,
-) -> Result<Vec<u8>, &'static str> {
+) -> Result<Vec<u8>, Value> {
     let catalog = Catalog::bundled();
-    let entry = catalog.find(provider).ok_or("unknown-provider")?;
-    let protocol = entry
-        .image_protocol()
-        .and_then(Protocol::from_id)
-        .ok_or("unknown-provider")?;
+    let found = catalog.find(provider).and_then(|entry| {
+        let protocol = entry.image_protocol().and_then(Protocol::from_id)?;
+        Some((entry, protocol))
+    });
+    let (entry, protocol) = found.ok_or_else(|| failure("unknown-provider"))?;
     if prompt.trim().is_empty() || model.trim().is_empty() {
-        return Err("empty-request");
+        return Err(failure("empty-request"));
     }
     let key = stored_key(app, &entry.id);
     let picture = Request {
@@ -81,9 +92,9 @@ pub(super) async fn render(
     };
     let privacy =
         super::providers::routing_of(app, &entry.id).and_then(|rules| rules.privacy(model));
-    cloud::generate(protocol, &picture, privacy)
+    cloud::generate(protocol, &picture, privacy, cloud::LIMITS)
         .await
-        .map_err(CloudError::code)
+        .map_err(|error| cloud_failure(&entry.name, error))
 }
 
 /// One picture: `{ provider, model, prompt, width?, height? }`. Replies `{ success, dataUrl }` or a code.
@@ -116,7 +127,7 @@ async fn cloud_generate(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
                 ),
             })
         }
-        Err(code) => failure(code),
+        Err(failure) => failure,
     })
 }
 

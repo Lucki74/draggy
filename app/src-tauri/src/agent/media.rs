@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use draggy_agent::agent_loop::{CancelToken, ToolContext};
+use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::image_reference::{dropped_notice, reference_strength};
 use draggy_agent::resume::{LibraryHit, SearchStep};
 use draggy_agent::task_manager::Message;
@@ -455,6 +456,12 @@ fn say(text: &dyn TextLookup, key: &str, params: &Map<String, Value>) -> String 
 
 /// `imageFailure` with Markdown links. The article link is the English page's: the tools do not know the language.
 fn image_failure(result: &Value, text: &dyn TextLookup) -> String {
+    if result["code"] == json!("E_CLOUD") {
+        // A cloud model's provider fails as it does in a chat, so the chat's sentences tell it.
+        let error = json!({ "kind": result["kind"], "providerMessage": result["error"], "provider": result["params"]["provider"] });
+        let page = format!("{DOCS}/error");
+        return gateway_failure(&error, &|key| text.text(key), &page).unwrap_or_default();
+    }
     let error = result
         .get("error")
         .filter(|value| !value.is_null())
@@ -499,17 +506,15 @@ fn image_result(
                 .filter(|value| !value.is_null())
                 .map_or_else(|| "undefined".to_owned(), js_text)
         };
-        let size =
-            if truthy(result.get("width")).is_some() && truthy(result.get("height")).is_some() {
-                format!(
-                    " ({}x{}, seed {})",
-                    shown("width"),
-                    shown("height"),
-                    shown("seed")
-                )
-            } else {
-                String::new()
-            };
+        let size = if truthy(result.get("width")).is_some()
+            && truthy(result.get("height")).is_some()
+        {
+            let seed = result.get("seed").filter(|value| !value.is_null());
+            let seed = seed.map_or_else(String::new, |seed| format!(", seed {}", js_text(seed)));
+            format!(" ({}x{}{seed})", shown("width"), shown("height"))
+        } else {
+            String::new()
+        };
         let dropped = if truthy(result.get("referenceDropped")).is_some() {
             dropped_notice(reference.unwrap_or("picture"))
         } else {

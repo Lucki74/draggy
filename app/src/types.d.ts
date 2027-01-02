@@ -911,6 +911,8 @@ export interface ImageResult {
   /** A starting picture was given but the model cannot use one or the file had gone, so only the text was drawn. */
   referenceDropped?: boolean;
   code?: string;
+  /** Why a cloud model's provider failed (`E_CLOUD`), by the name a chat gives it. */
+  kind?: string;
   error?: string;
   params?: Record<string, string>;
 }

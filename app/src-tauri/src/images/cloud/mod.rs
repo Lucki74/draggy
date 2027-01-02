@@ -4,10 +4,18 @@
 pub mod flux;
 pub mod gemini;
 pub mod hf;
+pub mod jobs;
 pub mod openai;
 pub mod openrouter;
 
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use base64::Engine as _;
+use draggy_diagnostics::scrub_secrets;
+use draggy_providers::errors::{from_network, from_response_text};
+use draggy_providers::http::TransportError;
+use draggy_providers::types::{ErrorKind, ProviderError};
 use serde_json::Value;
 
 pub const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -56,24 +64,46 @@ impl Protocol {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CloudError {
     MissingKey,
-    Http(u16),
-    Transport,
+    /// The provider refused, or never answered. Keys are already taken out of its words.
+    Provider(Box<ProviderError>),
     Malformed,
     NotImage,
 }
 
 impl CloudError {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::MissingKey => "no-key",
-            Self::Http(_) => "http",
-            Self::Transport => "transport",
-            Self::Malformed => "malformed",
-            Self::NotImage => "not-image",
-        }
+    /// The failure as a chat names one, so the chat's sentences tell it, with the words to show beside it.
+    pub fn told(self) -> (ErrorKind, String) {
+        let failure = match self {
+            Self::MissingKey => return (ErrorKind::InvalidKey, "There is no API key.".to_owned()),
+            Self::Malformed | Self::NotImage => {
+                let words = "The answer had no picture in it.".to_owned();
+                return (ErrorKind::UnknownError, words);
+            }
+            Self::Provider(failure) => *failure,
+        };
+        let kind = match failure.kind {
+            // Their sentences send the reader to the chat's model menu, or to a new chat.
+            ErrorKind::ModelNotFound | ErrorKind::ContextTooLong | ErrorKind::ToolsUnsupported => {
+                ErrorKind::UnknownError
+            }
+            kind => kind,
+        };
+        let words = [failure.provider_message, failure.message];
+        let words = words.into_iter().flatten().find(|words| !words.is_empty());
+        (kind, words.unwrap_or_default())
+    }
+
+    /// A provider may repeat the key it was sent, or an address with a key in it.
+    fn without_keys(failure: ProviderError, key: &str) -> Self {
+        let clean = |words: String| scrub_secrets(&words.replace(key.trim(), "[hidden]"));
+        Self::Provider(Box::new(ProviderError {
+            message: failure.message.map(clean),
+            provider_message: failure.provider_message.map(clean),
+            ..failure
+        }))
     }
 }
 
@@ -87,6 +117,19 @@ pub struct Request<'a> {
     pub width: u32,
     pub height: u32,
 }
+
+/// How long to wait for a provider: until it takes the connection, and while it sends nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub connect: Duration,
+    pub silence: Duration,
+}
+
+/// Providers send nothing while they draw, minutes for a hard picture. The silence is the one a chat allows.
+pub const LIMITS: Limits = Limits {
+    connect: Duration::from_secs(30),
+    silence: Duration::from_secs(10 * 60),
+};
 
 pub fn build(protocol: Protocol, request: &Request) -> Result<Built, CloudError> {
     if request.key.trim().is_empty() {
@@ -122,14 +165,17 @@ pub async fn generate(
     protocol: Protocol,
     request: &Request<'_>,
     privacy: Option<Value>,
+    limits: Limits,
 ) -> Result<Vec<u8>, CloudError> {
     let mut built = build(protocol, request)?;
     if let Some(privacy) = privacy.filter(|_| protocol == Protocol::OpenRouterImages) {
         openrouter::restrict(&mut built, privacy);
     }
     let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
+        .connect_timeout(limits.connect)
+        .read_timeout(limits.silence)
         .build()
-        .map_err(|_| CloudError::Transport)?;
+        .map_err(lost)?;
     let mut sent = client
         .post(&built.url)
         .header("Content-Type", "application/json")
@@ -137,13 +183,36 @@ pub async fn generate(
     for (name, value) in built.headers {
         sent = sent.header(name, value);
     }
-    let response = sent.send().await.map_err(|_| CloudError::Transport)?;
+    let response = sent.send().await.map_err(lost)?;
     let status = response.status();
-    if !status.is_success() {
-        return Err(CloudError::Http(status.as_u16()));
+    let bytes = response.bytes().await.map_err(lost)?;
+    let refused = !status.is_success() || names_an_error(&bytes);
+    if refused {
+        let words = String::from_utf8_lossy(&bytes);
+        let failure = from_response_text(status.as_u16(), &words, &BTreeMap::new(), 0);
+        return Err(CloudError::without_keys(failure, request.key));
     }
-    let bytes = response.bytes().await.map_err(|_| CloudError::Transport)?;
     parse(protocol, &bytes)
+}
+
+/// Some providers refuse with status 200 and an `error` in the body.
+fn names_an_error(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .is_ok_and(|reply| reply.get("error").is_some_and(|error| !error.is_null()))
+}
+
+/// A request without an answer: unreachable, cut off, or silent for too long.
+fn lost(error: reqwest::Error) -> CloudError {
+    let failure = if error.is_timeout() && !error.is_connect() {
+        TransportError::silent(LIMITS.silence.as_millis() as u64)
+    } else {
+        TransportError {
+            message: error.without_url().to_string(),
+            cause_message: None,
+            code: None,
+        }
+    };
+    CloudError::Provider(Box::new(from_network(&failure)))
 }
 
 /// The supported aspect ratio closest to `width` x `height`, for the APIs that take a ratio instead of pixels.
@@ -178,6 +247,9 @@ pub fn decode_b64(encoded: &str) -> Result<Vec<u8>, CloudError> {
         .decode(encoded.trim())
         .map_err(|_| CloudError::Malformed)
 }
+
+#[cfg(test)]
+mod stand_in;
 
 #[cfg(test)]
 mod tests {
