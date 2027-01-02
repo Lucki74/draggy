@@ -1636,6 +1636,8 @@ pub fn prepare_turn(
         .project_files
         .as_ref()
         .and_then(|files| render_project_files(files, environment.library_ready));
+    // They go with every message too, beside the system prompt and not in it.
+    let file_chars = files.as_deref().map_or(0, utf16_len) as i64;
     if let Some(files) = files {
         wire.insert(1, WireMessage::pinned(files));
     }
@@ -1680,7 +1682,7 @@ pub fn prepare_turn(
         } else {
             catalogue_chars
         },
-        memory_chars,
+        memory_chars: memory_chars + file_chars,
         skill_chars,
         summary_chars,
         loaded_skill_chars: Some(loaded_skill_chars),

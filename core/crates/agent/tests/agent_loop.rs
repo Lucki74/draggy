@@ -20,6 +20,7 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::hooks::{HookDecision, HookEvent, UnansweredCause};
 use draggy_agent::permissions::{Grant, PermissionMode, ToolAnnotations};
+use draggy_agent::project_files::{ProjectFile, ProjectFiles};
 use draggy_agent::prompts::{
     ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
     render_memory,
@@ -4568,6 +4569,28 @@ fn the_memory_count_includes_the_project_instructions_header() {
 
     assert!(rendered.starts_with("PROJECT INSTRUCTIONS (AGENTS.md)"));
     assert_eq!(prepared.prompt_parts.memory_chars, utf16(&rendered));
+}
+
+#[test]
+fn a_projects_files_count_as_sent_with_every_message() {
+    let mut skills = FakeSkills::default();
+    let mut turn = request(vec![user("hello")]);
+    let system_chars = prepared(&turn, &mut skills).prompt_parts.system_chars;
+    turn.project_files = Some(ProjectFiles {
+        whole: vec![ProjectFile {
+            name: "deadlines.md".to_string(),
+            text: "Chapter two is due on 3 March.".to_string(),
+        }],
+        ..ProjectFiles::default()
+    });
+    let prepared = prepared(&turn, &mut skills);
+
+    assert!(prepared.wire[1].content.contains("3 March"));
+    assert_eq!(
+        prepared.prompt_parts.memory_chars,
+        utf16(&prepared.wire[1].content)
+    );
+    assert_eq!(prepared.prompt_parts.system_chars, system_chars);
 }
 
 #[test]

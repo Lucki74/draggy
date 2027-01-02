@@ -43,6 +43,14 @@ it.each([
   expect(asked).toHaveBeenCalledWith("thesis", expected);
 });
 
+it("counts the files as sent with every message, so a long chat is folded in time", async () => {
+  const plain = await turnIn("default");
+  const turn = await turnIn("thesis");
+  expect(turn.wire[1].content).toContain("--- PROJECT FILE: a.md ---");
+  expect(turn.promptParts.memoryChars).toBe(turn.wire[1].content.length);
+  expect(turn.promptParts.systemChars).toBe(plain.promptParts.systemChars);
+});
+
 it("asks nothing in Chat itself", async () => {
   await turnIn("default");
   expect(asked).not.toHaveBeenCalled();
