@@ -1,5 +1,6 @@
 import type { BackgroundTask, TaskEvent } from "../types";
 import { logSwallow } from "../logger";
+import { forgetAgentBlocks } from "../terminal/terminalBus";
 
 /** Background tasks as the UI sees them: every chat's tasks, kept current by the events the main
  * process sends. The tail is only what the Tasks view needs for a preview; the full output stays in
@@ -87,9 +88,10 @@ export function acknowledgeFailed(chatId: string): void {
   publish({ ...state });
 }
 
-/** Stops and drops a chat's tasks when the chat is deleted: the Tasks view could no longer stop them. */
+/** Stops and drops a chat's tasks and commands when the chat is deleted: the Tasks view could no longer stop them. */
 export function forgetChatTasks(chatId: string): void {
   forgotten.add(chatId);
+  forgetAgentBlocks(chatId);
   publish({
     tasks: state.tasks.filter((task) => task.chatId !== chatId),
     tails: Object.fromEntries(

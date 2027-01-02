@@ -79,6 +79,12 @@ export function finishAgentBlock(id: string, patch: Partial<Pick<AgentBlock, "st
   changed();
 }
 
+/** A deleted chat's commands go with it: without the chat's name they would look like the current one's. */
+export function forgetAgentBlocks(chatId: string): void {
+  blocks = blocks.filter((entry) => entry.chatId !== chatId);
+  changed();
+}
+
 export const agentBlocks = (): AgentBlock[] => blocks;
 
 export function subscribeAgentBlocks(listener: () => void): () => void {
