@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../ui";
 import { clampScale, wheelFactor } from "../ui/imageView";
 import { logSwallow } from "../logger";
+import { NATIVE_CONTROLS } from "../app/windowChrome";
 import { ImageBatchDialog, type ImageRecipe } from "./ImageBatchDialog";
 
 /** A picture at full screen. It grows out of the thumbnail that opened it and shrinks back into it.
@@ -298,7 +299,7 @@ function Viewer({ image, origin, onClose, onCompare, t }: ImageViewerProps & { o
       aria-label={image.title}
     >
       <div className="scrim" onClick={minimize} />
-      <div className="bar">
+      <div className="bar" style={NATIVE_CONTROLS ? { paddingInlineStart: "var(--top-row-buttons, 16px)" } : undefined}>
         <b className="truncate">{image.title}</b>
         {image.host && <span>{image.host}</span>}
         <span className="flex-1" />

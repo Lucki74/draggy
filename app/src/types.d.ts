@@ -3653,6 +3653,8 @@ declare global {
       saveAll?: () => Promise<void>;
       /** The reload item of the macOS menu, pressed or clicked. */
       onReloadKey?: (callback: () => void) => Unsubscribe;
+      /** The main page's zoom on macOS, 1 at 100%. */
+      pageZoom?: () => Promise<number>;
       /** The main window was closed while the app runs on, as on a Mac. */
       onWindowClosed?: (callback: () => void) => Unsubscribe;
 
