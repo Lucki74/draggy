@@ -13,6 +13,7 @@ use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::terminals::commands::{self, Request};
 use crate::terminals::elevate;
+use crate::terminals::new_files::Look;
 use crate::terminals::tasks::StartOptions;
 use crate::terminals::vm;
 
@@ -206,6 +207,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             Err(error) => return Ok(refused(&error)),
         };
 
+    let look = Look::start(&root, &workspace, from_chat.then_some(chat_id.as_str()));
     if flag(options, "elevated") && !from_chat {
         let timeout = option(options, "timeoutMs").and_then(Value::as_f64);
         let result = elevate::run_elevated(&command, &root, timeout).await;
@@ -216,7 +218,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
                 json!({ "runId": run_id, "chunk": chunk }),
             );
         }
-        return Ok(result);
+        return Ok(look.end(result).await);
     }
 
     let sandboxed = in_sandbox(from_chat, options);
@@ -253,7 +255,8 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
                 &chat_id,
             ));
         }
-        return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
+        let result = vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await;
+        return Ok(look.end(result).await);
     }
     let shell = opt_text(options, "shell");
     let default_shell = opt_text(options, "defaultShell");
@@ -303,7 +306,9 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             );
         }),
     };
-    Ok(commands::run(tasks_manager(&app), request).await)
+    Ok(look
+        .end(commands::run(tasks_manager(&app), request).await)
+        .await)
 }
 
 /// A command meant for the sandbox runs in the VM or is refused, never on this computer. A chat's own folder is

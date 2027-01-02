@@ -26,7 +26,7 @@ export function openFileProblem(t: (key: string) => string, path: string, answer
   return t(PROBLEM_KEYS[answer.reason] ?? "openFileFailed").replace("{name}", () => shownName(path));
 }
 
-function shownName(path: string): string {
+export function shownName(path: string): string {
   return shownText(path.split(/[\\/]/).pop() ?? "");
 }
 

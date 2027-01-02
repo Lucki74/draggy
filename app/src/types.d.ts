@@ -301,6 +301,8 @@ export interface CommandResult {
   truncated?: boolean;
   durationMs?: number;
   shell?: string;
+  /** What appeared in its folder meanwhile, of the kinds a person looks at. */
+  files?: CommandFiles;
   /** Why the command ran in another shell than the one asked for. */
   notice?: string;
   /** The sandbox: what the guest did to git in the project so far. */
@@ -315,6 +317,19 @@ export interface CommandResult {
   /** The folder the command ended in, when that is outside the project and was not followed. */
   outside?: string;
   notice?: string;
+}
+
+/** A file a person would look at that appeared in the command's folder while the command ran. */
+export interface CommandFile {
+  path: string;
+  /** The folder `files.read` and Open look in: a project, or `chat:` and the chat's ID for its own folder. */
+  workspaceId: string;
+}
+
+export interface CommandFiles {
+  files: CommandFile[];
+  /** There were more than the list holds. */
+  more?: boolean;
 }
 
 export type BackgroundTaskStatus = "running" | "exited" | "failed" | "stopped";
@@ -679,6 +694,8 @@ export interface SearchStep {
   stderr?: string;
   /** On a "command" step: the id the main process knows the run by, which lets it be sent to the background. */
   runId?: string;
+  /** On a "command" step: the files that appeared while it ran. */
+  commandFiles?: CommandFiles;
   /** On a "command" step: the background task it became or started as. */
   taskId?: string;
   /** On an "edit_file" step: what to hand a revert, and what changed. */

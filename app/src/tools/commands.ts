@@ -230,6 +230,7 @@ async function runInBox(
       ...(result.success || result.cancelled ? {} : { failed: true }),
       stdout: output,
       language: result.shell ?? shell,
+      ...(result.success && result.files ? { commandFiles: result.files } : {}),
     });
     ctx.syncSteps();
 

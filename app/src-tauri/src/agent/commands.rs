@@ -33,6 +33,7 @@ use crate::ipc::terminals::tasks_manager;
 use crate::mcp::Host;
 use crate::terminals::commands::{self as host_commands, Request};
 use crate::terminals::elevate;
+use crate::terminals::new_files::Look;
 use crate::terminals::tasks::{Manager as TaskManager, OutputOptions, StartOptions};
 use crate::terminals::vm;
 
@@ -203,6 +204,10 @@ impl CommandRunner for AppRunner {
         Box::pin(async move {
             let cancel = request.cancel.clone();
             let run_id = live.run_id.clone();
+            let own = self.app.state::<AppState>().storage.chat_dir(&self.chat_id);
+            let own_folder_of =
+                (own.as_deref() == Some(root.as_path())).then_some(self.chat_id.as_str());
+            let look = Look::start(&root, &self.workspace_id, own_folder_of);
             let running = self.start(root, request, live);
             tokio::pin!(running);
             let result = tokio::select! {
@@ -215,7 +220,7 @@ impl CommandRunner for AppRunner {
                     running.await
                 }
             };
-            command_output(&result)
+            command_output(&look.end(result).await)
         })
     }
 
@@ -349,7 +354,11 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
         shell: result["shell"].as_str().unwrap_or_default().to_owned(),
         duration: Duration::from_millis(result["durationMs"].as_u64().unwrap_or_default()),
     };
-    Ok(Ran::Ended { output, notes })
+    Ok(Ran::Ended {
+        output,
+        notes,
+        files: result.get("files").cloned(),
+    })
 }
 
 /// The app's refusal in its own words, as the window hands it to the model. A sandbox that stopped answering is
@@ -875,7 +884,7 @@ pub(crate) mod tests {
             "content": full["content"],
             "isComplete": full["isComplete"],
         });
-        for field in ["failed", "stdout", "taskId"] {
+        for field in ["failed", "stdout", "taskId", "commandFiles"] {
             if !full[field].is_null() {
                 shape[field] = full[field].clone();
             }
@@ -1218,7 +1227,7 @@ pub(crate) mod tests {
 
     fn ended(result: &Value) -> (CommandOutput, Vec<String>) {
         match command_output(result) {
-            Ok(Ran::Ended { output, notes }) => (output, notes),
+            Ok(Ran::Ended { output, notes, .. }) => (output, notes),
             other => panic!("not a finished command: {other:?}"),
         }
     }

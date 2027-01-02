@@ -1,4 +1,5 @@
 import type { ComponentType } from "react";
+import { CommandFiles } from "./CommandFiles";
 import { MadePictures } from "./MadePictures";
 import type { SearchStep } from "../types";
 
@@ -12,6 +13,7 @@ export interface MadeThingsProps {
 /** What each kind of step makes for the reader to see, and what draws it below the answer. */
 const DRAWN_BELOW: Partial<Record<SearchStep["type"], ComponentType<MadeThingsProps>>> = {
   image: MadePictures,
+  command: CommandFiles,
 };
 
 /** What a finished reply made and its text does not show, so nothing is left folded away in its step. */
