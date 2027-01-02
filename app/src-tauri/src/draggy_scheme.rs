@@ -1,14 +1,16 @@
 //! The `draggy` scheme: created pictures, site icons and cached model files for the renderer. Ports Electron's
 //! `protocol.handle("draggy")` (main.cjs serveCachedModelFile, imageIpc.cjs, favicon.cjs, modelCache.cjs).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_models::download::{
-    HttpClient, Reply, ReqwestBody, ReqwestClient, read_all, read_start_by, read_whole_by,
+    Body, HttpClient, Reply, ReqwestBody, ReqwestClient, read_start_by, read_whole_by,
 };
 use regex::Regex;
 use tauri::http::{Response, header};
@@ -68,6 +70,20 @@ async fn serve(app: &AppHandle, uri: &str) -> Response<Vec<u8>> {
         Route::Favicon(host) => favicon(app, &data.join("favicon-cache"), &host).await,
         Route::Models(relative) if uri.ends_with("?stored") => {
             stored(&data.join("model-cache"), &relative)
+        }
+        Route::Models(folder) if uri.ends_with("?arrived") => text(
+            200,
+            &arrivals_in(&folder)
+                .iter()
+                .map(|one| one.bytes.load(Ordering::Relaxed))
+                .sum::<u64>()
+                .to_string(),
+        ),
+        Route::Models(folder) if uri.ends_with("?stop") => {
+            for one in arrivals_in(&folder) {
+                one.stopped.store(true, Ordering::Relaxed);
+            }
+            text(200, "")
         }
         Route::Models(relative) => model(app, &data.join("model-cache"), &relative).await,
         Route::Media(_) | Route::Video(_) | Route::Unknown => text(404, "Not found"),
@@ -170,6 +186,38 @@ fn stored(root: &Path, relative: &str) -> Response<Vec<u8>> {
     }
 }
 
+/// A model file on its way here. The page gets it in one piece at the end, so it asks here how far it is.
+#[derive(Default)]
+struct Arrival {
+    bytes: AtomicU64,
+    stopped: AtomicBool,
+}
+
+/// The latest download of each model file since the app started.
+static ARRIVALS: Mutex<BTreeMap<String, Arc<Arrival>>> = Mutex::new(BTreeMap::new());
+
+fn arrivals_in(folder: &str) -> Vec<Arc<Arrival>> {
+    let arrivals = ARRIVALS.lock().unwrap_or_else(PoisonError::into_inner);
+    arrivals
+        .iter()
+        .filter(|(file, _)| Path::new(file).starts_with(folder))
+        .map(|(_, arrival)| Arc::clone(arrival))
+        .collect()
+}
+
+/// A whole model file. None when it broke off or was stopped.
+async fn receive<B: Body>(body: &mut B, arrival: &Arrival) -> Option<Vec<u8>> {
+    let mut whole = Vec::new();
+    while !arrival.stopped.load(Ordering::Relaxed) {
+        let Some(chunk) = body.next_chunk().await.ok()? else {
+            return Some(whole);
+        };
+        whole.extend_from_slice(&chunk);
+        arrival.bytes.store(whole.len() as u64, Ordering::Relaxed);
+    }
+    None
+}
+
 async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>> {
     let Some(target) = cached_path(root, relative) else {
         return text(400, "Bad request");
@@ -183,6 +231,11 @@ async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>
     let Some(client) = client() else {
         return text(502, "Upstream unreachable");
     };
+    let arrival = Arc::new(Arrival::default());
+    ARRIVALS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(relative.to_owned(), Arc::clone(&arrival));
     let Some(mut reply) = fetch(
         app,
         client,
@@ -196,7 +249,7 @@ async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>
     if !(200..300).contains(&reply.status) {
         return text(reply.status, "Fetch refused");
     }
-    let Ok(bytes) = read_all(&mut reply.body).await else {
+    let Some(bytes) = receive(&mut reply.body, &arrival).await else {
         return text(502, "Download failed");
     };
     store(&target, &bytes);
@@ -671,6 +724,8 @@ fn text(status: u16, body: &str) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use draggy_models::download::TransportError;
+
     use super::*;
 
     #[test]
@@ -748,6 +803,25 @@ mod tests {
             Route::Video("abc".into())
         );
         assert_eq!(text(404, "Not found").status(), 404);
+    }
+
+    /// A download that somebody stops when its second piece is there.
+    struct Stopped<'a>(u8, &'a Arrival);
+
+    impl Body for Stopped<'_> {
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+            self.0 += 1;
+            self.1.stopped.store(self.0 == 2, Ordering::Relaxed);
+            assert!(self.0 < 3, "nothing is read after the stop");
+            Ok(Some(vec![0; 10]))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_model_is_read_no_further() {
+        let arrival = Arrival::default();
+        assert!(receive(&mut Stopped(0, &arrival), &arrival).await.is_none());
+        assert_eq!(arrival.bytes.load(Ordering::Relaxed), 20);
     }
 
     #[test]

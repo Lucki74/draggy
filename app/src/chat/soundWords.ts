@@ -16,6 +16,8 @@ interface Job {
   recording: Blob;
   onHeard: (heard: HeardRecording) => void;
   stop: AbortController;
+  /** Set by the click that names the size. Another try asks again without it. */
+  mayDownload: boolean;
   state: SoundWords;
 }
 
@@ -33,18 +35,20 @@ function tell() {
   for (const listener of listeners) listener();
 }
 
-async function write(hash: string, job: Job, mayDownload: boolean): Promise<void> {
+async function write(hash: string, job: Job): Promise<void> {
+  const { signal } = (job.stop = new AbortController());
   show(hash, job, { status: "loading", percent: 0 });
   try {
-    const bytes = mayDownload ? 0 : await speechDownloadBytes();
+    const bytes = job.mayDownload ? 0 : await speechDownloadBytes();
+    if (signal.aborted) return;
     if (bytes > 0) return show(hash, job, { status: "ask", bytes });
-    const heard = await transcribeRecording(job.recording, ({ stage, percent }) => show(hash, job, { status: stage, percent }), job.stop.signal);
-    if (jobs.get(hash) !== job) return;
+    const heard = await transcribeRecording(job.recording, ({ stage, percent }) => show(hash, job, { status: stage, percent }), signal);
+    if (signal.aborted || jobs.get(hash) !== job) return;
     jobs.delete(hash);
     job.onHeard(heard);
     tell();
   } catch (error) {
-    if (job.stop.signal.aborted) return;
+    if (signal.aborted) return;
     logRendererError("chat", "the words of a recording could not be written down", error);
     show(hash, job, { status: "failed" });
   }
@@ -59,15 +63,25 @@ export function followSound(hash: string, recording: Blob, onHeard: (heard: Hear
     running.onHeard = (heard) => [tellFirst, onHeard].forEach((tellOne) => tellOne(heard));
     return;
   }
-  const job: Job = { recording, onHeard, stop: new AbortController(), state: { status: "loading", percent: 0 } };
+  const job: Job = { recording, onHeard, stop: new AbortController(), mayDownload: false, state: { status: "loading", percent: 0 } };
   jobs.set(hash, job);
-  void write(hash, job, false);
+  void write(hash, job);
 }
 
 /** What the button under a recording does: download speech recognition, or try once more. */
 export function writeWords(hash: string): void {
   const job = jobs.get(hash);
-  if (job) void write(hash, job, true);
+  if (!job) return;
+  job.mayDownload ||= job.state.status === "ask";
+  void write(hash, job);
+}
+
+/** Gives up on the words but keeps the recording, which can then be sent without them. */
+export function skipWords(hash: string): void {
+  const job = jobs.get(hash);
+  if (!job) return;
+  job.stop.abort();
+  show(hash, job, { status: "failed" });
 }
 
 export function stopWords(hash: string | undefined): void {

@@ -7,7 +7,7 @@ import { useMedia } from "../media/openMedia";
 import type { SoundRef } from "../types";
 import { Button, Icon, IconButton } from "../ui";
 import { clockTime } from "./videoRef";
-import { useSoundWords, writeWords, type SoundWords } from "./soundWords";
+import { skipWords, useSoundWords, writeWords, type SoundWords } from "./soundWords";
 
 type Translate = (key: string) => string;
 
@@ -138,6 +138,11 @@ export function SoundTile({ sound, onDelete, t }: { sound: SoundRef; onDelete: (
       {(state?.status === "ask" || state?.status === "failed") && (
         <Button size="dense" variant="secondary" onClick={() => writeWords(sound.hash)}>
           {t(state.status === "ask" ? "soundDownload" : "retry")}
+        </Button>
+      )}
+      {(state?.status === "loading" || state?.status === "writing") && (
+        <Button size="dense" variant="secondary" onClick={() => skipWords(sound.hash)}>
+          {t("stopTask")}
         </Button>
       )}
     </SoundCard>

@@ -1,5 +1,5 @@
 import { draggyUrl } from "./appUrl";
-import { loggedFetch, logSwallow } from "./logger";
+import { loggedFetch, logSwallow, swallowed } from "./logger";
 import { uiText, workerFailure } from "./i18n";
 import { speechDevice, type SpeechDevice } from "./speechDevice";
 
@@ -100,16 +100,18 @@ function ensureWorker(): Worker {
     else entry.resolve(reply);
   };
 
-  worker.onerror = (event) => {
-    const failure = new Error(event.message || uiText("speechFailedToStart"));
-    pending.forEach((entry) => entry.reject(failure));
-    pending.clear();
-    readyPromise = null;
-    worker?.terminate();
-    worker = null;
-  };
+  worker.onerror = (event) => dropWorker(event.message);
 
   return worker;
+}
+
+function dropWorker(reason?: string): void {
+  const failure = new Error(reason || uiText("speechFailedToStart"));
+  pending.forEach((entry) => entry.reject(failure));
+  pending.clear();
+  readyPromise = null;
+  worker?.terminate();
+  worker = null;
 }
 
 export function prepareSpeech(
@@ -208,6 +210,32 @@ export interface HeardRecording {
   seconds: number;
 }
 
+const LOOK_EVERY_MS = 500;
+
+/** Loads speech recognition for a recording, saying how much of a download has come. Stopped, it gives the download up. */
+async function loadForRecording(onProgress: (progress: RecordingProgress) => void, signal: AbortSignal): Promise<void> {
+  const bytes = await speechDownloadBytes();
+  signal.throwIfAborted();
+  const ask = (what: "arrived" | "stop") => loggedFetch(`${CACHE_HOST}${SPEECH_MODEL}?${what}`).then((reply) => reply.text());
+  const tell = (percent: number) => onProgress({ stage: "loading", percent: Math.min(percent, 100) });
+  const look = () =>
+    void ask("arrived")
+      .then((arrived) => tell((Number(arrived) / bytes) * 100))
+      .catch(swallowed("speech", "the next look tells how far it is"));
+  const stop = () => {
+    dropWorker();
+    void ask("stop").catch(swallowed("speech", "the download ends by itself"));
+  };
+  const looking = bytes > 0 ? setInterval(look, LOOK_EVERY_MS) : undefined;
+  signal.addEventListener("abort", stop);
+  try {
+    await prepareSpeech(bytes > 0 ? undefined : ({ percent }) => tell(percent), null);
+  } finally {
+    clearInterval(looking);
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /** Writes down a recording in whatever language it is, piece by piece, so it can say how far it is and stop. */
 export async function transcribeRecording(
   recording: Blob,
@@ -216,6 +244,7 @@ export async function transcribeRecording(
 ): Promise<HeardRecording> {
   const samples = await decodeToMono(recording);
   const pieces = cutAtPauses(samples);
+  await loadForRecording(onProgress, signal);
   const words: string[] = [];
   let language: string | null = null;
   for (const [index, piece] of pieces.entries()) {

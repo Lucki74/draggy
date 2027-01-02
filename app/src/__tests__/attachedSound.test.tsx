@@ -203,6 +203,26 @@ describe("attaching a recording", () => {
     expect(onSendMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("lets the message go without the words when they take too long", async () => {
+    let signal: AbortSignal | undefined;
+    vi.mocked(transcribeRecording).mockImplementationOnce((_recording, _onProgress, stop) => {
+      signal = stop;
+      return new Promise(() => {});
+    });
+    const { result } = session();
+    await act(() => result.current.processFiles([memo()]));
+    const onSendMessage = show(result.current.attachedFiles);
+    fireEvent.click(await screen.findByRole("button", { name: en.stopTask }));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByText(en.soundFailed)).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "keep this" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: en.retry }));
+    await waitFor(() => expect(words(result.current.attachedFiles)).toEqual(["buy milk"]));
+  });
+
   it("stops writing when the recording is removed", async () => {
     let signal: AbortSignal | undefined;
     vi.mocked(transcribeRecording).mockImplementation((_recording, _onProgress, stop) => {
