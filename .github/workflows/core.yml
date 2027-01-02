@@ -113,7 +113,7 @@ jobs:
 
       # A tool the runner should have makes its tests fail when it is missing, not skip. Only Linux runners come with
       # a Docker daemon.
-      - run: cargo nextest run --workspace --locked
+      - run: cargo nextest run --workspace --locked --no-fail-fast
         env:
           DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
           DRAGGY_REQUIRE_FFMPEG: ${{ runner.os != 'macOS' && '1' || '' }}
