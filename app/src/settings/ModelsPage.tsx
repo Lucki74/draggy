@@ -67,10 +67,10 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   const codeModel = settings.codeModel || chatModel;
   const displayNames = installedModelDisplayNames(manager.installed);
   const providerGroups = useProviderGroups();
-  const roleOptions = (saved: string) =>
+  const roleOptions = (saved: string, local = selectableModels(manager.installed)) =>
     roleChoices(
       withProviderModels(
-        selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, model: entry.name, hint: entry.parameterSize })),
+        local.map((entry) => ({ id: entry.name, label: entry.name, model: entry.name, hint: entry.parameterSize })),
         providerGroups,
         t("draggyEngine"),
       ),
@@ -213,8 +213,9 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         <Row label={t("planModel")} description={t("planModelHint")}>
           <Select label={t("planModel")} value={settings.planModel} options={roleOptions(settings.planModel)} onChange={(planModel) => onUpdate({ planModel })} />
         </Row>
+        {/* resolveRole never swaps the loaded engine for a summary, so no local model is offered. */}
         <Row label={t("summaryModel")} description={t("summaryModelHint")}>
-          <Select label={t("summaryModel")} value={settings.summaryModel} options={roleOptions(settings.summaryModel)} onChange={(summaryModel) => onUpdate({ summaryModel })} />
+          <Select label={t("summaryModel")} value={settings.summaryModel} options={roleOptions(settings.summaryModel, [])} onChange={(summaryModel) => onUpdate({ summaryModel })} />
         </Row>
         <AuxModelRow value={settings.auxModel ?? ""} installed={manager.installed} chatModel={chatModel} onChange={(auxModel) => onUpdate({ auxModel })} t={t} />
       </Group>
