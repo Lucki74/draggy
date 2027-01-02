@@ -1,8 +1,9 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
 
 import { Menu } from "../ui/Menu";
+import { Toast } from "../ui/Toast";
 import type { MenuEntry } from "../ui/Menu";
 import { baseName } from "../files/tree";
 import { ConfirmDialog } from "../settings/Controls";
@@ -81,6 +82,9 @@ export default function Canvas({
   const [state, setState] = useState<CanvasState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [copyProblem, setCopyProblem] = useState<string | null>(null);
+  /** Where the last copy was saved, until its message goes. */
+  const [savedCopy, setSavedCopy] = useState<string | null>(null);
+  const closeSavedCopy = useCallback(() => setSavedCopy(null), []);
   const [notUtf8, setNotUtf8] = useState(false);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
@@ -302,6 +306,7 @@ export default function Canvas({
     if (!api) return;
     const result = await api.saveCopy(baseName(path), text);
     setCopyProblem(result.success ? null : t("canvasCopyNotSaved").replace("{reason}", () => backendError(result.error)));
+    setSavedCopy(result.file ?? null);
   };
 
   const menuItems: MenuEntry[] = [
@@ -507,6 +512,15 @@ export default function Canvas({
 
       {problem && <p className="px-3 py-2 text-xs text-danger">{problem}</p>}
       {copyProblem && <p className="px-3 py-2 text-xs text-danger">{copyProblem}</p>}
+      {savedCopy && (
+        <Toast
+          open
+          onClose={closeSavedCopy}
+          duration={8000}
+          title={t("canvasCopySaved").replace("{name}", () => baseName(savedCopy))}
+          action={{ label: t("showInFolder"), onClick: () => void window.draggy?.revealCreatedFile(savedCopy) }}
+        />
+      )}
       {notUtf8 && !problem && (
         <p role="status" className="px-3 py-2 pr-12 text-xs text-text-secondary">
           {t("canvasOnlyRead")}

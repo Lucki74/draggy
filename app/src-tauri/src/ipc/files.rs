@@ -704,12 +704,23 @@ async fn fs_save_copy(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     .await
 }
 
+/// The copy saved last, which lies where the user picked and may be shown in its folder like a created file.
+static LAST_COPY: Mutex<Option<PathBuf>> = Mutex::new(None);
+
 /// Takes the picked path as it is: the dialog asked about replacing that file and no other.
 fn write_copy(picked: Option<&Path>, text: &str) -> Result<Value, String> {
-    if let Some(path) = picked {
-        fs::write(path, text).map_err(|e| e.to_string())?;
-    }
-    Ok(json!({ "success": true, "saved": picked.is_some() }))
+    let Some(path) = picked else {
+        return Ok(json!({ "success": true, "saved": false }));
+    };
+    fs::write(path, text).map_err(|e| e.to_string())?;
+    *LAST_COPY.lock().unwrap_or_else(PoisonError::into_inner) = Some(path.to_owned());
+    Ok(json!({ "success": true, "saved": true, "file": path.to_string_lossy() }))
+}
+
+fn is_last_copy(raw: &str) -> bool {
+    let last = LAST_COPY.lock().unwrap_or_else(PoisonError::into_inner);
+    last.as_deref()
+        .is_some_and(|path| path.to_string_lossy() == raw)
 }
 
 /// Args: workspace, path, the first line, and how many (all the rest when absent).
@@ -1564,7 +1575,8 @@ async fn reveal_created_file(app: AppHandle, args: Vec<Value>) -> Result<Value, 
     let raw = arg_text(args.first());
     let opener_app = app.clone();
     run(&app, "reveal-created-file", move |s| {
-        let Some(path) = created_file_path(&s.data, &raw) else {
+        let saved = is_last_copy(&raw).then(|| PathBuf::from(&raw));
+        let Some(path) = saved.or_else(|| created_file_path(&s.data, &raw)) else {
             return outside();
         };
         match opener_app.opener().reveal_item_in_dir(&path) {
@@ -1601,13 +1613,22 @@ mod tests {
         let picked = dir.path().join("notes");
         let text = "data:text/plain;base64,eA==\r\né\n";
         let done = write_copy(Some(&picked), text).unwrap();
-        assert_eq!(done, json!({ "success": true, "saved": true }));
+        let file = picked.to_string_lossy();
+        assert_eq!(
+            done,
+            json!({ "success": true, "saved": true, "file": file })
+        );
         assert_eq!(fs::read_to_string(&picked).unwrap(), text);
         // The user was not asked about this one.
         assert_eq!(
             fs::read_to_string(dir.path().join("notes.md")).unwrap(),
             "mine"
         );
+        // Only what was just saved may be shown in its folder, never another path the page names.
+        assert!(is_last_copy(&file));
+        assert!(!is_last_copy(
+            &dir.path().join("notes.md").to_string_lossy()
+        ));
     }
 
     #[test]
