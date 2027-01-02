@@ -60,27 +60,32 @@ afterEach(() => {
   delete (window as { draggy?: unknown }).draggy;
 });
 
-const app = (children: ReactNode, chat: MediaItem[] = []) =>
+const app = (children: ReactNode, chat: MediaItem[] = [], workspaceId = "w1") =>
   render(
-    <MediaProvider workspaceId="w1" notify={notify}>
+    <MediaProvider workspaceId={workspaceId} notify={notify}>
       <ChatMediaContext.Provider value={() => chat}>{children}</ChatMediaContext.Provider>
     </MediaProvider>,
   );
-const answer = (text: string, chat?: MediaItem[]) =>
-  app(<ReactMarkdown remarkPlugins={REPLY_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={REPLY_COMPONENTS}>{text}</ReactMarkdown>, chat);
+const answer = (text: string, chat?: MediaItem[], workspaceId?: string) =>
+  app(<ReactMarkdown remarkPlugins={REPLY_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={REPLY_COMPONENTS}>{text}</ReactMarkdown>, chat, workspaceId);
 const dialog = (name: string) => screen.findByRole("dialog", { name });
 
 describe("a link in an answer", () => {
   it("to a picture opens the viewer, and has no address the window could follow", async () => {
     onDisk({ "plane.svg": "plane" });
-    const { container } = answer("[See the plane](plane.svg)");
+    const { container } = answer("[See the plane](plane.svg)", [], "chat:c1");
     expect(container.querySelector("a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "See the plane" }));
     const viewer = await dialog("plane.svg");
     // Drawn as a picture and never as a document, so nothing in the file can run.
     expect(viewer.querySelector("img[alt='plane.svg']")?.getAttribute("src")).toBe("draggy://media/plane");
     expect(viewer.querySelector("svg[xmlns], iframe, object, embed")).toBeNull();
-    expect(find).toHaveBeenCalledWith("w1", "plane.svg");
+    expect(find).toHaveBeenCalledWith("chat:c1", "plane.svg");
+  });
+
+  it("to an SVG in a project stays a link, which the file pane shows with its source", () => {
+    answer("[icon](icons/plane.svg)");
+    expect(screen.getByRole("link", { name: "icon" }).getAttribute("href")).toBe("icons/plane.svg");
   });
 
   it("to a sound or a video opens the player", async () => {
