@@ -100,7 +100,7 @@ pub(crate) fn scrub_with(text: &str, known: &[String]) -> String {
 
 /// True for a field whose value must never be written. Only ASCII letters fold, as JavaScript's `/i` does without `u`.
 /// Fails closed: with no usable pattern, every field is dropped.
-pub(crate) fn is_secret_key(key: &str) -> bool {
+pub fn is_secret_key(key: &str) -> bool {
     SECRET_KEY_COMPILED
         .as_ref()
         .is_none_or(|regex| regex.is_match(&key.to_ascii_lowercase()))
