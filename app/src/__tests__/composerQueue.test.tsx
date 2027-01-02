@@ -118,6 +118,21 @@ describe("Composer while a reply generates", () => {
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 
+  it("takes a double-click on Send as one click, whatever moves to its place", () => {
+    render(
+      <ComposerQueueContext.Provider value={{ ...queueFixture(), queue: [] }}>
+        <ComposerPreview generating attachedFiles={[]} />
+      </ComposerQueueContext.Provider>,
+    );
+    const modelButton = () => document.querySelector("[data-model-button]")!;
+    fireEvent.change(field(), { target: { value: "in euros please" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }), { detail: 1 });
+    fireEvent.click(modelButton(), { detail: 2 });
+    expect(modelButton().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(modelButton(), { detail: 1 });
+    expect(modelButton().getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("says that a message with files waits for the end of the reply", () => {
     render(
       <ComposerQueueContext.Provider value={{ ...queueFixture(), queue: [] }}>

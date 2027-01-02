@@ -609,6 +609,7 @@ export function Composer({
         inputRef.current?.focus();
     };
 
+    const sendClicked = useRef(false);
     const sendHeld = useEffectEvent((mode: SendMode) => (chat.isGenerating ? sendWhileGenerating(mode) : handleSubmit()));
     const goesNow = holding && !isUnready ? held.mode : null;
     useEffect(() => {
@@ -911,6 +912,14 @@ export function Composer({
 
                 <form
                     onSubmit={handleSubmit}
+                    // Send goes once pressed during a reply, and what stood beside it moves there, so the second click of a double-click lands on that.
+                    onClickCapture={(e) => {
+                        if (e.detail < 2) sendClicked.current = (e.target as Element).closest("[type=submit]") !== null;
+                        else if (sendClicked.current) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                    }}
                     className="relative rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
                     <EffortBackdropPixel level={settings.effort} age={effortAge(effortProps)} again={effortAgain} quiet={thinkingUnavailable} />
@@ -1332,8 +1341,7 @@ export function Composer({
                                     label={micLabel}
                                     size="dense"
                                     disabled={micBusy}
-                                    // Send stands beside it during a reply and goes once pressed, so a double-click ends here.
-                                    onClick={(e) => e.detail < 2 && void handleMicClick()}
+                                    onClick={handleMicClick}
                                     className={`shrink-0 ${micBusy ? "[&_svg]:animate-spin" : ""} ${micState === "recording" ? "!text-danger" : ""}`}
                                 />
                             )}
