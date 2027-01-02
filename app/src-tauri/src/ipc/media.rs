@@ -200,7 +200,9 @@ mod tests {
         let first = address_of("a", &file);
         assert_eq!(first, address_of("a", &file));
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-        fs::File::open(&path).unwrap().set_modified(later).unwrap();
+        // Windows changes the time only through a handle that may write.
+        let writable = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        writable.set_modified(later).unwrap();
         assert_ne!(first, address_of("a", &file));
         assert!(first.starts_with("media/a?"));
     }
