@@ -62,6 +62,12 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+it("asks isTab for the Tab key everywhere, since Shift+Tab has no name on Linux", () => {
+  const root = join(__dirname, "..");
+  const comparing = sourceFiles(root).filter((path) => !path.endsWith(join("ui", "shortcuts.ts")) && /[=!]==? ["']Tab["']|case ["']Tab["']/.test(readFileSync(path, "utf8")));
+  expect(comparing.map((path) => relative(root, path))).toEqual([]);
+});
+
 describe("shortcut text in the app", () => {
   it("comes from keyLabel, so a label cannot name another key than its handler reads", () => {
     const root = join(__dirname, "..");

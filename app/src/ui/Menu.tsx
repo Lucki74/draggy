@@ -4,6 +4,7 @@ import { Icon } from "./icons/Icon";
 import { Kbd } from "./Kbd";
 import { FLOAT_CLASSES, floatPosition, useDismiss, usePlaceInWindow, type PopoverAlign, type PopoverSide } from "./float";
 import type { TriggerProps } from "./Popover";
+import { isTab } from "./shortcuts";
 
 /** A small button at the end of a row, shown on hover or focus, beside the row's own action. */
 export interface MenuAction {
@@ -111,7 +112,7 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         else if (event.key === "ArrowUp") setActive((i) => (i - 1 + count) % count);
         else if (event.key === "Home") setActive(0);
         else if (event.key === "End") setActive(count - 1);
-        else if (event.key === "Tab") {
+        else if (isTab(event)) {
             setOpen(false);
             return;
         } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= count) pick(enabled[Number(event.key) - 1].onSelect);

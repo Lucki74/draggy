@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { EFFORT_ORDER } from "../ai/effort";
 import type { EffortLevel } from "../types";
 import { Icon } from "../ui";
+import { isTab } from "../ui/shortcuts";
 import { HEAD_COLS, SIDE } from "./effortActs";
 import { createFigure } from "./effortFigures";
 import { prefersStill } from "./effortMotion";
@@ -235,8 +236,8 @@ export function EffortPixelControl(props: EffortControlProps) {
     });
     const onKeyDown = (event: KeyboardEvent) => {
         // The keys have already taken the level, so these only put the open selector away.
-        if (open !== null && ["Enter", " ", "Tab"].includes(event.key)) {
-            if (event.key !== "Tab") event.preventDefault();
+        if (open !== null && (["Enter", " "].includes(event.key) || isTab(event))) {
+            if (!isTab(event)) event.preventDefault();
             return close();
         }
         effort.slider.onKeyDown(event);

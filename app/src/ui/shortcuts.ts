@@ -23,6 +23,11 @@ export function letterKey(event: Pick<KeyboardEvent, "key" | "code">): string {
   return /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? "";
 }
 
+/** Whether a key is Tab, also with Shift, for which WebKitGTK gives a key code and no name. */
+export function isTab(event: Pick<KeyboardEvent, "key" | "keyCode">): boolean {
+  return event.key === "Tab" || (event.key === "Unidentified" && event.keyCode === 9);
+}
+
 /** An IME confirms its candidate with Enter, which WebKit sends as key code 229; that key is the IME's, not the app's. */
 export function composing(event: { keyCode: number; isComposing?: boolean; nativeEvent?: { isComposing: boolean } }): boolean {
   return Boolean(event.isComposing || event.nativeEvent?.isComposing) || event.keyCode === 229;
