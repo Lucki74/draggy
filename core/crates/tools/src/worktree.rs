@@ -2,7 +2,8 @@
 //! subagents edit one repository without touching each other's files. A lock file keeps two sessions out of the
 //! same worktree, and a finished task merges back into the branch it started from.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -262,18 +263,29 @@ impl<R: GitRunner + Sync> Worktrees<R> {
         let common = top.join(common);
         let file = common.join("info").join("exclude");
         let line = format!("/{WORKTREES_DIR}/");
-        let current = fs::read_to_string(&file).unwrap_or_default();
-        if current.lines().any(|existing| existing.trim() == line) {
+        // The file may hold patterns in any encoding, so its bytes are read and only a line is added.
+        let current = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            Err(error) => {
+                return Err(WorktreeError(format!(
+                    "Could not read {}: {error}",
+                    file.display()
+                )));
+            }
+        };
+        let mut lines = current.split(|byte| *byte == b'\n');
+        if lines.any(|existing| existing.trim_ascii() == line.as_bytes()) {
             return Ok(());
         }
-        let mut next = current;
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
-        }
-        next.push_str(&line);
-        next.push('\n');
+        let start = if current.is_empty() || current.ends_with(b"\n") {
+            ""
+        } else {
+            "\n"
+        };
         fs::create_dir_all(common.join("info"))
-            .and_then(|()| fs::write(&file, next))
+            .and_then(|()| OpenOptions::new().append(true).create(true).open(&file))
+            .and_then(|mut file| file.write_all(format!("{start}{line}\n").as_bytes()))
             .map_err(|error| WorktreeError(format!("Could not write {}: {error}", file.display())))
     }
 

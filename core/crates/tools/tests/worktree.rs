@@ -390,6 +390,53 @@ async fn a_task_names_the_work_that_removing_it_would_lose() {
     assert!(trees.pending(root, &task).await.is_err());
 }
 
+#[tokio::test]
+async fn a_task_adds_one_line_to_the_exclude_file_and_keeps_the_rest_as_it_was() {
+    let Some(dir) = repo().await else { return };
+    let file = dir.path().join(".git").join("info").join("exclude");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // A name in Latin-1, and no line end after the last pattern.
+    let before = b"# mine\r\ncaf\xe9/\r\nsecret.env";
+    fs::write(&file, before).unwrap();
+    let trees = Worktrees::new(SpawnRunner);
+
+    trees.create(dir.path(), "first").await.unwrap();
+    let once = fs::read(&file).unwrap();
+    trees.create(dir.path(), "second").await.unwrap();
+
+    assert!(once.starts_with(before), "{once:?}");
+    let added = String::from_utf8(once[before.len()..].to_vec()).unwrap();
+    assert_eq!(added.trim().lines().count(), 1, "{added:?}");
+    assert!(
+        added.starts_with('\n') && added.ends_with('\n'),
+        "{added:?}"
+    );
+    assert_eq!(fs::read(&file).unwrap(), once);
+    assert_eq!(git(dir.path(), &["status", "--porcelain"]).await.trim(), "");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_exclude_file_that_cannot_be_read_is_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(dir) = repo().await else { return };
+    let file = dir.path().join(".git").join("info").join("exclude");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "secret.env\n").unwrap();
+    let allow = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o200);
+    // An administrator reads it all the same.
+    if fs::read(&file).is_ok() {
+        return;
+    }
+
+    let refused = Worktrees::new(SpawnRunner).create(dir.path(), "task").await;
+
+    allow(0o600);
+    assert!(refused.is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "secret.env\n");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn no_repository_hook_runs_for_a_task() {
