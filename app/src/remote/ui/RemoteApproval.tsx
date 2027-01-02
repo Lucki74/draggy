@@ -1,6 +1,6 @@
 import { useContext } from "react";
 import ApprovalCard, { type ApprovalCardProps } from "../../chat/ApprovalCard";
-import { MANY_LINES, plainly } from "../../chat/approvalDisplay";
+import { callInFull, MANY_LINES, plainly, questionFor } from "../../chat/approvalDisplay";
 import { fileName, useShownChange } from "../../chat/askedChange";
 import DiffBlock from "../../chat/DiffBlock";
 import { CONCERN_KEY } from "../../chat/concerns";
@@ -20,8 +20,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
   const typing = approval.tool === "task_input";
-  // A commit counts as a command, but has no command line to show.
-  const line = command && (typing || target != null);
+  const shown = callInFull(approval);
   const remembers = !approval.sandbox && (approval.allows ? approval.allows.length > 0 : !command);
   const notes = [
     command && lines > MANY_LINES ? t("approvalLines").replace("{n}", String(lines)) : "",
@@ -34,7 +33,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
     <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="r-ask">
       <h3>
         <Icon name={approval.concern || approval.sandbox || outside ? "shield-warning" : "shield"} size={20} />
-        {change && target ? t(change.title).replace("{name}", () => fileName(target)) : line ? t(typing ? "approvalTaskInput" : "remoteAskCommand") : t("remoteAskTool")}
+        {change && target ? t(change.title).replace("{name}", () => fileName(target)) : questionFor(approval, t)}
       </h3>
       {command && typing && target == null ? (
         <p>{t("approvalTaskInputEmpty")}</p>
@@ -44,7 +43,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
           <DiffBlock before={change.before} after={change.after} asked={change} t={t} />
         </>
       ) : (
-        <pre>{line ? target : [approval.tool, target, approval.given && plainly(approval.given)].filter(Boolean).join("\n")}</pre>
+        shown && <pre>{shown}</pre>
       )}
       {notes.map((note) => (
         <p key={note}>{note}</p>
@@ -55,11 +54,11 @@ export function RemoteApproval(props: ApprovalCardProps) {
         </button>
         {remembers && (
           <button type="button" className="r-btn" onClick={() => onAnswer(approval.id, "task")}>
-            {t("remoteThisSession")}
+            {t("allowForTask")}
           </button>
         )}
         <button type="button" className="r-btn" onClick={() => onAnswer(approval.id, "no")}>
-          {t("remoteDeny")}
+          {t("approvalNo")}
         </button>
       </div>
     </div>
