@@ -80,6 +80,7 @@ import {
   closePane,
   createDefaultDockLayout,
   filePane,
+  filePathOf,
   isDockOpen,
   isPaneMaximized,
   migrateFilePane,
@@ -1497,8 +1498,9 @@ export default function AppShell({
     setViewMode("files");
   }, [active.rootPath, workspaces.listed, currentChatId, mode, pickPane]);
 
-  // The remembered Files pane needs the folder of each chat that has no project.
-  const wantsChatFiles = (Boolean(openPanes?.includes("files")) || Boolean(filesWaitFor)) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
+  // The remembered Files pane and the tab of a file need the folder of each chat that has no project.
+  const hasFileTab = currentDockLayout.panes.some((pane) => filePathOf(pane) !== null);
+  const wantsChatFiles = (Boolean(openPanes?.includes("files")) || hasFileTab || Boolean(filesWaitFor)) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
   useEffect(() => {
     if (!wantsChatFiles || !currentChatId) return;
     let live = true;
