@@ -14,8 +14,10 @@ use draggy_research::machine::{
 use draggy_research::normalize::{
     canonical_url, day_of, normalise_for_match, normalise_query, read_plan, topic_of,
 };
+use draggy_research::passages::{ReadPage, find_passage, prepare_page};
 use draggy_research::receipts::{WireMessageRef, apply_receipts, drop_stale_footers};
 use draggy_research::types::{ResearchNote, ResearchRun, RunStatus, SourceKind, SourceStatus};
+use draggy_research::web_marks::WebMarks;
 use serde_json::{Value, json};
 
 fn text(value: &Value) -> &str {
@@ -249,5 +251,57 @@ fn run_state_cases_match_typescript() {
                 "{name}: wire"
             );
         }
+    }
+}
+
+fn read_page(value: &Value) -> ReadPage {
+    ReadPage {
+        url: text(&value["url"]).to_owned(),
+        title: text(&value["title"]).to_owned(),
+        site: optional(value, "site"),
+        published: optional(value, "published"),
+        text: text(&value["text"]).to_owned(),
+    }
+}
+
+#[test]
+fn marks_in_a_web_answer_match_typescript() {
+    let file = draggy_testkit::load("research", "webMarks.json");
+    let pages = &file["pages"];
+    for case in draggy_testkit::cases("research", "webMarks.json") {
+        let name = text(&case["name"]);
+        let input = &case["input"];
+        if text(&case["fn"]) == "findPassage" {
+            let page = prepare_page(&read_page(&pages[text(&input["page"])]));
+            let actual = json!(find_passage(text(&input["statement"]), &page));
+            assert_eq!(actual, case["expected"], "{name}");
+            continue;
+        }
+        let earlier = input["earlier"].as_u64().expect("earlier") as usize;
+        let mut marks = WebMarks::new(earlier);
+        for page in input["pages"].as_array().expect("pages") {
+            marks.add(&read_page(&pages[text(page)]));
+        }
+        let mut settled = Vec::new();
+        for pass in input["passes"].as_array().expect("passes") {
+            let pass = text(pass);
+            let mut shown = String::new();
+            // What is on screen only ever grows, so a mark can't come and go.
+            for (end, _) in pass.char_indices().skip(1) {
+                let next = marks.settle(&pass[..end], true).text;
+                assert!(
+                    next.starts_with(&shown),
+                    "{name}: {shown:?} became {next:?}"
+                );
+                shown = next;
+            }
+            let finished = marks.settle(pass, false);
+            assert!(
+                finished.text.starts_with(&shown),
+                "{name}: {shown:?} at the end"
+            );
+            settled.push(finished);
+        }
+        assert_eq!(json!(settled), case["expected"], "{name}");
     }
 }

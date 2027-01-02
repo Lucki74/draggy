@@ -869,6 +869,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
         noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
         sampling: samplingFor(settingsOf(chatId).samplingPresets, presetIdOf(chatId, host.getSession(chatId))),
         permission,
+        webMarks: true,
         agent: options.agent ?? null,
         ...(options.resumeResearchRunId ? { resumeResearchRunId: options.resumeResearchRunId } : {}),
         workspaceId: context?.workspaceId ?? host.getWorkspaceId(),

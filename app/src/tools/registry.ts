@@ -136,6 +136,8 @@ export interface ToolContext {
   attachImage?: (base64: string) => boolean | void;
   /** Runs a child agent with its own context and returns its final summary. Absent where children are not allowed. */
   spawnSubagent?: (request: SubagentRequest) => Promise<SubagentOutcome>;
+  /** Takes a page this turn read, so the reply can show which statement comes from it. Absent where marks aren't drawn. */
+  webMarks?: import("../research/webMarks").WebMarks;
   signal: AbortSignal;
   /** The place this one call may post to, as it was looked up before, and agreed to where it may be somebody else's. */
   approvedDestination?: string;

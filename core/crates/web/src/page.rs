@@ -876,6 +876,8 @@ pub struct PageRead {
     pub text: String,
     pub url: String,
     pub canonical_url: String,
+    /// Where the text came from, after redirects or a rescue. A page can't choose it, unlike `canonical_url`.
+    pub final_url: String,
     pub meta: PageMeta,
     pub page_count: usize,
     pub page: usize,
@@ -902,6 +904,7 @@ fn blocked(kind: BlockKind, reason: impl Into<String>) -> ReadOutcome {
 struct Stored {
     url: String,
     canonical_url: String,
+    final_url: String,
     meta: PageMeta,
     pages: Vec<String>,
     needs_browser: bool,
@@ -950,6 +953,7 @@ impl Stored {
             },
             url: self.url.clone(),
             canonical_url: self.canonical_url.clone(),
+            final_url: self.final_url.clone(),
             meta: self.meta.clone(),
             page_count: count,
             page: if beyond { page } else { index },
@@ -1054,6 +1058,7 @@ impl PageCache {
         let stored = Stored {
             url: original.to_owned(),
             canonical_url: rescue.rescued_url.clone(),
+            final_url: rescue.rescued_url.clone(),
             meta,
             pages: split_pages(markdown, PAGE_SIZE),
             needs_browser: false,
@@ -1248,6 +1253,7 @@ pub async fn read_page<S: PageSource>(
     let stored = Stored {
         url: url.to_owned(),
         canonical_url,
+        final_url: raw.final_url,
         meta,
         pages,
         needs_browser,
@@ -1691,6 +1697,7 @@ mod read_tests {
         let stored = || Stored {
             url: String::new(),
             canonical_url: String::new(),
+            final_url: String::new(),
             meta: PageMeta::default(),
             pages: vec![String::new()],
             needs_browser: false,

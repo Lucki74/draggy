@@ -1,0 +1,886 @@
+{
+  "area": "research",
+  "description": "The marks after statements in an ordinary web answer: which passage of a page says a statement, and which marks of the model stay. Both runners also cut each text at every character, as a stream does, and check that nothing shown is taken back.",
+  "pages": {
+    "museum": {
+      "url": "https://citymuseum.example/visit",
+      "title": "Opening hours and tickets",
+      "site": "City Museum",
+      "text": "# Opening hours\n\nOpen today from 10 am to 6 pm. Last admission is 45 minutes before closing.\n\nOn the first Monday of the month entry is free.\n\n## Tickets\n\n| Ticket | Price |\n| --- | --- |\n| Adult | 12.50 euros |\n| **Child** under 14 | free |"
+    },
+    "paper": {
+      "url": "https://harbourtimes.example/paintings",
+      "title": "Forty harbour paintings",
+      "site": "Harbour Times",
+      "published": "2026-11-03",
+      "text": "The exhibition brings together 40 paintings of the harbour and runs until 31 January. [Curator Mira Holt](https://harbourtimes.example/holt) chose them over 2 years. More than 58,400 people came to the last one."
+    },
+    "brindle": {
+      "url": "https://brindle.example/docs/retries",
+      "title": "Retries",
+      "text": "# Brindle 4.2\n\n- `max_retries` defaults to 5.\n- A job that failed waits 1.8 seconds before the first retry.\n\n# Brindle 3.9\n\n1. `max_retries` defaults to 3.\n2. There is no wait."
+    },
+    "musee": {
+      "url": "https://musee.example/fr",
+      "title": "Horaires du musée",
+      "site": "Musée du Port",
+      "text": "Le musée est ouvert de 9 h à 18 h du mardi au dimanche. L’entrée coûte 8,50 euros et l’exposition a reçu 58 400 visiteurs."
+    },
+    "flyer": {
+      "url": "https://flyer.example/harbour",
+      "title": "What's on",
+      "text": "See 40 paintings of the harbour at the City Museum until 31 January."
+    },
+    "long": {
+      "url": "https://long.example/",
+      "title": "Canal history",
+      "text": "The canal was dug by hand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand until the lock at Tarn was opened 🚢 in 1884."
+    },
+    "museumTwo": {
+      "url": "https://citymuseum.example/visit",
+      "title": "Opening hours and tickets",
+      "site": "City Museum",
+      "text": "The library in the west wing has 900 maps."
+    },
+    "lab": {
+      "url": "https://fenlab.example/about",
+      "title": "About the lab",
+      "site": "Fen Lab",
+      "text": "Fen Lab was founded in 1994. It is led by Prof. Ludovica Brand and measures how rivers move. Dr. J. K. Holt keeps the archive of maps."
+    }
+  },
+  "cases": [
+    {
+      "name": "plain statement",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "The museum is open until 6 pm today."
+      },
+      "expected": "Open today from 10 am to 6 pm."
+    },
+    {
+      "name": "statement over two sentences",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "It is open from 10 am, and last admission is 45 minutes before closing."
+      },
+      "expected": "Open today from 10 am to 6 pm. Last admission is 45 minutes before closing."
+    },
+    {
+      "name": "wrong number",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "The museum is open until 9 pm today."
+      },
+      "expected": null
+    },
+    {
+      "name": "number worked out from the page",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "Last admission is at 5.15 pm."
+      },
+      "expected": null
+    },
+    {
+      "name": "row of a table",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "An adult ticket costs 12.50 euros."
+      },
+      "expected": "Adult · 12.50 euros"
+    },
+    {
+      "name": "emphasis in a table cell",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "Entry is free for a child under 14."
+      },
+      "expected": "Child under 14 · free"
+    },
+    {
+      "name": "what the page doesn't say",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "The café on the second floor serves lunch."
+      },
+      "expected": null
+    },
+    {
+      "name": "name the page doesn't hold",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "On the first Tuesday of the month entry is free."
+      },
+      "expected": null
+    },
+    {
+      "name": "name from the site",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "The City Museum is open until 6 pm today."
+      },
+      "expected": "Open today from 10 am to 6 pm."
+    },
+    {
+      "name": "thousands written another way",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "The last one had 58.400 people."
+      },
+      "expected": "More than 58,400 people came to the last one."
+    },
+    {
+      "name": "thousands written without a sign",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "More than 58400 people came."
+      },
+      "expected": "More than 58,400 people came to the last one."
+    },
+    {
+      "name": "too few words of the statement on the page",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "The paintings of the harbour were praised loudly by visiting critics."
+      },
+      "expected": null
+    },
+    {
+      "name": "words that stand only in the title and date",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "It ran in the Times of 2026."
+      },
+      "expected": null
+    },
+    {
+      "name": "one word on the page, the rest in the title and date",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "The Times of 2026 praised forty curators."
+      },
+      "expected": null
+    },
+    {
+      "name": "link text",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "The paintings were chosen by curator Mira Holt."
+      },
+      "expected": "Curator Mira Holt chose them over 2 years."
+    },
+    {
+      "name": "year from the date of the page",
+      "fn": "findPassage",
+      "input": {
+        "page": "paper",
+        "statement": "In 2026 the exhibition shows 40 paintings of the harbour."
+      },
+      "expected": "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+    },
+    {
+      "name": "version from the heading",
+      "fn": "findPassage",
+      "input": {
+        "page": "brindle",
+        "statement": "In Brindle 3.9, max_retries defaults to 3."
+      },
+      "expected": "max_retries defaults to 3."
+    },
+    {
+      "name": "value under another heading",
+      "fn": "findPassage",
+      "input": {
+        "page": "brindle",
+        "statement": "In Brindle 4.2, max_retries defaults to 3."
+      },
+      "expected": null
+    },
+    {
+      "name": "decimal comma",
+      "fn": "findPassage",
+      "input": {
+        "page": "brindle",
+        "statement": "A failed job waits 1,8 seconds before the first retry."
+      },
+      "expected": "A job that failed waits 1.8 seconds before the first retry."
+    },
+    {
+      "name": "French",
+      "fn": "findPassage",
+      "input": {
+        "page": "musee",
+        "statement": "Le musée est ouvert de 9 h à 18 h, du mardi au dimanche."
+      },
+      "expected": "Le musée est ouvert de 9 h à 18 h du mardi au dimanche."
+    },
+    {
+      "name": "French number with a space",
+      "fn": "findPassage",
+      "input": {
+        "page": "musee",
+        "statement": "L'exposition a reçu 58 400 visiteurs."
+      },
+      "expected": "L’entrée coûte 8,50 euros et l’exposition a reçu 58 400 visiteurs."
+    },
+    {
+      "name": "accents written apart",
+      "fn": "findPassage",
+      "input": {
+        "page": "musee",
+        "statement": "Le musée est ouvert du mardi au dimanche."
+      },
+      "expected": "Le musée est ouvert de 9 h à 18 h du mardi au dimanche."
+    },
+    {
+      "name": "too short to tell",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "It's open."
+      },
+      "expected": null
+    },
+    {
+      "name": "nothing but common words",
+      "fn": "findPassage",
+      "input": {
+        "page": "museum",
+        "statement": "This is what it is."
+      },
+      "expected": null
+    },
+    {
+      "name": "long passage cut",
+      "fn": "findPassage",
+      "input": {
+        "page": "long",
+        "statement": "The canal was dug by hand through clay until the lock at Tarn was opened in 1884."
+      },
+      "expected": "The canal was dug by hand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through clay and gravel and sand through cla…"
+    },
+    {
+      "name": "marks before and after the full stop",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum",
+          "paper"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1]. The exhibition brings together 40 paintings of the harbour.[s2] I would go early."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. [s1.1] The exhibition brings together 40 paintings of the harbour. [s2.1] I would go early.",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ],
+            "s2": [
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "two sentences in a row from one page",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1]. On the first Monday of the month entry is free [s1].\n\nLast admission is 45 minutes before closing [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. On the first Monday of the month entry is free. [s1.1]\n\nLast admission is 45 minutes before closing. [s1.2]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm.",
+                "On the first Monday of the month entry is free."
+              ],
+              [
+                "Last admission is 45 minutes before closing."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a sentence of its own between two marks",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1]. I like that. On the first Monday of the month entry is free [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. [s1.1] I like that. On the first Monday of the month entry is free. [s1.2]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ],
+              [
+                "On the first Monday of the month entry is free."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "two pages behind one statement",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "paper",
+          "flyer"
+        ],
+        "passes": [
+          "You can see 40 paintings of the harbour [s1, s2]. The exhibition runs until 31 January [s2][s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "You can see 40 paintings of the harbour. [s1.1,s2.1] The exhibition runs until 31 January. [s2.2,s1.2]",
+          "cited": {
+            "s1": [
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ],
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ]
+            ],
+            "s2": [
+              [
+                "See 40 paintings of the harbour at the City Museum until 31 January."
+              ],
+              [
+                "See 40 paintings of the harbour at the City Museum until 31 January."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a sentence that no single page says",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum",
+          "paper"
+        ],
+        "passes": [
+          "Open today from 10 am to 6 pm, and the exhibition runs until 31 January [s1][s2]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "Open today from 10 am to 6 pm, and the exhibition runs until 31 January.",
+          "cited": {}
+        }
+      ]
+    },
+    {
+      "name": "a page for each half of a sentence",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum",
+          "paper"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1] and shows 40 paintings of the harbour [s2]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today [s1.1] and shows 40 paintings of the harbour. [s2.1]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ],
+            "s2": [
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "invented and wrong marks",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "The museum is open until 9 pm today [s1]. Tickets are sold online [s7]. Entry is free on the first Monday of the month [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 9 pm today. Tickets are sold online. Entry is free on the first Monday of the month. [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "On the first Monday of the month entry is free."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list and table",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum",
+          "paper"
+        ],
+        "passes": [
+          "- Open from 10 am to 6 pm today [s1]\n- 40 paintings of the harbour [s2]\n\n| Day | Entry |\n| --- | --- |\n| First Monday of the month | free entry [s1] |\n"
+        ]
+      },
+      "expected": [
+        {
+          "text": "- Open from 10 am to 6 pm today [s1.1]\n- 40 paintings of the harbour [s2.1]\n\n| Day | Entry |\n| --- | --- |\n| First Monday of the month | free entry [s1.2] |\n",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ],
+              [
+                "On the first Monday of the month entry is free."
+              ]
+            ],
+            "s2": [
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "code and links are left alone",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "Use `row[s1]` and:\n\n```js\nx = rows[s1];\n```\n\nSee [s1](https://x.example). The museum is open until 6 pm today [s1]"
+        ]
+      },
+      "expected": [
+        {
+          "text": "Use `row[s1]` and:\n\n```js\nx = rows[s1];\n```\n\nSee [s1](https://x.example). The museum is open until 6 pm today [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "before a colon, but not an address for a link",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "From [s1]: open until 6 pm today [s1]: that is late.\n\n[s1]: https://x.example"
+        ]
+      },
+      "expected": [
+        {
+          "text": "From: open until 6 pm today [s1.1]: that is late.\n\n[s1]: https://x.example",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "code still open",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1].\n\n```\nrows[s1"
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. [s1.1]\n\n```\nrows[s1",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "numbers go on in the next pass",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum",
+          "paper"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1].",
+          "On the first Monday of the month entry is free [s1]. The exhibition runs until 31 January [s2]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ]
+          }
+        },
+        {
+          "text": "On the first Monday of the month entry is free. [s1.2] The exhibition runs until 31 January. [s2.1]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ],
+              [
+                "On the first Monday of the month entry is free."
+              ]
+            ],
+            "s2": [
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ids go on from earlier replies",
+      "fn": "settle",
+      "input": {
+        "earlier": 3,
+        "pages": [
+          "paper"
+        ],
+        "passes": [
+          "The exhibition runs until 31 January [s4]. The museum is open until 6 pm today [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The exhibition runs until 31 January. [s4.1] The museum is open until 6 pm today.",
+          "cited": {
+            "s4": [
+              [
+                "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "earlier pages but none in this turn",
+      "fn": "settle",
+      "input": {
+        "earlier": 1,
+        "pages": [],
+        "passes": [
+          "The museum is open until 6 pm today [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today.",
+          "cited": {}
+        }
+      ]
+    },
+    {
+      "name": "no page read at all",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [],
+        "passes": [
+          "The array is a[s1] and [s1.2]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The array is a[s1] and [s1.2].",
+          "cited": {}
+        }
+      ]
+    },
+    {
+      "name": "the model copies a finished mark",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1.1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "brackets that aren't marks",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "See [1] and [section 2]. The museum is open until 6 pm today [s1]. A list [s"
+        ]
+      },
+      "expected": [
+        {
+          "text": "See [1] and [section 2]. The museum is open until 6 pm today. [s1.1] A list [s",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a long sentence isn't waited for",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1]. This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on and on. On the first Monday of the month entry is free [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. [s1.1] This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on This goes on and on and on. On the first Monday of the month entry is free. [s1.2]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm."
+              ],
+              [
+                "On the first Monday of the month entry is free."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "the same page read in parts",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "museum",
+          "museumTwo"
+        ],
+        "passes": [
+          "The museum is open until 6 pm today [s1]. The library in the west wing has 900 maps [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The museum is open until 6 pm today. The library in the west wing has 900 maps. [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "Open today from 10 am to 6 pm.",
+                "The library in the west wing has 900 maps."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a title before a name doesn't end the sentence",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "lab"
+        ],
+        "passes": [
+          "The lab is led by Prof. Ludovica Brand [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The lab is led by Prof. Ludovica Brand. [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "It is led by Prof. Ludovica Brand and measures how rivers move."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "more than the name behind a title is checked",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "lab"
+        ],
+        "passes": [
+          "The harbour bridge was drawn and paid for by Prof. Ludovica Brand [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The harbour bridge was drawn and paid for by Prof. Ludovica Brand.",
+          "cited": {}
+        }
+      ]
+    },
+    {
+      "name": "initials don't end the sentence",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "lab"
+        ],
+        "passes": [
+          "The archive of maps is kept by Dr. J. K. Holt [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The archive of maps is kept by Dr. J. K. Holt. [s1.1]",
+          "cited": {
+            "s1": [
+              [
+                "Dr. J. K. Holt keeps the archive of maps."
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nor does a dot before a small letter",
+      "fn": "settle",
+      "input": {
+        "earlier": 0,
+        "pages": [
+          "lab"
+        ],
+        "passes": [
+          "The bakery Crumb & Sons Inc. was founded in 1994 [s1]."
+        ]
+      },
+      "expected": [
+        {
+          "text": "The bakery Crumb & Sons Inc. was founded in 1994.",
+          "cited": {}
+        }
+      ]
+    }
+  ]
+}

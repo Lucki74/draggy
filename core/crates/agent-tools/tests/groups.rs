@@ -524,6 +524,47 @@ fn a_page_reads_as_markdown_with_its_facts() {
 }
 
 #[test]
+fn a_page_read_for_marks_is_named_and_proves_the_statements_from_it() {
+    let runtime = runtime();
+    let mut source = FakeWeb::default().page(ARTICLE, "text/html", article_html(12));
+    let answered = "https://example.org/moved";
+    answered.clone_into(&mut source.pages.get_mut(ARTICLE).unwrap().final_url);
+    let group = WebGroup::new(source, runtime.handle().clone()).with_marks(2);
+    let mut registry = ToolRegistry::new().with_group(group);
+    let mut turn = Turn::default();
+    let result = turn.call(&mut registry, "read_url", json!({ "url": ARTICLE }));
+    let request = "Source id: s3. In your answer, put [s3] after each fact from this page, also in lists and tables.";
+    assert!(
+        result.starts_with(&format!(
+            "TOOL RESULT (read_url):\n{request}\nTitle: Harbour bridge\n"
+        )),
+        "{result}"
+    );
+    let cited = json!({"id": "s3", "title": "Harbour bridge", "url": answered, "passages": []});
+    assert_eq!(turn.step("reading").extra["cited"], cited);
+
+    let reply = "The harbour bridge was built over many years [s3]. It is painted green [s3].";
+    let checked = registry.check_marks(reply, false, &mut turn.steps);
+    assert_eq!(
+        checked.as_deref(),
+        Some("The harbour bridge was built over many years. [s3.1] It is painted green.")
+    );
+    let passages = &turn.step("reading").extra["cited"]["passages"];
+    assert_eq!(
+        passages[0][0],
+        "Paragraph 0 explains how the harbour bridge was built over many years of careful work."
+    );
+}
+
+#[test]
+fn without_marks_a_reply_is_left_as_it_is() {
+    let runtime = runtime();
+    let mut registry = web_registry(FakeWeb::default(), &runtime);
+    let checked = registry.check_marks("Row [s1].", false, &mut Vec::new());
+    assert_eq!(checked, None);
+}
+
+#[test]
 fn a_long_page_comes_in_parts_from_one_fetch() {
     let runtime = runtime();
     let source = FakeWeb::default().page(ARTICLE, "text/html", article_html(400));

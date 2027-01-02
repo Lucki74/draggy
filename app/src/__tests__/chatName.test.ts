@@ -131,6 +131,13 @@ describe("the chat a name is asked for", () => {
     expect(firstExchange(chat(LISBON), "New chat")).toEqual({ question: LISBON, answer: LISBON_ANSWER, model: "m", speed: 30 });
   });
 
+  it("is named without the marks of its sources", () => {
+    const read = chat(LISBON);
+    const cited = { id: "s1", title: "Lisbon", url: "https://lisbon.example/", passages: [["Start at the Oceanarium."]] };
+    Object.assign(read.messages[1], { textContent: `${LISBON_ANSWER} [s1.1]`, steps: [{ id: "r", type: "reading", content: "", url: "https://lisbon.example/", cited }] });
+    expect(firstExchange(read, "New chat")?.answer).toBe(LISBON_ANSWER);
+  });
+
   const asked = chat(LISBON).messages[0];
   it.each<[string, ChatSession | undefined]>([
     ["is not open", undefined],

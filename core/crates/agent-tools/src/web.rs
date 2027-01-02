@@ -13,8 +13,10 @@ use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::{SearchResult as StepResult, SearchStep};
 use draggy_agent::task_manager::CancelSignal;
 use draggy_documents::office_pdf::read_pdf;
+use draggy_research::passages::ReadPage;
 use draggy_research::session::PageRead as RunPageRead;
 use draggy_research::types::SourceKind;
+use draggy_research::web_marks::{CitedPage, WebMarks, keep_passages};
 use draggy_web::http::HttpClient;
 use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{BlockKind, PageCache, PageRead, PageSource, ReadOutcome, read_page};
@@ -129,6 +131,15 @@ pub struct WebGroup<S> {
     keys: SourceKeys,
     /// The research run searches and reads feed, when the turn has one.
     research: Option<Arc<dyn ResearchWebHook>>,
+    /// The pages the reply can mark its statements with, where the reader draws marks.
+    marks: Option<Mutex<WebMarks>>,
+}
+
+/// Asks for a mark after each statement from a page. It comes with the page, so a turn that reads none pays nothing.
+fn mark_request(id: &str) -> String {
+    format!(
+        "Source id: {id}. In your answer, put [{id}] after each fact from this page, also in lists and tables.\n"
+    )
 }
 
 /// What a search or read says once the run has stopped gathering.
@@ -168,7 +179,41 @@ impl<S: PageSource> WebGroup<S> {
             failures: AtomicUsize::new(0),
             keys: SourceKeys::default(),
             research: None,
+            marks: None,
         }
+    }
+
+    /// Lets the reply show which page a statement comes from. `earlier` is how many pages the chat's earlier replies
+    /// read, as `draggy_research::web_marks::pages_read` counts them.
+    pub fn with_marks(mut self, earlier: usize) -> Self {
+        self.marks = Some(Mutex::new(WebMarks::new(earlier)));
+        self
+    }
+
+    /// Keeps a page for the reply's marks, names it on the step that read it, and gives the words that ask for marks.
+    fn keep_for_marks(&self, page: &PageRead, step: &mut SearchStep) -> String {
+        let Some(marks) = &self.marks else {
+            return String::new();
+        };
+        let id = marks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(&ReadPage {
+                url: page.final_url.clone(),
+                title: page.title.clone(),
+                site: page.meta.site.clone(),
+                published: page.meta.published.clone(),
+                text: page.text.clone(),
+            });
+        let request = mark_request(&id);
+        let cited = CitedPage {
+            id,
+            title: page.title.clone(),
+            url: page.final_url.clone(),
+            passages: Vec::new(),
+        };
+        step.extra.insert("cited".to_owned(), json!(cited));
+        request
     }
 
     /// The OpenAlex key `read_url` passes to the paper rescue. Nothing else of `keys` is read here.
@@ -468,8 +513,18 @@ impl<S: PageSource> WebGroup<S> {
                     step.is_complete = Some(true);
                     step.content = Some(format!("{} **{url}**", text.text("readSite")));
                 });
+                let mut ask = String::new();
+                let mut keep = || {
+                    patch_step(ctx.steps, &step_id, |step| {
+                        ask = self.keep_for_marks(&page, step);
+                    });
+                };
                 let Some(hook) = hook else {
-                    return format!("TOOL RESULT (read_url):\n{}", format_page_read(&url, &page));
+                    keep();
+                    return format!(
+                        "TOOL RESULT (read_url):\n{ask}{}",
+                        format_page_read(&url, &page)
+                    );
                 };
                 if let Some(rescue) = &page.rescue {
                     hook.record_contact(&rescue.rescued_url);
@@ -492,7 +547,11 @@ impl<S: PageSource> WebGroup<S> {
                         .as_ref()
                         .map(|rescue| rescue.rescued_url.clone()),
                 });
-                let cite = source_id.map_or_else(String::new, |id| {
+                // The run asks for notes instead, and its report has marks of its own.
+                if source_id.is_none() {
+                    keep();
+                }
+                let cite = source_id.map_or(ask, |id| {
                     format!("Source id: {id}. Next, call add_note for each fact on this page that answers a sub-question, with this id and the exact sentence.\n")
                 });
                 format!(
@@ -679,6 +738,21 @@ impl<S: PageSource> WebGroup<S> {
 impl<S: PageSource> ToolGroup for WebGroup<S> {
     fn group(&self) -> &'static str {
         "web"
+    }
+
+    fn check_marks(
+        &mut self,
+        text: &str,
+        streaming: bool,
+        steps: &mut Vec<SearchStep>,
+    ) -> Option<String> {
+        let marks = self.marks.as_mut()?;
+        let marks = marks.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let settled = marks.settle(text, streaming);
+        for step in steps {
+            keep_passages(&settled.cited, &mut step.extra);
+        }
+        Some(settled.text)
     }
 
     fn specs(&self) -> &[ToolSpec] {

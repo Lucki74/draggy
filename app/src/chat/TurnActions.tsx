@@ -109,6 +109,8 @@ export function LiveSpeed({ chatId, t }: { chatId: string; t: (key: string) => s
 export interface TurnActionsProps {
   idx: number;
   text: string;
+  /** The reply as a voice reads it, without the marks of its sources. `text` when absent. */
+  spoken?: string;
   /** Offers to read the reply aloud or save it as audio. */
   speech?: SpeechSettings;
   isGenerating: boolean;
@@ -135,6 +137,7 @@ export interface TurnActionsProps {
 export function TurnActions({
   idx,
   text,
+  spoken = text,
   speech,
   isGenerating,
   isLast,
@@ -176,7 +179,7 @@ export function TurnActions({
         label={t("copyMessage")}
         onClick={() => copyToClipboard(text, idx, true)}
       />
-      {speech && text && <SpeechActions text={text} settings={speech} t={t} />}
+      {speech && spoken && <SpeechActions text={spoken} settings={speech} t={t} />}
       {isLast && !isFailed && (
         <IconButton name="arrow-clockwise" size="sm" label={t("regenerateFromScratch")} onClick={() => onRegenerate(idx)} />
       )}

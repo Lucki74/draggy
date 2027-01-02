@@ -67,6 +67,8 @@ pub struct ToolSetup {
     /// The chat's pictures and videos, from `media::chat_images` and `media::chat_videos` of its messages.
     pub images: Vec<media::ChatImage>,
     pub videos: Vec<ChatVideo>,
+    /// How many pages the chat's earlier replies read, which this turn's marks number on from.
+    pub cited_pages: usize,
     /// Nobody is there to answer questions.
     pub unattended: bool,
     /// Whether `run_subagent` is offered: subagents are on and the turn may change files.
@@ -174,7 +176,9 @@ fn registry_for(
                 let mut web =
                     WebGroup::new(source, runtime.clone()).with_shared_cache(page_cache());
                 if parent {
-                    web = web.with_research(research.web_hook());
+                    web = web
+                        .with_research(research.web_hook())
+                        .with_marks(setup.cited_pages);
                 }
                 if let (Some(engine), Some(http)) =
                     (crate::ipc::web::engine(app), crate::ipc::web::http())

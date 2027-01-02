@@ -5,11 +5,13 @@ pub mod citations;
 pub mod events;
 pub mod machine;
 pub mod normalize;
+pub mod passages;
 pub mod ports;
 pub mod receipts;
 pub mod session;
 pub mod store;
 pub mod types;
+pub mod web_marks;
 
 /// Why a research call failed. Refusals the model can fix come back as text, not as these.
 #[derive(Debug, thiserror::Error)]

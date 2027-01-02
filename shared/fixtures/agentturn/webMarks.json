@@ -1,0 +1,1228 @@
+{
+  "area": "agentturn",
+  "description": "Whole turns whose reply marks which page a statement comes from: only marks the page bears out stay, and the step that read the page keeps the passages.",
+  "cases": [
+    {
+      "name": "checked marks stay, a wrong and an invented one go",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "webMarks": true,
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Is the museum open today, and what is on?"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read_url",
+            "description": "Read a page.",
+            "usage": "{\"url\": \"...\"} -> text",
+            "parameters": {
+              "url": {
+                "type": "string",
+                "description": "The page."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "step": "reading",
+            "pages": [
+              {
+                "url": "https://citymuseum.example/visit",
+                "title": "Opening hours and tickets",
+                "site": "City Museum",
+                "text": "Open today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free."
+              },
+              {
+                "url": "https://harbourtimes.example/paintings",
+                "title": "Forty harbour paintings",
+                "site": "Harbour Times",
+                "text": "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              }
+            ],
+            "outputs": [
+              "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+              "TOOL RESULT (read_url):\nSource id: s2. In your answer, put [s2] after each fact from this page, also in lists and tables.\nThe exhibition brings together 40 paintings of the harbour and runs until 31 January."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://citymuseum.example/visit"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://harbourtimes.example/paintings"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "The museum is open until 6 pm to",
+              "day [s",
+              "1]. It is closed on Tuesdays [s1]. It shows 40 paintings of the har",
+              "bour [s2]. Tickets are sold online [s7]."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://citymuseum.example/visit"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://citymuseum.example/visit"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://harbourtimes.example/paintings"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s2. In your answer, put [s2] after each fact from this page, also in lists and tables.\nThe exhibition brings together 40 paintings of the harbour and runs until 31 January.",
+                "toolCallId": "call_1",
+                "toolName": "read_url"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nThe museum is open until 6 pm today [s1]. It is closed on Tuesdays [s1]. It shows 40 paintings of the harbour [s2]. Tickets are sold online [s7].",
+          "textContent": "The museum is open until 6 pm today. [s1.1] It is closed on Tuesdays. It shows 40 paintings of the harbour. [s2.1] Tickets are sold online.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "read_url": 2
+          },
+          "steps": [
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true,
+              "cited": {
+                "id": "s1",
+                "title": "Opening hours and tickets",
+                "url": "https://citymuseum.example/visit",
+                "passages": [
+                  [
+                    "Open today from 10 am to 6 pm."
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true,
+              "cited": {
+                "id": "s2",
+                "title": "Forty harbour paintings",
+                "url": "https://harbourtimes.example/paintings",
+                "passages": [
+                  [
+                    "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+                  ]
+                ]
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://citymuseum.example/visit"
+              }
+            },
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://harbourtimes.example/paintings"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://citymuseum.example/visit"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "reading"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://harbourtimes.example/paintings"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "The museum is open until 6 pm today. [s1.1] It is closed on Tuesdays. It shows 40 paintings of the harbour. [s2.1] Tickets are sold online.",
+            "stepTypes": [
+              "reading",
+              "reading"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "text before a second call has marks of its own",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "webMarks": true,
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Is the museum open today, and what is on?"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read_url",
+            "description": "Read a page.",
+            "usage": "{\"url\": \"...\"} -> text",
+            "parameters": {
+              "url": {
+                "type": "string",
+                "description": "The page."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "step": "reading",
+            "pages": [
+              {
+                "url": "https://citymuseum.example/visit",
+                "title": "Opening hours and tickets",
+                "site": "City Museum",
+                "text": "Open today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free."
+              },
+              {
+                "url": "https://harbourtimes.example/paintings",
+                "title": "Forty harbour paintings",
+                "site": "Harbour Times",
+                "text": "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              }
+            ],
+            "outputs": [
+              "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+              "TOOL RESULT (read_url):\nSource id: s2. In your answer, put [s2] after each fact from this page, also in lists and tables.\nThe exhibition brings together 40 paintings of the harbour and runs until 31 January."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://citymuseum.example/visit"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "The museum is open until 6 pm today [s1]. Now the exhibition."
+            ],
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://harbourtimes.example/paintings"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "On the first Monday of the month entry is free [s1]. The exhibition runs until 31 January [s2]."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://citymuseum.example/visit"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://citymuseum.example/visit"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              },
+              {
+                "role": "assistant",
+                "content": "The museum is open until 6 pm today [s1]. Now the exhibition.",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://harbourtimes.example/paintings"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s2. In your answer, put [s2] after each fact from this page, also in lists and tables.\nThe exhibition brings together 40 paintings of the harbour and runs until 31 January.",
+                "toolCallId": "call_1",
+                "toolName": "read_url"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nThe museum is open until 6 pm today [s1]. Now the exhibition.\nOn the first Monday of the month entry is free [s1]. The exhibition runs until 31 January [s2].",
+          "textContent": "On the first Monday of the month entry is free. [s1.2] The exhibition runs until 31 January. [s2.1]",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "read_url": 2
+          },
+          "steps": [
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true,
+              "cited": {
+                "id": "s1",
+                "title": "Opening hours and tickets",
+                "url": "https://citymuseum.example/visit",
+                "passages": [
+                  [
+                    "Open today from 10 am to 6 pm."
+                  ],
+                  [
+                    "On the first Monday of the month entry is free."
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "content": "The museum is open until 6 pm today. [s1.1] Now the exhibition.",
+              "isComplete": true
+            },
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true,
+              "cited": {
+                "id": "s2",
+                "title": "Forty harbour paintings",
+                "url": "https://harbourtimes.example/paintings",
+                "passages": [
+                  [
+                    "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+                  ]
+                ]
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://citymuseum.example/visit"
+              }
+            },
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://harbourtimes.example/paintings"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://citymuseum.example/visit"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "reading",
+              "text"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://harbourtimes.example/paintings"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "On the first Monday of the month entry is free. [s1.2] The exhibition runs until 31 January. [s2.1]",
+            "stepTypes": [
+              "reading",
+              "text",
+              "reading"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "ids go on from an earlier reply",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "webMarks": true,
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Is the museum open today, and what is on?"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "The museum is open until 6 pm today [s1].",
+            "textContent": "The museum is open until 6 pm today. [s1.1]",
+            "steps": [
+              {
+                "type": "reading",
+                "content": "read_url",
+                "isComplete": true,
+                "cited": {
+                  "id": "s1",
+                  "title": "Opening hours and tickets",
+                  "url": "https://citymuseum.example/visit",
+                  "passages": [
+                    [
+                      "Open today from 10 am to 6 pm."
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "Until when is the exhibition?"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read_url",
+            "description": "Read a page.",
+            "usage": "{\"url\": \"...\"} -> text",
+            "parameters": {
+              "url": {
+                "type": "string",
+                "description": "The page."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "step": "reading",
+            "pages": [
+              {
+                "url": "https://harbourtimes.example/paintings",
+                "title": "Forty harbour paintings",
+                "site": "Harbour Times",
+                "text": "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+              }
+            ],
+            "outputs": [
+              "TOOL RESULT (read_url):\nSource id: s2. In your answer, put [s2] after each fact from this page, also in lists and tables.\nThe exhibition brings together 40 paintings of the harbour and runs until 31 January."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://harbourtimes.example/paintings"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "The exhibition runs until 31 January [s2]. The museum is open until 6 pm today [s1]."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?"
+              },
+              {
+                "role": "assistant",
+                "content": "The museum is open until 6 pm today [s1].\n\n[Work done in this reply]\n- read_url"
+              },
+              {
+                "role": "user",
+                "content": "Until when is the exhibition?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?"
+              },
+              {
+                "role": "assistant",
+                "content": "The museum is open until 6 pm today [s1].\n\n[Work done in this reply]\n- read_url"
+              },
+              {
+                "role": "user",
+                "content": "Until when is the exhibition?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://harbourtimes.example/paintings"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s2. In your answer, put [s2] after each fact from this page, also in lists and tables.\nThe exhibition brings together 40 paintings of the harbour and runs until 31 January.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nThe exhibition runs until 31 January [s2]. The museum is open until 6 pm today [s1].",
+          "textContent": "The exhibition runs until 31 January. [s2.1] The museum is open until 6 pm today.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "read_url": 1
+          },
+          "steps": [
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true,
+              "cited": {
+                "id": "s2",
+                "title": "Forty harbour paintings",
+                "url": "https://harbourtimes.example/paintings",
+                "passages": [
+                  [
+                    "The exhibition brings together 40 paintings of the harbour and runs until 31 January."
+                  ]
+                ]
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://harbourtimes.example/paintings"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://harbourtimes.example/paintings"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "The exhibition runs until 31 January. [s2.1] The museum is open until 6 pm today.",
+            "stepTypes": [
+              "reading"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a stop keeps the sentence that was held back",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "webMarks": true,
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Is the museum open today, and what is on?"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read_url",
+            "description": "Read a page.",
+            "usage": "{\"url\": \"...\"} -> text",
+            "parameters": {
+              "url": {
+                "type": "string",
+                "description": "The page."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "step": "reading",
+            "pages": [
+              {
+                "url": "https://citymuseum.example/visit",
+                "title": "Opening hours and tickets",
+                "site": "City Museum",
+                "text": "Open today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free."
+              }
+            ],
+            "outputs": [
+              "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://citymuseum.example/visit"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "The museum is open until 6 pm today [s1].",
+              " The exhibition also shows",
+              " forty"
+            ],
+            "abortAfterChunks": 2
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://citymuseum.example/visit"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nThe museum is open until 6 pm today [s1]. The exhibition also shows",
+          "textContent": "The museum is open until 6 pm today. [s1.1] The exhibition also shows",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": true,
+          "outOfContext": false,
+          "toolCalls": {
+            "read_url": 1
+          },
+          "steps": [
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true,
+              "cited": {
+                "id": "s1",
+                "title": "Opening hours and tickets",
+                "url": "https://citymuseum.example/visit",
+                "passages": [
+                  [
+                    "Open today from 10 am to 6 pm."
+                  ]
+                ]
+              }
+            },
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://citymuseum.example/visit"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://citymuseum.example/visit"
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "The museum is open until 6 pm today. [s1.1] The exhibition also shows",
+            "stepTypes": [
+              "reading",
+              "thinking"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "nobody draws marks, so the text stays as written",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Is the museum open today, and what is on?"
+          }
+        ],
+        "tools": [
+          {
+            "name": "read_url",
+            "description": "Read a page.",
+            "usage": "{\"url\": \"...\"} -> text",
+            "parameters": {
+              "url": {
+                "type": "string",
+                "description": "The page."
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "step": "reading",
+            "pages": [
+              {
+                "url": "https://citymuseum.example/visit",
+                "title": "Opening hours and tickets",
+                "site": "City Museum",
+                "text": "Open today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free."
+              }
+            ],
+            "outputs": [
+              "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "read_url",
+                "arguments": {
+                  "url": "https://citymuseum.example/visit"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "The array is rows[s1] [s1]."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "read_url"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Is the museum open today, and what is on?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "read_url",
+                    "arguments": {
+                      "url": "https://citymuseum.example/visit"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_url):\nSource id: s1. In your answer, put [s1] after each fact from this page, also in lists and tables.\nOpen today from 10 am to 6 pm.\n\nOn the first Monday of the month entry is free.",
+                "toolCallId": "call_0",
+                "toolName": "read_url"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nThe array is rows[s1] [s1].",
+          "textContent": "The array is rows[s1] [s1].",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "read_url": 1
+          },
+          "steps": [
+            {
+              "type": "reading",
+              "content": "read_url",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "read_url",
+              "args": {
+                "url": "https://citymuseum.example/visit"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "read_url",
+            "args": {
+              "url": "https://citymuseum.example/visit"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "The array is rows[s1] [s1].",
+            "stepTypes": [
+              "reading"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    }
+  ]
+}

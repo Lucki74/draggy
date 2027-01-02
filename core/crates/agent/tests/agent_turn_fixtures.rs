@@ -33,6 +33,8 @@ use draggy_agent::subagent::{
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition, read_arguments};
 use draggy_providers::types::TokenUsage;
+use draggy_research::passages::ReadPage;
+use draggy_research::web_marks::{CitedPage, WebMarks, keep_passages, pages_read};
 use draggy_risk::{Band, FixedRater, Rater, RaterError, Rating, Shell};
 use serde_json::{Map, Value, json};
 
@@ -651,9 +653,12 @@ struct FixtureTool {
     file_change: Option<Value>,
     /// The tool records its `steps` as the plan, as the app's own does.
     writes_plan: bool,
+    /// The page each call reads, by turns, which `read_url` keeps for the reply's marks.
+    pages: VecDeque<ReadPage>,
 }
 
 struct FakeTools {
+    marks: Option<WebMarks>,
     tools: BTreeMap<String, FixtureTool>,
     names: Vec<String>,
     log: Log,
@@ -710,6 +715,30 @@ impl ToolRuntime for SharedTools {
             })),
         }
     }
+
+    fn check_marks(
+        &mut self,
+        text: &str,
+        streaming: bool,
+        steps: &mut Vec<SearchStep>,
+    ) -> Option<String> {
+        let mut tools = self.inner.borrow_mut();
+        let settled = tools.marks.as_mut()?.settle(text, streaming);
+        for step in steps {
+            keep_passages(&settled.cited, &mut step.extra);
+        }
+        Some(settled.text)
+    }
+}
+
+fn page_of(value: &Value) -> ReadPage {
+    ReadPage {
+        url: text(value, "url"),
+        title: text(value, "title"),
+        site: value["site"].as_str().map(str::to_string),
+        published: None,
+        text: text(value, "text"),
+    }
 }
 
 impl FakeTools {
@@ -746,8 +775,12 @@ impl FakeTools {
         if tool.writes_plan {
             ctx.plan = Some(parse_plan(&text(args, "steps")));
         }
+        let page = tool.pages.pop_front();
         if let Some(kind) = &tool.step {
-            let id = format!("{name}-step");
+            let id = match &page {
+                Some(page) => format!("{name}-{}", page.url),
+                None => format!("{name}-step"),
+            };
             ctx.steps.push(SearchStep {
                 id: Some(id.clone()),
                 kind: kind.clone(),
@@ -768,6 +801,16 @@ impl FakeTools {
                         step.is_complete = Some(true);
                     }
                 }
+            }
+            if let (Some(page), Some(marks)) = (page, &mut self.marks) {
+                let cited = CitedPage {
+                    id: marks.add(&page),
+                    title: page.title,
+                    url: page.url,
+                    passages: Vec::new(),
+                };
+                let step = ctx.steps.last_mut().expect("the step above");
+                step.extra.insert("cited".to_owned(), json!(cited));
             }
         }
         tool.outputs
@@ -1370,6 +1413,9 @@ fn step_shape(step: &SearchStep) -> Value {
     if let Some(answer) = full["answer"].as_str().filter(|value| !value.is_empty()) {
         shape.insert("answer".into(), json!(answer));
     }
+    if let Some(cited) = step.extra.get("cited") {
+        shape.insert("cited".into(), cited.clone());
+    }
     let approval = &full["approval"];
     if approval.is_object() {
         shape.insert(
@@ -1700,7 +1746,12 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     }
     let mut engine = FakeEngine::of(input, request.profile.fixed_context);
     let fixture_tools = input["tools"].as_array().cloned().unwrap_or_default();
+    let read_before = request.messages.iter().flat_map(|message| &message.steps);
+    let read_before = read_before.flatten();
+    let seeded = request.seed.iter().flat_map(|seed| &seed.steps);
+    let earlier = pages_read(read_before.chain(seeded).map(|step| &step.extra));
     let tools = Rc::new(RefCell::new(FakeTools {
+        marks: flag(input, "webMarks").then(|| WebMarks::new(earlier)),
         names: fixture_tools
             .iter()
             .map(|tool| text(tool, "name"))
@@ -1721,6 +1772,10 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         run_ms: tool["runMs"].as_f64(),
                         file_change: tool.get("fileChange").cloned(),
                         writes_plan: flag(tool, "writesPlan"),
+                        pages: tool["pages"]
+                            .as_array()
+                            .map(|pages| pages.iter().map(page_of).collect())
+                            .unwrap_or_default(),
                     },
                 )
             })
