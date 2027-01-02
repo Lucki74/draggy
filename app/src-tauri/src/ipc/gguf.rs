@@ -187,16 +187,31 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     state.diag.info("gguf", "gguf:setup-engine requested", None);
-    let (ready, runner_type, error) = match install_engine(&app, None).await {
-        SetupOutcome::Ready { runner_type, .. } => (true, runner_type, Value::Null),
-        SetupOutcome::NotReady(failure) => (false, "cpu", json!(failure.error)),
+    let failure = match install_engine(&app, None).await {
+        SetupOutcome::Ready { runner_type, .. } => {
+            state.diag.info(
+                "gguf",
+                &format!("gguf:setup-engine result: ready=true runner={runner_type}"),
+                None,
+            );
+            return Ok(json!({ "success": true, "runnerType": runner_type, "error": null }));
+        }
+        SetupOutcome::NotReady(failure) => failure,
     };
-    state.diag.info(
+    state.diag.error(
         "gguf",
-        &format!("gguf:setup-engine result: ready={ready} runner={runner_type}"),
+        &format!(
+            "gguf:setup-engine failed ({}): {}",
+            failure.cause, failure.error
+        ),
         None,
     );
-    Ok(json!({ "success": ready, "runnerType": runner_type, "error": error }))
+    Ok(json!({
+        "success": false,
+        "runnerType": "cpu",
+        "error": failure.error,
+        "cause": failure.cause,
+    }))
 }
 
 /// Installs the engine, reporting progress on the channel the setup's download bar reads, and ends with "done" or

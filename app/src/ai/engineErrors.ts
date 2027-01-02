@@ -10,6 +10,13 @@ const BY_TEXT = table.byText.map(({ pattern, slug, key }) => ({ pattern: new Reg
 const BY_KIND: Record<string, { slug: string; key: string }> = table.byKind;
 const ENGINE_INSTALL_CAUSES: Record<string, string> = table.engineInstallCauses;
 
+const ENGINE_INSTALL_KEYS = new Set(["missingGgufEngine", ...Object.values(ENGINE_INSTALL_CAUSES)]);
+
+/** The message for an engine install that failed for `cause`, as the setup screens show it. */
+export const engineInstallKey = (cause: string | undefined): string => ENGINE_INSTALL_CAUSES[cause ?? ""] ?? "missingGgufEngine";
+
+export const isEngineInstallKey = (text: string | undefined): text is string => ENGINE_INSTALL_KEYS.has(text ?? "");
+
 /** A plan's reset in the reader's own clock; a day name only when it is not today. */
 function resetTime(language: string, resetsAt: string | undefined): string | null {
   const seconds = Number(resetsAt);

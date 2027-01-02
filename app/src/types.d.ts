@@ -3554,7 +3554,7 @@ declare global {
           engineBuild?: string | null;
           modelsDir?: string;
         }>;
-        setupEngine: () => Promise<{ success: boolean; runnerType?: string; error?: string }>;
+        setupEngine: () => Promise<{ success: boolean; runnerType?: string; error?: string; cause?: string }>;
         start: (options: {
           modelPath: string;
           contextSize?: number;

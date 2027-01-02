@@ -241,3 +241,45 @@ async fn a_model_start_rewrites_a_cpu_record_only_under_the_install_lock() {
     assert_eq!(start.await, None);
     assert_eq!(record(), (some("b200"), some("vulkan")));
 }
+
+#[test]
+fn the_known_release_has_a_checked_build_for_every_machine_draggy_installs_on() {
+    let known = known_release().expect("known release");
+    let published = known.published_at.as_deref().and_then(ms_from_iso);
+    let later = published.expect("a time") + 2 * SETTLE_MS;
+    let gpu = |vram_gb: f64, nvidia: bool, cuda13: bool| GpuProfile {
+        vram_gb,
+        nvidia,
+        cuda13,
+    };
+    let machines = [
+        (Os::MacOs, Arch::Arm64, gpu(0.0, false, false), ""),
+        (Os::Linux, Arch::X64, gpu(0.0, false, false), "cpu"),
+        (Os::Linux, Arch::X64, gpu(8.0, false, false), "vulkan"),
+        (Os::Linux, Arch::X64, gpu(8.0, true, false), "cuda-12"),
+        (Os::Linux, Arch::X64, gpu(8.0, true, true), "cuda-13"),
+        (Os::Linux, Arch::Arm64, gpu(0.0, false, false), "cpu"),
+        (Os::Linux, Arch::Arm64, gpu(8.0, false, false), "vulkan"),
+        (Os::Windows, Arch::X64, gpu(0.0, false, false), "cpu"),
+        (Os::Windows, Arch::X64, gpu(8.0, false, false), "vulkan"),
+        (Os::Windows, Arch::X64, gpu(8.0, true, false), "cuda-12"),
+        (Os::Windows, Arch::X64, gpu(8.0, true, true), "cuda-13"),
+        (Os::Windows, Arch::Arm64, gpu(0.0, false, false), "cpu"),
+    ];
+    for (os, arch, profile, wanted) in machines {
+        let options = RunnerOptions { rocm: false };
+        let picked = pick_release_assets_with(os, arch, &known.assets, &profile, options);
+        assert!(verifiable(&picked, later), "{os:?} {arch:?} {profile:?}");
+        let variant = picked.variant.unwrap_or_default();
+        assert!(variant.starts_with(wanted), "{variant} for {wanted}");
+        assert_eq!(picked.extra.is_some(), wanted.starts_with("cuda"));
+    }
+}
+
+#[test]
+fn the_known_release_is_the_build_the_flag_tests_read() {
+    let tag = known_release().expect("known release").tag_name;
+    let help = format!("tests/help/llama-server-{tag}.txt");
+    let help = Path::new(env!("CARGO_MANIFEST_DIR")).join(help);
+    assert!(help.exists(), "{}", help.display());
+}
