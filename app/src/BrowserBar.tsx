@@ -202,7 +202,7 @@ export default function BrowserBar({ t, embedded = false, onState, agent, setup 
         onSubmit={submit}
         className="mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-pill bg-surface-base px-2.5 shadow-[inset_0_0_0_1px_var(--rule-control)] focus-within:shadow-[inset_0_0_0_1px_var(--focus)]"
       >
-        {showAddress && address.secure && <Icon name="lock-simple" size={12} className="flex-shrink-0 text-ok" />}
+        {showAddress && address.secure && !state.error && <Icon name="lock-simple" size={12} className="flex-shrink-0 text-ok" />}
         <div className="relative min-w-0 flex-1">
           <input
             ref={inputRef}
