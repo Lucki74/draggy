@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { EffortPixelControl } from "../chat/EffortPixelControl";
-import { effortAge, placeOf, type EffortControlProps } from "../chat/useEffortLevel";
+import { autoLevel, placeOf, type EffortControlProps } from "../chat/useEffortLevel";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { translations } from "../translations";
 import type { EffortLevel } from "../types";
@@ -50,12 +50,13 @@ const control = () => screen.getByRole("slider", { name: "Thinking effort" });
 const lineup = () => document.querySelector<HTMLElement>(".effort-lineup");
 const at = (type: "pointerDown" | "pointerMove" | "pointerUp" | "pointerCancel", target: Element | Window, x: number, y = 0) =>
     fireEvent[type](target, { button: 0, pointerId: 1, clientX: x, clientY: y });
-/** The five stand side by side from 0 to 330 px, 64 px high, with the line for Auto below them. */
-function measure() {
-    lineup()!.getBoundingClientRect = () => new DOMRect(0, -80, 330, 64);
-    lineup()!.querySelector(".effort-auto")!.getBoundingClientRect = () => new DOMRect(0, -36, 330, 20);
+const choices = () => [...lineup()!.querySelectorAll<HTMLElement>(".effort-choice")];
+/** All six stand side by side from 0 to 336 px, 70 px high, Auto first. `mirrored`: from the right. */
+function measure(mirrored = false) {
+    lineup()!.getBoundingClientRect = () => new DOMRect(0, -80, 336, 70);
+    choices().forEach((el, i) => { el.getBoundingClientRect = () => new DOMRect((mirrored ? 5 - i : i) * 56, -74, 56, 60); });
 }
-const middle = (level: EffortLevel) => (placeOf(level) + 0.5) * 66;
+const middle = (level: EffortLevel) => (placeOf(level) + 1.5) * 56;
 const open = () => {
     at("pointerDown", control(), 100, 10);
     at("pointerUp", window, 100, 10);
@@ -67,7 +68,7 @@ describe("the animal that shows the thinking level", () => {
         const { onChange } = setup({ value: "off" });
         expect(lineup()).toBeNull();
         open();
-        expect([...lineup()!.querySelectorAll(".effort-names > span")].map((el) => el.textContent)).toEqual(["Off", "Low", "Medium", "High", "Max"]);
+        expect(choices().map((el) => el.textContent)).toEqual(["Auto", "Off", "Low", "Medium", "High", "Max"]);
         at("pointerDown", lineup()!, middle("high"), -50);
         at("pointerUp", window, middle("high"), -50);
         expect(onChange.mock.calls).toEqual([["high"]]);
@@ -113,6 +114,27 @@ describe("the animal that shows the thinking level", () => {
         expect(onChange).not.toHaveBeenCalled();
     });
 
+    it("says when it opens and closes, also when the control goes away while it is open", () => {
+        const onMenu = vi.fn();
+        setup({ known: { onMenu } });
+        open();
+        expect(onMenu.mock.calls).toEqual([[true]]);
+        fireEvent.keyDown(control(), { key: "Escape" });
+        open();
+        cleanup();
+        expect(onMenu.mock.calls).toEqual([[true], [false], [true], [false]]);
+    });
+
+    it.each(["Enter", " ", "Tab"])("closes on %j and keeps the level the keys came to", (key) => {
+        const { onChange } = setup({ value: "low" });
+        open();
+        fireEvent.keyDown(control(), { key: "ArrowUp" });
+        // Only Tab still does what it always does: it goes on to the next button.
+        expect(fireEvent.keyDown(control(), { key })).toBe(key === "Tab");
+        expect(lineup()).toBeNull();
+        expect(onChange.mock.calls).toEqual([["medium"]]);
+    });
+
     it("closes on a second press", () => {
         setup();
         open();
@@ -134,10 +156,20 @@ describe("the animal that shows the thinking level", () => {
         expect(onChange.mock.calls).toEqual([["high"]]);
     });
 
+    it("finds the level under the pointer in a right-to-left layout", () => {
+        const { onChange } = setup({ dir: "rtl" });
+        open();
+        measure(true);
+        at("pointerDown", lineup()!, 30, -50);
+        at("pointerUp", window, 30, -50);
+        expect(onChange.mock.calls).toEqual([["max"]]);
+    });
+
     it("keeps Max locked in Chat, says so and leads to the setting", () => {
         const { onChange, onAllowMax } = setup({ value: "high", mode: "chat", allowMaxInChat: false });
         open();
-        expect(lineup()!.querySelectorAll(".effort-names svg")).toHaveLength(1);
+        expect(lineup()!.querySelectorAll(".effort-choice svg")).toHaveLength(1);
+        expect(choices()[5].querySelector("svg")).toBeTruthy();
         at("pointerDown", lineup()!, middle("max"), -50);
         at("pointerUp", window, middle("max"), -50);
         expect(onChange).not.toHaveBeenCalled();
@@ -195,30 +227,41 @@ describe("Auto, where the model decides", () => {
     const on = () => document.querySelector(".effort-word [data-on]")!.textContent;
     const words = t("effortAutoStopsWithTools");
 
-    it("lights no level, has a line of its own in the menu and is one step below Off", () => {
+    it("says what it does, lights no level, comes first in the menu and is one step below Off", () => {
         const { onChange } = setup({ value: "high" });
         open();
-        at("pointerDown", lineup()!, middle("high"), -26);
-        at("pointerUp", window, middle("high"), -26);
+        at("pointerDown", lineup()!, middle("auto"), -50);
+        at("pointerUp", window, middle("auto"), -50);
         expect(onChange.mock.calls).toEqual([["auto"]]);
         expect(on()).toBe("Auto");
         expect(document.querySelectorAll(".effort-pips [data-on]")).toHaveLength(0);
         open();
-        expect(lineup()!.querySelectorAll(".effort-names [data-on]")).toHaveLength(0);
-        expect(lineup()!.querySelector(".effort-auto")!.hasAttribute("data-on")).toBe(true);
+        expect(choices().map((el) => el.hasAttribute("data-on"))).toEqual([true, false, false, false, false, false]);
+        expect(choices()[0].title).toBe("the model decides");
         fireEvent.keyDown(control(), { key: "ArrowDown" });
         fireEvent.keyDown(control(), { key: "ArrowUp" });
         expect(onChange.mock.calls).toEqual([["auto"], ["off"]]);
     });
 
-    it("shows the age of the level the endpoint names, a hatchling for a model seen thinking, else the egg", () => {
-        const age = (known: Partial<EffortControlProps>) => effortAge({ value: "auto", ...known });
-        expect(age({})).toBe(0);
-        expect(age({ thinksUnasked: true })).toBe(1);
-        expect(age({ thinksUnasked: true, endpointDefault: "medium" })).toBe(2);
-        expect(age({ thinksUnasked: true, endpointDefault: "none" })).toBe(0);
-        expect(age({ endpointDefault: "high", toolsStopAuto: true })).toBe(0);
-        expect(effortAge({ value: "max", toolsStopThinking: true })).toBe(4);
+    it("knows the level the endpoint names, Off where tools stop thinking, and else none", () => {
+        expect(autoLevel({})).toBeNull();
+        expect(autoLevel({ endpointDefault: "medium" })).toBe(2);
+        expect(autoLevel({ endpointDefault: "none" })).toBe(0);
+        expect(autoLevel({ endpointDefault: "high", toolsStopAuto: true })).toBe(0);
+        expect(autoLevel({ toolsStopThinking: true })).toBe(0);
+    });
+
+    it("marks the level it is known to come to, without calling it chosen", () => {
+        const { setValue, learn } = setup({ value: "auto", known: { endpointDefault: "high" } });
+        const marked = () => [...document.querySelectorAll(".effort-pips > i")].map((pip) => pip.hasAttribute("data-known"));
+        const open = () => document.querySelector(".effort-pips")!.hasAttribute("data-open");
+        expect(marked()).toEqual([false, false, false, true, false]);
+        expect(open()).toBe(false);
+        learn({});
+        expect(marked()).not.toContain(true);
+        expect(open()).toBe(true);
+        setValue("low");
+        expect(open()).toBe(false);
     });
 
     it("asks for no level when thinking is turned on for a model on Auto", () => {
@@ -264,42 +307,188 @@ describe("Auto, where the model decides", () => {
     });
 });
 
-// The browser keeps every canvas in a layer of its own, which slows typing down.
-describe("the figure at rest", () => {
-    afterEach(() => vi.restoreAllMocks());
-
-    it("is a plain picture, and a canvas only while the level changes", async () => {
-        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-        vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA==");
-        const { setValue } = setup({ value: "low" });
-        const [canvas, picture] = [document.querySelector<HTMLCanvasElement>(".effort-figure canvas")!, document.querySelector<HTMLImageElement>(".effort-figure img")!];
-        const shown = () => [canvas, picture].filter((one) => !one.hidden);
-        expect(shown()).toEqual([canvas]);
-        fireEvent.load(picture);
-        expect(shown()).toEqual([picture]);
-        setValue("high");
-        await vi.waitFor(() => expect(shown()).toEqual([canvas]), { timeout: 500, interval: 5 });
-        await vi.waitFor(() => { fireEvent.load(picture); expect(shown()).toEqual([picture]); }, { timeout: 2000 });
-    });
-});
-
-describe("the first change of level, while its film is still loading", () => {
+describe("the figure in the control", () => {
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     });
 
-    it("changes the head and the name at once and doesn't wait for the film", async () => {
-        const drawn = new WeakMap<HTMLCanvasElement, string>();
+    const frames = new Map<number, FrameRequestCallback>();
+    const drawn = new WeakMap<HTMLCanvasElement, string>();
+    const figures = () => [...document.querySelectorAll<HTMLImageElement>(".effort-figure > img")];
+    const head = (at = 0) => figures()[at].src;
+    /** A clock that stands still. The function it gives lets time pass until nothing moves.
+     * It counts the pictures of every figure: the control first, then the open selector. */
+    function film() {
+        watchDrawing();
+        frames.clear();
+        let [now, id] = [performance.now(), 0];
+        vi.spyOn(performance, "now").mockImplementation(() => now);
+        vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => (frames.set(++id, frame), id));
+        vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => { frames.delete(id); });
+        return (most = 60) => {
+            const all = figures().map(({ src }) => new Set([src]));
+            for (let i = 0; frames.size && i < most; i++) {
+                now += 84;
+                const due = [...frames.values()];
+                frames.clear();
+                for (const frame of due) frame(now);
+                all.forEach((seen, at) => seen.add(head(at)));
+            }
+            if (most === 60) expect(frames.size).toBe(0);
+            return all.map((seen) => seen.size);
+        };
+    }
+    const hover = (level: EffortLevel) => at("pointerMove", lineup()!, middle(level), -50);
+
+    it("hops to a new level and then shows what that age can do", () => {
+        const roll = film();
+        const { setValue, learn } = setup({ value: "low" });
+        setValue("max");
+        expect(roll()[0]).toBeGreaterThan(10);
+        setValue("low");
+        learn({ calm: true });
+        const hop = roll()[0];
+        expect(hop).toBeGreaterThan(2);
+        expect(hop).toBeLessThan(8);
+        // The animal of the scene is home again.
+        learn({ calm: false });
+        expect(roll()[0]).toBeGreaterThan(5);
+        learn({ calm: true });
+        learn({ calm: false });
+        expect(roll()[0]).toBe(1);
+    });
+
+    it("plays it from the start when a scene comes in between, and once more when the level is picked again", () => {
+        const roll = film();
+        const { learn } = setup({ value: "high" });
+        const pickAgain = () => {
+            open();
+            at("pointerDown", lineup()!, middle("high"), -50);
+            at("pointerUp", window, middle("high"), -50);
+        };
+        pickAgain();
+        roll(4);
+        const rest = (learn({ calm: true }), head());
+        expect(roll()[0]).toBe(1);
+        learn({ calm: false });
+        expect(roll()[0]).toBeGreaterThan(5);
+        expect(head()).toBe(rest);
+    });
+
+    it("moves one figure in the open selector, the one the pointer or a key comes to", () => {
+        const roll = film();
+        const { onChange } = setup({ value: "low" });
+        open();
+        const calm = [1, 1, 1, 1, 1, 1, 1];
+        const moved = () => roll().map((count, i) => (count > 2 ? i : 0)).filter(Boolean);
+        expect(roll()).toEqual(calm);
+        hover("max");
+        expect(choices()[5].hasAttribute("data-on")).toBe(true);
+        expect(moved()).toEqual([6]);
+        hover("max");
+        expect(roll()).toEqual(calm);
+        // Half way through, the pointer goes on to the next.
+        hover("medium");
+        roll(5);
+        hover("auto");
+        expect(moved()).toEqual([1]);
+        fireEvent.pointerLeave(lineup()!);
+        expect(choices()[2].hasAttribute("data-on")).toBe(true);
+        expect(roll()).toEqual(calm);
+        fireEvent.keyDown(control(), { key: "ArrowUp" });
+        expect(onChange.mock.calls).toEqual([["medium"]]);
+        expect(moved()).toEqual([4]);
+        // The control shows the same once the selector is closed.
+        fireEvent.keyDown(control(), { key: "Escape" });
+        expect(roll()[0]).toBeGreaterThan(5);
+    });
+
+    it("keeps still during a reply and with less movement", () => {
+        const roll = film();
+        const { setValue, learn } = setup({ value: "low", known: { busy: true } });
+        setValue("max");
+        expect(roll()).toEqual([1]);
+        open();
+        hover("high");
+        expect(roll()).toEqual([1, 1, 1, 1, 1, 1, 1]);
+        fireEvent.keyDown(control(), { key: "Escape" });
+        learn({ busy: false });
+        expect(roll()).toEqual([1]);
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+        setValue("medium");
+        open();
+        hover("high");
+        expect(roll()).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    });
+    function watchDrawing() {
         vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
             return {
                 createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
                 putImageData: (image: ImageData) => drawn.set(this, image.data.join()),
             } as unknown as never;
         });
+        vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(function (this: HTMLCanvasElement) {
+            return `data:image/png,${drawn.get(this)}`;
+        });
+    }
+
+    // The browser keeps a canvas on the page in a layer of its own, which slows typing down.
+    it("moves as a plain picture and never puts a canvas on the page", () => {
+        const roll = film();
+        const { setValue } = setup({ value: "low" });
+        open();
+        expect(figures()).toHaveLength(7);
+        expect(document.querySelector("canvas")).toBeNull();
+        fireEvent.keyDown(control(), { key: "Escape" });
+        setValue("max");
+        expect(roll(3)[0]).toBeGreaterThan(1);
+        expect(document.querySelector("canvas")).toBeNull();
+    });
+
+    it("looks round on Auto now and then during a reply, and is still in between and afterwards", () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        const roll = film();
+        const { learn } = setup({ value: "auto", known: { busy: true } });
+        const calm = head();
+        expect(roll()[0]).toBeGreaterThan(2);
+        expect(head()).toBe(calm);
+        act(() => void vi.advanceTimersByTime(10_000));
+        expect(roll()[0]).toBeGreaterThan(2);
+        learn({ busy: false });
+        expect(vi.getTimerCount()).toBe(0);
+        expect(roll()).toEqual([1]);
+    });
+
+    it("looks round for no age, and not with less movement", () => {
+        const roll = film();
+        render(<ComposerPreview effort="auto" generating />);
+        expect(roll()[0]).toBeGreaterThan(2);
+        cleanup();
+        render(<ComposerPreview effort="high" generating />);
+        expect(roll()).toEqual([1]);
+        cleanup();
+        vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+        render(<ComposerPreview effort="auto" generating />);
+        expect(roll()).toEqual([1]);
+    });
+
+    it("leaves nothing running when it goes away in the middle of a move", () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        const roll = film();
+        setup({ value: "auto", known: { busy: true } });
+        roll(3);
+        expect(frames.size).toBe(1);
+        cleanup();
+        expect(frames.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("changes with the name at once and doesn't wait for the film", async () => {
+        watchDrawing();
         const load = vi.fn(() => new Promise<void>(() => {}));
         vi.stubGlobal("Image", class { src = ""; decode = load; });
-        const head = () => drawn.get(document.querySelector<HTMLCanvasElement>(".effort-figure canvas")!);
         const name = () => document.querySelector(".effort-word [data-on]")!.textContent;
 
         const saved = render(<ComposerPreview effort="high" />);

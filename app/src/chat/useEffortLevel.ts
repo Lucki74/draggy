@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { allowedEfforts, EFFORT_ORDER, supportedEfforts } from "../ai/effort";
 import { EFFORT_LABELS, effortName } from "../settings/pages";
+import { AUTO } from "./effortStory";
 import type { AppMode } from "../app/modes";
 import type { EffortLevel } from "../types";
 import { keyLabel } from "../ui/shortcuts";
@@ -16,8 +17,6 @@ export interface EffortControlProps {
     allowMaxInChat: boolean;
     /** The level the endpoint runs at when none is asked for, in its own word. */
     endpointDefault?: string | null;
-    /** The model was seen thinking without being asked to, so Auto is not off. */
-    thinksUnasked?: boolean;
     /** The provider takes tools from this model only with thinking off, so no level is sent. */
     toolsStopThinking?: boolean;
     /** The same, but found out from a refusal: only Auto gives thinking up. Undefined until the model is known. */
@@ -34,19 +33,24 @@ export interface EffortControlProps {
     tight: boolean;
     /** The level that is already on was picked once more: show its scene again. */
     onAgain?: () => void;
+    /** A reply is being written. */
+    busy?: boolean;
+    /** The scene of a level plays in the box: the small figure waits until it is over. */
+    calm?: boolean;
+    /** The selector opened or closed. */
+    onMenu?: (open: boolean) => void;
 }
 
 /** A level's place on the slider: Auto is one below Off. */
-export const placeOf = (level: EffortLevel) => (level === "auto" ? -1 : EFFORT_ORDER.indexOf(level));
+export const placeOf = (level: EffortLevel) => (level === "auto" ? AUTO : EFFORT_ORDER.indexOf(level));
 export const levelAt = (place: number): EffortLevel => (place < 0 ? "auto" : EFFORT_ORDER[Math.min(TOP, Math.round(place))]);
 
-/** How old the animal is, 0 to 4. On Auto the model decides: the age of the level its endpoint names, the hatchling for one
- * that thinks at a level nobody names, and the egg while nothing is known. */
-export function effortAge({ value, endpointDefault, thinksUnasked, toolsStopThinking, toolsStopAuto }: Pick<EffortControlProps, "value" | "endpointDefault" | "thinksUnasked" | "toolsStopThinking" | "toolsStopAuto">): number {
-    if (value !== "auto") return placeOf(value);
+/** The level Auto is known to come to for this model: Off where its provider takes no thinking beside tools, else the one its
+ * endpoint names. Null where nobody says, also for a model that was seen thinking: then the robot dragon picks any. */
+export function autoLevel({ endpointDefault, toolsStopThinking, toolsStopAuto }: Pick<EffortControlProps, "endpointDefault" | "toolsStopThinking" | "toolsStopAuto">): number | null {
     if (toolsStopThinking || toolsStopAuto) return 0;
     const named = endpointDefault ? supportedEfforts([endpointDefault])?.[0] : undefined;
-    return named ? placeOf(named) : thinksUnasked ? 1 : 0;
+    return named ? placeOf(named) : null;
 }
 
 /** Which levels can be had, the keys, the notes on a locked Max and on tools, and what a screen reader hears. */

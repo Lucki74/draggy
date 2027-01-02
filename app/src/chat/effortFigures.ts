@@ -1,75 +1,129 @@
-import { createReel, createRest, createScreen, type PixelTheme, type Screen } from "./effortPixels";
-import { FACES, HEADS } from "./effortSprites";
-
-/** Cells of the figure's place in the control. The rows reach above it, for a hop. */
-export const HEAD_COLS = HEADS[0][0].length;
-export const HEAD_ROWS = HEADS[0].length + 3;
-/** Cells of one level's place among all five. */
-export const FACE_COLS = 33;
-const FACE_ROWS = FACES[0].length + 2;
+import { ABOVE, actOf, drawPose, GLANCE, HEAD_COLS, HEAD_ROWS, headOf, SIDE, type Pose } from "./effortActs";
+import { createReel, createScreen, type PixelTheme, type Screen } from "./effortPixels";
+import { AUTO } from "./effortStory";
 
 /** All cells of a figure in one tone. */
-const shape = (lines: readonly string[], tone: string) => lines.map((line) => line.replace(/[^.]/g, tone));
-/** A level that is not on, or one that Auto leaves to the model: its figure in two quiet tones, dark lines and all. */
-const quiet = (lines: readonly string[], dark: boolean) => lines.map((line) => line.replace(/[^.]/g, (tone) => (dark ? ("OD".includes(tone) ? "O" : "D") : "ODM".includes(tone) ? "X" : "H")));
+export const shape = (lines: readonly string[], tone: string) => lines.map((line) => line.replace(/[^.]/g, tone));
+/** A level that is not on: its figure in two quiet tones, dark lines and all. */
+export const quiet = (lines: readonly string[], dark: boolean) => lines.map((line) => line.replace(/[^.]/g, (tone) => (dark ? ("OD".includes(tone) ? "O" : "D") : "ODM".includes(tone) ? "X" : "H")));
 
 /** Rows a figure stands above its floor, picture by picture: it jumps up to a higher level and drops down to a lower one. */
-const UP = [0, 1, 3, 3, 1, -1, 0, 1, 0];
+export const HOP = [0, 1, 3, 3, 1, -1, 0, 1, 0];
 const DOWN = [0, 3, 1, -2, -1, 0];
 
-function stand(screen: Screen, lines: readonly string[], middle: number, up: number, flip: boolean) {
-    const width = lines[0].length;
-    const x = Math.round(middle - width / 2);
-    // Below its floor it is pressed together instead: the lowest rows are gone.
-    screen.sprite(up < 0 ? lines.slice(0, up) : lines, flip ? screen.cols - x - width : x, screen.rows - lines.length - up, flip);
-}
+/** One figure turns into another and lands. */
+const change = (from: number, to: number): Pose[] =>
+    (to > from || to === AUTO ? HOP : DOWN).map((up, i) => ({ up, head: i === 0 ? headOf(from) : undefined, flash: i < 2 }));
 
-/** What the control shows: an age, and whether the model decides it on Auto, which draws it quietly. */
-export interface Look { age: number; auto: boolean }
+/** From one look round to the next, ms. In between it is still. */
+const GLANCE_EVERY = 10000;
 
-/** The figure in the control. Draws a still picture, and moves only while the level changes. */
-export function createFigure(canvas: HTMLCanvasElement, picture: HTMLImageElement, theme: () => PixelTheme, look: Look) {
-    const screen = createScreen(canvas, { cols: HEAD_COLS, rows: HEAD_ROWS });
-    const shown = createRest(canvas, picture);
-    let from = look;
-    let to = look;
-    const draw = (frame: number) => {
-        const way = to.age > from.age || (to.age === from.age && from.auto) ? UP : DOWN;
-        const calm = to.auto ? quiet(HEADS[to.age], theme().dark) : HEADS[to.age];
-        const lines = frame === 0 ? shape(HEADS[from.age], "L") : frame === 1 ? shape(HEADS[to.age], "L") : calm;
+/** A small figure, in the control or in the open selector. Its canvas stays out of the page.
+ * There it would be a layer of its own to the browser, and slow down the keys typed beside it. */
+export function createFigure(picture: HTMLImageElement, theme: () => PixelTheme, place: number, lit: boolean) {
+    const canvas = document.createElement("canvas");
+    const screen = createScreen(canvas, { cols: SIDE + HEAD_COLS + SIDE, rows: ABOVE + HEAD_ROWS });
+    let poses: readonly Pose[] = [];
+    let dark = true;
+    let timer = 0;
+    /** What it can do is still to be shown, for which it has to be let. */
+    let wanted = false;
+    let calm = false;
+    let acting = false;
+
+    const put = (pose: Pose) => {
+        const lines = drawPose(place, pose);
         screen.clear();
-        stand(screen, lines, screen.cols / 2, way[frame] ?? 0, getComputedStyle(canvas).direction === "rtl");
+        screen.sprite(lit ? lines : quiet(lines, dark), 0, 0, getComputedStyle(picture).direction === "rtl");
         screen.show();
-        const more = frame < way.length - 1;
-        if (more) shown.move();
-        else shown.rest();
-        return more;
+        picture.src = canvas.toDataURL();
     };
-    const reel = createReel(draw);
+    const rest = () => put({});
+    const reel = createReel((frame) => {
+        if (frame < poses.length - 1) {
+            put(poses[frame]);
+            return true;
+        }
+        acting = false;
+        if (!next()) rest();
+        return false;
+    });
+    const play = (what: readonly Pose[]) => {
+        poses = what;
+        reel.play();
+    };
+    /** Does what it can do, if that is still to come. */
+    function next() {
+        if (!wanted || calm || reel.running) return false;
+        wanted = false;
+        acting = true;
+        play(actOf(place));
+        return true;
+    }
+    const look = () => { if (place === AUTO && !reel.running) play(GLANCE); };
+    const stop = () => {
+        reel.stop();
+        acting = false;
+        rest();
+    };
     const paint = () => {
+        const now = theme();
+        dark = now.dark;
         screen.resize();
-        screen.theme(theme());
-        if (!reel.running) draw(Infinity);
+        picture.style.width = canvas.style.width;
+        picture.style.height = canvas.style.height;
+        screen.theme(now);
+        if (!reel.running) rest();
     };
     return {
-        show(next: Look, still: boolean) {
-            if (next.age === to.age && next.auto === to.auto) return;
-            [from, to] = [to, next];
-            reel.stop();
-            paint();
-            if (!still) reel.play();
+        /** Another level, with or without the hop from one to the other. */
+        show(to: number, hop: boolean) {
+            if (to === place) return;
+            const poses = change(place, to);
+            place = to;
+            stop();
+            if (hop) play(poses);
+        },
+        /** Full colour, or the quiet tones of a level that is not on. */
+        light(on: boolean) {
+            if (on === lit) return;
+            lit = on;
+            if (!reel.running) rest();
+        },
+        /** Shows what it can do, as soon as it has landed and may. */
+        act() {
+            wanted = true;
+            next();
+        },
+        /** Something else has the attention. What it was doing comes again afterwards. */
+        calm(on: boolean) {
+            calm = on;
+            if (on && acting) {
+                stop();
+                wanted = true;
+            }
+            next();
+        },
+        /** A reply runs: nothing moves but the robot dragon, which looks round now and then. */
+        busy(on: boolean) {
+            window.clearInterval(timer);
+            if (!on) return;
+            wanted = false;
+            if (acting) stop();
+            look();
+            timer = window.setInterval(look, GLANCE_EVERY);
         },
         paint,
-        destroy: () => reel.stop(),
+        destroy() {
+            window.clearInterval(timer);
+            reel.stop();
+        },
     };
 }
 
-/** All five side by side, the chosen one in full colour and `up` cells off the floor. */
-export function drawLineup(canvas: HTMLCanvasElement, theme: PixelTheme, chosen: number, up: number) {
-    const screen = createScreen(canvas, { cols: FACE_COLS * 5, rows: FACE_ROWS });
-    const flip = getComputedStyle(canvas).direction === "rtl";
-    screen.resize();
-    screen.theme(theme);
-    FACES.forEach((lines, level) => stand(screen, level === chosen ? lines : quiet(lines, theme.dark), (level + 0.5) * FACE_COLS, level === chosen ? up : 0, flip));
-    screen.show();
+/** Four corners round a figure: the robot dragon has it in view. */
+export function drawCorners(screen: Screen, x: number, y: number, width: number, height: number) {
+    for (const [i, j] of [[0, 0], [1, 0], [2, 0], [0, 1], [0, 2]]) {
+        for (const left of [x + i, x + width - 1 - i]) for (const top of [y + j, y + height - 1 - j]) screen.ink(left, top, "X");
+    }
 }

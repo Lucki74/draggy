@@ -37,8 +37,6 @@ export interface ModelInfo {
   defaultEffort?: string | null;
   /** With tools it answers without thinking on Auto, since its endpoint was seen to refuse the two together. */
   toolsStopAuto?: boolean;
-  /** It was seen thinking without being asked to, so on Auto it thinks. */
-  thinksUnasked?: boolean;
   /** When its server last refused tools and answered without them, in the last day. */
   toolsRefusedAt?: number;
   /** Its provider takes tools from it only with thinking off. */
@@ -323,7 +321,6 @@ function detectedModelInfo(model: string): Promise<ModelInfo | null> {
             efforts: found.efforts ?? null,
             defaultEffort: found.defaultEffort ?? null,
             toolsStopAuto: found.toolsStopAuto,
-            thinksUnasked: found.thinksUnasked,
             toolsRefusedAt: found.toolsRefusedAt,
             toolsStopThinking: found.toolsStopThinking,
             parameterCount: null,

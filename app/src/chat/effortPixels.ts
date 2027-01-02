@@ -70,6 +70,12 @@ export function cellSize() {
     return Math.max(1, Math.round(CELL * dpr)) / dpr;
 }
 
+/** From a place on the screen to the next whole pixel of the screen, CSS px. Cells that begin inside a pixel get ragged edges. */
+export function toPixel(at: number) {
+    const dpr = window.devicePixelRatio || 1;
+    return Math.round(at * dpr) / dpr - at;
+}
+
 /** A canvas with one pixel per cell, stretched with hard edges. Nothing here is ever blended.
  * Without a size it covers its parent. */
 export function createScreen(canvas: HTMLCanvasElement, size?: { cols: number; rows: number }) {
@@ -88,6 +94,11 @@ export function createScreen(canvas: HTMLCanvasElement, size?: { cols: number; r
         resize() {
             const box = canvas.parentElement!;
             screen.cell = cellSize();
+            if (!size) {
+                const { left, top, width } = box.getBoundingClientRect();
+                const scale = width / box.offsetWidth || 1;
+                canvas.style.translate = `${toPixel(left) / scale}px ${toPixel(top) / scale}px`;
+            }
             const cols = size?.cols ?? Math.ceil(box.clientWidth / screen.cell);
             const rows = size?.rows ?? Math.ceil(box.clientHeight / screen.cell);
             if (cols === screen.cols && rows === screen.rows) return false;
@@ -156,28 +167,6 @@ export function createScreen(canvas: HTMLCanvasElement, size?: { cols: number; r
     return screen;
 }
 export type Screen = ReturnType<typeof createScreen>;
-
-/** Shows a canvas that has come to rest as a plain picture. A canvas is a layer of its own to the browser, even when nothing
- * on it moves, and then every key typed beside it shows a frame later. */
-export function createRest(canvas: HTMLCanvasElement, picture: HTMLImageElement) {
-    const show = (resting: boolean) => {
-        picture.hidden = !resting;
-        canvas.hidden = resting;
-    };
-    show(false);
-    return {
-        rest() {
-            picture.onload = () => show(true);
-            picture.style.width = canvas.style.width;
-            picture.style.height = canvas.style.height;
-            picture.src = canvas.toDataURL();
-        },
-        move() {
-            picture.onload = null;
-            show(false);
-        },
-    };
-}
 
 /** Calls `draw` with the number of the picture, twelve times a second, until it says it is done. */
 export function createReel(draw: (frame: number) => boolean) {

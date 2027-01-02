@@ -2,6 +2,7 @@ import hatchling from "../assets/effort-hatchling.webp?url";
 import baby from "../assets/effort-baby.webp?url";
 import young from "../assets/effort-young.webp?url";
 import dragon from "../assets/effort-dragon.webp?url";
+import robot from "../assets/effort-robot.webp?url";
 
 /** The animal's films. One grey picture each, without loss: pictures side by side, tone n of the seven stored as the grey n x 36.
  * `stand` and `ground` are the column and the row its foot stands on; no `ground` for the dragon, which hangs in the air. */
@@ -11,6 +12,7 @@ export const EFFORT_FILMS = {
         baby: { url: baby, cols: 200, rows: 84, across: 8, stand: 80, ground: 80 },
         young: { url: young, cols: 200, rows: 84, across: 8, stand: 80, ground: 80 },
         dragon: { url: dragon, cols: 480, rows: 126, across: 8, stand: 281, ground: null },
+        robot: { url: robot, cols: 200, rows: 84, across: 8, stand: 80, ground: 80 },
     },
     parts: {
         hatch: { film: "hatchling", start: 0, count: 13 },
@@ -27,6 +29,9 @@ export const EFFORT_FILMS = {
         become: { film: "dragon", start: 0, count: 12 },
         dragon: { film: "dragon", start: 12, count: 38 },
         dragonShort: { film: "dragon", start: 50, count: 26 },
+        wake: { film: "robot", start: 0, count: 6 },
+        look: { film: "robot", start: 6, count: 10 },
+        nod: { film: "robot", start: 16, count: 16 },
     },
 } as const;
 export type FilmName = keyof typeof EFFORT_FILMS.films;

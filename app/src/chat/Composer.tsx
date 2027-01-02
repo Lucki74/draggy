@@ -3,7 +3,7 @@ import React, { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, u
 import { WorkTab } from "./WorkTab";
 import { EffortBackdropPixel } from "./EffortBackdropPixel";
 import { EffortPixelControl } from "./EffortPixelControl";
-import { effortAge } from "./useEffortLevel";
+import { autoLevel } from "./useEffortLevel";
 import { TOOL_BUTTON } from "./toolButton";
 import { WebSwitch } from "./WebSwitch";
 import ContextWheel from "./ContextWheel";
@@ -421,6 +421,9 @@ export function Composer({
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
     /** How often the level that is already on was picked again. */
     const [effortAgain, setEffortAgain] = useState(0);
+    // The selector and the scene in the box take turns: one waits while the other moves.
+    const [effortMenu, setEffortMenu] = useState(false);
+    const [effortScene, setEffortScene] = useState(false);
     // Ctrl+Shift+E and /think step to the next level; the animal in the box grows or shrinks with it.
     const stepEffort = () => {
         const next = nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat });
@@ -742,7 +745,6 @@ export function Composer({
         mode: surface,
         allowMaxInChat: settings.allowMaxInChat,
         endpointDefault: modelInfo?.defaultEffort,
-        thinksUnasked: modelInfo?.thinksUnasked,
         toolsStopThinking,
         toolsStopAuto: modelInfo ? modelInfo.toolsStopAuto === true : undefined,
         unavailable: thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined,
@@ -905,7 +907,7 @@ export function Composer({
                     onSubmit={handleSubmit}
                     className="relative rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
-                    <EffortBackdropPixel level={settings.effort} age={effortAge(effortProps)} again={effortAgain} quiet={thinkingUnavailable} />
+                    <EffortBackdropPixel level={settings.effort} known={autoLevel(effortProps)} again={effortAgain} quiet={thinkingUnavailable} hold={effortMenu} onPlay={setEffortScene} />
                     <div className="relative flex flex-col">
                         <div className="overflow-hidden rounded-t-lg flex-shrink-0">
                             <RemoteFilesNotice
@@ -1205,7 +1207,7 @@ export function Composer({
                                         t={t}
                                     />
                                 )}
-                                <EffortPixelControl tight={tightToolbar} onAgain={() => setEffortAgain((times) => times + 1)} {...effortProps} />
+                                <EffortPixelControl tight={tightToolbar} busy={chat.isGenerating} calm={effortScene} onMenu={setEffortMenu} onAgain={() => setEffortAgain((times) => times + 1)} {...effortProps} />
                             </div>
                             {onPickPersona && Boolean(settings.personas?.length) && (
                                 <PersonaPicker personas={settings.personas!} activeId={personaId} onPick={onPickPersona} t={t} />
