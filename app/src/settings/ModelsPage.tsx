@@ -15,6 +15,7 @@ import SamplingPresets from "./SamplingPresets";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
 import { IncompleteModelRow } from "./IncompleteModelRow";
+import { imageFailure } from "../ai/engineErrors";
 import { useImageEngine } from "../images/useImageEngine";
 import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { isEmbeddingModel, isImageModel, selectableModels } from "../modelKinds";
@@ -123,6 +124,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
 
   // Said before gigabytes are fetched for an engine that cannot start on this Mac.
   const needsMacos = imageEngine.needsMacos ? fill(t("imageNeedsMacos"), { version: String(imageEngine.needsMacos) }) : "";
+  const setupProblem = imageEngine.setupFailure ? imageFailure(imageEngine.setupFailure) : "";
   const [imageRefused, setImageRefused] = useState(false);
   const pull = (reference: string, image: boolean) => {
     const refused = image && needsMacos !== "";
@@ -218,7 +220,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
       </Group>
 
       <Group title={t("capabilityImageGeneration")}>
-        <Row label={t("imageModel")} description={[imageNote, needsMacos].filter(Boolean).join(" ") || undefined}>
+        <Row label={t("imageModel")} description={[imageNote, needsMacos || setupProblem].filter(Boolean).join(" ") || undefined}>
           {imageModels.length === 0 && cloudImage.length === 0 && !imageNote ? (
             <p className="text-[0.8125rem] text-text-tertiary">{t("cloudImageEmpty")}</p>
           ) : (

@@ -3634,7 +3634,7 @@ declare global {
       sd?: {
         status: () => Promise<ImageEngineStatus>;
         configure: (options: { model: string; resolution?: string; cloud?: { provider: string; model: string } | null }) => Promise<{ success: boolean }>;
-        setupEngine: () => Promise<{ success: boolean; runner?: string; kind?: string; error?: string }>;
+        setupEngine: () => Promise<{ success: boolean; runner?: string; kind?: string; error?: string; params?: Record<string, string> }>;
         downloadRepo: (reference: string) => Promise<{ success: boolean; cancelled?: boolean; error?: string }>;
         cancelDownload: (id: string) => Promise<{ success: boolean }>;
         deleteModel: (id: string) => Promise<{ success: boolean; error?: string }>;
