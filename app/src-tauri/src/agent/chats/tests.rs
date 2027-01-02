@@ -42,6 +42,8 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Turns that start real hooks wait out the hooks' 60 s timeout, since a loaded Windows runner has taken over ten
 /// seconds to start a shell.
 const HOOK_WAIT: Duration = Duration::from_secs(60);
+/// For a test that makes hundreds of databases: on a busy disk a single write has taken 18 seconds.
+const DISK_WAIT: Duration = Duration::from_secs(60);
 const CHAT: &str = "chat-1";
 
 struct NoBrowser;
@@ -2175,7 +2177,8 @@ fn every_stored_shape_either_keeps_every_field_through_a_send_or_is_refused_unto
             let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
                 continue;
             };
-            let harness = Harness::new(vec![text_reply("Answer.")]);
+            let mut harness = Harness::new(vec![text_reply("Answer.")]);
+            harness.wait = DISK_WAIT;
             let Some(id) = chat.id.clone() else {
                 continue;
             };
