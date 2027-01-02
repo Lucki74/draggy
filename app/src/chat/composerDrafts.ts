@@ -183,7 +183,12 @@ export async function restoreDraftFiles(): Promise<void> {
     if (sessionStorage.getItem(FILES_KEY) === null) return;
     sessionStorage.removeItem(FILES_KEY);
     const saved = await window.draggy?.db?.get(FILES_KEY);
-    const files = JSON.parse(saved?.value || "{}") as Record<string, Attachment[]>;
+    if (!saved?.success) {
+      // Unread is not "none": the copy stays, for the next reload to give back.
+      sessionStorage.setItem(FILES_KEY, "kept");
+      throw new Error(saved?.error);
+    }
+    const files = JSON.parse(saved.value || "{}") as Record<string, Attachment[]>;
     // Pasted text also survives by itself, so its card may be back already.
     const same = (one: Attachment) => (other: Attachment) => one.type === other.type && one.name === other.name && one.content === other.content;
     for (const [key, kept] of Object.entries(files)) {

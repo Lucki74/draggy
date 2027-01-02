@@ -520,6 +520,28 @@ describe("a card after a restart", () => {
     sessionStorage.clear();
   });
 
+  it("comes back at the next reload when it could not be read at this one", async () => {
+    installFakeDraggyApi();
+    let locked = false;
+    let kept = "";
+    Object.assign(window.draggy!.db!, {
+      get: async () => (locked ? { success: false, error: "database is locked" } : { success: true, value: kept }),
+      set: async (_key: string, value: string) => ((kept = value), { success: true }),
+    });
+    const plan: Attachment = { name: "plan.txt", type: "text/plain", content: "plan" };
+    updateDraft("draft_c1", () => ({ files: [plan] }));
+    expect(await keepDraftFiles()).toBe(true);
+    for (const [unread, files] of [[true, []], [false, [plan]]] as const) {
+      locked = unread;
+      vi.resetModules();
+      const drafts = await import("../chat/composerDrafts");
+      await drafts.restoreDraftFiles();
+      expect(drafts.readDraft("draft_c1").files).toEqual(files);
+    }
+    clearFakeDraggyApi();
+    sessionStorage.clear();
+  });
+
   const pasteInto = (key: string, length: number) => updateDraft(key, () => ({ files: [pastedFile("x".repeat(length), t)] }));
   const savedCards = () => Object.keys(localStorage).filter((key) => key.endsWith("_pasted")).sort();
 
