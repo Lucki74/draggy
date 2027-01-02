@@ -137,6 +137,20 @@ describe("MermaidBlock", () => {
     delete (window as unknown as { draggy?: unknown }).draggy;
   });
 
+  it("says nothing when the save is cancelled", async () => {
+    const exportChat = vi.fn().mockResolvedValue({ saved: false });
+    (window as unknown as { draggy: unknown }).draggy = { exportChat };
+    render_.mockResolvedValue({ ok: true, svg: SVG });
+    render(<MermaidBlock source={SOURCE} />);
+    await screen.findByRole("img");
+    const save = screen.getByRole("button", { name: "Save SVG" }) as HTMLButtonElement;
+    fireEvent.click(save);
+    await waitFor(() => expect(exportChat).toHaveBeenCalledOnce());
+    await waitFor(() => expect(save.disabled).toBe(false));
+    expect(screen.queryByText(/Could not complete that action/)).toBeNull();
+    delete (window as unknown as { draggy?: unknown }).draggy;
+  });
+
   it("shows a failure note when the save dialog cannot run", async () => {
     (window as unknown as { draggy: unknown }).draggy = { exportChat: vi.fn().mockRejectedValue(new Error("no ipc")) };
     render_.mockResolvedValue({ ok: true, svg: SVG });

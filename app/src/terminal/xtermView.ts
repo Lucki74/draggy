@@ -1,5 +1,7 @@
 import type { Terminal } from "@xterm/xterm";
 import { logSwallow } from "../logger";
+import { letterKey, onMac } from "../ui/shortcuts";
+import { copyText } from "../utils";
 
 /** One xterm instance on a container. Kept apart from the pane so the pane can be tested with this
  * module replaced. */
@@ -49,8 +51,15 @@ export async function createTerminalView(container: HTMLElement, options: Termin
   terminal.loadAddon(fitAddon);
   terminal.open(container);
 
-  // Only a person's keys reach the shell. A script that dispatches a key event is not one.
-  terminal.attachCustomKeyEventHandler((event) => event.isTrusted);
+  terminal.attachCustomKeyEventHandler((event) => {
+    // Only a person's keys reach the shell. A script that dispatches a key event is not one.
+    if (!event.isTrusted) return false;
+    // Ctrl+C belongs to the shell, so copying takes Shift with it, as in other terminals. A Mac has Command for it.
+    if (onMac() || !event.ctrlKey || !event.shiftKey || event.altKey || letterKey(event) !== "c" || !terminal.hasSelection()) return true;
+    event.preventDefault();
+    if (event.type === "keydown") void copyText(terminal.getSelection());
+    return false;
+  });
   terminal.onData((data) => options.onInput(data));
 
   return {

@@ -116,6 +116,10 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
 
   if (!open || !src) return null;
 
+  const endDrag = () => {
+    drag.current = null;
+    setDragging(false);
+  };
   const percent = Math.round(view.scale * 1000) / 10;
 
   // In the body, so no transformed ancestor in the chat can shrink the full-screen box to its own size.
@@ -125,7 +129,7 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
       role="dialog"
       aria-modal="true"
       tabIndex={-1}
-      aria-label={alt || "Image preview"}
+      aria-label={alt || uiText("lightboxTitle")}
       className="fixed inset-x-0 bottom-0 top-10 z-[120] flex flex-col bg-black/85 backdrop-blur-xs fade-in select-none"
     >
       <div
@@ -151,10 +155,8 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
           if (Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) > 3) moved.current = true;
           setView(clampPan({ ...start.from, x: start.from.x + e.clientX - start.x, y: start.from.y + e.clientY - start.y }, natural, boxSize()));
         }}
-        onPointerUp={() => {
-          drag.current = null;
-          setDragging(false);
-        }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
       >
         <img
           src={src}

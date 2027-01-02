@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import {
-  MAX_CUSTOM_ARGS_BYTES,
   MAX_CUSTOM_FILE_BYTES,
   expandCustomCommand,
   parseCustomFile,
@@ -65,11 +64,9 @@ describe("renderCustomBody", () => {
 });
 
 describe("expandCustomCommand", () => {
-  it("sends a line unchanged when its arguments pass the size cap", () => {
-    const long = "x".repeat(MAX_CUSTOM_ARGS_BYTES + 1);
-    expect(expandCustomCommand(`/review ${long}`, [review])).toBe(`/review ${long}`);
-    const fits = "y".repeat(MAX_CUSTOM_ARGS_BYTES);
-    expect(expandCustomCommand(`/review ${fits}`, [review])).toContain(fits);
+  it("sends the command's prompt with a text of any length", () => {
+    const long = "x".repeat(100_000);
+    expect(expandCustomCommand(`/review ${long}`, [review])).toBe(`Review ${long} carefully.`);
   });
 
   it("expands a command line into its prompt", () => {

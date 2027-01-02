@@ -50,6 +50,38 @@ describe("what it shows", () => {
 });
 
 describe("the user steering it", () => {
+  it("leaves the Enter that confirms a Japanese or Chinese word to the step's text", () => {
+    const { onChange } = panel();
+    const field = screen.getByDisplayValue("Test it");
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "テスト" } });
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+    expect(document.activeElement).toBe(field);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it("says that a plan of 20 steps is full instead of ignoring the next one", () => {
+    panel({ items: parsePlan(Array.from({ length: 20 }, (_, at) => `[ ] Step ${at}`).join("\n")) });
+    const field = screen.getByRole("textbox", { name: "Add a step" }) as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    expect(field.placeholder).toBe("A plan holds up to 20 steps");
+  });
+
+  it("keeps the Escape that leaves a step from stopping the answer", () => {
+    const { onChange } = panel({ running: true });
+    const stop = vi.fn();
+    document.addEventListener("keydown", stop);
+    const field = screen.getByDisplayValue("Test it");
+    fireEvent.change(field, { target: { value: "Test it twice" } });
+    fireEvent.keyDown(field, { key: "Escape" });
+    document.removeEventListener("keydown", stop);
+    expect(stop).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Test it")).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("ticks a step off", () => {
     const { onChange } = panel();
 

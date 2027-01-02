@@ -69,9 +69,10 @@ function ChangedFile({ workspaceId, change, startsOpen, revision }: ChangedFileP
 function CommitDialog({ workspaceId, files, onClose, onDone }: { workspaceId: string; files: GitChange[]; onClose: () => void; onDone: () => void }) {
   const { connection, t, fail } = useRemoteTools();
   const [message, setMessage] = useState("");
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set());
+  // What was there when the dialog opened. A file that changes later is listed without a tick.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(files.map((file) => file.path)));
   const [busy, setBusy] = useState(false);
-  const paths = files.map((file) => file.path).filter((path) => !left.has(path));
+  const paths = files.map((file) => file.path).filter((path) => picked.has(path));
 
   const commit = async () => {
     setBusy(true);
@@ -85,9 +86,9 @@ function CommitDialog({ workspaceId, files, onClose, onDone }: { workspaceId: st
     }
   };
   const toggle = (path: string) => {
-    const next = new Set(left);
+    const next = new Set(picked);
     if (!next.delete(path)) next.add(path);
-    setLeft(next);
+    setPicked(next);
   };
 
   return (
@@ -109,7 +110,7 @@ function CommitDialog({ workspaceId, files, onClose, onDone }: { workspaceId: st
       <div className="r-picks">
         {files.map((file) => (
           <label key={file.path}>
-            <input type="checkbox" checked={!left.has(file.path)} onChange={() => toggle(file.path)} />
+            <input type="checkbox" checked={picked.has(file.path)} onChange={() => toggle(file.path)} />
             <span>{file.path}</span>
           </label>
         ))}

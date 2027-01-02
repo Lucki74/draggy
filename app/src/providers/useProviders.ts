@@ -135,6 +135,18 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     scanning: scanState.phase === "scanning",
     scan,
     add: (input: Parameters<Api["add"]>[0]) => change((p) => p.add(input)),
+    /** Adds a server with its key and switches it on, in one change: the list is read again only once all of it is done.
+     * A key that can't be saved takes the server back out. */
+    addWithKey: (input: Parameters<Api["add"]>[0], key: string) =>
+      change(async (p) => {
+        const added = await p.add(input);
+        if (!added.success) return added;
+        const { id } = added.instance;
+        const stored = await p.setKey(id, key).catch((error: unknown) => ({ success: false as const, error: { kind: "provider-unknown-error" as const, message: String(error) } }));
+        if (stored.success) return p.update(id, { enabled: true });
+        await p.remove(id);
+        return stored;
+      }),
     update: (id: string, patch: Parameters<Api["update"]>[1]) => change((p) => p.update(id, patch)),
     remove: (id: string) => change((p) => p.remove(id)),
     setKey: (id: string, key: string) => change((p) => p.setKey(id, key)),

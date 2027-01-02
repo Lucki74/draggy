@@ -468,8 +468,8 @@ describe("what stays text in the message box", () => {
     stays("/image ", "a harbour at dawn, ".repeat(200));
   });
 
-  it("is what a project's own command works on, up to the size such a command takes", () => {
-    const expand = (text: string) => (text.startsWith("/review ") && text.length < 8000 ? "Review it" : text);
+  it("is what a project's own command works on, up to the size that reads better on a card", () => {
+    const expand = (text: string) => (text.startsWith("/review ") ? "Review it" : text);
     expect(cardText("y".repeat(4000), { before: "/review ", after: "" }, expand)).toBeNull();
     expect(cardText("y".repeat(9000), { before: "/review ", after: "" }, expand)).toHaveLength(9000);
   });

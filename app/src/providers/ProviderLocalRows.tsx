@@ -121,13 +121,11 @@ export function DiscoveredRow({ server, providers, pane, t }: { server: Discover
     if (blocked) return;
     setBusy(true);
     const label = UNNAMED.has(server.type) ? `${server.name} (:${server.port})` : undefined;
-    const added = await providers.add({ type: server.type, label, baseUrl: server.baseUrl });
+    const input = { type: server.type, label, baseUrl: server.baseUrl };
+    const added = server.needsKey ? await providers.addWithKey(input, key.trim()) : await providers.add(input);
     setFailed(!added.ok);
-    if (added.ok && added.instance) {
-      const stored = !server.needsKey || (await providers.setKey(added.instance.id, key.trim())).ok;
-      if (stored) await providers.update(added.instance.id, { enabled: true });
-    }
-    setKey("");
+    if (added.ok && added.instance && !server.needsKey) await providers.update(added.instance.id, { enabled: true });
+    if (added.ok) setKey("");
     setBusy(false);
   };
   const toggle = <Toggle checked={false} disabled={blocked} onChange={() => void turnOn()} label={server.name} />;

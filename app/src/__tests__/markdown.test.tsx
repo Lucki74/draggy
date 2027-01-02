@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { setUiLanguage } from "../i18n";
 import ReactMarkdown from "react-markdown";
 import {
   DOCUMENT_REMARK_PLUGINS,
@@ -35,6 +36,17 @@ describe("Markdown alert callouts", () => {
     expect(screen.getByText("Warning")).toBeTruthy();
     expect(screen.getByText("Install from official sources only.")).toBeTruthy();
     expect(screen.queryByText(/\[!WARNING\]/)).toBeNull();
+  });
+
+  it("writes a callout's title in the language of the interface", () => {
+    setUiLanguage("fr");
+    render(
+      <ReactMarkdown remarkPlugins={DOCUMENT_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+        {"> [!WARNING]\n> Pas de panique."}
+      </ReactMarkdown>,
+    );
+    setUiLanguage("en");
+    expect(screen.getByText("Avertissement")).toBeTruthy();
   });
 
   it("renders NOTE, TIP, IMPORTANT, and CAUTION callouts", () => {

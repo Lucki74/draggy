@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import StatisticsTab from "../stats/StatisticsTab";
 import { translations } from "../translations";
 import { bucketKey } from "../stats/statistics";
+import { setDisplayMoney, US_DOLLARS } from "../stats/displayMoney";
 import { setUiLanguage } from "../i18n";
 import type { AccountStatus, MetricGroup, MetricSummary, ProviderInstance } from "../types";
 import { FIRST_LOAD } from "./helpers/waits";
@@ -89,6 +90,7 @@ beforeEach(() => {
 afterEach(() => {
   setUiLanguage("en");
   cleanup();
+  setDisplayMoney(US_DOLLARS);
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
@@ -263,5 +265,22 @@ describe("the Statistics tab", () => {
       expect(grid.contains(reset)).toBe(true);
       cleanup();
     }
+  });
+
+  it("writes the chart's scale in full in yen, and without cents in dollars", async () => {
+    const paid = { ...today, groups: [group("@anthropic/claude-sonnet-4-5", { costMicros: 20_000_000 })] };
+    const scale = async () => {
+      await element('tr[data-model="@anthropic/claude-sonnet-4-5"]');
+      return [...document.querySelectorAll("svg text")].map((label) => label.textContent);
+    };
+    install({ summary: paid });
+    setDisplayMoney({ currency: "JPY", rate: 150 });
+    render(<StatisticsTab t={en} />);
+    expect(await scale()).toContain("¥3,000");
+    cleanup();
+
+    setDisplayMoney(US_DOLLARS);
+    render(<StatisticsTab t={en} />);
+    expect(await scale()).toContain("$20");
   });
 });

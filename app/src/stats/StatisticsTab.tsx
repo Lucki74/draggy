@@ -309,7 +309,7 @@ export default function StatisticsTab({ t, onNewChat, limitsOn = false }: { t: (
   const key = `${period}:${revision}`;
 
   const look: Look = useMemo(
-    () => ({ t, locale: uiLocale(), money: (micros, estimated = false) => formatMoney(micros, display.currency, { estimated, rate: display.rate, locale: uiLocale() }) }),
+    () => ({ t, locale: uiLocale(), money: (micros, estimated = false, short = false) => formatMoney(micros, display.currency, { estimated, short, rate: display.rate, locale: uiLocale() }) }),
     [t, display],
   );
 
