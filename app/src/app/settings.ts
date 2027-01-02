@@ -4,7 +4,7 @@ import { SETTINGS_KEY, requireLocalWrite, storageBackend } from "../storage";
 import { safeJsonParse, writeLocalStorage } from "../utils";
 import { logRendererEvent, swallowed } from "../logger";
 import { DEFAULT_ACCENT } from "./accent";
-import { paintAppearance } from "./themePacks";
+import { exportThemePacksBackup, paintAppearance, restoreThemePacksBackup } from "./themePacks";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
 import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
@@ -324,6 +324,7 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
       .loadSettings()
       .then((stored) => {
         if (!live || !stored) return;
+        restoreThemePacksBackup(stored.themePacks);
         writeLocalStorage(SETTINGS_KEY, JSON.stringify(stored));
         setSettings(loadSettings());
       })
@@ -345,9 +346,10 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     if (isSplashMode || !hydrated) return;
 
     // The window starts from its own copy and Rust reads the database, so both have to take the change.
+    const backup = { ...settings, themePacks: exportThemePacksBackup() };
     const keptHere = writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings));
     storageBackend()
-      .saveSettings(settings)
+      .saveSettings(backup)
       .then(() => {
         requireLocalWrite(keptHere);
         saveFailing.current = false;
