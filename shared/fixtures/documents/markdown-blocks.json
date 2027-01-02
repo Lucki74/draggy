@@ -73,7 +73,7 @@
       "expected": "<ol>\n<li>a</li>\n<li>b</li>\n</ol>"
     },
     {
-      "name": "a blank line closes a list",
+      "name": "text after a blank line closes a list",
       "input": {
         "fn": "markdownToHtml",
         "args": [
@@ -93,24 +93,24 @@
       "expected": "<ul>\n<li>a</li>\n</ul>\n<ol>\n<li>b</li>\n</ol>"
     },
     {
-      "name": "two ordered lists split by a blank line",
+      "name": "a blank line between items keeps the numbering",
       "input": {
         "fn": "markdownToHtml",
         "args": [
           "1. one\n\n2. two"
         ]
       },
-      "expected": "<ol>\n<li>one</li>\n</ol>\n<ol>\n<li>two</li>\n</ol>"
+      "expected": "<ol>\n<li>one</li>\n<li>two</li>\n</ol>"
     },
     {
-      "name": "indented bullet joins the list",
+      "name": "an indented bullet starts a list inside the item",
       "input": {
         "fn": "markdownToHtml",
         "args": [
           "- a\n  - nested"
         ]
       },
-      "expected": "<ul>\n<li>a</li>\n<li>nested</li>\n</ul>"
+      "expected": "<ul>\n<li>a\n<ul>\n<li>nested</li>\n</ul>\n</li>\n</ul>"
     },
     {
       "name": "star and plus bullets",
@@ -471,6 +471,126 @@
         ]
       },
       "expected": "<h1>Hi &lt;script&gt;x&lt;/script&gt;</h1>"
+    },
+    {
+      "name": "steps with bullets under them keep their numbers",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "1. Install\n   - Windows\n   - Linux\n\n2. Start it\n   - Sign in\n3. Done"
+        ]
+      },
+      "expected": "<ol>\n<li>Install\n<ul>\n<li>Windows</li>\n<li>Linux</li>\n</ul>\n</li>\n<li>Start it\n<ul>\n<li>Sign in</li>\n</ul>\n</li>\n<li>Done</li>\n</ol>"
+    },
+    {
+      "name": "bullets that are not indented end the numbers, which go on after them",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "1. Install\n- Windows\n2. Start it"
+        ]
+      },
+      "expected": "<ol>\n<li>Install</li>\n</ol>\n<ul>\n<li>Windows</li>\n</ul>\n<ol start=\"2\">\n<li>Start it</li>\n</ol>"
+    },
+    {
+      "name": "numbers go on after text between the items",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "1. one\n\nSome text.\n\n2. two\n3. three"
+        ]
+      },
+      "expected": "<ol>\n<li>one</li>\n</ol>\n<p>Some text.</p>\n<ol start=\"2\">\n<li>two</li>\n<li>three</li>\n</ol>"
+    },
+    {
+      "name": "a second line belongs to its item",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "1. one\n   more\n2. two\nand more"
+        ]
+      },
+      "expected": "<ol>\n<li>one<br />more</li>\n<li>two<br />and more</li>\n</ol>"
+    },
+    {
+      "name": "a paragraph and code inside an item stay in it",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "1. Run this:\n\n   ```sh\n   npm ci\n     x\n   ```\n\n   Then wait.\n2. Next"
+        ]
+      },
+      "expected": "<ol>\n<li>Run this:\n<pre data-language=\"sh\"><code>npm ci\n  x</code></pre>\n<p>Then wait.</p>\n</li>\n<li>Next</li>\n</ol>"
+    },
+    {
+      "name": "lists inside lists close in order",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "- a\n  - b\n    1. c\n- d"
+        ]
+      },
+      "expected": "<ul>\n<li>a\n<ul>\n<li>b\n<ol>\n<li>c</li>\n</ol>\n</li>\n</ul>\n</li>\n<li>d</li>\n</ul>"
+    },
+    {
+      "name": "tabs indent a list",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "- a\n\t- b"
+        ]
+      },
+      "expected": "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>"
+    },
+    {
+      "name": "a list that starts further right goes on",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "  - a\n- b\n  - c"
+        ]
+      },
+      "expected": "<ul>\n<li>a</li>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>"
+    },
+    {
+      "name": "a heading ends every list",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "- a\n  - b\n# Next"
+        ]
+      },
+      "expected": "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n</ul>\n<h1>Next</h1>"
+    },
+    {
+      "name": "a picture becomes a link with its description",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "See ![the plan](https://x.test/a.png) and ![](https://x.test/b.png)."
+        ]
+      },
+      "expected": "<p>See <a href=\"https://x.test/a.png\">the plan</a> and .</p>"
+    },
+    {
+      "name": "bullets after numbers inside an item stay inside it",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "- A\n    1. step\n    - bullet"
+        ]
+      },
+      "expected": "<ul>\n<li>A\n<ol>\n<li>step</li>\n</ol>\n<ul>\n<li>bullet</li>\n</ul>\n</li>\n</ul>"
+    },
+    {
+      "name": "numbers after bullets inside an item stay inside it",
+      "input": {
+        "fn": "markdownToHtml",
+        "args": [
+          "1. A\n   - bullet\n   1. step\n2. B"
+        ]
+      },
+      "expected": "<ol>\n<li>A\n<ul>\n<li>bullet</li>\n</ul>\n<ol>\n<li>step</li>\n</ol>\n</li>\n<li>B</li>\n</ol>"
     }
   ]
 }

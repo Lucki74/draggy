@@ -123,6 +123,46 @@
       "expected": false
     },
     {
+      "name": "markdown that mentions a tag is not html",
+      "input": {
+        "fn": "isHtml",
+        "args": [
+          "Use Map<p> here, or <div>."
+        ]
+      },
+      "expected": false
+    },
+    {
+      "name": "a tag that markdown uses inline is not html",
+      "input": {
+        "fn": "isHtml",
+        "args": [
+          "<b>Note</b> for today"
+        ]
+      },
+      "expected": false
+    },
+    {
+      "name": "a comment before the first tag",
+      "input": {
+        "fn": "isHtml",
+        "args": [
+          "<!-- by hand -->\n<p>x</p>"
+        ]
+      },
+      "expected": true
+    },
+    {
+      "name": "html in a code fence",
+      "input": {
+        "fn": "isHtml",
+        "args": [
+          "```html\n<p>x</p>\n```"
+        ]
+      },
+      "expected": true
+    },
+    {
       "name": "colors: named",
       "input": {
         "fn": "parseColor",

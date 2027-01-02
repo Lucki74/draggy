@@ -1,6 +1,8 @@
 //! Handlers for read-document and chat:export. Text extraction comes from draggy_documents; a chat leaves the app
 //! only through the save dialog or a copy the user asks for, so nothing is written before the user picks a path.
 
+use std::path::Path;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_documents::office_files::document_text;
@@ -126,9 +128,13 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
             .map_err(IpcError::Failed)?;
     } else {
         let write_target = target.clone();
-        blocking(move || std::fs::write(&write_target, content))
-            .await?
-            .map_err(|error| IpcError::Failed(error.to_string()))?;
+        blocking(move || {
+            replace_file(&write_target, |file| {
+                std::io::Write::write_all(file, &content).map_err(|error| error.to_string())
+            })
+        })
+        .await?
+        .map_err(IpcError::Failed)?;
     }
     let file = target.to_string_lossy().into_owned();
     if let Some(state) = app.try_state::<AppState>() {
@@ -140,6 +146,44 @@ async fn export_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     }
     let _ = app.opener().reveal_item_in_dir(&target);
     Ok(json!({ "saved": true, "file": file, "bytes": bytes }))
+}
+
+/// Writes a file beside `target` and puts it in its place once `write` is done. When that fails, a file that was there
+/// before stays as it was.
+pub(super) fn replace_file<T>(
+    target: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> Result<T, String>,
+) -> Result<T, String> {
+    let text = |error: std::io::Error| error.to_string();
+    // A link keeps pointing at its file, which is the one that changes.
+    let target = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_owned());
+    let before = std::fs::metadata(&target)
+        .map(|file| file.permissions())
+        .ok();
+    if before.as_ref().is_some_and(std::fs::Permissions::readonly) {
+        return Err(text(std::io::ErrorKind::PermissionDenied.into()));
+    }
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).map_err(|error| error.to_string())?;
+    let name = format!(".{:016x}.part", u64::from_ne_bytes(random));
+    let beside = target.with_file_name(name);
+    let mut file = std::fs::File::create_new(&beside).map_err(text)?;
+    let written = write(&mut file).and_then(|value| {
+        if let Some(before) = before {
+            file.set_permissions(before).map_err(text)?;
+        }
+        file.sync_all().map_err(text)?;
+        Ok(value)
+    });
+    drop(file);
+    let replaced = written.and_then(|value| {
+        std::fs::rename(&beside, &target).map_err(text)?;
+        Ok(value)
+    });
+    if replaced.is_err() {
+        drop(std::fs::remove_file(&beside));
+    }
+    replaced
 }
 
 /// The path the user picked in a Save dialog opened on Documents, or the e2e answer in a debug build.
@@ -201,20 +245,14 @@ async fn export_session(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     let target = with_extension(picked, SESSION_EXT);
     let write_target = target.clone();
     let written = blocking(move || -> Result<_, String> {
-        let file = std::fs::File::create(&write_target).map_err(|error| error.to_string())?;
-        let mut out = std::io::BufWriter::new(file);
-        let outcome = storage
-            .export_session(&chat_id, &mut out)
-            .and_then(|summary| Ok(std::io::Write::flush(&mut out).map(|()| summary)?));
-        drop(out);
-        if !matches!(outcome, Ok(Some(_))) {
-            let _ = std::fs::remove_file(&write_target);
-        }
-        match outcome {
-            Ok(Some(summary)) => Ok(summary),
-            Ok(None) => Err("That chat is not saved yet.".into()),
-            Err(error) => Err(error.to_string()),
-        }
+        replace_file(&write_target, |file| {
+            let mut out = std::io::BufWriter::new(file);
+            let summary = storage
+                .export_session(&chat_id, &mut out)
+                .map_err(|error| error.to_string())?;
+            std::io::Write::flush(&mut out).map_err(|error| error.to_string())?;
+            summary.ok_or_else(|| "That chat is not saved yet.".to_owned())
+        })
     })
     .await?
     .map_err(IpcError::Failed)?;
@@ -418,6 +456,66 @@ pub(super) fn with_extension(picked: std::path::PathBuf, ext: &str) -> std::path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_export_that_fails_leaves_the_old_file_alone() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let target = folder.path().join("chat.draggy-session");
+        let names = || {
+            let entries = std::fs::read_dir(folder.path()).expect("lists");
+            entries.count()
+        };
+        let write = |text: &'static str, outcome: Result<(), String>| {
+            replace_file(&target, move |file| {
+                std::io::Write::write_all(file, text.as_bytes()).expect("writes");
+                outcome
+            })
+        };
+        assert!(write("half", Err("no such chat".into())).is_err());
+        assert_eq!(names(), 0);
+        write("first", Ok(())).expect("exports");
+        assert_eq!(std::fs::read_to_string(&target).expect("reads"), "first");
+        assert!(write("half", Err("disk full".into())).is_err());
+        assert_eq!(std::fs::read_to_string(&target).expect("reads"), "first");
+        write("second", Ok(())).expect("exports");
+        assert_eq!(std::fs::read_to_string(&target).expect("reads"), "second");
+        assert_eq!(names(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_export_over_a_link_changes_the_file_it_points_at() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().expect("a folder");
+        let file = folder.path().join("kept.md");
+        std::fs::write(&file, "old").expect("writes");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("sets");
+        let link = folder.path().join("link.md");
+        std::os::unix::fs::symlink(&file, &link).expect("links");
+        replace_file(&link, |out| {
+            std::io::Write::write_all(out, b"new").map_err(|error| error.to_string())
+        })
+        .expect("exports");
+        assert_eq!(std::fs::read_to_string(&file).expect("reads"), "new");
+        assert!(link.is_symlink());
+        let mode = std::fs::metadata(&file)
+            .expect("there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o400)).expect("sets");
+        assert!(replace_file(&link, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(&file).expect("reads"), "new");
+    }
+
+    #[test]
+    fn an_export_may_have_the_longest_name_a_disk_allows() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let target = folder.path().join("a".repeat(255));
+        replace_file(&target, |_| Ok(())).expect("exports");
+        assert!(target.is_file());
+    }
 
     #[test]
     fn a_refused_archive_names_its_reason_and_a_disk_failure_stays_an_error() {

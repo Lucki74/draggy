@@ -1,6 +1,6 @@
 //! Runs the golden fixtures in `shared/fixtures/documents` against this crate.
 
-use draggy_documents::{html, markdown_html, office_style};
+use draggy_documents::{html, markdown_html, office_style, print_page};
 use draggy_testkit::{cases, files};
 use serde_json::{Value, json};
 
@@ -54,7 +54,7 @@ fn run(name: &str, args: &[Value]) -> Value {
         "escapeHtml" => json!(markdown_html::escape_html(arg(args, 0))),
         "inlineHtml" => json!(markdown_html::inline_html(arg(args, 0).unwrap_or(""))),
         "markdownToHtml" => json!(markdown_html::markdown_to_html(arg(args, 0))),
-        "buildDocument" => json!(markdown_html::build_document(arg(args, 0), arg(args, 1))),
+        "buildDocument" => json!(print_page::build_document(arg(args, 0), arg(args, 1))),
         "isHtml" => json!(html::is_html(arg(args, 0))),
         "parseColor" => json!(html::parse_color(arg(args, 0))),
         "parseStyle" => json!(html::parse_style(arg(args, 0))),

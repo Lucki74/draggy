@@ -72,6 +72,18 @@ fn cell_format(header: bool) -> Format {
     if header { format.set_bold() } else { format }
 }
 
+/// The longest whole part a number may have. Excel keeps 15 digits, so a longer card or account number stays text.
+const MOST_DIGITS: usize = 15;
+
+/// The number a cell's text stands for. None for text, and for a number Excel would not keep as it is.
+pub(crate) fn cell_number(text: &str) -> Option<f64> {
+    let whole = text.trim_start_matches('-').split('.').next()?;
+    if whole.len() > MOST_DIGITS || !is_match(&NUMBER, text) {
+        return None;
+    }
+    text.parse().ok()
+}
+
 /// A numeric-looking cell becomes a number. Anything else is text, untrimmed, and an empty cell stays blank.
 fn write_cell(
     sheet: &mut Worksheet,
@@ -80,12 +92,7 @@ fn write_cell(
     cell: &str,
     format: &Format,
 ) -> Result<(), XlsxError> {
-    let value = trim(cell);
-    if is_match(&NUMBER, value)
-        && let Ok(number) = value.parse::<f64>()
-        && number.is_finite()
-    {
-        // TS quirk: the reference writes a number that overflows to Infinity into the sheet. Kept as text here.
+    if let Some(number) = cell_number(trim(cell)) {
         sheet.write_number_with_format(row, col, number, format)?;
         return Ok(());
     }
@@ -119,6 +126,29 @@ mod tests {
             xlsx_bytes("<table><tr><td>1</td></tr></table>"),
             Err(OfficeError::HtmlBody)
         ));
+    }
+
+    #[test]
+    fn a_number_longer_than_excel_keeps_stays_text() {
+        assert_eq!(cell_number("123456789012345"), Some(123_456_789_012_345.0));
+        assert_eq!(
+            cell_number("-123456789012345.5"),
+            Some(-123_456_789_012_345.5)
+        );
+        for text in [
+            "1234567890123456",
+            "-1234567890123456",
+            "1234567890123456.5",
+            "007",
+            "1e5",
+            "",
+        ] {
+            assert_eq!(cell_number(text), None, "{text}");
+        }
+        let card = "card,1234567890123456789\nback,-1234567890123456789\n";
+        let (bytes, _) = xlsx_bytes(card).expect("writes");
+        let text = crate::office_read::read_xlsx(&bytes).expect("reads");
+        assert!(text.ends_with(card.trim_end()), "{text}");
     }
 
     #[test]

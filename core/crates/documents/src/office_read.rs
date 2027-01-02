@@ -1,6 +1,7 @@
 //! Reads the text of .docx, .pptx and .xlsx packages.
 //! Word and PowerPoint text comes from the XML directly; Excel cells are resolved through the shared strings.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -17,49 +18,221 @@ static CELL: LazyLock<Option<Regex>> =
 static ROW: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"<row\b(?:[^>]*[^/>])?>([\s\S]*?)</row>").ok());
 
-/// The text of a Word document: each run's text, with a line break at the end of every paragraph.
+/// The text of a Word document: the body, then the headers, footers and notes, each kind under a line that names it.
 pub fn read_docx(bytes: &[u8]) -> Result<String, OfficeError> {
     let mut package = Package::open(bytes)?;
     let xml = package
         .text("word/document.xml")?
         .ok_or(OfficeError::NoBody)?;
-    xml_to_text(&xml, "w:t", "</w:p>")
+    let mut notes = Notes::default();
+    let mut text = word_text(&xml, &mut notes);
+    // Callers keep the first DOCUMENT_TEXT_LIMIT characters.
+    if text.len() >= DOCUMENT_TEXT_LIMIT * 4 {
+        return Ok(text);
+    }
+    let relationships = package
+        .text("word/_rels/document.xml.rels")?
+        .unwrap_or_default();
+    let targets = relationship_targets(&relationships, "word");
+    for (title, tag) in [
+        ("Header", "w:headerReference"),
+        ("Footer", "w:footerReference"),
+    ] {
+        let mut seen = HashSet::new();
+        for id in references(&xml, tag) {
+            let Some(name) = targets.get(&id).filter(|name| seen.insert(*name)) else {
+                continue;
+            };
+            if text.len() >= DOCUMENT_TEXT_LIMIT * 4 {
+                return Ok(text);
+            }
+            let part = package.text(name)?.unwrap_or_default();
+            let part = word_text(&part, &mut notes);
+            add_section(&mut text, title, trim(&part));
+        }
+    }
+    let footnotes = package.text("word/footnotes.xml")?.unwrap_or_default();
+    add_section(
+        &mut text,
+        "Footnotes",
+        &note_texts(&footnotes, "w:footnote", &notes.foot.ids),
+    );
+    let endnotes = package.text("word/endnotes.xml")?.unwrap_or_default();
+    add_section(
+        &mut text,
+        "Endnotes",
+        &note_texts(&endnotes, "w:endnote", &notes.end.ids),
+    );
+    Ok(text)
 }
 
-/// The text of a deck: one section per slide in slide order, each headed by its number.
+/// The notes a document refers to.
+#[derive(Default)]
+struct Notes {
+    foot: NoteNumbers,
+    end: NoteNumbers,
+}
+
+/// The ids of one kind of note, in the order they are numbered.
+#[derive(Default)]
+struct NoteNumbers {
+    ids: Vec<String>,
+    numbers: HashMap<String, usize>,
+}
+
+impl NoteNumbers {
+    /// The number of the note that a reference names. A note that is named twice keeps its number.
+    fn number(&mut self, reference: &str) -> Option<usize> {
+        let id = attribute(reference, "w:id")?;
+        let next = self.ids.len() + 1;
+        let number = *self.numbers.entry(id.clone()).or_insert(next);
+        if number == next {
+            self.ids.push(id);
+        }
+        Some(number)
+    }
+}
+
+/// The text of a Word part: tabs, line breaks and the marks of notes stand where they are shown.
+fn word_text(xml: &str, notes: &mut Notes) -> String {
+    // The tab stops of a paragraph use the same tag as a tab in its text, so they are passed over whole.
+    static WORD: LazyLock<Option<Regex>> = LazyLock::new(|| {
+        Regex::new(
+            r"<w:tabs(?:\s[^>]*)?>[\s\S]*?</w:tabs>|<w:t(?:\s(?:[^>]*[^/>])?)?>([\s\S]*?)</w:t>|<(w:tab|w:ptab|w:br|w:cr|w:noBreakHyphen|w:footnoteReference|w:endnoteReference)\b([^>]*)>|</w:p>",
+        )
+        .ok()
+    });
+    let mut text = String::new();
+    let Some(regex) = WORD.as_ref() else {
+        return text;
+    };
+    for found in regex.captures_iter(xml) {
+        if let Some(raw) = found.get(1) {
+            text.push_str(&decode_xml_entities(raw.as_str()));
+            continue;
+        }
+        let Some(tag) = found.get(2) else {
+            if &found[0] == "</w:p>" {
+                text.push('\n');
+            }
+            continue;
+        };
+        match tag.as_str() {
+            "w:br" | "w:cr" => text.push('\n'),
+            "w:noBreakHyphen" => text.push('-'),
+            "w:footnoteReference" => {
+                let number = notes.foot.number(&found[3]);
+                text.extend(number.map(|number| format!("[^{number}]")));
+            }
+            "w:endnoteReference" => {
+                let number = notes.end.number(&found[3]);
+                text.extend(number.map(|number| format!("[^e{number}]")));
+            }
+            _ => text.push('\t'),
+        }
+    }
+    text
+}
+
+/// The relationship ids of every element with this tag, in document order.
+fn references(xml: &str, tag: &str) -> Vec<String> {
+    let Ok(regex) = Regex::new(&format!(r"<{tag}\b([^>]*)>")) else {
+        return Vec::new();
+    };
+    regex
+        .captures_iter(xml)
+        .filter_map(|found| attribute(&found[1], "r:id"))
+        .collect()
+}
+
+/// The notes a document refers to, one paragraph each, with the marks they have in the text.
+fn note_texts(xml: &str, tag: &str, ids: &[String]) -> String {
+    let Ok(regex) = Regex::new(&format!(r"<{tag}\s([^>]*)>([\s\S]*?)</{tag}>")) else {
+        return String::new();
+    };
+    let notes: HashMap<String, &str> = regex
+        .captures_iter(xml)
+        .filter_map(|found| Some((attribute(&format!(" {}", &found[1]), "w:id")?, found)))
+        .map(|(id, found)| (id, found.get(2).map_or("", |body| body.as_str())))
+        .collect();
+    let kind = if tag == "w:endnote" { "e" } else { "" };
+    let lines: Vec<String> = ids
+        .iter()
+        .enumerate()
+        .filter_map(|(index, id)| {
+            let text = word_text(notes.get(id)?, &mut Notes::default());
+            Some(format!("[^{kind}{}]: {}", index + 1, trim(&text)))
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// Adds a part that stands outside the body, unless it only holds a page number.
+fn add_section(text: &mut String, title: &str, part: &str) {
+    if part.chars().all(|ch| ch.is_numeric() || ch.is_whitespace()) {
+        return;
+    }
+    text.push_str(&format!("\n--- {title} ---\n{part}\n"));
+}
+
+/// The text of a deck: one section per slide in the order they are shown, each headed by its number.
 pub fn read_pptx(bytes: &[u8]) -> Result<String, OfficeError> {
     let mut package = Package::open(bytes)?;
-    let mut slides: Vec<(u64, String)> = package
+    let slides = slide_parts(&mut package)?;
+    if slides.is_empty() {
+        return Err(OfficeError::NoSlides);
+    }
+
+    let mut sections = Vec::with_capacity(slides.len());
+    // Callers keep the first DOCUMENT_TEXT_LIMIT characters; reading much past that only spends memory.
+    let mut length = 0;
+    for (index, name) in slides.iter().enumerate() {
+        if length >= DOCUMENT_TEXT_LIMIT * 2 {
+            break;
+        }
+        let xml = package.text(name)?.unwrap_or_default();
+        let text = xml_to_text(
+            &xml.replace("<a:br>", "</a:p>").replace("<a:br/>", "</a:p>"),
+            "a:t",
+            "</a:p>",
+        )?;
+        let section = format!("--- Slide {} ---\n{}", index + 1, trim(&text));
+        length += section.len();
+        sections.push(section);
+    }
+    Ok(sections.join("\n\n"))
+}
+
+/// The slide parts of a deck as they are shown. A deck without a list of its slides gives them by number.
+fn slide_parts(package: &mut Package<'_>) -> Result<Vec<String>, OfficeError> {
+    let mut parts: Vec<(u64, String)> = package
         .names()
         .into_iter()
         .filter_map(|name| {
             let number = captures(&SLIDE_PART, &name)?
                 .get(1)?
                 .as_str()
-                .parse::<u64>()
+                .parse()
                 .ok()?;
             Some((number, name))
         })
         .collect();
-    if slides.is_empty() {
-        return Err(OfficeError::NoSlides);
-    }
-    slides.sort_by_key(|(number, _)| *number);
+    parts.sort_by_key(|(number, _)| *number);
+    let parts: Vec<String> = parts.into_iter().map(|(_, name)| name).collect();
 
-    let mut sections = Vec::with_capacity(slides.len());
-    // Callers keep the first DOCUMENT_TEXT_LIMIT characters; reading much past that only spends memory.
-    let mut length = 0;
-    for (index, (_, name)) in slides.iter().enumerate() {
-        if length >= DOCUMENT_TEXT_LIMIT * 2 {
-            break;
-        }
-        let xml = package.text(name)?.unwrap_or_default();
-        let text = xml_to_text(&xml, "a:t", "</a:p>")?;
-        let section = format!("--- Slide {} ---\n{}", index + 1, trim(&text));
-        length += section.len();
-        sections.push(section);
-    }
-    Ok(sections.join("\n\n"))
+    let deck = package.text("ppt/presentation.xml")?.unwrap_or_default();
+    let relationships = package
+        .text("ppt/_rels/presentation.xml.rels")?
+        .unwrap_or_default();
+    let mut left: HashSet<&str> = parts.iter().map(String::as_str).collect();
+    let targets = relationship_targets(&relationships, "ppt");
+    let shown: Vec<String> = references(&deck, "p:sldId")
+        .iter()
+        .filter_map(|id| targets.get(id))
+        .filter(|name| left.remove(name.as_str()))
+        .cloned()
+        .collect();
+    Ok(if shown.is_empty() { parts } else { shown })
 }
 
 /// The text of a workbook: one section per sheet, each row as a CSV line.
@@ -71,6 +244,7 @@ pub fn read_xlsx(bytes: &[u8]) -> Result<String, OfficeError> {
     let relationships = package
         .text("xl/_rels/workbook.xml.rels")?
         .unwrap_or_default();
+    let targets = relationship_targets(&relationships, "xl");
     let strings = shared_strings(&mut package)?;
     let date_styles = date_styles(&package.text("xl/styles.xml")?.unwrap_or_default());
 
@@ -81,7 +255,9 @@ pub fn read_xlsx(bytes: &[u8]) -> Result<String, OfficeError> {
         if budget == 0 {
             break;
         }
-        let target = relationship_target(&relationships, &sheet.relationship_id)
+        let target = targets
+            .get(&sheet.relationship_id)
+            .cloned()
             .unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", index + 1));
         parts.push(format!("--- Sheet: {} ---", sheet.name));
         let xml = package.text(&target)?.unwrap_or_default();
@@ -125,21 +301,26 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     None
 }
 
-/// Where a relationship id points inside the package, as a part name.
-fn relationship_target(relationships: &str, id: &str) -> Option<String> {
+/// The part each relationship id points at. `folder` is the one the owning part is in.
+fn relationship_targets(relationships: &str, folder: &str) -> HashMap<String, String> {
     static RELATIONSHIP: LazyLock<Option<Regex>> =
         LazyLock::new(|| Regex::new(r"<Relationship\b[^>]*/?>").ok());
-    let regex = RELATIONSHIP.as_ref()?;
-    regex.find_iter(relationships).find_map(|found| {
-        if attribute(found.as_str(), "Id").as_deref() != Some(id) {
-            return None;
-        }
-        let target = attribute(found.as_str(), "Target")?;
-        Some(match target.strip_prefix('/') {
+    let Some(regex) = RELATIONSHIP.as_ref() else {
+        return HashMap::new();
+    };
+    let mut targets = HashMap::new();
+    for found in regex.find_iter(relationships) {
+        let id = attribute(found.as_str(), "Id");
+        let Some((id, target)) = id.zip(attribute(found.as_str(), "Target")) else {
+            continue;
+        };
+        let part = match target.strip_prefix('/') {
             Some(absolute) => absolute.to_owned(),
-            None => format!("xl/{target}"),
-        })
-    })
+            None => format!("{folder}/{target}"),
+        };
+        targets.entry(id).or_insert(part);
+    }
+    targets
 }
 
 /// The shared strings table, each entry's text joined across its rich-text runs. Phonetic runs are not part of the text.
