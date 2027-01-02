@@ -226,6 +226,18 @@ describe("the panes", () => {
     expect(pane("notes.md")).toBeNull();
   });
 
+  it("bring back the tabs of a project's files when a chat was on screen last", async () => {
+    onDisk = ["README.md"];
+    await open("code");
+    await press("F");
+    await act(async () => (await screen.findByText("README.md", { selector: "[data-region=dock] *" })).click());
+    await paneShows("README.md");
+    await act(async () => screen.getByRole("radio", { name: "Chat" }).click());
+    await waitFor(() => expect(pane("README.md")).toBeNull());
+    await restart("code");
+    await paneShows("README.md");
+  });
+
   it("stay in a new session, with the last one picked in front and one shell for the project", async () => {
     await open("code");
     await press("T");
