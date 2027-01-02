@@ -1,8 +1,11 @@
-import { useState } from "react";
-import { commandsOnTheMac, permissionModes, yoloConfirm } from "../app/modes";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { commandsOnTheMac, permissionModes, shownMode, yoloConfirm } from "../app/modes";
+import { refreshRiskModel, useSmartState, type SmartState } from "../app/riskModel";
 import { useSandbox } from "../app/sandbox";
 import { Button, Dialog, Icon, Menu, type MenuEntry } from "../ui";
 import type { IconName } from "../ui/icons/Icon";
+import SmartDownload from "./SmartDownload";
 import { TOOL_BUTTON } from "./toolButton";
 import type { PermissionMode } from "../types";
 import { keyLabel } from "../ui/shortcuts";
@@ -18,42 +21,54 @@ interface PermissionPickerProps {
   onEnableTools: (carryOn: () => void) => void;
   /** Whether commands run outside a sandbox, when the computer that runs them is not this one. */
   commandsOutside?: boolean;
+  /** What Smart can do on that other computer. Its risk model is only ever downloaded from there. */
+  smartThere?: SmartState;
   t: (key: string) => string;
 }
 
-/** The shield in the composer follows the mode; the two that act without asking wear the warning shield. */
+/** The shield in the composer follows the mode; the two that act without asking wear a warning in it. */
 const SHIELD: Record<PermissionMode, IconName> = {
   plan: "lightbulb",
   ask: "shield",
-  acceptEdits: "shield-check",
+  acceptEdits: "shield-star",
+  smart: "shield-star",
   turbo: "shield-warning",
-  auto: "shield-warning",
+  auto: "shield-triangle",
 };
 
 /** Each mode in a few words. */
 const SHORT: Record<PermissionMode, string> = {
   plan: "permissionPlanShort",
   ask: "permissionAskShort",
-  acceptEdits: "permissionAcceptEditsShort",
+  acceptEdits: "permissionEditsShort",
+  smart: "permissionSmartShort",
   turbo: "permissionTurboShort",
   auto: "permissionAutoShort",
 };
 
 // The Code composer's permission shield: how much the model may do in this project without asking.
 export default function PermissionPicker({
-  mode,
+  mode: held,
   open,
   onOpenChange,
   onPick,
   toolsUnavailable = false,
   onEnableTools,
   commandsOutside,
+  smartThere,
   t,
 }: PermissionPickerProps) {
+  const mode = shownMode(held);
   const [askYolo, setAskYolo] = useState(false);
+  const [askSmart, setAskSmart] = useState(false);
+  const smartHere = useSmartState();
+  const smart = smartThere ?? smartHere;
+  useEffect(() => {
+    if (open) void refreshRiskModel();
+  }, [open]);
   const here = commandsOnTheMac(useSandbox().status);
   const onTheMac = commandsOutside ?? here;
-  const modes = permissionModes(onTheMac);
+  const modes = permissionModes(onTheMac, smart, mode);
   const current = modes.find((one) => one.id === mode) ?? modes[1];
   const title = `${t("permissionMode")}: ${t(current.label)} (${keyLabel("Mod+Shift+M")})${toolsUnavailable ? `. ${t("needsToolModel")}` : ""}`;
   const warn = mode === "turbo" || mode === "auto";
@@ -63,7 +78,7 @@ export default function PermissionPicker({
     <>
       <span className="flex items-baseline gap-3">
         <span className="flex-shrink-0">{t(label)}</span>
-        <span aria-hidden="true" className="ms-auto truncate text-[0.75rem] text-text-secondary pointer-coarse:hidden">{t(SHORT[id === "turbo" && onTheMac ? "acceptEdits" : id])}</span>
+        <span aria-hidden="true" className="ms-auto truncate text-[0.75rem] text-text-secondary pointer-coarse:hidden">{t(SHORT[(id === "turbo" && onTheMac) || (id === "smart" && smart === "off") ? "acceptEdits" : id])}</span>
       </span>{" "}
       <span className="sr-only whitespace-normal text-[0.75rem] leading-4 text-text-secondary pointer-coarse:not-sr-only pointer-coarse:block">{t(hint)}</span>
     </>
@@ -84,6 +99,7 @@ export default function PermissionPicker({
     const pick = () => {
       // YOLO leaves the sandbox, so entering it takes one explicit yes.
       if (option.id === "auto" && mode !== "auto") setAskYolo(true);
+      else if (option.id === "smart" && !smartThere && smart === "missing") setAskSmart(true);
       else onPick(option.id);
     };
     return {
@@ -130,34 +146,39 @@ export default function PermissionPicker({
           </button>
         )}
       />
-      <Dialog
-        open={askYolo}
-        onClose={() => setAskYolo(false)}
-        title={t("permissionAuto")}
-        description={t(yoloConfirm(onTheMac))}
-        closeLabel={t("closeDialog")}
-        width={400}
-        actions={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setAskYolo(false)}
-              data-autofocus
-            >
-              {t("cancel")}
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                setAskYolo(false);
-                onPick("auto");
-              }}
-            >
-              {t("permissionAuto")}
-            </Button>
-          </>
-        }
-      />
+      <SmartDownload open={askSmart} onClose={() => setAskSmart(false)} onPick={() => onPick("smart")} t={t} />
+      {/* On the page itself, so the sidebar does not lie over it in a small window. */}
+      {createPortal(
+        <Dialog
+          open={askYolo}
+          onClose={() => setAskYolo(false)}
+          title={t("permissionAuto")}
+          description={t(yoloConfirm(onTheMac))}
+          closeLabel={t("closeDialog")}
+          width={400}
+          actions={
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => setAskYolo(false)}
+                data-autofocus
+              >
+                {t("cancel")}
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setAskYolo(false);
+                  onPick("auto");
+                }}
+              >
+                {t("permissionAuto")}
+              </Button>
+            </>
+          }
+        />,
+        document.body,
+      )}
     </>
   );
 }

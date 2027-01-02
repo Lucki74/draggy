@@ -2285,6 +2285,41 @@ fn a_stricter_mode_holds_from_the_next_call_and_a_looser_one_does_not() {
     assert_eq!(h.host.approvals.len(), 1);
 }
 
+/// Without a model that rates, a turn switched from Turbo to Smart asks from the next command on.
+#[test]
+fn turbo_switched_to_smart_during_a_turn_asks_before_the_next_command() {
+    let mut passes = vec![
+        native_call(
+            "run_command",
+            json!({"command": "npm test", "shell": "bash"})
+        );
+        2
+    ];
+    passes.push(reply(&["Done."]));
+    let mut h = Harness::new(FakeModel::with_passes(passes));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..Default::default()
+        },
+    );
+    h.host.modes = [PermissionMode::Turbo, PermissionMode::Smart].into();
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let mut turn = guarded_request(PermissionMode::Turbo, Vec::new());
+    turn.environment.command_sandbox = Some(draggy_agent::prompts::CommandSandbox::Vm);
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.tools.calls.len(), 1);
+    assert_eq!(h.host.approvals.len(), 1);
+    assert_eq!(
+        h.host.approvals[0].reason,
+        draggy_agent::smart::UNRATED_REASON
+    );
+}
+
 #[test]
 fn a_tool_is_not_run_when_the_user_says_no() {
     let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
@@ -2488,7 +2523,7 @@ fn a_stop_while_the_risk_model_rates_a_command_starts_nothing() {
             ..ToolAnnotations::default()
         },
     );
-    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    let mut turn = guarded_request(PermissionMode::Smart, Vec::new());
     turn.tools
         .push(definition("run_command", &["command", "shell"]));
     let rater = Arc::new(StoppingRater(h.cancel.clone()));

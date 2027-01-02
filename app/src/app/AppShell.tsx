@@ -69,6 +69,7 @@ import { ACTIVE_WORKSPACE_KEY, projectsProblemText, useWorkspaces } from "./useW
 import { useRoleResolver } from "./modelRoles";
 import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
+import { useSmartMove } from "./smartMove";
 import { useShellLayout } from "./useShellLayout";
 import { ProjectNameDialog } from "./ChatProjects";
 import { Sidebar } from "./Sidebar";
@@ -199,6 +200,7 @@ export default function AppShell({
   setUiLanguage(settings.language);
 
   const workspaces = useWorkspaces();
+  useSmartMove(settings, settingsUnread, onUpdateSettings, workspaces.workspaces, workspaces.moveAcceptEdits);
   const [returning] = useState(() => returningTo(workspaces.activeId));
   const [selectedChatId, setSelectedChatId] = useState<string | null>(returning?.chatId ?? null);
   /** Why the last typed agent command was not sent. Cleared by the next send. */

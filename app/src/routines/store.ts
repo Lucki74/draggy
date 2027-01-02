@@ -45,10 +45,10 @@ export interface Routine {
   recipe?: Recipe;
 }
 
-/** A routine without a chosen mode runs with Accept edits at most. */
-export const DEFAULT_ROUTINE_MODE: PermissionMode = "acceptEdits";
+/** What a new routine starts with. */
+export const DEFAULT_ROUTINE_MODE: PermissionMode = "smart";
 
-const MODES: readonly PermissionMode[] = ["plan", "ask", "acceptEdits", "turbo", "auto"];
+const MODES: readonly PermissionMode[] = ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"];
 const STATUSES: readonly RoutineStatus[] = ["running", "done", "failed"];
 
 const text = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
@@ -96,8 +96,8 @@ export function markChangedRoutines(before: Routine[], after: Routine[], now: nu
   });
 }
 
-/** Saved routines as they should be after loading: missing fields filled, a mode that is not one of the
- * five reset to the default, and a schedule that no longer parses switched off instead of lost. A run
+/** Saved routines as they should be after loading: missing fields filled, an unknown mode
+ * reset to Ask first, and a schedule that no longer parses switched off instead of lost. A run
  * that was still going when the app closed reads as failed. */
 export function sanitizeRoutines(value: unknown): Routine[] {
   if (!Array.isArray(value)) return [];
@@ -111,7 +111,7 @@ export function sanitizeRoutines(value: unknown): Routine[] {
     seen.add(id);
     const schedule = text(entry.schedule, text(entry.cron));
     const parsed = parseSchedule(schedule);
-    const mode = MODES.find((candidate) => candidate === entry.permissionMode) ?? DEFAULT_ROUTINE_MODE;
+    const mode = MODES.find((candidate) => candidate === entry.permissionMode) ?? "ask";
     const status = STATUSES.find((candidate) => candidate === entry.lastStatus) ?? null;
     const caughtUpTo = time(entry.caughtUpTo);
     const history = sanitizeRuns(entry.history);

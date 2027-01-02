@@ -1290,7 +1290,7 @@ pub struct Permission {
     pub rules: Vec<PermissionRule>,
     /// Commands run on this computer because no sandbox is set up: each one is asked about, in every mode but plan.
     pub host_commands: bool,
-    /// Smart approvals: the risk model that may let a low-rated sandboxed command run unasked. None when off.
+    /// The risk model that lets low-rated sandboxed commands run unasked in Smart mode. None when not installed.
     pub rater: Option<crate::smart::SharedRater>,
 }
 

@@ -137,9 +137,9 @@ impl Launch for AppLaunch {
         // Only the parent turn hears why the browser is missing; its children never get browser tools.
         let (installer, data_dir) = crate::ipc::browser::driver_parts(&self.0);
         let absence = tauri::async_runtime::block_on(turn_browser_absence(&installer, &data_dir));
-        let smart = setup.smart_approvals();
         let mut turn = setup.into_turn(basis, absence)?;
-        if smart && let Some(permission) = turn.request.permission.as_mut() {
+        // Given in every mode: a turn that starts in Turbo can be switched to Smart while it runs.
+        if let Some(permission) = turn.request.permission.as_mut() {
             let user_data = &self.0.state::<AppState>().engines.user_data;
             permission.rater = crate::engines::risk::MODEL.shared(user_data);
         }

@@ -1,4 +1,4 @@
-//! `risk:*` channels for smart approvals: report the model's state, install or remove it, rate one command.
+//! `risk:*` channels for Smart mode: report the model's state, install or remove it, rate one command.
 
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};

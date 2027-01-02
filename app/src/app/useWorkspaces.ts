@@ -16,6 +16,7 @@ import type { PermissionMode, Workspace } from "../types";
 import { backendError } from "../backendErrors";
 import { logSwallow } from "../logger";
 import { uiText } from "../i18n";
+import { projectMoved } from "./smartMove";
 
 export const ACTIVE_WORKSPACE_KEY = "draggy_workspace";
 
@@ -54,6 +55,8 @@ export interface WorkspaceStore {
   setInstructions: (id: string, instructions: string) => void;
   /** Changes a workspace's permission mode, and saves it with the mode to go back to, if any. */
   setPermissionMode: (id: string, mode: PermissionMode, planReturn?: PermissionMode) => void;
+  /** Moves every project on Accept edits to the given mode. False while the projects are not read, or when one was not saved. */
+  moveAcceptEdits: (to: PermissionMode) => Promise<boolean>;
   /** Takes back something the user had always allowed in a workspace. */
   revokeGrant: (id: string, grant: Grant) => void;
   /** Keeps a permission the user granted for good, on the open workspace. */
@@ -66,6 +69,12 @@ export function withoutRetiredSettings<T extends object | undefined>(settings: T
   const { lintLoop: _retired, ...rest } = settings as T & { lintLoop?: unknown };
   return rest as T;
 }
+
+const asSaved = (one: Workspace): Workspace => ({
+  ...one,
+  settings: withoutRetiredSettings(one.settings),
+  grants: widenCommandGrants(one.grants),
+});
 
 /** The known workspaces and the one in front. The list is in the database; the last open one is a
  * local preference, read synchronously to reopen there. */
@@ -110,13 +119,7 @@ export function useWorkspaces(): WorkspaceStore {
           const found = result.workspaces;
           if (found?.length) {
             leaveIfGone((id) => !found.some((one) => one.id === id));
-            setWorkspaces(
-              found.map((one) => ({
-                ...one,
-                settings: withoutRetiredSettings(one.settings),
-                grants: widenCommandGrants(one.grants),
-              })),
-            );
+            setWorkspaces(found.map(asSaved));
           }
           setProblem(null);
           setReady(true);
@@ -140,21 +143,23 @@ export function useWorkspaces(): WorkspaceStore {
   }, [leaveIfGone, setWorkspaces]);
 
   /** The save still running. The next one waits for it, or an older list of permissions could come last. */
-  const saving = useRef<Promise<void> | null>(null);
+  const saving = useRef<Promise<boolean> | null>(null);
   const save = useCallback(
-    (workspace: Workspace): Promise<void> => {
+    (workspace: Workspace): Promise<boolean> => {
       const api = window.draggy?.workspaces;
-      if (!api || !ready) return Promise.resolve();
+      if (!api || !ready) return Promise.resolve(false);
       const send = async () => {
         try {
           const result = await api.save(workspace);
           if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
           setProblem(null);
+          return true;
         } catch (error) {
           setProblem({ unread: false, reason: error instanceof Error ? error.message : String(error) });
+          return false;
         }
       };
-      const mine: Promise<void> = (saving.current ? saving.current.then(send) : send()).finally(() => {
+      const mine: Promise<boolean> = (saving.current ? saving.current.then(send) : send()).finally(() => {
         if (saving.current === mine) saving.current = null;
       });
       saving.current = mine;
@@ -233,16 +238,16 @@ export function useWorkspaces(): WorkspaceStore {
   const change = useCallback(
     async (id: string, patch: (current: Workspace) => Partial<Workspace>) => {
       const current = latest.current.find((one) => one.id === id);
-      if (!current) return;
+      if (!current) return true;
       const updated: Workspace = { ...current, ...patch(current), updatedAt: Date.now() };
       setWorkspaces(latest.current.map((one) => (one.id === id ? updated : one)));
-      await save(updated);
+      return save(updated);
     },
     [save, setWorkspaces],
   );
 
   const rename = useCallback(
-    async (id: string, name: string) => change(id, () => ({ name: name.trim() })),
+    async (id: string, name: string) => void (await change(id, () => ({ name: name.trim() }))),
     [change],
   );
 
@@ -258,6 +263,16 @@ export function useWorkspaces(): WorkspaceStore {
       void change(id, (current) => ({ permissionMode: mode, settings: { ...current.settings, planReturn } }));
     },
     [change],
+  );
+
+  const moveAcceptEdits = useCallback(
+    async (to: PermissionMode) => {
+      if (!ready) return false;
+      const waiting = latest.current.filter((one) => projectMoved(one, to) !== one);
+      const saved = await Promise.all(waiting.map((one) => change(one.id, (current) => projectMoved(current, to))));
+      return saved.every(Boolean);
+    },
+    [change, ready],
   );
 
   const revokeGrant = useCallback(
@@ -295,6 +310,7 @@ export function useWorkspaces(): WorkspaceStore {
     rename,
     setInstructions,
     setPermissionMode,
+    moveAcceptEdits,
     revokeGrant,
     addGrant,
   };

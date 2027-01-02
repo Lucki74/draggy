@@ -352,7 +352,6 @@ fn recipe_mode(mode: draggy_recipe::Mode) -> PermissionMode {
     match mode {
         draggy_recipe::Mode::Plan => PermissionMode::Plan,
         draggy_recipe::Mode::Ask => PermissionMode::Ask,
-        draggy_recipe::Mode::AcceptEdits => PermissionMode::AcceptEdits,
     }
 }
 

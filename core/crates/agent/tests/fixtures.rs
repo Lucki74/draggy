@@ -335,6 +335,7 @@ fn mode(value: &Value) -> PermissionMode {
     match value.as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("smart") => PermissionMode::Smart,
         Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,

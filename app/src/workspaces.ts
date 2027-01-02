@@ -39,7 +39,7 @@ export function createProject(name: string, rootPath: string): Workspace {
     rootPath,
     // Editing inside the folder the user chose is the point of a project. What
     // happens outside it, and anything destructive, is still asked about.
-    permissionMode: "acceptEdits",
+    permissionMode: "smart",
     settings: {},
     grants: [],
     createdAt: now,

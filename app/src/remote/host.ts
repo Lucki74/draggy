@@ -5,6 +5,7 @@ import { allSteps } from "../agent/allSteps";
 import { rulesFor } from "../agent/permissionRules";
 import { shownSlot } from "../agent/turnHistory";
 import { isChatProject, isProject, modeOf, patchForMode, settingsForMode, type AppMode } from "../app/modes";
+import type { SmartState } from "../app/riskModel";
 import { environmentFor } from "../app/useBackgroundChats";
 import type { AgentRuns } from "../app/useAgentRuns";
 import type { SessionStore } from "../app/useSessions";
@@ -48,7 +49,7 @@ const HEAVY_PATCH = 200_000;
 const HEAVY_WAIT_MS = 1000;
 const LONGEST_TEXT = 40_000;
 const LONGEST_FILE = 400_000;
-const PERMISSION_MODES: PermissionMode[] = ["plan", "ask", "acceptEdits", "turbo", "auto"];
+const PERMISSION_MODES: PermissionMode[] = ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"];
 
 export interface HostDeps {
   store: Pick<SessionStore, "sessions" | "getSession" | "updateSession" | "deleteSession"> & Partial<Pick<SessionStore, "loadChat" | "holdChat">>;
@@ -79,6 +80,7 @@ export interface HostDeps {
   /** The saved settings cannot be read, so no call is answered. */
   settingsUnread: boolean;
   commandsOutside: boolean;
+  smart: SmartState;
   updateSettings: (patch: Partial<AppSettings>) => void;
   /** The chat side's model, which the app keeps apart from the settings. */
   model: string;
@@ -320,6 +322,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       defaultWorkspaceId: workspaces[0].id,
       chatPermissionMode: narrowPermission("turbo", permissionModeOf(workspaces[0])),
       commandsOutside: deps().commandsOutside,
+      smart: deps().smart,
       projects: workspaces
         .filter(isProject)
         .map((one) => ({ id: one.id, name: one.name, permissionMode: permissionModeOf(one) })),

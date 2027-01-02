@@ -1,4 +1,4 @@
-//! Smart approvals' risk model: installs LANCET Nano and ONNX Runtime from pinned, hashed downloads into the user
+//! Smart mode's risk model: installs LANCET Nano and ONNX Runtime from pinned, hashed downloads into the user
 //! data folder, loads them on first use, unloads them when idle and rates one command at a time.
 
 use std::fs;
@@ -385,6 +385,27 @@ mod tests {
             !lib.join("onnxruntime.dll").exists(),
             "a copy could stop halfway and pass for installed"
         );
+    }
+
+    #[test]
+    fn a_model_removed_during_a_turn_rates_nothing_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        fs::create_dir_all(&layout.model).unwrap();
+        fs::create_dir_all(&layout.runtime).unwrap();
+        for file in &pins::MODEL_FILES {
+            let made = fs::File::create(layout.model.join(file.name)).unwrap();
+            made.set_len(file.size).unwrap();
+        }
+        fs::write(layout.library(), b"x").unwrap();
+        let model = RiskModel::default();
+        let held = model.shared(dir.path()).expect("an installed model");
+
+        fs::remove_dir_all(dir.path().join("risk")).unwrap();
+        model.reset();
+        let outcome = draggy_agent::smart::smart_check("npm test", Some("bash"), held.0.as_ref());
+        assert!(!outcome.allow);
+        assert!(model.shared(dir.path()).is_none());
     }
 
     #[test]

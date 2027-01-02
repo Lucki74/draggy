@@ -316,6 +316,7 @@ fn posting_asks_in_every_mode_but_yolo() {
         for (mode, want) in [
             (PermissionMode::Ask, Decision::Ask),
             (PermissionMode::AcceptEdits, Decision::Ask),
+            (PermissionMode::Smart, Decision::Ask),
             (PermissionMode::Turbo, Decision::Ask),
             (PermissionMode::Auto, Decision::Allow),
         ] {

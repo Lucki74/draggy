@@ -914,7 +914,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           : () => context?.getPermission?.().mode ?? projectModes.get(workspaceId),
         sandboxSettled: host.sandboxSettled,
         setUpSandbox: host.setUpSandbox,
-        rateCommand: request.settings.smartApprovals ? rateCommand : undefined,
+        rateCommand,
         runHooks: hooks.runHooks,
         runLifecycleHook: hooks.runLifecycleHook,
         getPlan: () => host.getSession(chatId)?.plan ?? null,

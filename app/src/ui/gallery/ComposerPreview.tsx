@@ -84,7 +84,7 @@ export function ComposerPreview({
     const t = (key: string) => translations[language][key] || translations.en[key] || key;
     const [input, setInput] = useState("");
     const [settings, setSettings] = useState({ effort, webMode: "on", language, allowMaxInChat: true } as AppSettings);
-    const [mode, setMode] = useState<PermissionMode>("acceptEdits");
+    const [mode, setMode] = useState<PermissionMode>("smart");
 
     const props = {
         model,

@@ -41,7 +41,7 @@ test("sends a message and streams the reply", async () => {
     const added = await window.draggy.providers.add({ type: "custom", label: "E2E", baseUrl: data.baseUrl });
     const id = added.instance.id;
     await window.draggy.providers.update(id, { enabled: true, pinnedModels: ["e2e-model"], modelOverrides: { "e2e-model": { tools: true } } });
-    await window.draggy.workspaces.save({ id: "e2e", name: "e2e", kind: "project", rootPath: data.project, permissionMode: "acceptEdits", settings: {} });
+    await window.draggy.workspaces.save({ id: "e2e", name: "e2e", kind: "project", rootPath: data.project, permissionMode: "smart", settings: {} });
     const saved = JSON.parse(localStorage.getItem("draggy_settings") || "{}");
     localStorage.setItem("draggy_settings", JSON.stringify({ ...saved, modelName: `@${id}/e2e-model`, language: "en" }));
     const clean = new URL(location.href);

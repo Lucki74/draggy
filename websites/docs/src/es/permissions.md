@@ -10,16 +10,16 @@ Cada llamada a una herramienta pasa por una comprobación antes de ejecutarse, t
 | --- | --- | --- | --- | --- |
 | Solo planificar | Sí | No | No | No |
 | Preguntar antes | Sí | Pregunta | Pregunta | Las de solo lectura se ejecutan, el resto pregunta |
-| Aceptar cambios | Sí | Sí | Pregunta | Las de solo lectura se ejecutan, el resto pregunta |
+| Inteligente | Sí | Sí | Pregunta | Las de solo lectura y las de bajo riesgo se ejecutan, el resto pregunta |
 | Turbo | Sí | Sí, en el proyecto | Sí, en el proyecto | En el entorno aislado |
 | [YOLO](doc:glossary#auto) | Sí | Sí | Sí | Sí |
 
-![El menú de modos de permiso abierto en un proyecto, con Solo planificar, Preguntar antes, Aceptar cambios, Turbo y YOLO, y Aceptar cambios elegido.](shot:app-permission-modes)
+![El menú de modos de permiso abierto en un proyecto, con Solo planificar, Preguntar antes, Inteligente, Turbo y YOLO, y Inteligente elegido.](shot:app-permission-modes)
 
 > [!WARNING]
 > **YOLO** no tiene entorno aislado y alcanza todo el equipo. Úsalo en equipos que puedas restaurar.
 
-**Aceptar cambios** es el valor por defecto. Cada edición se muestra como una diferencia y se puede deshacer. Chat, que no tiene carpeta de proyecto, funciona en **Turbo** sin avisos, así que sus comandos se quedan en el entorno aislado y piden permiso donde no lo hay. En Code, `Ajustes → Permisos → Los proyectos nuevos empiezan en` fija el modo con el que empieza un proyecto nuevo.
+**Inteligente** es el valor por defecto. Cada edición se muestra como una diferencia y se puede deshacer. Chat, que no tiene carpeta de proyecto, funciona en **Turbo** sin avisos, así que sus comandos se quedan en el entorno aislado y piden permiso donde no lo hay. En Code, `Ajustes → Permisos → Los proyectos nuevos empiezan en` fija el modo con el que empieza un proyecto nuevo.
 
 El panel del navegador pide permiso antes de que el agente actúe en un sitio: **Permitir una vez** o **Permitir durante esta sesión**.
 
@@ -59,11 +59,11 @@ Estos casos no bloquean:
 
 ## Leer nunca pregunta
 
-En cualquier modo, incluido el de planificar: leer y listar archivos, buscarlos, el estado de git y las diferencias, la búsqueda web, tu biblioteca de documentos, cargar una habilidad, escribir el plan. En **Preguntar antes** y **Aceptar cambios**, un comando de git que muestra el contenido de archivos, como `git diff`, pregunta en cuanto una regla No permitir nunca para una ruta vale en el proyecto, porque podría mostrar el archivo bloqueado.
+En cualquier modo, incluido el de planificar: leer y listar archivos, buscarlos, el estado de git y las diferencias, la búsqueda web, tu biblioteca de documentos, cargar una habilidad, escribir el plan. En **Preguntar antes** e **Inteligente**, un comando de git que muestra el contenido de archivos, como `git diff`, pregunta en cuanto una regla No permitir nunca para una ruta vale en el proyecto, porque podría mostrar el archivo bloqueado.
 
 ## La tarjeta de permisos
 
-![Un proyecto en Aceptar cambios, con una tarjeta que pide aprobación para ejecutar npm test y los botones para responder.](shot:app-settings-code)
+![Un proyecto en Inteligente, con una tarjeta que pide aprobación para ejecutar npm test y los botones para responder.](shot:app-settings-code)
 
 | Botón | Alcance |
 | --- | --- |
@@ -76,8 +76,12 @@ Cuando ningún entorno aislado está listo, también en macOS, un comando que se
 
 `Ajustes → Permisos` enumera todo lo que has permitido, cada entrada con **Eliminar**.
 
-## Aprobaciones inteligentes
+## Inteligente {#smart}
 
-**Aprobaciones inteligentes**, en `Ajustes → Permisos`, deja que un pequeño modelo de riesgo de este equipo ejecute sin preguntar los comandos de bajo riesgo en el entorno aislado. Lo que marca o no sabe valorar sigue preguntando. Está desactivado hasta que lo activas, y activarlo pregunta antes de descargar el modelo y ONNX Runtime, que solo se ejecutan en este equipo. **Quitar el modelo de riesgo** los borra.
+**Inteligente** edita los archivos del proyecto sin preguntar y pregunta antes de borrar. Los comandos de solo lectura se ejecutan solos. Un pequeño modelo de riesgo de este equipo evalúa todos los demás, y uno de bajo riesgo se ejecuta en el entorno aislado sin preguntar. Uno que el modelo marca o no sabe valorar pregunta antes. También pregunta cualquier comando de una lista fija, como borrar fuera del proyecto, instalar paquetes o enviar datos a un sitio. Una regla No permitir nunca sigue bloqueando.
+
+El modelo se descarga aparte. Hasta que esté, **Inteligente** pregunta antes de cada comando que haga algo más que leer. Para obtenerlo, elige **Inteligente** en el menú. Draggy pregunta antes de descargar el modelo y ONNX Runtime. Los dos se ejecutan solo en este equipo y sirven para todos los proyectos en **Inteligente**. `Ajustes → Permisos → Quitar el modelo de riesgo` borra los dos. Donde no hay un entorno aislado listo, **Inteligente** pregunta antes de cada comando y no ofrece la descarga.
+
+**Inteligente** sustituyó al modo **Aceptar cambios**, y los proyectos y las rutinas pasaron a él. Si el modelo de riesgo ya estaba descargado con las Aprobaciones inteligentes desactivadas, pasaron a **Preguntar antes**.
 
 `Ajustes → Permisos` guarda reglas que valen en todos los modos. Elige **Permitir siempre** o **No permitir nunca**, un tipo (comando, ruta, herramienta o sitio web), la regla y dónde se aplica: todos los proyectos o uno. Una regla No permitir nunca gana a cualquier modo y a cualquier Permitir siempre, así que un comando bloqueado sigue bloqueado incluso en **YOLO**. Una ruta bloqueada también detiene un comando que nombra el archivo, uno con un comodín que coincide con él y uno que borra o mueve la carpeta donde está. Para una regla con comodín, Draggy no mira dentro de las carpetas de paquetes instalados y de compilación, como `node_modules`, `.venv` y `target`, antes de que se borren. En una ruta, `*` y `?` sustituyen partes de un nombre: `*.pem` abarca esos archivos en todas las carpetas del proyecto y `src/*.pem` solo los de `src`. Un nombre sin comodín, como `.env`, abarca el de la carpeta del proyecto, y `**/.env` lo abarca en todas las carpetas. Una ruta de Permitir siempre no abarca un enlace que lleva fuera de ella. Una tarea que trabaja en su propio worktree sigue las reglas del proyecto del que partió, y [`draggy acp`](doc:acp) solo sigue las reglas No permitir nunca que valen para todos los proyectos. Una regla de comando abarca las palabras que nombra, así que `git push --force` no abarca `git push --force-with-lease` ni `git push origin +main`. Un comando que devuelve todo el proyecto a un estado anterior, como `git reset --hard`, aún puede cambiar un archivo bloqueado. Un programa que inicie el comando aún puede abrir el archivo de otra forma, así que guarda fuera de la carpeta del proyecto lo que deba seguir siendo privado.

@@ -112,7 +112,6 @@ export function RecipeImportDialog({
   const modeLabel: Record<NonNullable<Recipe["permissionMode"]>, string> = {
     plan: t("permissionPlan"),
     ask: t("permissionAsk"),
-    acceptEdits: t("permissionAcceptEdits"),
   };
   const tierLabel: Record<NonNullable<Recipe["modelTier"]>, string> = {
     weak: t("recipeTierWeak"),

@@ -1,7 +1,7 @@
 import { commandSegments, dialectFor } from "./commandRules";
 import { namesSecret, type Verdict } from "./permissions";
 
-/** Smart approvals: a sandboxed command the rules would ask about is split into its parts, checked against a hard
+/** Smart mode: a sandboxed command the rules would ask about is split into its parts, checked against a hard
  * blocklist, then rated by the local risk model. Only a line whose every part rates low runs without a question, and
  * anything the model cannot rate is asked about. Port of core/crates/agent/src/smart.rs. */
 
@@ -28,6 +28,8 @@ export const LOW_REASON = "The risk model rates this command low, so it runs wit
 export const FLAGGED_REASON = "The risk model flagged this command, so the user is asked first.";
 export const BLOCKED_REASON = "This command is on the list that always asks, so the user is asked first.";
 export const UNRATED_REASON = "The risk model could not rate this command, so the user is asked first.";
+
+const noRater: Rater = () => Promise.reject(new Error("missing"));
 
 export interface SmartOutcome {
   allow: boolean;
@@ -259,15 +261,16 @@ export async function smartCheck(command: string, shell: string | null, rater: R
   return flagged ? ask(flagged, FLAGGED_REASON) : { allow: true, reason: LOW_REASON };
 }
 
-/** Settles a verdict that `decide` marked rateable, when a rater is on. Anything else passes through unchanged. */
+/** Settles a verdict that `decide` marked rateable; with no rater the command is asked about. Anything else passes
+ * through unchanged. */
 export async function smartVerdict(
   verdict: Verdict,
   command: string | null | undefined,
   shell: string | null,
   rater: Rater | null | undefined,
 ): Promise<Verdict> {
-  if (!verdict.rateable || !rater || !command) return verdict;
-  const outcome = await smartCheck(command, shell, rater);
+  if (!verdict.rateable || !command) return verdict;
+  const outcome = await smartCheck(command, shell, rater ?? noRater);
   return {
     decision: outcome.allow ? "allow" : "ask",
     reason: outcome.reason,

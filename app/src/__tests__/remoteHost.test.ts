@@ -76,6 +76,7 @@ function setup(sessions: ChatSession[] = [], settings = {}) {
     model: "gemma",
     selectChatModel: vi.fn(),
     commandsOutside: false,
+    smart: "ready",
   } as unknown as HostDeps;
   const host = createRemoteHost(() => deps);
   let id = 0;
@@ -251,6 +252,13 @@ describe("requests from a paired device", () => {
     Object.assign(runs, { setProjectMode });
     await call("projects.permission", { workspaceId: "p1", mode: "ask" });
     expect(setProjectMode).toHaveBeenCalledWith("p1", "ask");
+    await call("projects.permission", { workspaceId: "p1", mode: "smart" });
+    expect(setProjectMode).toHaveBeenLastCalledWith("p1", "smart");
+    // A phone still on an older page. It holds as the rule it was, and smartMove.ts moves what is saved.
+    await call("projects.permission", { workspaceId: "p1", mode: "acceptEdits" });
+    expect(setProjectMode).toHaveBeenLastCalledWith("p1", "acceptEdits");
+    expect((await call("projects.permission", { workspaceId: "p1", mode: "newer" })).error).toBe("invalid");
+    expect(setProjectMode).toHaveBeenCalledTimes(3);
   });
 
   it("tells the phone when a second start closes its terminals", async () => {

@@ -59,7 +59,7 @@ La page Documents indexe un dossier de documents par le sens, pour que les reche
 
 | Page | Contient |
 | --- | --- |
-| Autorisations | Le mode dans lequel démarrent les nouveaux projets, les **Approbations intelligentes**, et ce qui est toujours autorisé ou jamais : voir [Autorisations](doc:permissions) |
+| Autorisations | Le mode dans lequel démarrent les nouveaux projets, le modèle de risque du mode **Intelligent**, et ce qui est toujours autorisé ou jamais : voir [Autorisations](doc:permissions) |
 | Bac à sable | Si les commandes tournent dans un bac à sable, lequel, et ce qui y est installé : voir [Autorisations](doc:permissions) |
 
 ## Accès à distance {#remote-access}

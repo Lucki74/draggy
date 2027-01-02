@@ -10,16 +10,16 @@ Chaque appel d'outil passe par une vérification avant de s'exécuter, qu'il s'a
 | --- | --- | --- | --- | --- |
 | Plan seulement | Oui | Non | Non | Non |
 | Demander d'abord | Oui | Demande | Demande | Lecture seule sans demander, le reste demande |
-| Accepter les modifications | Oui | Oui | Demande | Lecture seule sans demander, le reste demande |
+| Intelligent | Oui | Oui | Demande | Lecture seule et peu risquées sans demander, le reste demande |
 | Turbo | Oui | Oui, dans le projet | Oui, dans le projet | Dans le bac à sable |
 | [YOLO](doc:glossary#auto) | Oui | Oui | Oui | Oui |
 
-![Le menu des modes d'autorisation ouvert dans un projet, avec Plan seulement, Demander d'abord, Accepter les modifications, Turbo et YOLO, et Accepter les modifications choisi.](shot:app-permission-modes)
+![Le menu des modes d'autorisation ouvert dans un projet, avec Plan seulement, Demander d'abord, Intelligent, Turbo et YOLO, et Intelligent choisi.](shot:app-permission-modes)
 
 > [!WARNING]
 > **YOLO** n'a pas de bac à sable et atteint tout l'ordinateur. À réserver aux machines que vous pouvez restaurer.
 
-**Accepter les modifications** est le mode par défaut. Chaque modification s'affiche en diff et peut être annulée. Chat, qui n'a pas de dossier de projet, fonctionne en **Turbo** sans invite : ses commandes restent dans le bac à sable et demandent d'abord là où il n'y en a pas. Dans Code, `Paramètres → Autorisations → Les nouveaux projets démarrent en` fixe le mode dans lequel démarre un nouveau projet.
+**Intelligent** est le mode par défaut. Chaque modification s'affiche en diff et peut être annulée. Chat, qui n'a pas de dossier de projet, fonctionne en **Turbo** sans invite : ses commandes restent dans le bac à sable et demandent d'abord là où il n'y en a pas. Dans Code, `Paramètres → Autorisations → Les nouveaux projets démarrent en` fixe le mode dans lequel démarre un nouveau projet.
 
 Le volet du navigateur demande avant que l'agent n'agisse sur un site : **Autoriser une fois** ou **Autoriser pour cette session**.
 
@@ -59,11 +59,11 @@ Ces cas ne bloquent pas :
 
 ## Lire ne demande jamais
 
-Dans tous les modes, y compris le mode plan : lire et lister des fichiers, y chercher, l'état et les diffs git, la recherche web, votre bibliothèque de documents, charger une compétence, écrire le plan. Avec **Demander d'abord** et **Accepter les modifications**, une commande git qui affiche le contenu de fichiers, comme `git diff`, demande dès qu'une règle Ne jamais autoriser pour un chemin s'applique au projet, car elle pourrait montrer le fichier bloqué.
+Dans tous les modes, y compris le mode plan : lire et lister des fichiers, y chercher, l'état et les diffs git, la recherche web, votre bibliothèque de documents, charger une compétence, écrire le plan. Avec **Demander d'abord** et **Intelligent**, une commande git qui affiche le contenu de fichiers, comme `git diff`, demande dès qu'une règle Ne jamais autoriser pour un chemin s'applique au projet, car elle pourrait montrer le fichier bloqué.
 
 ## La carte d'autorisation
 
-![Un projet en Accepter les modifications, avec une carte qui demande l'approbation pour lancer npm test et les boutons pour y répondre.](shot:app-settings-code)
+![Un projet en Intelligent, avec une carte qui demande l'approbation pour lancer npm test et les boutons pour y répondre.](shot:app-settings-code)
 
 | Bouton | Portée |
 | --- | --- |
@@ -76,8 +76,12 @@ Quand aucun bac à sable n'est prêt, macOS compris, une commande qui s'exécute
 
 `Paramètres → Autorisations` liste tout ce que vous avez autorisé, chaque entrée avec **Retirer**.
 
-## Approbations intelligentes
+## Intelligent {#smart}
 
-**Approbations intelligentes**, dans `Paramètres → Autorisations`, laisse un petit modèle de risque sur cet ordinateur lancer sans demander les commandes peu risquées dans le bac à sable. Ce qu'il signale ou ne sait pas évaluer demande toujours. Elles sont désactivées tant que vous ne les activez pas, et les activer demande votre accord avant de télécharger le modèle et ONNX Runtime, qui ne tournent que sur cet ordinateur. **Supprimer le modèle de risque** les efface.
+**Intelligent** modifie les fichiers du projet sans demander et demande avant de supprimer. Les commandes en lecture seule s'exécutent d'elles-mêmes. Un petit modèle de risque sur cet ordinateur évalue toutes les autres, et une commande jugée peu risquée s'exécute dans le bac à sable sans demander. Une commande qu'il signale ou ne sait pas évaluer demande d'abord. C'est aussi le cas de toute commande d'une liste fixe, comme supprimer hors du projet, installer des paquets ou envoyer des données à un site. Une règle Ne jamais autoriser bloque toujours.
+
+Le modèle se télécharge à part. Tant qu'il n'est pas là, **Intelligent** demande avant toute commande qui fait plus que lire. Pour l'obtenir, choisissez **Intelligent** dans le menu. Draggy demande avant de télécharger le modèle et ONNX Runtime. Les deux ne tournent que sur cet ordinateur et servent à tous les projets en **Intelligent**. `Paramètres → Autorisations → Supprimer le modèle de risque` efface les deux. Quand aucun bac à sable n'est prêt, **Intelligent** demande avant chaque commande et ne propose pas de téléchargement.
+
+**Intelligent** a remplacé le mode **Accepter les modifications**, et les projets et les routines ont suivi. Si le modèle de risque était déjà téléchargé alors que les Approbations intelligentes étaient désactivées, ils sont passés à **Demander d'abord**.
 
 `Paramètres → Autorisations` contient des règles valables dans tous les modes. Choisissez **Toujours autoriser** ou **Ne jamais autoriser**, un type (commande, chemin, outil ou site web), la règle et où elle s'applique : tous les projets ou un seul. Une règle Ne jamais autoriser l'emporte sur tous les modes et sur toute règle Toujours autoriser, donc une commande bloquée le reste même en **YOLO**. Un chemin bloqué arrête aussi une commande qui nomme le fichier, dont un caractère générique y correspond, ou qui supprime ou déplace le dossier où il se trouve. Pour une règle avec un caractère générique, Draggy ne regarde pas dans les dossiers de paquets installés et de compilation, comme `node_modules`, `.venv` et `target`, avant leur suppression. Dans un chemin, `*` et `?` remplacent des parties d'un nom : `*.pem` couvre ces fichiers dans tous les dossiers du projet, `src/*.pem` seulement ceux de `src`. Un nom sans caractère générique, comme `.env`, couvre celui du dossier du projet, et `**/.env` le couvre dans tous les dossiers. Un chemin Toujours autoriser ne couvre pas un lien qui en sort. Une tâche qui travaille dans son propre worktree suit les règles du projet dont elle est partie, et [`draggy acp`](doc:acp) ne suit que les règles Ne jamais autoriser valables pour tous les projets. Une règle de commande couvre les mots qu'elle nomme, donc `git push --force` ne couvre ni `git push --force-with-lease` ni `git push origin +main`. Une commande qui ramène tout le projet en arrière, comme `git reset --hard`, peut encore modifier un fichier bloqué. Un programme lancé par la commande peut encore ouvrir le fichier autrement, donc gardez hors du dossier du projet ce qui doit rester privé.

@@ -254,6 +254,7 @@ export function RemoteComposer(props: RemoteComposerProps) {
             toolsUnavailable={noTools}
             onEnableTools={(carryOn) => askToForce("tools", carryOn)}
             commandsOutside={state.commandsOutside}
+            smartThere={state.smart}
             t={t}
           />
         </span>

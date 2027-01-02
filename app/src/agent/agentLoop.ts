@@ -440,8 +440,8 @@ export interface AgentHost {
   requestApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
   /** Nobody answers here, as in a routine: every request comes back as a no at once. */
   unattended?: boolean;
-  /** Smart approvals: rates one part of a sandboxed command with the local risk model. Absent when the setting is
-   * off, and then every such command is asked about as before. */
+  /** Smart mode: rates one part of a sandboxed command with the local risk model. Without it every such command is
+   * asked about. */
   rateCommand?: Rater;
   /** The same for a question the model asks; null when the user dismisses it. */
   requestAnswer?: (question: UserQuestion) => Promise<UserReply | null>;
@@ -1594,11 +1594,11 @@ async function runTurn(
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback });
     // A plain y/n or a key press skips the question, but not Plan only or a Never allow rule.
     if (typing && verdict.decision === "ask" && isHarmlessInput(args)) verdict = { decision: "allow", reason: "An answer to a prompt." };
     // Only a command the rules would ask about waits for the risk model.
-    if (verdict.rateable && host.rateCommand) {
+    if (verdict.rateable) {
       verdict = await smartVerdict(verdict, target, shell, host.rateCommand);
       if (signal.aborted) return CANCELLED_RESULT;
     }

@@ -156,6 +156,7 @@ fn project_mode_case(input: &Value) -> Value {
                     PermissionMode::Plan => "plan",
                     PermissionMode::Ask => "ask",
                     PermissionMode::AcceptEdits => "acceptEdits",
+                    PermissionMode::Smart => "smart",
                     PermissionMode::Turbo => "turbo",
                     PermissionMode::Auto => "auto",
                 })

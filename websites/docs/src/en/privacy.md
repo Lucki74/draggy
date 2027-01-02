@@ -31,7 +31,7 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | The list of providers | draggy.org, at most once a day, once a cloud provider is turned on |
 | The agent browser on macOS and Linux | Google (storage.googleapis.com), the Chrome for Testing download, after you agree |
 | Using GitHub tools | api.github.com for pull requests, issues and CI |
-| Smart approvals | Hugging Face for the risk model and GitHub for ONNX Runtime, after you agree |
+| The Smart mode | Hugging Face for the risk model and GitHub for ONNX Runtime, after you agree |
 | No limits | GitHub (uv and llama.cpp), PyPI and Hugging Face, when you build a model on your computer |
 | Commands in Docker | Docker Hub, the Debian image, after you agree |
 | Remote access | relay.draggy.org, or the relay you set, while remote access is on and you are pairing or have a paired device. It passes encrypted messages it cannot read |

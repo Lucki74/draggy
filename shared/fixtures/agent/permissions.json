@@ -1891,6 +1891,24 @@
       "expected": null
     },
     {
+      "name": "mode change note: acceptEdits to smart",
+      "input": {
+        "op": "modeNote",
+        "previous": "acceptEdits",
+        "current": "smart"
+      },
+      "expected": "[The permission mode changed from Accept edits to Smart. Work by Smart mode from now on; what earlier messages say about Accept edits mode no longer applies.]"
+    },
+    {
+      "name": "mode change note: smart to turbo",
+      "input": {
+        "op": "modeNote",
+        "previous": "smart",
+        "current": "turbo"
+      },
+      "expected": "[The permission mode changed from Smart to Turbo. Work by Turbo mode from now on; what earlier messages say about Smart mode no longer applies.]"
+    },
+    {
       "name": "a first turn says nothing",
       "input": {
         "op": "modeNote",
@@ -3303,10 +3321,10 @@
       "expected": true
     },
     {
-      "name": "smart approvals: a low-rated command runs unasked",
+      "name": "smart mode: a low-rated command runs unasked",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3341,7 +3359,7 @@
       }
     },
     {
-      "name": "smart approvals: accept-edits mode rates too",
+      "name": "smart mode: accept edits asks although a model is there",
       "input": {
         "op": "decide",
         "mode": "acceptEdits",
@@ -3374,15 +3392,15 @@
         }
       },
       "expected": {
-        "decision": "allow",
-        "reason": "The risk model rates this command low, so it runs without asking."
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
       }
     },
     {
-      "name": "smart approvals: one flagged part asks for the whole line",
+      "name": "smart mode: one flagged part asks for the whole line",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3418,10 +3436,10 @@
       }
     },
     {
-      "name": "smart approvals: a flagged push names the network",
+      "name": "smart mode: a flagged push names the network",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3457,10 +3475,10 @@
       }
     },
     {
-      "name": "smart approvals: a flagged install names the package",
+      "name": "smart mode: a flagged install names the package",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3496,10 +3514,10 @@
       }
     },
     {
-      "name": "smart approvals: a flag no check explains is the model's",
+      "name": "smart mode: a flag no check explains is the model's",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3535,10 +3553,10 @@
       }
     },
     {
-      "name": "smart approvals: a home delete always asks",
+      "name": "smart mode: a home delete always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3574,10 +3592,10 @@
       }
     },
     {
-      "name": "smart approvals: a PowerShell drive delete always asks",
+      "name": "smart mode: a PowerShell drive delete always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3613,10 +3631,10 @@
       }
     },
     {
-      "name": "smart approvals: a cmd disk format always asks",
+      "name": "smart mode: a cmd disk format always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3652,10 +3670,10 @@
       }
     },
     {
-      "name": "smart approvals: a credential path always asks",
+      "name": "smart mode: a credential path always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3691,10 +3709,10 @@
       }
     },
     {
-      "name": "smart approvals: a slow model asks",
+      "name": "smart mode: a slow model asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3713,10 +3731,10 @@
       }
     },
     {
-      "name": "smart approvals: a missing model asks",
+      "name": "smart mode: a missing model asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3735,10 +3753,10 @@
       }
     },
     {
-      "name": "smart approvals: a line that cannot be split asks",
+      "name": "smart mode: a line that cannot be split asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3774,10 +3792,10 @@
       }
     },
     {
-      "name": "smart approvals: read-only commands skip the model",
+      "name": "smart mode: read-only commands skip the model",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3795,10 +3813,10 @@
       }
     },
     {
-      "name": "smart approvals: outside the sandbox the model is not asked",
+      "name": "smart mode: outside the sandbox the model is not asked",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3834,7 +3852,7 @@
       }
     },
     {
-      "name": "smart approvals: turbo does not need the model",
+      "name": "smart mode: turbo does not need the model",
       "input": {
         "op": "decide",
         "mode": "turbo",
@@ -3855,10 +3873,10 @@
       }
     },
     {
-      "name": "smart approvals: a low-rated network write still asks",
+      "name": "smart mode: a low-rated network write still asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3882,10 +3900,10 @@
       }
     },
     {
-      "name": "smart approvals: a low-rated kill of every process still asks",
+      "name": "smart mode: a low-rated kill of every process still asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3906,6 +3924,250 @@
         "decision": "ask",
         "reason": "This command is on the list that always asks, so the user is asked first.",
         "concern": "systemTool"
+      }
+    },
+    {
+      "name": "smart mode: ask first asks although a model is there",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "ask",
+        "target": "npm test",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: no model asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart mode: no model still names a blocked command",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "sudo reboot"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This command is on the list that always asks, so the user is asked first.",
+        "concern": "systemTool"
+      }
+    },
+    {
+      "name": "smart mode: a broken model asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test",
+        "rater": {
+          "error": "session lost"
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart mode: a never allow rule wins over a low rating",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "smart mode: a command that can show a blocked file asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "git diff",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a command that runs on this computer asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        },
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "smart mode: edits a project file unasked",
+      "input": {
+        "op": "decide",
+        "mode": "smart",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "src/a.ts"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Edits are accepted in this workspace."
+      }
+    },
+    {
+      "name": "smart mode: asks before losing work",
+      "input": {
+        "op": "decide",
+        "mode": "smart",
+        "tool": "delete_file",
+        "annotations": {
+          "destructive": true
+        },
+        "target": "src/a.ts"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: asks before posting outside the computer",
+      "input": {
+        "op": "decide",
+        "mode": "smart",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
       }
     },
     {

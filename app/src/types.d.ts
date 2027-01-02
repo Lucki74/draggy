@@ -739,7 +739,7 @@ export interface SearchStep {
     rerouted?: boolean;
     /** The turn left YOLO, whose commands run on this computer. */
     outside?: boolean;
-    /** Smart approvals: what the risk check found in the command, shown on the card. */
+    /** Smart mode: what the risk check found in the command, shown on the card. */
     concern?: import("./agent/smart").Concern;
     /** What the call would write to the file `target` names, for the card. Gone once it is answered. */
     change?: AskedChange;
@@ -1592,7 +1592,7 @@ export interface Recipe {
   parameters?: RecipeParameter[];
   skills?: string[];
   mcpServers?: Record<string, RecipeServer>;
-  permissionMode?: "plan" | "ask" | "acceptEdits";
+  permissionMode?: "plan" | "ask";
   modelTier?: "weak" | "medium" | "strong";
 }
 
@@ -1654,8 +1654,9 @@ export interface McpServerState {
 }
 
 /** How much a turn may do on its own. A workspace holds one of these, and every tool call is
- * measured against it. */
-export type PermissionMode = "plan" | "ask" | "acceptEdits" | "turbo" | "auto";
+ * measured against it. `acceptEdits` cannot be picked: agent files may still narrow a chat to it, and settings from
+ * before Smart hold it until smartMove.ts moves them. */
+export type PermissionMode = "plan" | "ask" | "acceptEdits" | "smart" | "turbo" | "auto";
 
 export type WorkspaceKind = "chat" | "project";
 
@@ -2387,9 +2388,6 @@ export interface AppSettings {
   allowMaxInChat: boolean;
   /** Lets a slow model (under 3 tokens per second) think; off by default because thinking multiplies the wait. */
   slowModelThinking: boolean;
-  /** Smart approvals: a local risk model lets low-risk sandboxed commands run without a question. Off until the
-   * user turns it on and downloads the model. */
-  smartApprovals: boolean;
   /** Memories go into every prompt and the model may save new ones. */
   memoryEnabled: boolean;
   /** The model saves interests, work and preferences on its own, not only when asked. */

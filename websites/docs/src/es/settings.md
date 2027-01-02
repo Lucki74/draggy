@@ -59,7 +59,7 @@ La página Documentos indexa una carpeta de documentos por significado, para que
 
 | Página | Contiene |
 | --- | --- |
-| Permisos | El modo con el que empiezan los proyectos nuevos, las **Aprobaciones inteligentes**, y lo que se permite siempre o nunca: ver [Permisos](doc:permissions) |
+| Permisos | El modo con el que empiezan los proyectos nuevos, el modelo de riesgo del modo **Inteligente**, y lo que se permite siempre o nunca: ver [Permisos](doc:permissions) |
 | Entorno aislado | Si los comandos se ejecutan en un entorno aislado, en cuál, y qué hay instalado en él: ver [Permisos](doc:permissions) |
 
 ## Acceso remoto {#remote-access}
