@@ -43,6 +43,10 @@ pub enum OfficeError {
     /// The Markdown writers refuse HTML. write_generated_file sends HTML to the HTML writers in office_html.
     #[error("HTML content needs the HTML writers")]
     HtmlBody,
+    #[error(
+        "This HTML has no table, so there is nothing to put in a sheet. Write the rows as a <table> or as CSV."
+    )]
+    NoTable,
     #[error("could not write the file: {0}")]
     Write(#[from] std::io::Error),
 }

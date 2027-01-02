@@ -23,6 +23,26 @@
       "expected": "--- Slide 1 ---\nPlan\n• one\n• two & three\n\n--- Slide 2 ---\nNext steps\nReview on Friday"
     },
     {
+      "name": "docx tabs, line breaks, headers, footers and notes",
+      "input": {
+        "fn": "readDocx",
+        "args": [
+          "samples/letter.docx"
+        ]
+      },
+      "expected": "Invoice no.\t4711\nMain Street 1\n12345 Berlin\nDue in 30 days[^1], see section 4[^e1].[^2]\nPart A-7\nTerms\n\n--- Header ---\nSample Ltd\tConfidential\n\n--- Footer ---\nTax no. 12 / 345\n\n--- Footnotes ---\n[^1]: From the date\nof the invoice.\n[^2]: Net of tax.\n\n--- Endnotes ---\n[^e1]: Contract of 2025.\n"
+    },
+    {
+      "name": "pptx slides come in the order they are shown",
+      "input": {
+        "fn": "readPptx",
+        "args": [
+          "samples/reordered.pptx"
+        ]
+      },
+      "expected": "--- Slide 1 ---\nYearly\nreport\nSample Ltd\n\n--- Slide 2 ---\nCosts\n\n--- Slide 3 ---\nQuestions"
+    },
+    {
       "name": "xlsx text across two sheets",
       "input": {
         "fn": "readXlsx",

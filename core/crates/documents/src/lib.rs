@@ -2,8 +2,10 @@
 //! The Chromium PDF step is not in this crate.
 
 pub mod html;
+mod html_text;
 pub mod markdown_html;
 pub mod office_style;
+pub mod print_page;
 
 pub mod office_docx;
 pub mod office_error;
