@@ -462,14 +462,15 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   // Matching the system means following it while the app is open, not just reading it once.
   useEffect(() => {
     const query = typeof window.matchMedia === "function" ? window.matchMedia(DARK_QUERY) : null;
+    const choice = { theme: settings.theme, lightTheme: settings.lightTheme, darkTheme: settings.darkTheme };
     const apply = () => {
-      paintAppearance(settings.theme, settings.accent, query?.matches ?? true);
+      paintAppearance(choice, settings.accent, query?.matches ?? true);
     };
     apply();
     if (settings.theme !== "system" || !query) return;
     query.addEventListener("change", apply);
     return () => query.removeEventListener("change", apply);
-  }, [settings.theme, settings.accent]);
+  }, [settings.theme, settings.lightTheme, settings.darkTheme, settings.accent]);
 
   useEffect(() => {
     document.documentElement.lang = settings.language;

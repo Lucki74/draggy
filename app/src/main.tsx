@@ -46,7 +46,7 @@ function savedSettings(): Partial<AppSettings> {
 }
 
 const settings = savedSettings();
-paintAppearance(settings.theme ?? "system", settings.accent);
+paintAppearance({ ...settings, theme: settings.theme ?? "system" }, settings.accent);
 
 function browserBarT(language: string) {
   return (key: string) => translations[language]?.[key] || translations.en[key] || key;

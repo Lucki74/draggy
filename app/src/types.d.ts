@@ -1682,6 +1682,12 @@ export type PermissionMode = "plan" | "ask" | "acceptEdits" | "smart" | "turbo" 
 
 export type WorkspaceKind = "chat" | "project";
 
+/** A theme that looks the same by day and by night. */
+export type FixedTheme = "light" | "dark" | import("./app/themes").ColorThemeId;
+
+/** What decides how the app looks: one theme, or the computer's choice between two. */
+export type ThemeChoice = Pick<AppSettings, "theme" | "lightTheme" | "darkTheme">;
+
 /** The settings a workspace may override. Everything else (the theme, the voice, the update
  * schedule) stays a property of the app, not of the work. */
 export type WorkspaceOverrides = Partial<
@@ -2385,7 +2391,10 @@ export interface AppSettings {
   /** Digest of each project hooks file the user trusted, keyed by project root. */
   hookTrust: Record<string, string>;
   /** "system" follows the operating system, and is what a new install starts on. */
-  theme: "light" | "dark" | "system" | import("./app/themes").ColorThemeId;
+  theme: FixedTheme | "system";
+  /** The themes "system" switches between: the last light and the last dark one chosen. Light and Dark until then. */
+  lightTheme?: FixedTheme;
+  darkTheme?: FixedTheme;
   /** Backed-up theme packs and active pack id synced with sqlite settings. */
   themePacks?: import("./app/themePacks").ThemePackBackup;
   /** One of the seven accents in src/app/accent.ts. */

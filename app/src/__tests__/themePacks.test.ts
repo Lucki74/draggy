@@ -139,7 +139,7 @@ describe("themePacks", () => {
     removeThemePack(VALID_PACK.id);
     expect(readActiveThemePackId()).toBeNull();
     expect(document.body.classList.contains("has-wallpaper")).toBe(false);
-    paintAppearance("dark", "blue", true);
+    paintAppearance({ theme: "dark" }, "blue", true);
     expect(document.body.style.getPropertyValue("--accent")).toBe("#0072b2");
     expect(document.body.style.getPropertyValue("--surface-canvas")).toBe("");
     expect(document.body.style.getPropertyValue("--font-sans")).toBe("");
@@ -167,7 +167,7 @@ describe("themePacks", () => {
     const { accent: _accent, ...colors } = VALID_PACK.colors;
     saveThemePack({ ...VALID_PACK, colors });
     setActiveThemePackId(VALID_PACK.id);
-    paintAppearance("light", "blue", false);
+    paintAppearance({ theme: "light" }, "blue", false);
     expect(document.body.classList.contains("dark")).toBe(true);
     expect(document.body.style.getPropertyValue("--surface-canvas")).toBe("#0a192f");
     expect(document.body.style.getPropertyValue("--accent")).toBe("#0072b2");
