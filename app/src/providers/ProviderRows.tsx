@@ -13,7 +13,7 @@ import type { ProviderCatalogEntry, ProviderFailure, ProviderInstance, ProviderM
 import { swallowed } from "../logger";
 import { BACKEND_ERRORS, backendError } from "../backendErrors";
 import { NameField, KeyField, KeyList, ModelList, Advanced, AdvancedFields, RemoveProvider } from "./ProviderFields";
-import { type Translate, NAMEABLE, hostOf } from "./providerFacts";
+import { type Translate, NAMEABLE, hostOf, listName } from "./providerFacts";
 import { RowHead, type Pane, type Tone, ListItem, Detail, Alert, FieldRow, Expander } from "./providerParts";
 
 /** A provider the user set up, local or keyed: its switch, and when opened its key, models and more. */
@@ -172,7 +172,7 @@ export function InstanceRow({
         <ListItem
           pane={pane}
           icon={<ProviderIcon type={instance.type} name={instance.label} size="w-4 h-4" />}
-          name={instance.label}
+          name={listName(instance.label, t)}
           note={
             (note || instance.newModels?.length > 0) && (
               <>

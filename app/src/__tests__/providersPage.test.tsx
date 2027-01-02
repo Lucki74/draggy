@@ -158,9 +158,23 @@ describe("the Providers page", () => {
       await waitFor(() => expect(api.add).toHaveBeenCalledTimes(count));
     }
     expect(api.add.mock.calls.map(([input]) => input)).toEqual([
-      { type: "openai-compatible", label: "OpenAI-compatible server (:8001)", baseUrl: "http://127.0.0.1:8001/v1" },
-      { type: "openai-compatible", label: "OpenAI-compatible server (:9000)", baseUrl: "http://127.0.0.1:9000/v1" },
+      { type: "openai-compatible", label: "Port 8001", baseUrl: "http://127.0.0.1:8001/v1" },
+      { type: "openai-compatible", label: "Port 9000", baseUrl: "http://127.0.0.1:9000/v1" },
     ]);
+  });
+
+  it("lists a server saved under the long name of earlier versions by its port", async () => {
+    stubMain({ instances: [8001, 9000].map((port) => instance(`s-${port}`, { kind: "local", needsKey: false, label: `OpenAI-compatible server (:${port})` })) });
+    page();
+    expect(await screen.findByRole("button", { name: "Port 8001" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Port 9000" })).toBeTruthy();
+  });
+
+  it("names a second custom provider without a name after its address", async () => {
+    const api = stubMain({ instances: [instance("custom", { label: "Custom (OpenAI-compatible)" })], catalog: [customEntry()] });
+    page();
+    await addCustom();
+    await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", label: "127.0.0.1:1234", baseUrl: "http://127.0.0.1:1234/v1" }));
   });
 
   it("names the usual ports that are open but gave no answer", async () => {
@@ -229,7 +243,7 @@ describe("the Providers page", () => {
     await expand("Port 8000");
     expect(screen.queryByRole("button", { name: "Port 9000" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Use OpenAI-compatible server" }));
-    await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", label: "OpenAI-compatible server (:8000)", baseUrl: lan.baseUrl }));
+    await waitFor(() => expect(api.add).toHaveBeenCalledWith({ type: "custom", label: "Port 8000", baseUrl: lan.baseUrl }));
   });
 
   it("says the scan failed rather than that it found nothing", async () => {
@@ -484,7 +498,7 @@ describe("the Providers page", () => {
   const customEntry = () => entry("custom", { name: "Custom (OpenAI-compatible)", needsKey: false, editableBaseUrl: true, baseUrl: null });
   const addCustom = async () => {
     fireEvent.click(await screen.findByRole("button", { name: en("addProvider") }));
-    fireEvent.click(await screen.findByRole("button", { name: "Custom (OpenAI-compatible)" }));
+    fireEvent.click((await screen.findAllByRole("button", { name: "Custom (OpenAI-compatible)" })).at(-1)!);
     fireEvent.change(screen.getByRole("textbox", { name: en("providerAddress") }), { target: { value: "http://127.0.0.1:1234/v1" } });
     fireEvent.click(screen.getByRole("button", { name: en("confirm") }));
   };
