@@ -939,6 +939,11 @@ export function withoutKeptText(command: string): string {
 const GIT_LISTS = /^--(stat|shortstat|numstat|name-only|name-status|quiet)$/;
 const GIT_PLAIN = /^(-\d+|-n|--(oneline|graph|all|decorate|cached|staged|no-merges|merges|first-parent|reverse|no-pager|abbrev-commit|follow)|--(max-count|since|until|after|before|author|grep|pretty|format|date)=.*)$/;
 
+/** Whether a command searches whole folders with a program that is asked about anyway, so only Smart mode needs to know. */
+export function searchesFolders(command: string): boolean {
+  return /(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[ef]?grep\b[\s\S]*\s-(?:[a-z]*r|-(?:dereference-)?recursive\b)|git\b[\s\S]*\sgrep\b)/i.test(joinLines(command).replace(/["'\\^`]/g, ""));
+}
+
 /** Whether a command prints files its words do not name, as a search or a comparison does. */
 export function readsUnnamed(command: string): boolean {
   const bare = joinLines(command).replace(/["'\\^`]/g, "");

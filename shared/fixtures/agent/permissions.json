@@ -3321,6 +3321,561 @@
       "expected": true
     },
     {
+      "name": "every mode: reading a file",
+      "input": {
+        "op": "modes",
+        "tool": "read_file",
+        "annotations": {
+          "readOnly": true
+        },
+        "target": "a.ts"
+      },
+      "expected": {
+        "plan": "allow",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: editing a project file",
+      "input": {
+        "op": "modes",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "a.ts"
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a file in Draggy's own storage, a click in the browser",
+      "input": {
+        "op": "modes",
+        "tool": "browser_click",
+        "annotations": {
+          "sandboxed": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a commit",
+      "input": {
+        "op": "modes",
+        "tool": "git_commit",
+        "annotations": {
+          "executes": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a pull request",
+      "input": {
+        "op": "modes",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a subagent",
+      "input": {
+        "op": "modes",
+        "tool": "run_subagent",
+        "annotations": {}
+      },
+      "expected": {
+        "plan": "allow",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: an extension that says it only reads",
+      "input": {
+        "op": "modes",
+        "tool": "ext",
+        "annotations": {
+          "serverHints": true,
+          "readOnly": true
+        }
+      },
+      "expected": {
+        "plan": "ask",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: an extension that says it is harmless",
+      "input": {
+        "op": "modes",
+        "tool": "ext",
+        "annotations": {
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: an extension that may destroy",
+      "input": {
+        "op": "modes",
+        "tool": "ext",
+        "annotations": {
+          "serverHints": true,
+          "destructive": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command that only reads",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "ls src",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command rated low",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a flagged command",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test && flagme",
+        "rater": {
+          "bands": [
+            [
+              "flagme",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command on the list that always asks",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "rm -rf ~",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command without the model",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test"
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command when the model fails",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "rater": {
+          "error": "engine"
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command allowed earlier",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "grants": [
+          {
+            "tool": "run_command",
+            "target": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command without a sandbox, allowed earlier",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "hostFallback": true,
+        "rater": {
+          "bands": []
+        },
+        "grants": [
+          {
+            "tool": "run_command",
+            "target": "npm test"
+          }
+        ],
+        "rules": [
+          {
+            "id": "r2",
+            "effect": "allow",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "ask"
+      }
+    },
+    {
+      "name": "every mode: leaving the sandbox",
+      "input": {
+        "op": "modes",
+        "tool": "request_outside_sandbox",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "target": "npm test",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: text typed into a task",
+      "input": {
+        "op": "modes",
+        "tool": "task_input",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "target": "npm test",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a never allow path, read",
+      "input": {
+        "op": "modes",
+        "tool": "read_file",
+        "annotations": {
+          "readOnly": true
+        },
+        "target": "/p/secret/a",
+        "paths": [
+          "/p/secret/a"
+        ],
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/p/secret"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "deny",
+        "acceptEdits": "deny",
+        "smart": "deny",
+        "turbo": "deny",
+        "auto": "deny"
+      }
+    },
+    {
+      "name": "every mode: a never allow path, edited, beside an allow rule",
+      "input": {
+        "op": "modes",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "/p/secret/a",
+        "paths": [
+          "/p/secret/a"
+        ],
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/p/secret"
+          },
+          {
+            "id": "r2",
+            "effect": "allow",
+            "kind": "path",
+            "value": "/p"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "deny",
+        "acceptEdits": "deny",
+        "smart": "deny",
+        "turbo": "deny",
+        "auto": "deny"
+      }
+    },
+    {
+      "name": "every mode: a never allow path that a search could show",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "grep -rn key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/p/secret"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a never allow command, in a chain",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "ls && npm test",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "deny",
+        "acceptEdits": "deny",
+        "smart": "deny",
+        "turbo": "deny",
+        "auto": "deny"
+      }
+    },
+    {
       "name": "smart mode: a low-rated command runs unasked",
       "input": {
         "op": "decide",
@@ -4090,6 +4645,173 @@
       "expected": {
         "decision": "ask",
         "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep -rn key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -rn key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep key --recursive src",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep key --recursive src",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: git grep key",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "git grep key",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: cd src && egrep -Rl key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "cd src && egrep -Rl key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: the same search with nothing blocked runs",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -rn key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": []
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The risk model rates this command low, so it runs without asking."
+      }
+    },
+    {
+      "name": "smart mode: a search in one named file runs",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -n key src/a.ts | sort -r",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This command only reads, inside the sandbox."
       }
     },
     {
