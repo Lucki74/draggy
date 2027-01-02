@@ -3,23 +3,26 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use draggy_storage::Storage;
 use draggy_tools::files::write_whole;
 use draggy_tools::skills::{
-    MAX_SKILL_BYTES, ReadOptions, Roots, Skill, SkillError, SkillRead, SkillText, Skills,
-    description_line, open_own, save_own,
+    EVERY_SKILL, MAX_SKILL_BYTES, ReadOptions, Roots, Skill, SkillError, SkillRead, SkillText,
+    Skills, description_line, open_own, save_own,
 };
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use super::storage::{blocking, closed, js_string, truthy, with_storage, workspace_root};
+use super::aside::SKILLS as SWITCHES;
+use super::storage::{blocking, js_string, refused, truthy, workspace_root};
 use super::{IpcError, Registry};
 use crate::AppState;
 
-const SKILLS_ENABLED_KEY: &str = "skillsEnabled";
+const UNREAD: &str =
+    "Draggy could not read which skills are on, so they stay off for now. Try again.";
+const NOT_SAVED: &str = "Draggy could not save the skill switch.";
 const LIBRARY_DIR: &str = "skills-library";
 
 /// One process-wide layer: it remembers the last listing so installs and switches are logged once.
@@ -97,16 +100,13 @@ pub(crate) fn agent_roots(
     let storage = app.state::<AppState>().storage.handle();
     (
         roots(app, project),
-        bool_overrides(&stored_overrides(storage.as_deref())),
+        stored_switches(storage.as_deref()).unwrap_or_else(|_| all_off()),
     )
 }
 
-/// The switches the user has flipped, by skill id. Anything missing or unreadable keeps its default.
-fn overrides_from(raw: Option<&str>) -> Map<String, Value> {
-    match raw.map(serde_json::from_str::<Value>) {
-        Some(Ok(Value::Object(map))) => map,
-        _ => Map::new(),
-    }
+/// The switches while they cannot be read: every skill is off, so none is on that the user switched off.
+fn all_off() -> BTreeMap<String, bool> {
+    BTreeMap::from([(EVERY_SKILL.to_owned(), false)])
 }
 
 fn bool_overrides(map: &Map<String, Value>) -> BTreeMap<String, bool> {
@@ -115,13 +115,36 @@ fn bool_overrides(map: &Map<String, Value>) -> BTreeMap<String, bool> {
         .collect()
 }
 
-fn stored_overrides(storage: Option<&Storage>) -> Map<String, Value> {
-    let raw = storage.and_then(|db| db.get_value(SKILLS_ENABLED_KEY).ok().flatten());
-    overrides_from(raw.as_deref())
+/// The switches the user has flipped, by skill id. A skill without one keeps its default.
+fn stored_overrides(storage: Option<&Storage>) -> Result<Map<String, Value>, &'static str> {
+    let raw = SWITCHES.read(storage.ok_or(UNREAD)?).map_err(|_| UNREAD)?;
+    let saved = raw.and_then(|raw| serde_json::from_str(&raw).ok());
+    Ok(saved.unwrap_or_default())
 }
 
-fn listing_reply(skills: &[Skill]) -> Value {
-    json!({ "success": true, "skills": skills })
+fn stored_switches(storage: Option<&Storage>) -> Result<BTreeMap<String, bool>, &'static str> {
+    stored_overrides(storage).map(|map| bool_overrides(&map))
+}
+
+/// Flips one switch and keeps the others. Nothing is saved over switches that could not be read.
+fn save_switch(storage: Option<&Storage>, id: String, enabled: bool) -> Result<(), &'static str> {
+    // Two switches flipped at once must both stay.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let changed = with_switch(stored_overrides(storage)?, id, enabled);
+    storage
+        .ok_or(NOT_SAVED)?
+        .set_value(SWITCHES.key, &changed)
+        .map_err(|_| NOT_SAVED)
+}
+
+/// `problem` says why the switches shown are not the saved ones.
+fn listing_reply(skills: &[Skill], problem: Option<&str>) -> Value {
+    let mut reply = json!({ "success": true, "skills": skills });
+    if let Some(problem) = problem {
+        reply["problem"] = json!(problem);
+    }
+    reply
 }
 
 /// The reply for a read. A file read carries the file and an empty body.
@@ -150,8 +173,11 @@ async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let roots = roots(&app, project);
     let storage = app.state::<AppState>().storage.handle();
     blocking(move || {
-        let overrides = bool_overrides(&stored_overrides(storage.as_deref()));
-        listing_reply(&SKILLS.list(&roots, &overrides))
+        let (switches, problem) = match stored_switches(storage.as_deref()) {
+            Ok(switches) => (switches, None),
+            Err(problem) => (all_off(), Some(problem)),
+        };
+        listing_reply(&SKILLS.list(&roots, &switches), problem)
     })
     .await
 }
@@ -172,9 +198,8 @@ async fn read(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let roots = roots(&app, project);
     let storage = app.state::<AppState>().storage.handle();
     blocking(move || {
-        let overrides = stored_overrides(storage.as_deref());
         let options = ReadOptions {
-            overrides: bool_overrides(&overrides),
+            overrides: stored_switches(storage.as_deref()).unwrap_or_else(|_| all_off()),
             enabled_only,
             file,
         };
@@ -186,10 +211,10 @@ async fn read(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     let enabled = args.get(1).is_some_and(truthy);
-    with_storage(&app, "skills", closed(), move |storage| {
-        let overrides = stored_overrides(Some(storage));
-        storage.set_value(SKILLS_ENABLED_KEY, &with_switch(overrides, id, enabled))?;
-        Ok(json!({ "success": true }))
+    let storage = app.state::<AppState>().storage.handle();
+    blocking(move || match save_switch(storage.as_deref(), id, enabled) {
+        Ok(()) => json!({ "success": true }),
+        Err(problem) => refused(problem),
     })
     .await
 }
@@ -373,22 +398,57 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_broken_store_gives_no_switches() {
-        assert!(overrides_from(None).is_empty());
-        assert!(overrides_from(Some("not json")).is_empty());
-        assert!(overrides_from(Some("[true]")).is_empty());
-        let map = overrides_from(Some(r#"{"a":true,"b":"yes"}"#));
-        assert_eq!(bool_overrides(&map).get("a"), Some(&true));
-        assert!(!bool_overrides(&map).contains_key("b"));
+    fn a_store_without_switches_leaves_the_defaults() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = Storage::open(dir.path()).expect("open");
+        assert_eq!(stored_switches(Some(&db)), Ok(BTreeMap::new()));
+        db.set_value(SWITCHES.key, r#"{"a":true,"b":"yes"}"#)
+            .expect("saved");
+        let switches = stored_switches(Some(&db)).expect("read");
+        assert_eq!(switches, BTreeMap::from([("a".to_owned(), true)]));
     }
 
     #[test]
-    fn a_switch_is_written_over_the_others() {
-        let map = overrides_from(Some(r#"{"a":true}"#));
-        let saved = with_switch(map, "b".to_owned(), false);
-        let back = overrides_from(Some(&saved));
-        assert_eq!(back["a"], json!(true));
-        assert_eq!(back["b"], json!(false));
+    fn switches_that_cannot_be_read_turn_no_skill_on_and_are_never_saved_over() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = Storage::open(dir.path()).expect("open");
+        let saved = r#"{"careful":false}"#;
+        db.set_value(SWITCHES.key, saved).expect("saved");
+        let other = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("other");
+        let cast = |kind: &str| {
+            let change = format!("UPDATE kv SET value = CAST(value AS {kind})");
+            other.execute_batch(&change).expect("changed");
+        };
+        cast("BLOB");
+
+        assert_eq!(stored_switches(Some(&db)), Err(UNREAD));
+        assert_eq!(stored_switches(None), Err(UNREAD));
+        let flipped = save_switch(Some(&db), "other".to_owned(), true);
+        assert_eq!(flipped, Err(UNREAD));
+
+        cast("TEXT");
+        let kept = db.get_value(SWITCHES.key).expect("read");
+        assert_eq!(kept.as_deref(), Some(saved));
+        save_switch(Some(&db), "other".to_owned(), true).expect("saved");
+        let switches = stored_switches(Some(&db)).expect("read");
+        assert!(!switches["careful"]);
+        assert!(switches["other"]);
+    }
+
+    #[test]
+    fn damaged_switches_leave_every_skill_off_until_it_is_switched_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = Storage::open(dir.path()).expect("open");
+        db.set_value(SWITCHES.key, r#"{"careful":fal"#)
+            .expect("damaged");
+
+        assert_eq!(stored_switches(Some(&db)), Ok(all_off()));
+        save_switch(Some(&db), "wanted".to_owned(), true).expect("saved");
+
+        let switches = stored_switches(Some(&db)).expect("read");
+        assert!(!switches[EVERY_SKILL]);
+        assert!(switches["wanted"]);
+        assert!(SWITCHES.kept(dir.path()).is_some());
     }
 
     #[test]
@@ -416,7 +476,7 @@ mod tests {
             project: None,
         };
         let skills = SKILLS.list(&roots, &BTreeMap::new());
-        let reply = listing_reply(&skills);
+        let reply = listing_reply(&skills, None);
         assert_eq!(reply["success"], json!(true));
         assert_eq!(reply["skills"][0]["id"], json!("invoices"));
         assert_eq!(reply["skills"][0]["source"], json!("user"));

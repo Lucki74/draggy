@@ -11,6 +11,7 @@ const TEXTS = {
   settings: "settingsSetAside",
   projects: "projectsSetAside",
   apiServer: "apiServerSetAside",
+  skills: "skillsSetAside",
 };
 
 type List = keyof typeof TEXTS;

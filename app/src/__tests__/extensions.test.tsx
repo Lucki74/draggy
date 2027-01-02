@@ -166,6 +166,34 @@ describe("the skills list", () => {
     expect(screen.getByText("3 of 4 switched on")).toBeTruthy();
   });
 
+  it("switches back and says so when a switch could not be saved", async () => {
+    const { setEnabled } = stubSkills();
+    setEnabled.mockResolvedValueOnce({ success: false, error: "Draggy could not save the skill switch." } as never);
+    await show();
+    const [first] = screen.getAllByRole("switch");
+    const before = first.getAttribute("aria-checked");
+
+    await act(async () => first.click());
+
+    expect(first.getAttribute("aria-checked")).toBe(before);
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillNotSaved"));
+  });
+
+  it("says that the switches cannot be read, and shows them once they are", async () => {
+    stubSkills();
+    const list = vi.fn(async () => ({ success: true, skills: SHELF }));
+    list.mockResolvedValueOnce({ success: true, skills: SHELF, problem: "Draggy could not read which skills are on, so they stay off for now. Try again." } as never);
+    Object.assign(window.draggy!.skills, { list });
+    await show();
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillsUnread"));
+    expect(screen.queryAllByRole("switch")).toHaveLength(0);
+
+    await act(async () => screen.getByRole("button", { name: t("retry") }).click());
+
+    expect(screen.getAllByRole("switch")).toHaveLength(SHELF.length);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("does not show mode tag badges on skills", async () => {
     stubSkills();
     await show();

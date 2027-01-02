@@ -5,11 +5,13 @@ import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Toggle } from "../settings/Controls";
+import { ListUnread } from "../settings/ListUnread";
+import { SetAsideNotice } from "../settings/SetAsideNotice";
+import { backendError } from "../backendErrors";
 import { localDescription } from "./descriptions";
 import { ExtensionList } from "./ExtensionRow";
 import type { InstalledSkill, LoadedSkill, OwnSkillText } from "../types";
 import { swallowed } from "../logger";
-import { backendError } from "../backendErrors";
 import { SkillEditor } from "./SkillEditor";
 import { SkillDoctor } from "./SkillDoctor";
 
@@ -33,6 +35,9 @@ function letterOf(name: string): string {
  * switched on here, for the whole app, hence one screen. */
 export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) {
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
+  /** Why the switches cannot be shown, and why the last one flipped did not stay. */
+  const [unread, setUnread] = useState("");
+  const [failed, setFailed] = useState("");
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState("");
   const [shown, setShown] = useState<Shown>("all");
@@ -54,7 +59,9 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
     api
       .list(workspaceId)
       .then((result) => {
-        if (!cancelled) setSkills(result?.skills ?? []);
+        if (cancelled) return;
+        setSkills(result?.skills ?? []);
+        setUnread(result?.problem ?? "");
       })
       .catch(swallowed("extensions", "the main process already logged this call"));
 
@@ -68,10 +75,13 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   }
 
   const toggle = async (skill: InstalledSkill, on: boolean) => {
-    setSkills((previous) =>
-      previous.map((one) => (one.id === skill.id ? { ...one, enabled: on } : one)),
-    );
-    await api.setEnabled(skill.id, on).catch(swallowed("extensions", "the main process already logged this call"));
+    const show = (enabled: boolean) => setSkills((previous) => previous.map((one) => (one.id === skill.id ? { ...one, enabled } : one)));
+    show(on);
+    setFailed("");
+    const saved = await api.setEnabled(skill.id, on).catch(swallowed("extensions", "the main process already logged this call"));
+    if (saved?.success) return;
+    show(!on);
+    setFailed(saved?.error ?? t("backendSkillNotSaved"));
   };
 
   const expand = async (skill: InstalledSkill) => {
@@ -147,7 +157,7 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
           </>
         )}
         <IconButton name="arrow-clockwise" label={t("refresh")} size="dense" onClick={() => setRevision((count) => count + 1)} />
-        {skills.length > 0 && (
+        {!unread && skills.length > 0 && (
           <Button
             variant="secondary"
             size="dense"
@@ -164,7 +174,13 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
         </Button>
       </div>
 
-      {doctorOpen && skills.length > 0 && (
+      <SetAsideNotice list="skills" after={revision} t={t} />
+      {failed && (
+        <p role="alert" className="px-1 text-[0.8125rem] text-danger">
+          {backendError(failed)}
+        </p>
+      )}
+      {doctorOpen && !unread && skills.length > 0 && (
         <SkillDoctor id={doctorId} skills={skills} workspaceId={workspaceId} t={t} />
       )}
 
@@ -174,7 +190,9 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
         </p>
       )}
 
-      {skills.length === 0 ? (
+      {unread ? (
+        <ListUnread problem={backendError(unread)} onRetry={() => setRevision((count) => count + 1)} t={t} />
+      ) : skills.length === 0 ? (
         <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noSkillsYet")}</p>
       ) : (
         <>

@@ -51,6 +51,8 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "Sign-in was not finished in time.": "backendSignInTimeout",
   "The name must be lowercase letters, digits and hyphens, up to 64 characters.": "backendSkillName",
   "The description is empty.": "backendSkillNoDescription",
+  "Draggy could not read which skills are on, so they stay off for now. Try again.": "backendSkillsUnread",
+  "Draggy could not save the skill switch.": "backendSkillNotSaved",
   "The skill is larger than 64 KB.": "backendSkillTooLarge",
   "The skill's file has changed since you opened it, so nothing was saved. Copy your text and open the skill again.": "backendSkillChanged",
   "\"{0}\" is not a text file, so it cannot be read here.": "backendSkillNotText",

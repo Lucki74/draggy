@@ -209,6 +209,25 @@ struct Shelf {
     installed: Vec<InstalledSkill>,
 }
 
+/// The app's skill switches. While they cannot be read every skill is off, so none is on that the user switched off.
+fn skill_switches(data: &Path) -> BTreeMap<String, bool> {
+    let all_off = || BTreeMap::from([(skill_files::EVERY_SKILL.to_owned(), false)]);
+    let raw = match draggy_storage::try_read_value(data, SKILLS_ENABLED_KEY) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return BTreeMap::new(),
+        Err(_) => return all_off(),
+    };
+    serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&raw).map_or_else(
+        |_| all_off(),
+        |saved| {
+            let switches = saved.into_iter();
+            switches
+                .filter_map(|(id, value)| value.as_bool().map(|on| (id, on)))
+                .collect()
+        },
+    )
+}
+
 impl Shelf {
     /// The user's skills in the app's data folder and the project's in `.draggy/skills`, with the app's switches.
     fn read(data: Option<&Path>, cwd: &Path) -> Self {
@@ -217,13 +236,7 @@ impl Shelf {
             user: data.map(|data| data.join("skills")),
             project: Some(cwd.to_path_buf()),
         };
-        let overrides: BTreeMap<String, bool> = data
-            .and_then(|data| draggy_storage::read_value(data, SKILLS_ENABLED_KEY))
-            .and_then(|raw| serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&raw).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(id, value)| value.as_bool().map(|on| (id, on)))
-            .collect();
+        let overrides = data.map(skill_switches).unwrap_or_default();
         let installed = Skills::default()
             .list(&roots, &overrides)
             .into_iter()

@@ -17,35 +17,50 @@ pub struct List {
     /// What a damaged one is called in the data folder, before the time.
     file: &'static str,
     is_damaged: fn(&str) -> bool,
+    /// What takes the place of a damaged one, when that is not an empty list.
+    fresh: Option<&'static str>,
 }
 
 pub static PROVIDERS: List = List {
     key: registry::LIST_KEY,
     file: "providers.json",
     is_damaged: registry::is_damaged,
+    fresh: None,
 };
 pub static MCP_SERVERS: List = List {
     key: "mcpServers",
     file: "mcp-servers.json",
     is_damaged: is_no_object,
+    fresh: None,
 };
 /// The servers that are switched on.
 pub static MCP_ENABLED: List = List {
     key: "mcpEnabledByWorkspace",
     file: "mcp-enabled.json",
     is_damaged: is_no_object,
+    fresh: None,
 };
 
 pub static API_SERVER: List = List {
     key: "apiServer",
     file: "api-server.json",
     is_damaged: is_no_object,
+    fresh: None,
+};
+
+/// Which skills are on. Without the switches a skill the person turned off would be on again, so all start off.
+pub static SKILLS: List = List {
+    key: "skillsEnabled",
+    file: "skills-enabled.json",
+    is_damaged: is_no_object,
+    fresh: Some(r#"{"*":false}"#),
 };
 
 pub static SETTINGS: List = List {
     key: crate::theme::SETTINGS_KEY,
     file: "settings.json",
     is_damaged: is_no_text_of_an_object,
+    fresh: None,
 };
 
 /// The window writes these. It may cut a text inside an emoji, which `Value` refuses and JavaScript reads.
@@ -61,7 +76,8 @@ fn is_no_object(text: &str) -> bool {
 static MOVING: Mutex<()> = Mutex::new(());
 
 impl List {
-    /// The saved text, with a damaged one set aside first. `None` when nothing is saved.
+    /// The saved text, with a damaged one set aside first. `None` when nothing is saved, and once for a damaged list
+    /// that starts empty.
     pub fn read(&self, db: &Storage) -> Result<Option<String>, StorageError> {
         let _moving = MOVING.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(text) = db.get_value(self.key)? else {
@@ -72,13 +88,13 @@ impl List {
         }
         let kept = new_file(self.file, db.folder());
         write_private_atomic_with(&Disk, &kept, text.as_bytes())?;
-        if let Err(error) = db.set_value(self.key, "{}") {
+        if let Err(error) = db.set_value(self.key, self.fresh.unwrap_or("{}")) {
             // The damaged list is still in the database, so the next read moves it.
             let _ = std::fs::remove_file(&kept);
             return Err(error);
         }
         tracing::warn!(target: "storage", list = self.key, "the saved list is damaged, so it is set aside");
-        Ok(None)
+        Ok(self.fresh.map(str::to_owned))
     }
 
     /// Where the last damaged list is kept, if one still is.
@@ -151,17 +167,21 @@ mod tests {
             &MCP_ENABLED,
             &API_SERVER,
             &SETTINGS,
+            &SKILLS,
         ] {
             for damaged in ["{\"instances\":[{", "[]", "\"text\"", ""] {
                 let (dir, db) = open();
                 db.set_value(list.key, damaged).expect("damaged");
 
-                assert_eq!(list.read(&db).expect("read"), None);
+                assert_eq!(list.read(&db).expect("read").as_deref(), list.fresh);
 
                 let kept = list.kept(dir.path()).expect("kept");
                 let text = std::fs::read_to_string(kept).expect("file");
                 assert_eq!(text, damaged);
-                assert_eq!(list.read(&db).expect("read").as_deref(), Some("{}"));
+                assert_eq!(
+                    list.read(&db).expect("read").as_deref(),
+                    Some(list.fresh.unwrap_or("{}"))
+                );
             }
         }
     }
