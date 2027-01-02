@@ -387,7 +387,7 @@ export function Composer({
         return () => observer.disconnect();
     }, []);
 
-    const { row: nameRow, hasRoom: hasRoomForName } = useRoomForName("[data-model-button]", modelLabel(model));
+    const { row: nameRow, hasRoom: hasRoomForName } = useRoomForName("[data-model-button]", modelLabel(model), tightToolbar);
 
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
     // Ctrl+Shift+E and /think step to the next level; the gauge shows it, and plays Ignition on the way into Max.

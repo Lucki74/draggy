@@ -83,6 +83,18 @@ describe("the model's name in the message box", () => {
     expect(isShown()).toBe(true);
   });
 
+  it("comes back when the buttons beside it fold away right after it went", () => {
+    room = 12;
+    const { rerender } = render(<ComposerPreview />);
+    expect(isShown()).toBe(false);
+    room = 60;
+    rerender(<ComposerPreview narrow />);
+    expect(isShown()).toBe(true);
+    room = 12;
+    rerender(<ComposerPreview />);
+    expect(isShown()).toBe(false);
+  });
+
   it("is still said and in the tooltip while only the logo shows", () => {
     room = 12;
     render(<ComposerPreview />);
