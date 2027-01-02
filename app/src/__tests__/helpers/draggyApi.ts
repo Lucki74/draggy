@@ -291,6 +291,7 @@ export function installFakeDraggyApi(): FakeApi {
     onReloadKey: () => () => {},
     onWindowClosed: () => () => {},
     appInfo: async () => ({ version: "1.2.4", packaged: true }),
+    scrubLogs: async (text: string) => text,
     apiServer: {
       status: async () => ({
         success: true,

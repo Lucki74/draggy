@@ -5,10 +5,11 @@ use draggy_diagnostics::{Diagnostics, ErrorInfo, ipc_slow_ms};
 use serde_json::{Map, Value, json};
 
 /// The log's own channels and the per-frame ones would log about themselves or flood the file.
-const SILENT: [&str; 8] = [
+const SILENT: [&str; 9] = [
     "logs:write",
     "logs:batch",
     "logs:tail",
+    "logs:scrub",
     "logs:open",
     "browser-pane:bounds",
     "browser-pane:visible",

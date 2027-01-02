@@ -63,7 +63,8 @@ describe("Toast", () => {
         draggy: {
           logBatch: (entries: typeof sent) => sent.push(...entries),
           appInfo: async () => ({ version: "9.9.9" }),
-          readLogs: async () => "",
+          readLogs: async (target: string) => (target === "app" ? "T INFO model /home/anna/models/a.gguf" : ""),
+          scrubLogs: async (text: string) => text.replaceAll("/home/anna", "~"),
         },
       });
       Object.assign(navigator, { clipboard: { writeText: async (text: string) => void written.push(text) } });
@@ -96,6 +97,24 @@ describe("Toast", () => {
       expect(written[0]).toContain("Could not save chats");
       expect(written[0]).toContain(`id: ${id}`);
       expect(written[0]).toContain("version: 9.9.9");
+    });
+
+    it("copies them without the home folder, and without what could not be cleaned", async () => {
+      bridge();
+      render(<Toast open tone="danger" title="Could not open /home/anna/notes.txt" />);
+      const copy = screen.getByRole("button", { name: "Copy error details" });
+
+      fireEvent.click(copy);
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(written[0]).toContain("Could not open ~/notes.txt");
+      expect(written[0]).toContain("model ~/models/a.gguf");
+      expect(written[0]).not.toContain("anna");
+
+      Object.assign(window.draggy!, { scrubLogs: async () => Promise.reject(new Error("closed")) });
+      fireEvent.click(copy);
+      await waitFor(() => expect(written).toHaveLength(2));
+      expect(written[1]).toContain("scope: ");
+      expect(written[1]).not.toContain("anna");
     });
 
     it("is not logged for a toast that is not an error", () => {
