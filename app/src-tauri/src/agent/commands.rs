@@ -38,6 +38,8 @@ use crate::terminals::vm;
 
 /// OpenAI and Gemini refuse a whole request when one tool name is over 64 characters or starts with a digit.
 const MAX_TOOL_NAME: usize = 64;
+/// Characters of a failure shown to the reader. The model gets all of it.
+const MAX_REASON: usize = 300;
 const CANCELLED: &str = "Tool execution cancelled.";
 
 /// Where a turn's `run_command` runs, as `runs_on_host` reads the window's `commandSandbox` and `sandboxNetwork`.
@@ -564,6 +566,14 @@ impl AppMcpGroup {
             let failed = format!("{} {label}", text.text("toolCallFailed"));
             settle(ctx.steps, &step, Some(("error", failed)));
             let error = outcome.error.as_deref().unwrap_or("unknown error");
+            if let Some(failed) = ctx
+                .steps
+                .iter_mut()
+                .find(|one| one.id.as_ref() == Some(&step))
+            {
+                let reason: String = error.chars().take(MAX_REASON).collect();
+                failed.extra.insert("reason".to_owned(), json!(reason));
+            }
             return Err(format!("TOOL RESULT ({shown}): Failed - {error}"));
         }
         let called = format!("{} {label}", text.text("calledTool"));

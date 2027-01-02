@@ -377,3 +377,14 @@ describe("the risk hints a server sends with its tools", () => {
     expect(spec.annotations?.openWorld).toBe(false);
   });
 });
+
+describe("a call that failed", () => {
+  it("tells the reader why on its step, cut to a few lines, and the model in full", async () => {
+    const error = "The github server's answer is larger than 32 MB. " + "x".repeat(400);
+    const patchStep = vi.fn();
+    const spec = describeMcpTool("github", tool(), async () => ({ success: false, error }));
+    const text = await spec.run({ repo: "a", title: "b" }, { ...context(), patchStep });
+    expect(patchStep.mock.calls.at(-1)?.[1]).toMatchObject({ type: "error", reason: error.slice(0, 300) });
+    expect(text).toContain(error);
+  });
+});

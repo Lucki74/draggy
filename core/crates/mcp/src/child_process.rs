@@ -15,6 +15,9 @@ use crate::process::{Event, Launcher, Process};
 /// How long the output readers may take to finish after the child exits, in case a grandchild holds a pipe open.
 const DRAIN_LIMIT: Duration = Duration::from_secs(2);
 
+/// Output chunks that may wait to be handled. A server that writes faster is not read until there is room.
+const WAITING_EVENTS: usize = 64;
+
 /// Starts `program` with the arguments it is given. The program is the Node binary for stdio servers.
 #[derive(Debug, Clone)]
 pub struct StdioLauncher {
@@ -100,7 +103,7 @@ fn start(
         .take()
         .ok_or("Could not open the server's errors.")?;
 
-    let (events, receiver) = mpsc::unbounded_channel();
+    let (events, receiver) = mpsc::channel(WAITING_EVENTS);
     let (line_tx, line_rx) = mpsc::unbounded_channel();
     let (kill_tx, kill_rx) = oneshot::channel();
     let (stdout_open, stdout_closed) = oneshot::channel();
@@ -132,7 +135,7 @@ fn start(
 /// One running child. A writer task feeds stdin, and a waiter task reports the exit.
 pub struct ChildProcess {
     input: Mutex<Option<mpsc::UnboundedSender<String>>>,
-    events: tokio::sync::Mutex<mpsc::UnboundedReceiver<Event>>,
+    events: tokio::sync::Mutex<mpsc::Receiver<Event>>,
     kill: Mutex<Option<oneshot::Sender<()>>>,
 }
 
@@ -182,7 +185,7 @@ async fn write_lines(mut input: ChildStdin, mut lines: mpsc::UnboundedReceiver<S
 /// Forwards one output pipe as text. A multi-byte character split across reads waits for its rest.
 async fn read_output<R: AsyncRead + Unpin>(
     mut pipe: R,
-    events: mpsc::UnboundedSender<Event>,
+    events: mpsc::Sender<Event>,
     wrap: fn(String) -> Event,
 ) {
     let mut pending: Vec<u8> = Vec::new();
@@ -194,12 +197,14 @@ async fn read_output<R: AsyncRead + Unpin>(
         };
         pending.extend_from_slice(&chunk[..read]);
         let text = take_text(&mut pending);
-        if !text.is_empty() && events.send(wrap(text)).is_err() {
+        if !text.is_empty() && events.send(wrap(text)).await.is_err() {
             return;
         }
     }
     if !pending.is_empty() {
-        let _ = events.send(wrap(String::from_utf8_lossy(&pending).into_owned()));
+        let _ = events
+            .send(wrap(String::from_utf8_lossy(&pending).into_owned()))
+            .await;
     }
 }
 
@@ -237,7 +242,7 @@ async fn wait_for_exit(
     kill: oneshot::Receiver<()>,
     stdout_closed: oneshot::Receiver<()>,
     readers: Vec<JoinHandle<()>>,
-    events: mpsc::UnboundedSender<Event>,
+    events: mpsc::Sender<Event>,
 ) {
     // A server that closed its output can answer nothing more, so one that lives on is ended for its callers' sake.
     let muted = async {
@@ -267,7 +272,7 @@ async fn wait_for_exit(
         }
     })
     .await;
-    let _ = events.send(Event::Exited(code));
+    let _ = events.send(Event::Exited(code)).await;
 }
 
 #[cfg(all(test, unix))]

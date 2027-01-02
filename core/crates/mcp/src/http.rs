@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tracing::{debug, info};
 
 use crate::js::{stringify, text, trim, truthy, utf16_prefix};
@@ -19,11 +19,20 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 /// The goodbye is best effort and gives up quickly.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The two ways a server may answer a POST.
+const BOTH_KINDS: &str = "application/json, text/event-stream";
+
 /// What a server sends when the tools it offers are not the ones it listed before.
 pub const TOOLS_CHANGED: &str = "notifications/tools/list_changed";
 
 /// What tells a server that nobody waits for the answer to a request any more.
 pub const CANCELLED: &str = "notifications/cancelled";
+
+/// The JSON-RPC error for a request this client does not take.
+const METHOD_NOT_FOUND: i64 = -32601;
+
+/// How many answers to one server may be under way. A server that asks faster gets no answer to the rest.
+const MAX_REPLIES: usize = 8;
 
 /// How much of an error body is kept, in UTF-16 units.
 const ERROR_PREFIX: usize = 200;
@@ -114,6 +123,38 @@ impl<H: Http + Clone + 'static> Drop for CancelOnDrop<H> {
     }
 }
 
+/// Answers what a remote server asks of its client while a stream of it is read.
+pub struct Replies<H> {
+    http: H,
+    /// The request that carries an answer, but for its body.
+    request: Request,
+    free: Arc<Semaphore>,
+}
+
+impl<H: Http + Clone + 'static> Replies<H> {
+    /// Answers `message` if it is a request, without waiting for the answer to arrive. Needs a running tokio runtime.
+    pub fn answer(&self, message: &Value) {
+        let Some(reply) = reply_to(message) else {
+            return;
+        };
+        let Ok(place) = Arc::clone(&self.free).try_acquire_owned() else {
+            debug!(target: "mcp", "a server asks faster than it is answered");
+            return;
+        };
+        let request = Request {
+            body: Some(stringify(&reply)),
+            ..self.request.clone()
+        };
+        let http = self.http.clone();
+        tokio::spawn(async move {
+            if let Err(error) = http.send(request).await {
+                debug!(target: "mcp", reason = %error, "an answer to a server did not arrive");
+            }
+            drop(place);
+        });
+    }
+}
+
 /// One MCP connection over HTTP: the session it holds and the next request id.
 pub struct Transport<H, C> {
     http: H,
@@ -125,6 +166,7 @@ pub struct Transport<H, C> {
     hello: Option<Value>,
     expired: bool,
     tools_changed: Arc<Notify>,
+    free_replies: Arc<Semaphore>,
 }
 
 impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
@@ -138,6 +180,7 @@ impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
             hello: None,
             expired: false,
             tools_changed: Arc::new(Notify::new()),
+            free_replies: Arc::new(Semaphore::new(MAX_REPLIES)),
         }
     }
 
@@ -245,6 +288,24 @@ impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
         }
     }
 
+    /// Answers for the server behind `stream`, sent with the same token and session as that request.
+    pub fn replies(&self, stream: &Request) -> Replies<H> {
+        let mut headers = stream.headers.clone();
+        set_header(&mut headers, "Content-Type", "application/json");
+        set_header(&mut headers, "Accept", BOTH_KINDS);
+        Replies {
+            http: self.http.clone(),
+            request: Request {
+                method: Method::Post,
+                url: stream.url.clone(),
+                headers,
+                body: None,
+                timeout: CLOSE_TIMEOUT,
+            },
+            free: Arc::clone(&self.free_replies),
+        }
+    }
+
     /// Says goodbye when a session is held, so the server can free it. A failed goodbye still ends the session here.
     pub async fn close(&mut self) {
         let Some(session) = self.session.clone() else {
@@ -288,7 +349,21 @@ impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
             };
 
             let mut cancel = CancelOnDrop::new(&self.http, &request, &body);
-            let outcome = self.http.send(request).await;
+            let replies = self.replies(&request);
+            let tools_changed = self.tools_changed();
+            // Everything before the answer is taken care of at once, as a server may wait for its own answer first.
+            let hear = |events: &str| {
+                let mut is_answered = false;
+                for message in parse_event_stream(events) {
+                    if announces_tools(&message) {
+                        tools_changed.notify_one();
+                    }
+                    replies.answer(&message);
+                    is_answered |= is_answer_to(&message, &body);
+                }
+                is_answered
+            };
+            let outcome = self.http.send_heard(request, &hear).await;
             if !matches!(outcome, Err(NetError::Timeout)) {
                 cancel.notice = None;
             }
@@ -341,13 +416,9 @@ impl<H: Http + Clone + 'static, C: Credentials> Transport<H, C> {
         }
 
         if is_event_stream(response.header("content-type")) {
-            let messages = parse_event_stream(&response.body);
-            if messages.iter().any(announces_tools) {
-                self.tools_changed.notify_one();
-            }
-            return Ok(messages
+            return Ok(parse_event_stream(&response.body)
                 .into_iter()
-                .find(|message| message.get("id") == body.get("id")));
+                .find(|message| is_answer_to(message, body)));
         }
 
         if trim(&response.body).is_empty() {
@@ -372,11 +443,32 @@ pub fn announces_tools(message: &Value) -> bool {
     message.get("method").and_then(Value::as_str) == Some(TOOLS_CHANGED)
 }
 
+/// Whether `message` answers `request`. The server counts its own requests, so one of those can have the same id.
+fn is_answer_to(message: &Value, request: &Value) -> bool {
+    let id = request.get("id");
+    id.is_some() && message.get("id") == id && message.get("method").is_none()
+}
+
+/// The reply to a message from the server when it is a request: a `ping` is answered, and anything else is refused, as
+/// this client offers nothing. A notification or an answer gets no reply.
+pub fn reply_to(message: &Value) -> Option<Value> {
+    let method = message.get("method")?;
+    let id = message.get("id").filter(|id| !id.is_null())?;
+    let mut reply = json!({"jsonrpc": "2.0", "id": id});
+    if method == "ping" {
+        reply["result"] = json!({});
+    } else {
+        reply["error"] = json!({"code": METHOD_NOT_FOUND, "message": "Method not found"});
+    }
+    Some(reply)
+}
+
 /// The JSON-RPC messages in a complete event stream. Lines that are not `data:` lines, and data that is not JSON, are
 /// skipped. A final event with no blank line after it is dropped, as the reference drops it.
 // TS quirk: readEventStream discards whatever is left in its buffer at the end of the stream.
 pub fn parse_event_stream(body: &str) -> Vec<Value> {
-    let events = split_events(body);
+    // Some servers put a byte order mark first.
+    let events = split_events(body.trim_start_matches('\u{feff}'));
     let complete = &events[..events.len().saturating_sub(1)];
 
     let mut messages = Vec::new();
@@ -414,10 +506,7 @@ pub fn post_headers(
 ) -> Vec<(String, String)> {
     let mut headers = vec![
         ("Content-Type".to_owned(), "application/json".to_owned()),
-        (
-            "Accept".to_owned(),
-            "application/json, text/event-stream".to_owned(),
-        ),
+        ("Accept".to_owned(), BOTH_KINDS.to_owned()),
         (
             "MCP-Protocol-Version".to_owned(),
             PROTOCOL_VERSION.to_owned(),
@@ -494,6 +583,19 @@ fn set_header(headers: &mut Vec<(String, String)>, key: &str, value: &str) {
         Some(slot) => slot.1 = value.to_owned(),
         None => headers.push((key.to_owned(), value.to_owned())),
     }
+}
+
+/// Where the first event that ends at or after `from` is over: behind the blank line, in LF or CRLF.
+pub fn event_end(stream: &[u8], from: usize) -> Option<usize> {
+    let newlines = (from..stream.len()).filter(|index| stream[*index] == b'\n');
+    newlines.into_iter().find_map(|index| {
+        let rest = &stream[index + 1..];
+        if rest.starts_with(b"\n") {
+            Some(index + 2)
+        } else {
+            rest.starts_with(b"\r\n").then_some(index + 3)
+        }
+    })
 }
 
 /// Splits an event stream the way `split(/\r?\n\r?\n/)` does: a blank line ends an event, in LF or CRLF.

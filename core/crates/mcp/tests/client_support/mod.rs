@@ -550,7 +550,9 @@ impl FakeHttp {
         self.fake
             .record(json!({"http": "POST", "headers": headers, "message": message.clone()}));
 
-        let Some(id) = message.get("id").cloned() else {
+        // A notification, or the client's answer to something the server asked.
+        let id = message.get("id").filter(|_| message["method"].is_string());
+        let Some(id) = id.cloned() else {
             return Some(Ok(response(202, Vec::new(), String::new())));
         };
 

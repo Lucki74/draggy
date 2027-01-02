@@ -10,8 +10,8 @@ use reqwest::ClientBuilder;
 use reqwest::redirect::Policy;
 use url::Url;
 
-use crate::http::is_event_stream;
-use crate::net::{Http, Method, NetError, Request, Response};
+use crate::http::{event_end, is_event_stream};
+use crate::net::{Http, MAX_ANSWER_BYTES, Method, NetError, Request, Response};
 
 /// As many redirects as reqwest's default policy follows.
 const MAX_REDIRECTS: usize = 10;
@@ -186,11 +186,20 @@ fn keeps_headers(from: &Url, next: &Url) -> bool {
 
 impl Http for ReqwestHttp {
     async fn send(&self, request: Request) -> Result<Response, NetError> {
+        self.send_heard(request, &|_| false).await
+    }
+
+    async fn send_heard(
+        &self,
+        request: Request,
+        heard: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<Response, NetError> {
         let limit = request.timeout;
         let answer = async {
             let response = self.open(request).await?;
             let mut answer = head_of(&response);
-            answer.body = response.text().await.map_err(map_error)?;
+            let is_stream = answer.ok() && is_event_stream(answer.header("content-type"));
+            answer.body = body_of(response, is_stream.then_some(heard)).await?;
             Ok(answer)
         };
         tokio::time::timeout(limit, answer)
@@ -247,6 +256,44 @@ fn head_of(response: &reqwest::Response) -> Response {
             .collect(),
         body: String::new(),
     }
+}
+
+/// The body as text. Reading stops as soon as it is larger than an answer may be, or `heard` has what it waited for in
+/// an event stream.
+async fn body_of(
+    mut response: reqwest::Response,
+    heard: Option<&(dyn Fn(&str) -> bool + Send + Sync)>,
+) -> Result<String, NetError> {
+    let announced = response.content_length().unwrap_or(0);
+    if announced > MAX_ANSWER_BYTES as u64 {
+        return Err(NetError::TooLarge);
+    }
+    let mut body = Vec::new();
+    // Where the event that is still arriving begins, and up to where its end was looked for.
+    let (mut event, mut searched) = (0, 0);
+    'reading: while let Some(chunk) = response.chunk().await.map_err(map_error)? {
+        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(NetError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+        let Some(heard) = heard else { continue };
+        while let Some(end) = event_end(&body, searched) {
+            let is_done = heard(&String::from_utf8_lossy(&body[event..end]));
+            (event, searched) = (end, end);
+            if is_done {
+                body.truncate(end);
+                break 'reading;
+            }
+        }
+        // The blank line that ends an event may be split between two chunks.
+        searched = event.max(body.len().saturating_sub(3));
+    }
+    // Some servers put a byte order mark first, and JSON does not allow one.
+    if body.starts_with("\u{feff}".as_bytes()) {
+        body.drain(..3);
+    }
+    Ok(String::from_utf8(body)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
 }
 
 fn map_error(error: reqwest::Error) -> NetError {
@@ -306,7 +353,7 @@ mod tests {
 
     #[tokio::test]
     async fn returns_status_headers_and_body() {
-        let port = serve_once("HTTP/1.1 201 Created\r\nX-Probe: yes\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        let port = serve_once("HTTP/1.1 201 Created\r\nX-Probe: yes\r\nContent-Length: 5\r\nConnection: close\r\n\r\n\u{feff}ok")
             .await;
         let http = ReqwestHttp::new().expect("client");
         let response = http
@@ -317,6 +364,37 @@ mod tests {
         assert!(response.ok());
         assert_eq!(response.header("x-probe"), Some("yes"));
         assert_eq!(response.body, "ok");
+    }
+
+    /// Asks a server that sends `size` bytes, with or without saying how many beforehand.
+    async fn ask_for(size: usize, announced: bool) -> Result<Response, NetError> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("a client");
+            let mut buffer = [0_u8; 4096];
+            let _ = socket.read(&mut buffer).await;
+            let length = if announced {
+                format!("Content-Length: {size}\r\n")
+            } else {
+                String::new()
+            };
+            let head = format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n");
+            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(&vec![b'a'; size]).await;
+        });
+        let http = ReqwestHttp::new().expect("client");
+        http.send(get(format!("http://127.0.0.1:{port}/"))).await
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_read_up_to_the_limit_and_no_further() {
+        for announced in [true, false] {
+            let full = ask_for(MAX_ANSWER_BYTES, announced).await.expect("read");
+            assert_eq!(full.body.len(), MAX_ANSWER_BYTES);
+            let over = ask_for(MAX_ANSWER_BYTES + 1, announced).await;
+            assert_eq!(over, Err(NetError::TooLarge));
+        }
     }
 
     #[tokio::test]
@@ -338,6 +416,88 @@ mod tests {
         let answer = http.listen(request, &hear).await.expect("answer");
         assert_eq!(answer.status, 405);
         assert_eq!(*heard.lock().expect("lock"), "data: {}\n\n");
+    }
+
+    const STREAM_HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+
+    /// Answers a call on a stream that stays open, and before that asks its client something with the id of the call. The
+    /// answer is sent once the client's reply has arrived, in two pieces that split the blank line.
+    async fn asking_server(listener: TcpListener) -> String {
+        let (mut call, _) = listener.accept().await.expect("a call");
+        read_request(&mut call).await;
+        let changed = r#"data: {"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#;
+        let ping = r#"data: {"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let before = format!("{STREAM_HEAD}: hello\n\n{changed}\r\n\r\n{ping}\n\n");
+        call.write_all(before.as_bytes()).await.expect("sent");
+
+        let (mut reply, _) = listener.accept().await.expect("a reply");
+        let replied = read_request(&mut reply).await;
+        let accepted = b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        reply.write_all(accepted).await.expect("sent");
+
+        let answer = "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"caf\u{e9}\":true}}\r\n";
+        call.write_all(answer.as_bytes()).await.expect("sent");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        call.write_all(b"\r\n").await.expect("sent");
+        // Held open until the client lets go.
+        let _ = call.read(&mut [0_u8; 16]).await;
+        replied
+    }
+
+    #[tokio::test]
+    async fn a_call_ends_with_its_answer_though_the_stream_stays_open() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = tokio::spawn(asking_server(listener));
+        let http = ReqwestHttp::new().expect("client");
+        let url = format!("http://127.0.0.1:{port}/mcp");
+        let mut transport = crate::http::Transport::new(http, url, crate::http::NoCredentials);
+
+        let answer = transport
+            .send("tools/call", None, Duration::from_secs(10))
+            .await
+            .expect("an answer");
+
+        assert_eq!(answer, serde_json::json!({"caf\u{e9}": true}));
+        let replied = server.await.expect("the server");
+        assert!(
+            replied.ends_with(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+            "{replied}"
+        );
+        assert!(
+            replied.contains("content-type: application/json"),
+            "{replied}"
+        );
+        let heard = transport.tools_changed();
+        let heard = tokio::time::timeout(Duration::from_secs(1), heard.notified()).await;
+        assert!(heard.is_ok(), "the notification before the answer was lost");
+    }
+
+    #[tokio::test]
+    async fn a_stream_without_the_answer_is_read_up_to_the_limit() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("a client");
+            read_request(&mut socket).await;
+            let _ = socket.write_all(STREAM_HEAD.as_bytes()).await;
+            let event = format!("data: \"{}\"\n\n", "a".repeat(1024 * 1024));
+            while socket.write_all(event.as_bytes()).await.is_ok() {}
+        });
+        let http = ReqwestHttp::new().expect("client");
+        let heard = std::sync::atomic::AtomicUsize::new(0);
+        let hear = |events: &str| {
+            heard.fetch_add(events.len(), std::sync::atomic::Ordering::Relaxed);
+            false
+        };
+        let request = Request {
+            timeout: Duration::from_secs(30),
+            ..get(format!("http://127.0.0.1:{port}/mcp"))
+        };
+        let answer = http.send_heard(request, &hear).await;
+        assert_eq!(answer, Err(NetError::TooLarge));
+        let heard = heard.into_inner();
+        assert!(heard > MAX_ANSWER_BYTES - 2 * 1024 * 1024 && heard <= MAX_ANSWER_BYTES);
     }
 
     #[tokio::test]
@@ -375,7 +535,7 @@ mod tests {
             .expect_err("refused");
         match error {
             NetError::Failed(text) => assert!(!text.contains("secret-token")),
-            NetError::Timeout => panic!("expected a failure, not a timeout"),
+            other => panic!("expected a failure, not {other}"),
         }
     }
 

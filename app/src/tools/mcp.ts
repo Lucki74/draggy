@@ -99,6 +99,9 @@ function digest(text: string): string {
   return hash.toString(16).padStart(8, "0");
 }
 
+/** Characters of a failure shown to the reader. The model gets all of it. */
+const MAX_REASON = 300;
+
 /** OpenAI and Gemini refuse a whole request when one tool name is over 64 characters or starts with a digit. */
 const MAX_TOOL_NAME = 64;
 
@@ -209,6 +212,7 @@ export function describeMcpTool(
           isComplete: true,
           type: "error",
           content: `${ctx.t("toolCallFailed")} **${tool.name}** · ${serverId}`,
+          reason: (result.error || "unknown error").slice(0, MAX_REASON),
         });
         ctx.syncSteps();
         return `TOOL RESULT (${name}): Failed - ${result.error || "unknown error"}`;
