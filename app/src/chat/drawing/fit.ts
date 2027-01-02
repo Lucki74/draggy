@@ -42,3 +42,44 @@ export function holdWindow(page: Document, height: number): void {
   const own = { height: `${height}px`, "min-height": "0", "box-sizing": "content-box", "padding-bottom": `calc(100vh - ${height}px)` };
   for (const [name, value] of Object.entries(own)) root.style.setProperty(name, value, "important");
 }
+
+/** How wide the page was when a table was made to scroll. */
+const scrolled = new WeakMap<HTMLElement, number>();
+const SCROLLS = { display: "block", "overflow-x": "auto", "overflow-y": "hidden", "min-width": "0", "max-width": "100%" };
+
+/** Whether a part of the table is out of reach. One in a box that scrolls is not. */
+function isCut(table: HTMLElement, view: Window): boolean {
+  const root = table.ownerDocument.documentElement;
+  const { left, right } = table.getBoundingClientRect();
+  for (let box = table.parentElement; box && box !== root; box = box.parentElement) {
+    const { overflowX } = view.getComputedStyle(box);
+    if (/auto|scroll/.test(overflowX) && box !== table.ownerDocument.body) return false;
+    const edge = box.getBoundingClientRect();
+    if (/hidden|clip/.test(overflowX) && (right > edge.right + 1 || left < edge.left - 1)) return true;
+  }
+  return right > root.clientWidth + 1 || left < -1;
+}
+
+/** A table wider than the page scrolls by itself, and the rest of the page stays where it is. */
+export function fitTables(page: Document): void {
+  const view = page.defaultView;
+  if (!view) return;
+  const width = page.documentElement.clientWidth;
+  for (const table of page.querySelectorAll("table")) {
+    const before = scrolled.get(table);
+    // Its place is kept while it still needs it.
+    if (before === width && table.scrollWidth > table.clientWidth) continue;
+    if (before !== undefined) {
+      for (const name of Object.keys(SCROLLS)) table.style.removeProperty(name);
+      scrolled.delete(table);
+    }
+    if (table.parentElement?.closest("table") || !isCut(table, view)) continue;
+    for (const [name, value] of Object.entries(SCROLLS)) table.style.setProperty(name, value, "important");
+    scrolled.set(table, width);
+    // A box in a row or a grid is at least as wide as what is in it, unless it is told otherwise.
+    for (let box = table.parentElement; box && box !== page.body && isCut(table, view); box = box.parentElement) {
+      box.style.setProperty("min-width", "0", "important");
+      box.style.setProperty("max-width", "100%", "important");
+    }
+  }
+}

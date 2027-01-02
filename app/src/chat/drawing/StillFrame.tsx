@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { swallowed } from "../../logger";
 import { drawingHeight, paintDrawing, setFonts, withFirstLook, type HtmlDrawing } from "../htmlDrawing";
 import { useTextSize, useThemeKey } from "../useThemeKey";
+import { fitTables } from "./fit";
 import { FRAME, type FrameProps } from "./frames";
 import type { SceneLayer } from "./sceneLayer";
 import { unstackScenes } from "./unstackScenes";
@@ -29,6 +30,7 @@ export function StillFrame({ source, drawing: { page, hasScene }, isStill, heigh
     if (!frame.current) return;
     const box = frame.current.parentElement!;
     const scrolled = box.scrollTop;
+    if (frame.current.contentDocument) fitTables(frame.current.contentDocument);
     const next = drawingHeight(frame.current);
     box.scrollTop = scrolled;
     onHeight(next);
