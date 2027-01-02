@@ -1050,8 +1050,8 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
 
 fn agent_loop(input: &Value) -> Value {
     use draggy_agent::agent_loop::{
-        WireMessage, describe_edit, describe_plan, estimate_chars, is_remote, parse_plan,
-        provider_of, same_plan, scope_to_target, to_wire_message,
+        SettledPlan, WireMessage, describe_edit, describe_plan, estimate_chars, is_remote,
+        parse_plan, provider_of, same_plan, scope_to_target, settle_plan, to_wire_message,
     };
 
     if let Some(message) = input.get("message") {
@@ -1081,6 +1081,17 @@ fn agent_loop(input: &Value) -> Value {
         )),
         "describePlan" => json!(describe_plan(&parse_plan(text("text")))),
         "describeEdit" => json!(describe_edit(&parse_plan(text("text")))),
+        "settlePlan" => {
+            let plan = |field: &str| input[field].as_str().map(parse_plan);
+            match settle_plan(
+                text("steps"),
+                plan("seen").as_deref(),
+                plan("live").as_deref(),
+            ) {
+                SettledPlan::Refused(refusal) => json!({ "refusal": refusal }),
+                SettledPlan::Taken { steps, note } => json!({ "steps": steps, "note": note }),
+            }
+        }
         "isRemote" => json!(is_remote(text("model"))),
         "providerOf" => json!(provider_of(text("model"))),
         "scopeToTarget" => {

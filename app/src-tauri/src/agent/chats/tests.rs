@@ -1310,6 +1310,45 @@ fn a_note_sent_mid_turn_is_read_at_the_next_pass() {
 }
 
 #[test]
+fn a_plan_the_user_edits_mid_turn_is_not_written_over() {
+    let go = Arc::new(AtomicBool::new(false));
+    let steps = |port: &str| json!({ "steps": format!("[>] Change the port to {port}") });
+    let harness = Harness::new(vec![
+        call_reply("c1", "update_plan", &steps("8080")),
+        Answer::After(
+            Arc::clone(&go),
+            Box::new(call_reply("c2", "update_plan", &steps("8080"))),
+        ),
+        text_reply("Using 9090."),
+    ]);
+    harness.send("Pick a port");
+    let plan = |harness: &Harness| {
+        let state = harness.turns.lock();
+        let plan = state.manager.session(CHAT)?.plan.clone()?;
+        Some(plan[0]["text"].as_str()?.to_owned())
+    };
+    // The model is writing its second plan now.
+    harness.until("the second request is sent", |harness| {
+        harness.gateway.bodies().len() == 2
+    });
+    assert_eq!(plan(&harness).as_deref(), Some("Change the port to 8080"));
+    let edit = json!([{ "id": "step-1", "text": "Change the port to 9090", "status": "todo" }]);
+    let patch = ChatMetaPatch {
+        plan: Some(Some(edit)),
+        ..ChatMetaPatch::default()
+    };
+    assert!(harness.turns.patch_meta(CHAT, &patch).expect("patched"));
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+
+    assert_eq!(plan(&harness).as_deref(), Some("Change the port to 9090"));
+    let sent = harness.gateway.bodies().pop().expect("the last request");
+    let heard = sent["messages"].to_string();
+    assert!(heard.contains("The user edited the plan"), "{heard}");
+    assert!(heard.contains("[ ] Change the port to 9090"), "{heard}");
+}
+
+#[test]
 fn send_now_stops_the_turn_and_runs_the_new_message() {
     let harness = Harness::new(vec![
         Answer::Hang(vec![text_delta("Half")]),

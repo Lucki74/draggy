@@ -46,6 +46,8 @@ pub struct Steering {
     pub notes: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
     /// The project's mode now, or None for a chat with a mode of its own.
     pub mode: Arc<dyn Fn() -> Option<PermissionMode> + Send + Sync>,
+    /// The chat's plan now, which the user edits in the window. None once a newer turn has started.
+    pub plan: Arc<dyn Fn() -> Option<Vec<PlanItem>> + Send + Sync>,
 }
 
 impl std::fmt::Debug for Steering {
@@ -168,7 +170,10 @@ impl TurnHost for AppTurnHost {
     }
 
     fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
-        self.plan.clone()
+        self.steering
+            .as_ref()
+            .and_then(|steering| (steering.plan)())
+            .or_else(|| self.plan.clone())
     }
 
     fn on_plan(&mut self, items: &[PlanItem]) {

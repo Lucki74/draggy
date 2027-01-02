@@ -127,7 +127,7 @@ import { rulesInWorktree, withoutBlockedFiles } from "./permissionRules";
 import type { Grant } from "./permissions";
 import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
-import { describeEdit, describePlan, samePlan } from "../plan/plan";
+import { describeEdit, describePlan, samePlan, settlePlan } from "../plan/plan";
 import type { PlanItem } from "../plan/plan";
 import {
   loggedFetch,
@@ -1484,7 +1484,7 @@ async function runTurn(
       try {
         const toolOutput = await raceAbort(
           signal,
-          () => runTool(name, args, toolContext, placed),
+          () => runNamed(name, args, placed),
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
@@ -1582,7 +1582,16 @@ async function runTurn(
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
       if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, () => runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
     }
-    return withPostHooks(name, args, await raceAbort(signal, () => runTool(name, args, toolContext, placed), CANCELLED_RESULT));
+    return withPostHooks(name, args, await raceAbort(signal, () => runNamed(name, args, placed), CANCELLED_RESULT));
+  }
+
+  /** Runs a tool. A plan is first held against the user's changes, which it may be too old to know. */
+  async function runNamed(name: string, args: Record<string, unknown>, place: ToolEnvironment): Promise<string> {
+    if (name !== "update_plan") return runTool(name, args, toolContext, place);
+    const settled = settlePlan(String(args.steps ?? ""), lastSeenPlan, host.getPlan?.() ?? null);
+    if ("refusal" in settled) return settled.refusal;
+    if (!settled.note) return runTool(name, args, toolContext, place);
+    return (await runTool(name, { ...args, steps: settled.steps }, toolContext, place)) + settled.note;
   }
 
   /** A call's result after its PostToolUse hooks, whether the call was allowed or the user approved it. A deny adds
@@ -1845,7 +1854,7 @@ async function runTurn(
      * restarts; after that only the user's edits are sent. */
     const livePlan = host.getPlan?.() ?? null;
 
-    if (livePlan && livePlan.length > 0 && !samePlan(lastSeenPlan ?? [], livePlan)) {
+    if (livePlan && !samePlan(lastSeenPlan ?? [], livePlan)) {
       wire.push({
         role: "user",
         content:

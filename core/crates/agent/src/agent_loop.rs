@@ -80,6 +80,7 @@ pub const FINAL_ANSWER_PROMPT: &str = "Please provide your final answer to the u
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 /// The one call streamed as a file card; project writes stay one row each, as in the web loop.
 const FILE_TOOL: &str = "create_file";
+const UPDATE_PLAN: &str = "update_plan";
 /// Step kinds that clear every live call row when they arrive.
 const CLEARS_ALL_LIVE: [&str; 5] = ["text", "thinking", "loading", "steer", "tool_call"];
 const STARTED_AT: &str = "startedAt";
@@ -419,6 +420,70 @@ pub fn describe_edit(items: &[PlanItem]) -> String {
         "The user edited the plan. It now reads:\n\n{}\n\nWork to this, not to the version you wrote. Mark a step done as you finish it.",
         render_plan(items)
     )
+}
+
+/// What becomes of a plan the model wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettledPlan {
+    /// It is not recorded, and the tool answers this.
+    Refused(String),
+    /// These steps are recorded, and `note` is added to the tool's answer.
+    Taken { steps: String, note: String },
+}
+
+/// `settlePlan`: what becomes of a plan the model wrote, given the one it knew and the one there is now. A step the user
+/// only ticked goes into the model's plan. After any other change it is not recorded; the next request brings the user's.
+pub fn settle_plan(
+    steps: &str,
+    seen: Option<&[PlanItem]>,
+    live: Option<&[PlanItem]>,
+) -> SettledPlan {
+    let as_written = || SettledPlan::Taken {
+        steps: steps.to_owned(),
+        note: String::new(),
+    };
+    let known = seen.unwrap_or_default();
+    let Some(live) = live.filter(|live| !same_plan(known, live)) else {
+        return as_written();
+    };
+    if live.is_empty() {
+        return SettledPlan::Refused("TOOL RESULT (update_plan): Not recorded. The user cleared the plan while you were writing this one.".to_owned());
+    }
+    let same_steps =
+        live.len() == known.len() && live.iter().zip(known).all(|(a, b)| a.text == b.text);
+    if !same_steps {
+        return SettledPlan::Refused("TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.".to_owned());
+    }
+
+    let mut items = parse_plan(steps);
+    let mut unmatched: Vec<&mut PlanItem> = items.iter_mut().collect();
+    let mut marked = Vec::new();
+    for (item, before) in live.iter().zip(known) {
+        let at = unmatched.iter().position(|step| step.text == item.text);
+        let step = at.map(|at| unmatched.remove(at));
+        let is_done = |status: PlanStatus| status == PlanStatus::Done;
+        if item.status == before.status
+            || step
+                .as_ref()
+                .is_some_and(|step| is_done(step.status) == is_done(item.status))
+        {
+            continue;
+        }
+        if let Some(step) = step {
+            step.status = item.status;
+        }
+        marked.push(item.clone());
+    }
+    if items.is_empty() || marked.is_empty() {
+        return as_written();
+    }
+    SettledPlan::Taken {
+        steps: render_plan(&items),
+        note: format!(
+            "\nWhile you were writing, the user marked these steps:\n{}\nKeep that in your next plan.",
+            render_plan(&marked)
+        ),
+    }
 }
 
 /// `describePlan`: what the model is told at the start of a turn that already has a plan.
@@ -4077,6 +4142,9 @@ impl<'a> Turn<'a> {
         if name == RUN_SUBAGENT {
             return self.run_subagents(&[args]).remove(0);
         }
+        if name == UPDATE_PLAN {
+            return self.run_update_plan(args);
+        }
         let output = self.with_tools(|tools, ctx| tools.run(name, args, ctx));
         match &self.project_root {
             Some(root) if matches!(name, "code_search" | "repo_map") => {
@@ -4088,6 +4156,23 @@ impl<'a> Turn<'a> {
                 })
             }
             _ => output,
+        }
+    }
+
+    /// A plan is first held against the user's changes, which it may be too old to know.
+    fn run_update_plan(&mut self, args: &Value) -> String {
+        let live = self.ports.host.get_plan();
+        let steps = args["steps"].as_str().unwrap_or_default();
+        match settle_plan(steps, self.last_seen_plan.as_deref(), live.as_deref()) {
+            SettledPlan::Refused(answer) => answer,
+            SettledPlan::Taken { steps: _, note } if note.is_empty() => {
+                self.with_tools(|tools, ctx| tools.run(UPDATE_PLAN, args, ctx))
+            }
+            SettledPlan::Taken { steps, note } => {
+                let mut args = args.clone();
+                args["steps"] = steps.into();
+                self.with_tools(|tools, ctx| tools.run(UPDATE_PLAN, &args, ctx)) + &note
+            }
         }
     }
 
@@ -4383,11 +4468,11 @@ impl<'a> Turn<'a> {
 
     /// `maybeCatchUpOnPlan`: the first pass tells the model the plan it has; later passes tell it only the user's edits.
     fn catch_up_on_plan(&mut self) {
-        let Some(live) = self.ports.host.get_plan().filter(|items| !items.is_empty()) else {
+        let Some(live) = self.ports.host.get_plan() else {
             return;
         };
         let seen = self.last_seen_plan.clone();
-        if seen.as_ref().is_some_and(|seen| same_plan(seen, &live)) {
+        if same_plan(seen.as_deref().unwrap_or_default(), &live) {
             return;
         }
         let text = match seen {

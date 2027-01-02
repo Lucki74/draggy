@@ -25,8 +25,8 @@ use super::host::Steering;
 use super::spend::{SpendStart, TurnSpend};
 use super::{RunHooks, Runs};
 use convert::{
-    apply_meta, chat_of, command_chat, event_for, outgoing, session_of, stored_item, stored_queues,
-    turn_result,
+    apply_meta, chat_of, command_chat, event_for, outgoing, plan_of, session_of, stored_item,
+    stored_queues, turn_result,
 };
 
 pub use delta::{ReplyText, StepDelta};
@@ -1026,9 +1026,7 @@ impl ChatTurns {
                 is_continuation: turn.options.is_continuation,
                 seed: turn.seed.clone(),
                 compaction: session.and_then(|session| session.compaction.clone()),
-                plan: session
-                    .and_then(|session| session.plan.clone())
-                    .and_then(|plan| serde_json::from_value(plan).ok()),
+                plan: session.and_then(plan_of),
                 steering: self.steering(&turn),
                 resume_research_run_id: turn.options.resume_research_run_id.clone(),
                 spend: Arc::clone(&spend),
@@ -1179,7 +1177,7 @@ impl ChatTurns {
         self.finish(&turn, finished, outcome, grown);
     }
 
-    /// The notes the running turn reads at its next pass, and the mode its next call runs in.
+    /// The notes the running turn reads at its next pass, the mode its next call runs in and the plan as the user left it.
     fn steering(&self, turn: &Turn) -> Steering {
         let me = self.me.clone();
         let chat_id = turn.chat_id.clone();
@@ -1187,6 +1185,16 @@ impl ChatTurns {
             let turns = me.upgrade()?;
             turns.lock().manager.project_mode(&chat_id)
         });
+        let plan = {
+            let (me, turn) = (self.me.clone(), turn.clone());
+            Arc::new(move || {
+                let turns = me.upgrade()?;
+                let state = turns.lock();
+                let current = state.manager.is_latest(&turn);
+                let session = state.manager.session(&turn.chat_id).filter(|_| current)?;
+                plan_of(session)
+            })
+        };
         let me = self.me.clone();
         let turn = turn.clone();
         let notes = Arc::new(move || {
@@ -1201,7 +1209,7 @@ impl ChatTurns {
             turns.commit(&mut state);
             notes
         });
-        Steering { notes, mode }
+        Steering { notes, mode, plan }
     }
 
     /// The window's text for `key`, as it sent it with its view.

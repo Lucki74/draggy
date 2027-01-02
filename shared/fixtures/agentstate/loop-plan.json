@@ -538,6 +538,208 @@
         "text": ""
       },
       "expected": "The user cleared the plan. Ask them what they want instead of carrying on with the old steps."
+    },
+    {
+      "name": "a plan is taken as written when the user changed nothing",
+      "input": {
+        "op": "settlePlan",
+        "steps": "- [x] One\n- Two",
+        "seen": "[ ] One\n[ ] Two",
+        "live": "[ ] One\n[ ] Two"
+      },
+      "expected": {
+        "steps": "- [x] One\n- Two",
+        "note": ""
+      }
+    },
+    {
+      "name": "a first plan is taken where there was none",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[ ] One",
+        "seen": null,
+        "live": null
+      },
+      "expected": {
+        "steps": "[ ] One",
+        "note": ""
+      }
+    },
+    {
+      "name": "a host without a plan takes every plan",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[ ] One",
+        "seen": "[ ] Two",
+        "live": null
+      },
+      "expected": {
+        "steps": "[ ] One",
+        "note": ""
+      }
+    },
+    {
+      "name": "a step the user reworded",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One\n[>] Two",
+        "seen": "[ ] One\n[ ] Two",
+        "live": "[ ] One\n[ ] Two again"
+      },
+      "expected": {
+        "refusal": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it."
+      }
+    },
+    {
+      "name": "a step the user added",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One",
+        "seen": "[ ] One",
+        "live": "[ ] One\n[ ] Two"
+      },
+      "expected": {
+        "refusal": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it."
+      }
+    },
+    {
+      "name": "a step the user removed",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One\n[ ] Two",
+        "seen": "[ ] One\n[ ] Two",
+        "live": "[ ] One"
+      },
+      "expected": {
+        "refusal": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it."
+      }
+    },
+    {
+      "name": "steps the user moved",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[ ] One\n[ ] Two",
+        "seen": "[ ] One\n[ ] Two",
+        "live": "[ ] Two\n[ ] One"
+      },
+      "expected": {
+        "refusal": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it."
+      }
+    },
+    {
+      "name": "a step the user moved and ticked",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[ ] One\n[ ] Two",
+        "seen": "[ ] One\n[ ] Two",
+        "live": "[x] Two\n[ ] One"
+      },
+      "expected": {
+        "refusal": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it."
+      }
+    },
+    {
+      "name": "a plan the user cleared",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One",
+        "seen": "[ ] One",
+        "live": ""
+      },
+      "expected": {
+        "refusal": "TOOL RESULT (update_plan): Not recorded. The user cleared the plan while you were writing this one."
+      }
+    },
+    {
+      "name": "a tick the model does not know goes into its plan",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One\n[>] Two\n[ ] Three",
+        "seen": "[>] One\n[ ] Two\n[ ] Three",
+        "live": "[>] One\n[ ] Two\n[x] Three"
+      },
+      "expected": {
+        "steps": "[x] One\n[>] Two\n[x] Three",
+        "note": "\nWhile you were writing, the user marked these steps:\n[x] Three\nKeep that in your next plan."
+      }
+    },
+    {
+      "name": "the step in hand is ticked",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[>] One\n[ ] Two",
+        "seen": "[>] One\n[ ] Two",
+        "live": "[x] One\n[ ] Two"
+      },
+      "expected": {
+        "steps": "[x] One\n[ ] Two",
+        "note": "\nWhile you were writing, the user marked these steps:\n[x] One\nKeep that in your next plan."
+      }
+    },
+    {
+      "name": "a tick the user takes back",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One\n[>] Two",
+        "seen": "[x] One\n[ ] Two",
+        "live": "[ ] One\n[ ] Two"
+      },
+      "expected": {
+        "steps": "[ ] One\n[>] Two",
+        "note": "\nWhile you were writing, the user marked these steps:\n[ ] One\nKeep that in your next plan."
+      }
+    },
+    {
+      "name": "a tick the model makes too needs no word",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[x] One\n[>] Two",
+        "seen": "[>] One\n[ ] Two",
+        "live": "[x] One\n[ ] Two"
+      },
+      "expected": {
+        "steps": "[x] One\n[>] Two",
+        "note": ""
+      }
+    },
+    {
+      "name": "a tick on a step the model reworded is told",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[ ] First\n[ ] Two",
+        "seen": "[ ] One\n[ ] Two",
+        "live": "[x] One\n[ ] Two"
+      },
+      "expected": {
+        "steps": "[ ] First\n[ ] Two",
+        "note": "\nWhile you were writing, the user marked these steps:\n[x] One\nKeep that in your next plan."
+      }
+    },
+    {
+      "name": "a tick on the second of two equal steps",
+      "input": {
+        "op": "settlePlan",
+        "steps": "[ ] Test\n[ ] Fix\n[ ] Test",
+        "seen": "[ ] Test\n[ ] Fix\n[ ] Test",
+        "live": "[ ] Test\n[ ] Fix\n[x] Test"
+      },
+      "expected": {
+        "steps": "[ ] Test\n[ ] Fix\n[x] Test",
+        "note": "\nWhile you were writing, the user marked these steps:\n[x] Test\nKeep that in your next plan."
+      }
+    },
+    {
+      "name": "an empty plan is left to the tool after a tick",
+      "input": {
+        "op": "settlePlan",
+        "steps": "",
+        "seen": "[ ] One",
+        "live": "[x] One"
+      },
+      "expected": {
+        "steps": "",
+        "note": ""
+      }
     }
   ]
 }
