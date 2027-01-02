@@ -132,6 +132,13 @@ describe.each([
       expect(seen(`<div style="color:#222"><p>x</p></div>`, "div")).toEqual({ color: "rgb(34, 34, 34)", ground: paper, beside: night });
     });
 
+    it("give a drawing in dark lines one white card, with room around it and no seam", () => {
+      const { view, read } = draw(`<svg viewBox="0 0 9 9" width="300"><text style="fill:rgb(17, 17, 17);stroke:none">x</text></svg>`);
+      const { backgroundColor, paddingTop, boxShadow } = read(view.document.querySelector("svg")!);
+      expect([backgroundColor, paddingTop]).toEqual([paper, "16px"]);
+      expect(boxShadow).not.toContain("1rem");
+    });
+
     it("turn the whole page light when dark text stands in it freely", () => {
       expect(seen(`<h2 style="color:#222">Title</h2><p style="color:#222">x</p>`, "p").beside).toBe(paper);
     });
