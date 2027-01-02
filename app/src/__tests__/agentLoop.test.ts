@@ -3755,11 +3755,9 @@ describe("a research run kept by the research session", () => {
 });
 
 describe("a stopped reply in history", () => {
-  it("is marked as abandoned so the next answer does not resume it", () => {
+  it("keeps its words and says right after them where it was cut off", () => {
     const wire = toWireMessage({ id: "a", role: "assistant", content: "Rust is a", stopped: true } as never, false);
-    expect(wire.content).toContain("Rust is a");
-    expect(wire.content).toContain("stopped this reply");
-    expect(wire.content).toContain("abandoned");
+    expect(wire.content).toMatch(/^Rust is a\n\n\[The user stopped this reply here\. They saw nothing after this point\./);
   });
 
   it("leaves a finished reply untouched", () => {

@@ -684,6 +684,8 @@ export interface SearchStep {
   /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
   hiddenTokens?: number;
   isComplete?: boolean;
+  /** The user stopped the turn while this call ran or waited, so what it did is not known to be done. */
+  unfinished?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;
   /** For a skill step whose instructions loaded, the skill's id, which keeps it loaded afterwards. */

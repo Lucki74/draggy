@@ -15,10 +15,12 @@ use serde_json::{Map, Value};
 use crate::agent_loop::ReplyEnding;
 use crate::auto_continue::OutOfContextInfo;
 use crate::compaction::CompactionState;
+use crate::context_fit::keep_tool_results;
 use crate::js::utf16_len;
 use crate::live_turn::{LiveTurn, LiveTurns};
 use crate::permissions::Grant;
 use crate::resume::SearchStep;
+use crate::stopped_reply::{late_steps, stop_reply};
 use crate::turn_history::{model_history, promote_shown};
 
 mod finish;
@@ -28,7 +30,6 @@ mod line;
 mod queue;
 
 pub use finish::mark_failed;
-use finish::settled_steps;
 use line::Line;
 pub use line::{ChatContext, ChildRunId, HostView, Outgoing};
 
@@ -367,6 +368,8 @@ pub enum TurnPatch {
         steps: Vec<SearchStep>,
     },
     Steps(Vec<SearchStep>),
+    /// What the model read back from a call that finished.
+    ToolResult(String),
     Metrics(Value),
     OutOfContext {
         value: bool,
@@ -457,6 +460,8 @@ struct Run {
     /// The models the turn uses right now: its own, then any child's on another model.
     models: Vec<String>,
     message_id: Option<String>,
+    /// What the calls that finished so far gave back, after what a carried-on reply already held.
+    tool_results: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -657,12 +662,21 @@ impl TaskManager {
         self.generation += 1;
         let generation = self.generation;
         let signal = CancelSignal::new();
+        let seed = if options.is_continuation {
+            seed_for(&laid)
+        } else {
+            None
+        };
         let run = Run {
             chat_id: chat_id.to_string(),
             generation,
             signal: signal.clone(),
             models: vec![model.clone()],
             message_id: message_id.clone(),
+            tool_results: seed
+                .as_ref()
+                .map(|seed| seed.tool_results.clone())
+                .unwrap_or_default(),
         };
         match self.runs.iter_mut().find(|run| run.chat_id == chat_id) {
             Some(existing) => *existing = run,
@@ -670,11 +684,6 @@ impl TaskManager {
         }
         self.latest.insert(chat_id.to_string(), generation);
 
-        let seed = if options.is_continuation {
-            seed_for(&laid)
-        } else {
-            None
-        };
         let sent = if options.is_continuation {
             &laid[..]
         } else {
@@ -792,6 +801,10 @@ impl TaskManager {
             } => {
                 session.updated_at = now;
                 if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    if message.stopped == Some(true) {
+                        message.steps = Some(late_steps(message, steps));
+                        return;
+                    }
                     message.content = content;
                     message.text_content = Some(text_content);
                     message.steps = Some(steps);
@@ -804,7 +817,25 @@ impl TaskManager {
             }
             TurnPatch::Steps(steps) => {
                 if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
-                    message.steps = Some(steps);
+                    message.steps = Some(if message.stopped == Some(true) {
+                        late_steps(message, steps)
+                    } else {
+                        steps
+                    });
+                }
+            }
+            TurnPatch::ToolResult(result) => {
+                // A stopped turn has left `runs`, so a result that comes after the stop is not kept.
+                let Some(run) = self
+                    .runs
+                    .iter_mut()
+                    .find(|run| run.chat_id == turn.chat_id && run.generation == turn.generation)
+                else {
+                    return;
+                };
+                run.tool_results.push(result);
+                if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    message.tool_results = Some(keep_tool_results(&run.tool_results));
                 }
             }
             TurnPatch::Metrics(metrics) => {
@@ -856,10 +887,7 @@ impl TaskManager {
                     .iter_mut()
                     .find(|message| message.id == id)
             }) {
-                reply.stopped = Some(true);
-                if let Some(steps) = settled_steps(reply.steps.take()) {
-                    reply.steps = Some(steps);
-                }
+                stop_reply(reply);
             }
         }
 

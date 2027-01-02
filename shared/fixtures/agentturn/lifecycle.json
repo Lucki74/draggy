@@ -929,7 +929,7 @@
               },
               {
                 "role": "assistant",
-                "content": "Two files so\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts"
+                "content": "Two files so\n\n[The user stopped this reply here. They saw nothing after this point. Do not continue it unless they ask.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts"
               },
               {
                 "role": "user",

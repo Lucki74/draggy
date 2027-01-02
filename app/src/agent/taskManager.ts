@@ -49,6 +49,7 @@ import type {
   TurnMetrics,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
+import { lateWrites, stopReply } from "./stoppedReply";
 import { DRAFT_ID, classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
@@ -748,7 +749,9 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     // A turn that was replaced or stopped and replaced may still be unwinding; its writes are dropped.
     const live = () => latest.get(chatId) === controller;
     const patch = (change: Partial<MessageVersion>, sessionPatch?: Partial<ChatSession>) => {
-      if (live()) host.patchActiveMessage(chatId, change, sessionPatch, messageId ?? undefined);
+      if (!live()) return;
+      const reply = host.getSession(chatId)?.messages.find((message) => message.id === messageId);
+      host.patchActiveMessage(chatId, reply?.stopped ? lateWrites(reply, change) : change, sessionPatch, messageId ?? undefined);
     };
 
     const history = modelHistory(options.isContinuation ? laid.messages : laid.messages.slice(0, -1));
@@ -874,6 +877,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
       });
 
       const childCosts: Promise<TurnCost | undefined>[] = [];
+      const gathered: string[] = [];
       const callbacks: AgentHost = {
         t: host.t,
         commandPlace: readPlace && (() => readPlace(yolo)),
@@ -923,6 +927,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
             { updatedAt: Date.now() },
           ),
         onStartContext: (startContext) => patch({ startContext }),
+        onToolResult: (result) => {
+          gathered.push(result);
+          patch({ toolResults: keepToolResults([...(options.isContinuation ? seedResults : []), ...gathered]) });
+        },
         onOutOfContext: (outOfContext: boolean, info?: OutOfContextInfo) => {
           if (!live()) return;
           host.updateSession(chatId, (s) =>
@@ -1734,12 +1742,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
       // What it wrote stays, marked as stopped, so it can be carried on.
       const messageId = turnMessage.get(chatId);
-      if (messageId) {
-        updateMessage(chatId, messageId, (message) => {
-          const steps = settledSteps(message.steps);
-          return { ...message, stopped: true, ...(steps ? { steps } : {}) };
-        });
-      }
+      if (messageId) updateMessage(chatId, messageId, stopReply);
     }
 
     folds.get(chatId)?.controller.abort();

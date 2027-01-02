@@ -75,6 +75,7 @@ import {
 
 import { WORK_RECAP_HEADING, buildResumeMessage, describeCompletedWork, joinContinuation, stripWorkRecap } from "./resume";
 import { detectRepetition } from "./repetition";
+import { stoppedReplyNote } from "./stoppedReply";
 import { DRAFT_ID } from "./turnHistory";
 import { callLane, runCalls } from "./parallelCalls";
 import { announcesAction } from "./announcement";
@@ -249,10 +250,6 @@ const HISTORY_WORK_STEPS = new Set<string>(["command", "run_code", "create_file"
 
 /** `keepThinking` sends a reply's reasoning back with it. With reasoning dropped from history,
  * Laguna wrote none at all; kept, it wrote 400 characters. */
-/** Marks a stopped reply in history so the model treats it as abandoned, not as something to complete. */
-export const STOPPED_REPLY_NOTE =
-  "[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]";
-
 export function toWireMessage(
   message: Message,
   allowImages: boolean,
@@ -297,10 +294,8 @@ export function toWireMessage(
     }
   }
 
-  // A reply the user stopped is finished business: without this the next answer reads it as an open request and returns to it.
-  if (message.role === "assistant" && message.stopped) content += `
-
-${STOPPED_REPLY_NOTE}`;
+  // Without this the next answer takes the cut-off words for the whole reply, or for an open request it returns to.
+  if (message.role === "assistant" && message.stopped) content += `\n\n${stoppedReplyNote(message)}`;
 
   // Tool results live only in the steps, so without this a later turn cannot see what a script printed or a search found.
   if (message.role === "assistant") {
@@ -434,6 +429,8 @@ export interface AgentHost {
   onSteps: (steps: SearchStep[]) => void;
   /** What the SessionStart hooks said, kept with the reply so later turns are told it too. */
   onStartContext?: (context: string) => void;
+  /** What the model reads back from a call that finished, kept with the reply even when the turn is stopped. */
+  onToolResult?: (result: string) => void;
   onOutOfContext: (outOfContext: boolean, info?: OutOfContextInfo) => void;
   onMetrics?: (metrics: GenerationMetrics | null) => void;
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
@@ -2706,9 +2703,13 @@ async function runTurn(
           },
           run: async (call) => {
             const { name = "", arguments: args = {} } = call.function ?? {};
-            if (typeof args !== "string") return runGuardedTool(name, args);
-            toolCalls[name] = (toolCalls[name] ?? 0) + 1;
-            return unreadableArguments(name, args);
+            if (typeof args === "string") {
+              toolCalls[name] = (toolCalls[name] ?? 0) + 1;
+              return unreadableArguments(name, args);
+            }
+            const result = await runGuardedTool(name, args);
+            if (!signal.aborted) host.onToolResult?.(withoutFooter(result));
+            return result;
           },
           stopped: () => signal.aborted,
         });
@@ -2745,6 +2746,7 @@ async function runTurn(
           toolsRan = true;
           const result = await runGuardedTool(name || "", args || {});
           turnResults.push(withoutFooter(result));
+          if (!signal.aborted) host.onToolResult?.(withoutFooter(result));
           wire.push({ role: "user", content: result });
           flushImages();
         }

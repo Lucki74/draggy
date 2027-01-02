@@ -36,6 +36,9 @@ pub struct SearchStep {
     pub content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_complete: Option<bool>,
+    /// The user stopped the turn while this call ran or waited, so what it did is not known to be done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filepath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -404,7 +407,7 @@ pub fn describe_completed_work(steps: &[SearchStep], budget: usize) -> Option<St
     // A step still in flight was interrupted; only finished work is reported as done.
     let lines: Vec<Line> = steps
         .iter()
-        .filter(|step| step.is_complete != Some(false))
+        .filter(|step| step.is_complete != Some(false) && step.unfinished != Some(true))
         .filter_map(line_for)
         .filter(|line| !line.text.is_empty())
         .collect();
