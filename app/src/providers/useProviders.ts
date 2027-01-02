@@ -62,12 +62,17 @@ export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: fal
  * `scanOnOpen` asks this computer's ports once, when the page opens: never in the background. */
 export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {}) {
   const [instances, setInstances] = useState<ProviderInstance[]>([]);
+  /** The saved providers could not be read, so nothing is known about them. */
+  const [unread, setUnread] = useState(false);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [servers, setServers] = useState<DiscoveredServer[]>([]);
   const [scanState, setScanState] = useState<ScanState>({ phase: "idle" });
 
   const reload = useCallback(async () => {
-    const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
+    const providers = api();
+    if (!providers) return;
+    const list = await providers.list().catch(swallowed("providers", "the main process already logged this call", null));
+    setUnread(!list);
     if (list) setInstances(list);
   }, []);
 
@@ -129,6 +134,8 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
 
   return {
     instances,
+    unread,
+    reload,
     catalog,
     servers,
     scanState,
@@ -148,7 +155,7 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
         return stored;
       }),
     update: (id: string, patch: Parameters<Api["update"]>[1]) => change((p) => p.update(id, patch)),
-    remove: (id: string) => change((p) => p.remove(id)),
+    remove: (id: string, anyway = false) => change((p) => p.remove(id, anyway)),
     setKey: (id: string, key: string) => change((p) => p.setKey(id, key)),
     addKey: (id: string, label: string, key: string) => change((p) => p.addKey(id, label, key)),
     removeKey: (id: string, slot: string) => change((p) => p.removeKey(id, slot)),

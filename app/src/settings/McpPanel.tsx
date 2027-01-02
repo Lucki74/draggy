@@ -1,5 +1,5 @@
 import { draggyUrl } from "../appUrl";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -9,7 +9,10 @@ import type { StatusKind } from "../ui/StatusDot";
 import { localDescription } from "../extensions/descriptions";
 import { ExtensionList, ExtensionRow } from "../extensions/ExtensionRow";
 import { fill } from "../onboarding/text";
-import { ConfirmDialog, Toggle } from "./Controls";
+import { Toggle } from "./Controls";
+import { ListUnread } from "./ListUnread";
+import { removeAnyway } from "./removeAnyway";
+import { useConfirm } from "./useConfirm";
 import { hostnameOf, hueFor, siteLabel } from "./../utils";
 import { iconMissing, markIconMissing } from "../favicon";
 import { swallowed } from "../logger";
@@ -117,21 +120,37 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
   const [registryOpen, setRegistryOpen] = useState(false);
   const [localOpen, setLocalOpen] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  /** Why the saved servers could not be read. Empty when they were. */
+  const [unread, setUnread] = useState("");
+  /** Why the last change to a server was not saved, by its id. Empty once one is. */
+  const [notSaved, setNotSaved] = useState<Record<string, string>>({});
+  /** The number of the last save of each server, as answers may come back out of order. */
+  const saves = useRef<Record<string, number>>({});
   const [words, setWords] = useState("");
-  const [confirmingDelete, setConfirmingDelete] = useState<McpCatalogueEntry | null>(null);
+  const { ask, dialog } = useConfirm(t);
   const [found, setFound] = useState<RegistryEntry[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [registryError, setRegistryError] = useState<string | null>(null);
 
   const api = window.draggy?.mcp;
 
+  /** Lists what is saved. When some of it could not be read, that is said in place of the list. */
+  const loadSaved = useCallback(async () => {
+    const [saved, on] = await Promise.all([api?.config(), api?.enabled()]);
+    const failed = [saved, on].find((answer) => answer?.success === false);
+    setUnread(failed ? backendError(failed.error) : "");
+    if (failed) return;
+    setConfig(saved?.config ?? {});
+    setEnabled(on?.ids ?? []);
+  }, [api]);
+
   useEffect(() => {
     if (!api) return;
 
     api.catalogue().then((result) => setCatalogue(result.servers || [])).catch(swallowed("mcp", "the main process already logged this call"));
-    api.config().then((result) => setConfig(result.config || {})).catch(swallowed("mcp", "the main process already logged this call"));
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved servers are read when the page opens
+    loadSaved().catch(swallowed("mcp", "the main process already logged this call"));
     api.running().then((result) => setRunning(result.servers || [])).catch(swallowed("mcp", "the main process already logged this call"));
-    api.enabled().then((result) => setEnabled(result.ids || [])).catch(swallowed("mcp", "the main process already logged this call"));
 
     const stopWatching = api.onState?.((state) => {
       setRunning(state.servers || []);
@@ -140,22 +159,39 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     return () => {
       stopWatching?.();
     };
-  }, [api]);
+  }, [api, loadSaved]);
 
   const stateOf = (id: string) => running.find((server) => server.id === id) || null;
 
   const entryConfig = (id: string): McpServerConfig =>
     config[id] || { enabled: false, env: {}, arguments: {} };
 
+  /** Notes how a change went, and says whether it was saved. */
+  const settled = (id: string, answer: { success: boolean; error?: string } | undefined) => {
+    const failed = answer !== undefined && !answer.success;
+    setNotSaved((previous) => ({ ...previous, [id]: failed ? backendError(answer.error) || t("backendMcpNotSaved") : "" }));
+    return !failed;
+  };
+
   const persist = async (id: string, next: McpServerConfig) => {
+    const turn = (saves.current[id] ?? 0) + 1;
+    saves.current[id] = turn;
+    const isLast = () => saves.current[id] === turn;
     setConfig((previous) => ({ ...previous, [id]: next }));
-    await api?.save(id, next);
+    const answer = await api?.save(id, next).catch((error: unknown) => ({ success: false, error: String(error) }));
+    if (!isLast()) return answer?.success !== false;
+    if (!settled(id, answer)) return false;
+    if (next.keysUnread) {
+      // The saved keys can be read again, so the form shows them now.
+      const fresh = await api?.config();
+      if (fresh?.success && isLast()) setConfig(fresh.config);
+    }
+    return true;
   };
 
   const reload = async () => {
-    const [savedConfig, savedCatalogue] = await Promise.all([api?.config(), api?.catalogue()]);
-    setConfig(savedConfig?.config ?? {});
-    setCatalogue(savedCatalogue?.servers ?? []);
+    const [, listed] = await Promise.all([loadSaved(), api?.catalogue()]);
+    setCatalogue(listed?.servers ?? []);
   };
 
   const missingFor = (entry: McpCatalogueEntry) => {
@@ -163,7 +199,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     const missing: string[] = [];
 
     for (const variable of entry.env || []) {
-      if (variable.required && !String(current.env[variable.key] || "").trim()) {
+      if (variable.required && !current.keysUnread && !String(current.env[variable.key] || "").trim()) {
         missing.push(variable.label);
       }
     }
@@ -179,15 +215,23 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
   };
 
   const toggle = async (entry: McpCatalogueEntry, on: boolean) => {
-    const next = { ...entryConfig(entry.id), enabled: on };
-    await persist(entry.id, next);
+    const before = entryConfig(entry.id);
+    if (!(await persist(entry.id, { ...before, enabled: on }))) {
+      setConfig((previous) => ({ ...previous, [entry.id]: before }));
+      return;
+    }
+    const switched = await api?.setEnabled(entry.id, on);
+    if (switched && !switched.success) {
+      await persist(entry.id, before);
+      settled(entry.id, switched);
+      return;
+    }
 
     setEnabled((previous) =>
       on
         ? [...new Set([...previous, entry.id])]
         : previous.filter((id) => id !== entry.id),
     );
-    await api?.setEnabled(entry.id, on);
 
     setBusy(entry.id);
     try {
@@ -215,11 +259,23 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     }
   };
 
-  const forget = async (entry: McpCatalogueEntry) => {
-    await api?.forget(entry.id);
+  const forget = async (entry: McpCatalogueEntry, anyway = false) => {
+    const answer = await api?.forget(entry.id, anyway);
+    if (!settled(entry.id, answer)) {
+      if (answer?.keyStays) ask(removeAnyway(t, entry.name, answer.error, () => void forget(entry, true)));
+      return;
+    }
     await reload();
     setEnabled((previous) => previous.filter((id) => id !== entry.id));
   };
+
+  const confirmDelete = (entry: McpCatalogueEntry) =>
+    ask({
+      title: fill(t("deleteServerTitle"), { name: entry.name }),
+      body: t("deleteServerBody"),
+      confirmLabel: t("delete"),
+      onConfirm: () => void forget(entry),
+    });
 
   const searchRegistry = async (text: string) => {
     if (!text.trim()) return;
@@ -295,6 +351,8 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     return <p className="text-[0.8125rem] text-text-secondary">{t("mcpUnavailable")}</p>;
   }
 
+  if (unread) return <ListUnread problem={unread} onRetry={() => void reload()} t={t} />;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -338,8 +396,12 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
             const open = expanded === entry.id;
             const hasConfig = Boolean(entry.arguments?.length || entry.env?.length);
             const problem =
-              live?.status === "error" && live.error
+              notSaved[entry.id]
+                ? notSaved[entry.id]
+                : live?.status === "error" && live.error
                 ? backendError(live.error)
+                : current.keysUnread
+                ? t("backendKeysUnread")
                 : current.enabled && missing.length > 0
                   ? t("backendMcpNotConfigured").replace("{1}", missing.join(", "))
                   : null;
@@ -364,7 +426,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
               ...(entry.source === "registry" || entry.source === "local" || entry.retired
                 ? [
                     { type: "separator" as const, id: "sep" },
-                    { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => setConfirmingDelete(entry) },
+                    { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => confirmDelete(entry) },
                   ]
                 : []),
             ];
@@ -479,20 +541,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
         </Button>
       )}
 
-      {confirmingDelete && (
-        <ConfirmDialog
-          title={fill(t("deleteServerTitle"), { name: confirmingDelete.name })}
-          body={t("deleteServerBody")}
-          confirmLabel={t("delete")}
-          cancelLabel={t("cancel")}
-          onCancel={() => setConfirmingDelete(null)}
-          onConfirm={() => {
-            const entry = confirmingDelete;
-            setConfirmingDelete(null);
-            void forget(entry);
-          }}
-        />
-      )}
+      {dialog}
 
       <RegistryDialog
         open={registryOpen}

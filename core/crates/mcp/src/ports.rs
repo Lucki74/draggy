@@ -18,8 +18,10 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// The encrypted store for per-server secrets. Each value is a JSON object, as the reference stores it.
 pub trait Vault: Send + Sync {
     fn get(&self, key: &str) -> Option<Value>;
-    fn set(&self, key: &str, value: Value);
-    fn remove(&self, key: &str);
+    /// False when the value could not be saved. It is still given back until the app quits.
+    fn set(&self, key: &str, value: Value) -> bool;
+    /// False when the value is still stored.
+    fn remove(&self, key: &str) -> bool;
 }
 
 /// The time in milliseconds since the epoch, as `Date.now()` gives it. Passed in so expiries are deterministic in tests.
@@ -59,12 +61,14 @@ impl Vault for MemoryVault {
         self.lock().get(key).cloned()
     }
 
-    fn set(&self, key: &str, value: Value) {
+    fn set(&self, key: &str, value: Value) -> bool {
         self.lock().insert(key.to_owned(), value);
+        true
     }
 
-    fn remove(&self, key: &str) {
+    fn remove(&self, key: &str) -> bool {
         self.lock().remove(key);
+        true
     }
 }
 

@@ -20,7 +20,9 @@ use draggy_providers::listening::{
     Listener, from_macos_netstat, from_proc_net_tcp, from_windows_netstat,
 };
 use draggy_providers::models::{AccountRuntime, ListError, ModelLister};
-use draggy_providers::registry::{AddArgs, InstanceConnection, Keystore, KvStore, Patch, Registry};
+use draggy_providers::registry::{
+    AddArgs, InstanceConnection, Keystore, KvStore, Patch, Registry, Unread,
+};
 use draggy_providers::remote_catalog::{PUBLIC_KEY, merge, verified};
 use draggy_providers::routing::RoutingRules;
 use draggy_providers::sse::{Delta, SseWriter, completion};
@@ -251,11 +253,12 @@ fn listed_model_of(value: &Value) -> ListedModel {
 struct FakeKv(Rc<RefCell<BTreeMap<String, String>>>);
 
 impl KvStore for FakeKv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.borrow().get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.borrow().get(key).cloned())
     }
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.borrow_mut().insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -285,8 +288,9 @@ impl Keystore for FakeKeystore {
         };
         true
     }
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.vault.borrow_mut().remove(owner);
+        true
     }
 }
 
@@ -414,11 +418,16 @@ fn registry_case(input: &Value) -> Value {
                 .map(|view| view_json(&view))
                 .map_err(|e| e.to_string()),
             "remove" => {
-                registry.remove(&id);
+                registry.remove(&id, |_| false).expect("removed");
                 Ok(json!({ "success": true }))
             }
             "list" => Ok(Value::Array(
-                registry.list().iter().map(view_json).collect(),
+                registry
+                    .list()
+                    .expect("read")
+                    .iter()
+                    .map(view_json)
+                    .collect(),
             )),
             "get" => Ok(registry
                 .get(&id)
@@ -441,6 +450,7 @@ fn registry_case(input: &Value) -> Value {
     }
     let providers = kv
         .get(KEY_PROVIDERS)
+        .expect("read")
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .unwrap_or(Value::Null);
     let vault_json: Map<String, Value> = vault

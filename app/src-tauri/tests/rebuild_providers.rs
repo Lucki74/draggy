@@ -5,21 +5,19 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use draggy_providers::catalog::Catalog;
-use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 use draggy_storage::Storage;
 
 /// The app's provider records, kept in the database's settings table.
 struct Records(Arc<Storage>);
 
 impl KvStore for Records {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get_value(key).ok().flatten()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        self.0.get_value(key).map_err(|_| Unread)
     }
 
-    fn set(&mut self, key: &str, value: &str) {
-        self.0
-            .set_value(key, value)
-            .expect("provider records saved");
+    fn set(&mut self, key: &str, value: &str) -> bool {
+        self.0.set_value(key, value).is_ok()
     }
 }
 
@@ -45,8 +43,9 @@ impl Keystore for Keys {
         true
     }
 
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.0.lock().unwrap().remove(owner);
+        true
     }
 }
 

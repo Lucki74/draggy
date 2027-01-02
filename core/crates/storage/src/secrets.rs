@@ -678,7 +678,7 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// `write_private_atomic` with the given file calls.
-fn write_private_atomic_with(files: &dyn Files, path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_private_atomic_with(files: &dyn Files, path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())

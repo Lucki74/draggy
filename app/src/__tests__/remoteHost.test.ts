@@ -319,6 +319,15 @@ describe("requests from a paired device", () => {
     expect((await call("extensions.set", { kind: "mcp", id: "unknown", on: true })).error).toBe("not_found");
   });
 
+  it("switches no server from a device while the saved servers cannot be read", async () => {
+    const { call, mcp } = setup();
+    const unread = "Draggy could not read the MCP settings. Try again.";
+    mcp.config = async () => ({ success: false, error: unread, config: {} }) as unknown as Awaited<ReturnType<typeof mcp.config>>;
+    expect((await call("extensions.list", {})).error).toBe(unread);
+    expect((await call("extensions.set", { kind: "mcp", id: "github", on: true })).error).toBe(unread);
+    expect(mcp.save).not.toHaveBeenCalled();
+  });
+
   it("sends only the messages that changed", async () => {
     const first = message({ id: "m1", role: "user", content: "Hi" });
     const sessions = [chat({ messages: [first, message({ id: "m2", content: "He" })] })];

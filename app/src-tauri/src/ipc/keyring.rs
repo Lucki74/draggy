@@ -78,9 +78,11 @@ async fn set_wanted(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError>
     .await
 }
 
-fn open_again(app: &AppHandle) {
+/// Lets the keyring ask the user, and starts what waited for the saved keys once they are open.
+pub fn open_again(app: &AppHandle) {
     if keys::unlock(app) {
         use_saved_keys(app);
+        super::emit(app, "keyring:opened", Value::Null);
     }
 }
 

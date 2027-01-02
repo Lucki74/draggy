@@ -14,6 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::agent_tasks::{chat_owner, deleting, unless_held};
+use super::aside::{List, MCP_ENABLED, MCP_SERVERS, PROVIDERS};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::storage::checkpoints::{RecycleBin, Store};
@@ -32,6 +33,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:load-chats" => db_load_chats);
     register!(registry, "db:load-chat" => db_load_chat);
     register!(registry, "db:open-notice" => db_open_notice);
+    register!(registry, "db:set-aside" => db_set_aside);
     register!(registry, "db:save-chat" => db_save_chat);
     register!(registry, "db:save-messages" => db_save_messages);
     register!(registry, "db:search-chats" => db_search_chats);
@@ -312,6 +314,19 @@ async fn db_open_notice(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
         .storage
         .notice()
         .unwrap_or(Value::Null))
+}
+
+/// Where the damaged lists are kept that were set aside, for the page of each list to say.
+async fn db_set_aside(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let folder = app.state::<AppState>().storage.data_dir().to_path_buf();
+    blocking(move || {
+        let kept = |lists: &[&List]| -> Vec<String> {
+            let files = lists.iter().filter_map(|list| list.kept(&folder));
+            files.map(|file| file.display().to_string()).collect()
+        };
+        json!({ "providers": kept(&[&PROVIDERS]), "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]) })
+    })
+    .await
 }
 
 /// Every chat without its messages. The window asks for a transcript when it needs one.

@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
-import { Badge, Button, Check, ConfirmDialog, FIELD, Segmented } from "../settings/Controls";
+import { Badge, Button, Check, FIELD, Segmented } from "../settings/Controls";
 import { fill } from "../onboarding/text";
 import { unsettledCapabilities } from "../ai/providers";
 import { forceCapability } from "../llama";
 import { swallowed } from "../logger";
 import { ModelIcon } from "./ModelIcon";
-import type { Providers } from "./useProviders";
+import type { ChangeResult, Providers } from "./useProviders";
 import type { ProviderCapability, ProviderCatalogEntry, ProviderInstance, ProviderModel } from "../types";
 import { composing } from "../ui/shortcuts";
+import { removeAnyway } from "../settings/removeAnyway";
 import { useConfirm } from "../settings/useConfirm";
 import { ExternalLink } from "../ui/ExternalLink";
 import { type Translate, CAPABILITIES, CHOICES, isUnencrypted } from "./providerFacts";
@@ -25,7 +26,7 @@ export function NameField({
 }: {
   instance: ProviderInstance;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   row?: boolean;
   t: Translate;
 }) {
@@ -95,7 +96,7 @@ export function KeyField({
   instance: ProviderInstance;
   entry: ProviderCatalogEntry | undefined;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   /** Laid out as a settings row: label first, the extras beside it, the field at the end. */
   row?: boolean;
   t: Translate;
@@ -177,7 +178,7 @@ export function KeyList({
 }: {
   instance: ProviderInstance;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   t: Translate;
 }) {
   const [adding, setAdding] = useState(false);
@@ -425,7 +426,7 @@ export function Advanced({
   instance: ProviderInstance;
   entry: ProviderCatalogEntry | undefined;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   t: Translate;
 }) {
   const [open, setOpen] = useState(false);
@@ -444,7 +445,7 @@ export function Advanced({
         <>
           <AdvancedFields instance={instance} entry={entry} providers={providers} onSaved={onSaved} t={t} />
           <div>
-            <RemoveProvider instance={instance} providers={providers} t={t} />
+            <RemoveProvider instance={instance} providers={providers} onSaved={onSaved} t={t} />
           </div>
         </>
       )}
@@ -463,7 +464,7 @@ export function AdvancedFields({
   instance: ProviderInstance;
   entry: ProviderCatalogEntry | undefined;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   t: Translate;
 }) {
   const [address, setAddress] = useState(instance.baseUrl);
@@ -532,26 +533,26 @@ export function AdvancedFields({
 }
 
 /** Removing the provider, behind a confirmation. */
-export function RemoveProvider({ instance, providers, t }: { instance: ProviderInstance; providers: Providers; t: Translate }) {
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
+export function RemoveProvider({ instance, providers, onSaved, t }: { instance: ProviderInstance; providers: Providers; onSaved: (result: ChangeResult) => void; t: Translate }) {
+  const { ask, dialog } = useConfirm(t);
+  const remove = async (anyway = false) => {
+    const result = await providers.remove(instance.id, anyway);
+    onSaved(result);
+    if (!result.ok && result.error.keyStays) ask(removeAnyway(t, instance.label, result.error.message, () => void remove(true)));
+  };
+  const confirm = () =>
+    ask({
+      title: fill(t("removeProviderTitle"), { name: instance.label }),
+      body: t("removeProviderBody"),
+      confirmLabel: t("remove"),
+      onConfirm: () => void remove(),
+    });
   return (
     <>
-    <Button tone="danger" onClick={() => setConfirmingRemove(true)}>
-      {t("remove")}
-    </Button>
-    {confirmingRemove && (
-      <ConfirmDialog
-        title={fill(t("removeProviderTitle"), { name: instance.label })}
-        body={t("removeProviderBody")}
-        confirmLabel={t("remove")}
-        cancelLabel={t("cancel")}
-        onCancel={() => setConfirmingRemove(false)}
-        onConfirm={() => {
-          setConfirmingRemove(false);
-          void providers.remove(instance.id);
-        }}
-      />
-    )}
+      <Button tone="danger" onClick={confirm}>
+        {t("remove")}
+      </Button>
+      {dialog}
     </>
   );
 }

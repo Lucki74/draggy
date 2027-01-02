@@ -7,6 +7,7 @@ import { IconButton } from "../ui/IconButton";
 import { ExtensionList } from "./ExtensionRow";
 import type { AppSettings, ImportItem, ImportResult } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 interface ImportTabProps {
   t: (key: string) => string;
@@ -51,7 +52,8 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
   const [renames, setRenames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<{ done: number; skipped: number; keys: boolean } | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** What to say when the import or the look before it failed. Empty when neither did. */
+  const [problem, setProblem] = useState("");
 
   const api = window.draggy?.import;
   const canStore = Boolean(onUpdate);
@@ -65,6 +67,11 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
       .scan()
       .then((result) => {
         if (cancelled) return;
+        if (result?.success === false) {
+          setProblem(backendError(result.error));
+          return;
+        }
+        setProblem("");
         const found = (result?.items ?? []).filter((item) => item.kind !== "memory" || canStore);
         setItems(found);
         setChecked(new Set(found.filter((item) => item.supported && !item.clash).map((item) => item.key)));
@@ -88,13 +95,13 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
   const run = useCallback(async () => {
     if (!api || ready.length === 0) return;
     setBusy(true);
-    setFailed(false);
+    setProblem("");
     const reply = await api
       .apply({ items: ready.map((item) => ({ key: item.key, rename: renames[item.key]?.trim() || undefined })) })
       .catch(swallowed("extensions", "the main process already logged this call"));
     setBusy(false);
     if (!reply?.success) {
-      setFailed(true);
+      setProblem(backendError(reply?.error) || t("importFailed"));
       return;
     }
     const results: ImportResult[] = reply.results ?? [];
@@ -110,7 +117,7 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
       keys: results.some((one) => one.status === "imported" && one.needsKey),
     });
     setRevision((count) => count + 1);
-  }, [api, ready, renames, onUpdate, settings]);
+  }, [api, ready, renames, onUpdate, settings, t]);
 
   if (!api) {
     return <p className="text-[0.8125rem] text-text-secondary">{t("mcpUnavailable")}</p>;
@@ -144,7 +151,8 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
         <IconButton name="arrow-clockwise" label={t("refresh")} size="dense" onClick={() => setRevision((count) => count + 1)} />
       </div>
 
-      {items === null && <p className="px-1 text-[0.8125rem] text-text-secondary">{t("loading")}</p>}
+      {problem && <p role="alert" className="px-1 text-[0.75rem] text-text-secondary">{problem}</p>}
+      {items === null && !problem && <p className="px-1 text-[0.8125rem] text-text-secondary">{t("loading")}</p>}
       {items !== null && items.length === 0 && (
         <p className="px-1 text-[0.8125rem] text-text-secondary">{t("importNothing")}</p>
       )}
@@ -218,7 +226,6 @@ export default function ImportTab({ t, settings, onUpdate }: ImportTabProps) {
                 .replace("{skipped}", String(summary.skipped))}
             </p>
           )}
-          {failed && <p role="alert" className="text-[0.75rem] text-text-secondary">{t("importFailed")}</p>}
         </div>
       )}
       {summary?.keys && <p className="px-1 text-[0.75rem] text-text-secondary">{t("importKeysHint")}</p>}

@@ -238,6 +238,25 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
     };
   }, [api]);
 
+  // A start that failed is tried again by itself, so the error is looked at again while it shows.
+  const stopped = Boolean(status?.enabled && !status.running && status.error);
+  useEffect(() => {
+    if (!api || !stopped) return;
+    let current = true;
+    const timer = setInterval(() => {
+      api
+        .status()
+        .then((next) => {
+          if (current) setStatus(next);
+        })
+        .catch(swallowed("settings", "the main process already logged this call"));
+    }, 5000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [api, stopped]);
+
   if (!api) return null;
   if (!status) return <Icon name="circle-notch" size={16} className="animate-spin text-text-tertiary" />;
 
@@ -329,7 +348,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
         </Row>
 
         {status.enabled && status.key && (
-          <Row label={t("apiServerKey")}>
+          <Row label={t("apiServerKey")} description={status.keyError && backendError(status.keyError)}>
             <div className="flex items-center gap-2">
               <code className={CODE}>{revealed ? status.key : "•".repeat(24)}</code>
               <button

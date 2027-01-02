@@ -665,17 +665,18 @@ impl Vault for OvertakenVault {
         self.records.get(key)
     }
 
-    fn set(&self, key: &str, value: Value) {
-        self.records.set(key, value);
+    fn set(&self, key: &str, value: Value) -> bool {
+        self.records.set(key, value)
     }
 
-    fn remove(&self, key: &str) {
-        self.records.remove(key);
+    fn remove(&self, key: &str) -> bool {
+        let removed = self.records.remove(key);
         self.renewal.release.notify_one();
         let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
         ended
             .recv_timeout(Duration::from_secs(20))
             .expect("the renewal ends");
+        removed
     }
 }
 

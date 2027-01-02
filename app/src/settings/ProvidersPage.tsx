@@ -10,6 +10,8 @@ import { InstanceRow } from "../providers/ProviderRows";
 import { serverOf } from "../providers/providerFacts";
 import { useProviders } from "../providers/useProviders";
 import type { SettingsRequest } from "./SettingsPage";
+import { ListUnread } from "./ListUnread";
+import { SetAsideNotice } from "./SetAsideNotice";
 
 type Translate = (key: string) => string;
 
@@ -79,6 +81,8 @@ export default function ProvidersPage({
         <h2 className="text-[1.375rem] font-semibold leading-8 text-text-primary">{t("providers")}</h2>
         <p className="mt-1 text-[0.875rem] leading-5 text-text-secondary">{t("providersHint")}</p>
       </header>
+      <SetAsideNotice list="providers" after={instances} t={t} />
+      {providers.unread && <ListUnread problem={t("backendProvidersUnread")} onRetry={() => void providers.reload()} t={t} />}
       <div className="-mx-2 flex min-h-[32rem] flex-1 overflow-hidden">
         <nav aria-label={t("providers")} className="flex w-44 flex-shrink-0 flex-col border-e border-rule lg:w-[15.5rem]">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2">

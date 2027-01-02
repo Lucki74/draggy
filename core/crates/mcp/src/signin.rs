@@ -72,21 +72,36 @@ impl SignOuts {
     }
 }
 
-/// Forgets a server's sign-in, and one that is still under way with it.
-pub fn forget_sign_in(ports: &Ports, id: &str) {
+/// Forgets a server's sign-in, and one that is still under way with it. False when the sign-in is still stored.
+pub fn forget_sign_in(ports: &Ports, id: &str) -> bool {
     // Counted first: whatever is saved before this is removed below, and nothing older is saved after it.
     *ports.sign_outs.lock().entry(id.to_owned()).or_default() += 1;
-    ports.vault.remove(&vault_key(id));
+    ports.vault.remove(&vault_key(id))
 }
 
-/// Saves a sign-in that began when the server had been signed out `sign_outs` times.
-fn save(ports: &Ports, id: &str, sign_outs: u64, record: Map<String, Value>) -> Result<(), String> {
+/// Keeps and logs a sign-in that began when the server had been signed out `sign_outs` times. One that could not be
+/// saved still works until the app quits, so it is only a warning.
+fn store(
+    ports: &Ports,
+    log: &dyn Log,
+    id: &str,
+    sign_outs: u64,
+    record: Map<String, Value>,
+    done: &str,
+) -> Result<(), String> {
     // Held until the record is written, so that a sign-out comes either before this look or after the write.
     let counts = ports.sign_outs.lock();
     if counts.get(id).copied().unwrap_or_default() != sign_outs {
         return Err("The server was signed out before this was finished.".to_owned());
     }
-    ports.vault.set(&vault_key(id), Value::Object(record));
+    let saved = ports.vault.set(&vault_key(id), Value::Object(record));
+    drop(counts);
+    log.line(
+        if saved { Level::Info } else { Level::Warn },
+        &scope_for(id),
+        done,
+        json!({"server": id, "transport": "http", "saved": saved}),
+    );
     Ok(())
 }
 
@@ -213,15 +228,7 @@ async fn attempt_sign_in<H: Http>(
     );
     record.insert("redirect_uri".to_owned(), json!(redirect_uri));
     record.insert("expiresAt".to_owned(), expires);
-    save(ports, request.id, sign_outs, record)?;
-
-    log.line(
-        Level::Info,
-        &scope_for(request.id),
-        "signed in",
-        json!({"server": request.id, "transport": "http"}),
-    );
-    Ok(())
+    store(ports, log, request.id, sign_outs, record, "signed in")
 }
 
 /// Renews a remote server's token from its refresh token and stores the answer. True when a new token is now held.
@@ -242,16 +249,9 @@ pub async fn refresh_tokens<H: Http>(
     };
 
     let renewed = renew(http, url, &stored, &refresh_token, ports.clock.now_ms()).await;
-    match renewed.and_then(|record| save(ports, id, sign_outs, record)) {
-        Ok(()) => {
-            log.line(
-                Level::Info,
-                &scope_for(id),
-                "refreshed sign-in",
-                json!({"server": id, "transport": "http"}),
-            );
-            true
-        }
+    let done = "refreshed sign-in";
+    match renewed.and_then(|record| store(ports, log, id, sign_outs, record, done)) {
+        Ok(()) => true,
         Err(reason) => {
             log.line(
                 Level::Warn,

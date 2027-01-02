@@ -945,9 +945,11 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
     }
 
     /// Forgets a remote server's sign-in and stops it. The record goes first, so a stop never leaves a token behind.
+    /// False when the sign-in is still stored.
     pub async fn sign_out(&self, id: &str) -> bool {
-        forget_sign_in(&self.ports, id);
-        self.stop(id).await
+        let forgotten = forget_sign_in(&self.ports, id);
+        self.stop(id).await;
+        forgotten
     }
 
     /// Stops a server and starts it again with the same config.

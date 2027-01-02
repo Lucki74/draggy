@@ -234,6 +234,9 @@ export function installFakeDraggyApi(): FakeApi {
     sandbox: new Proxy({ image: async () => null, status: async () => ({ state: "ready" }) } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
+    keyring: new Proxy({ onOpened: () => () => {} } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
     // The core runtime's command events, sent through the fake's own channels.
     commands: new Proxy({ onOutput: commandOutput.subscribe, onBlockStart: commandStart.subscribe, onBlockEnd: commandEnd.subscribe } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
@@ -387,6 +390,7 @@ export function installFakeDraggyApi(): FakeApi {
     db: {
       stats: async () => ({ stats: null }),
       set: async () => ({ success: true }),
+      setAside: async () => ({ providers: [], mcp: [] }),
       saveChat: async () => ({ success: true }),
       saveMessages: async () => ({ success: true }),
     },

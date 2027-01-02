@@ -179,7 +179,10 @@ async fn set(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             .and_then(|keys| keys.get(field))
             .and_then(Value::as_str)
         {
-            slot.set(&app, value);
+            let answer = slot.set(&app, value);
+            if let Some(error) = answer["error"].as_str() {
+                return Ok(failure(error));
+            }
         }
     }
     let local = local_model(super::given(args.get(2)));

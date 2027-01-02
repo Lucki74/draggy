@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use draggy_providers::adapters::common::Connection;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::registry::{Instance, Keystore, KvStore, Registry, active_owner};
+use draggy_providers::registry::{Instance, Keystore, KvStore, Registry, Unread, active_owner};
 use draggy_storage::secrets::{ReadOnlyError, SavedKeys, open_saved_keys};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -210,11 +210,15 @@ pub(crate) fn key_owner(data: Option<&Path>, catalog: &Catalog, provider: &str) 
 struct AppSettings<'a>(Option<&'a Path>);
 
 impl KvStore for AppSettings<'_> {
-    fn get(&self, key: &str) -> Option<String> {
-        draggy_storage::read_value(self.0?, key)
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        self.0.map_or(Ok(None), |data| {
+            draggy_storage::try_read_value(data, key).map_err(|_| Unread)
+        })
     }
 
-    fn set(&mut self, _key: &str, _value: &str) {}
+    fn set(&mut self, _key: &str, _value: &str) -> bool {
+        false
+    }
 }
 
 /// The saved keys, read only, or none at all while the environment holds the key.
@@ -233,7 +237,10 @@ impl Keystore for HeldKeys<'_> {
         false
     }
 
-    fn remove(&mut self, _owner: &str) {}
+    /// Setup never removes a key.
+    fn remove(&mut self, _owner: &str) -> bool {
+        false
+    }
 }
 
 /// The app's provider with this id, else the first of this type, switched-on ones first.
@@ -244,7 +251,7 @@ fn find_instance(
     if let Some(instance) = registry.get(provider) {
         return Some(instance);
     }
-    let views = registry.list();
+    let views = registry.list().ok()?;
     let of_type = || views.iter().filter(|view| view.provider_type == provider);
     let view = of_type()
         .find(|view| view.enabled)

@@ -8,17 +8,18 @@ use base64::engine::general_purpose::STANDARD;
 use super::*;
 use crate::catalog::Catalog;
 use crate::http::{ByteStream, HttpHead, HttpResponse, Method};
-use crate::registry::{AddArgs, Patch};
+use crate::registry::{AddArgs, Patch, Unread};
 
 #[derive(Default)]
 struct Kv(HashMap<String, String>);
 
 impl KvStore for Kv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.get(key).cloned())
     }
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -39,8 +40,9 @@ impl Keystore for Vault {
         };
         true
     }
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.0.remove(owner);
+        true
     }
 }
 

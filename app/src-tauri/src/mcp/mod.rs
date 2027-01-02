@@ -4,8 +4,9 @@ pub mod config;
 pub mod npm;
 pub mod redirect;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use draggy_diagnostics::Diagnostics;
 use draggy_mcp::child_process::StdioLauncher;
@@ -17,11 +18,12 @@ use draggy_mcp::registry::{FileCache, Registry};
 use draggy_mcp::reqwest_net::ReqwestHttp;
 use draggy_mcp::server::{CallOptions, CallOutcome, ServerState, Servers};
 use draggy_mcp::signin::{self, Browser, SignInRequest};
+use draggy_storage::held::without_waiting;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::ipc::web::keys::with_store;
+use crate::ipc::web::keys::{self, with_store};
 
 /// The target triple Tauri names staged sidecars after, as in `binaries/node-<triple>`.
 pub const SIDECAR_TRIPLE: &str = if cfg!(windows) {
@@ -82,6 +84,7 @@ pub struct Host {
     user_data: PathBuf,
     http: ReqwestHttp,
     ports: Ports,
+    vault: Arc<KeystoreVault>,
     log: Arc<dyn Log>,
     servers: Arc<Servers<ReqwestHttp, StdioLauncher>>,
 }
@@ -91,8 +94,12 @@ impl Host {
         let http = ReqwestHttp::new()?;
         let log: Arc<dyn Log> = Arc::new(DiagLog(diag));
         let resource_dir = app.path().resource_dir().ok();
+        let vault = Arc::new(KeystoreVault {
+            app: app.clone(),
+            unsaved: Unsaved::default(),
+        });
         let ports = Ports {
-            vault: Arc::new(KeystoreVault { app: app.clone() }),
+            vault: Arc::clone(&vault) as Arc<dyn Vault>,
             sign_outs: Arc::default(),
             provisioner: Arc::new(NpmProvisioner::new(
                 Some(user_data.join("mcp-servers")),
@@ -129,6 +136,7 @@ impl Host {
             user_data: user_data.to_path_buf(),
             http,
             ports,
+            vault,
             log,
             servers,
         })
@@ -164,9 +172,23 @@ impl Host {
         self.servers.restart(id, config).await
     }
 
-    /// Forgets the sign-in and stops the server.
+    /// Forgets the sign-in and stops the server. False when the sign-in is still stored.
     pub async fn sign_out(&self, id: &str) -> bool {
         self.servers.sign_out(id).await
+    }
+
+    /// Forgets everything stored for a server: its secret fields and its sign-in. False when some of it still is.
+    /// With `anyway` it is enough to note what is still stored, to forget it later.
+    pub fn forget_keys(&self, id: &str, anyway: bool) -> bool {
+        let sign_in = signin::vault_key(id);
+        let later = |owner: &str| anyway && keys::forget_later(&self.app, owner);
+        (keys::forget(&self.app, id) || later(id))
+            && (signin::forget_sign_in(&self.ports, id) || later(&sign_in))
+    }
+
+    /// Whether the server's sign-in could not be saved, so that it is lost on quitting.
+    pub fn sign_in_is_unsaved(&self, id: &str) -> bool {
+        self.vault.is_unsaved(&signin::vault_key(id))
     }
 
     pub async fn call_tool(
@@ -229,11 +251,6 @@ fn getrandom_bytes(count: usize) -> Result<Vec<u8>, String> {
     Ok(buffer)
 }
 
-/// The keystore's fields for one owner. `None` when they could not be read.
-pub fn saved_fields(app: &AppHandle, owner: &str) -> Option<Map<String, Value>> {
-    with_store(app, |store| store.saved_fields(owner).ok()).flatten()
-}
-
 /// The keystore's fields for one owner. Empty when the keystore is not open.
 pub fn owner_fields(app: &AppHandle, owner: &str) -> Map<String, Value> {
     with_store(app, |store| store.fields(owner)).unwrap_or_default()
@@ -241,34 +258,95 @@ pub fn owner_fields(app: &AppHandle, owner: &str) -> Map<String, Value> {
 
 /// Replaces an owner's fields. False when the keystore could not save them.
 pub fn replace_owner(app: &AppHandle, owner: &str, fields: &Map<String, Value>) -> bool {
-    with_store(app, |store| store.replace(owner, fields).is_ok()).unwrap_or(false)
+    keys::save_under(app, owner, |store| store.replace(owner, fields).is_ok())
 }
 
-/// Forgets every field of an owner.
-pub fn forget_owner(app: &AppHandle, owner: &str) {
-    let _ = with_store(app, |store| store.delete(owner));
-}
-
-/// The vault the MCP clients keep sign-in records in: the keystore when it is open, else nothing kept.
+/// The vault the MCP clients keep sign-in records in: the keystore, and memory for what it could not save.
 struct KeystoreVault {
     app: AppHandle,
+    unsaved: Unsaved,
+}
+
+impl KeystoreVault {
+    /// Whether the record would be lost on quitting. Tries to save it once more first.
+    fn is_unsaved(&self, key: &str) -> bool {
+        self.unsaved
+            .get(key, |fields| self.save_quickly(key, fields));
+        self.unsaved.holds(key)
+    }
+
+    fn save_quickly(&self, key: &str, fields: &Map<String, Value>) -> bool {
+        without_waiting(|| replace_owner(&self.app, key, fields))
+    }
+}
+
+/// Records that could not be saved. They work until the app quits, and each use tries to save them again.
+#[derive(Default)]
+struct Unsaved(Mutex<HashMap<String, Map<String, Value>>>);
+
+impl Unsaved {
+    fn records(&self) -> MutexGuard<'_, HashMap<String, Map<String, Value>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(
+        &self,
+        key: &str,
+        fields: Map<String, Value>,
+        save: impl FnOnce(&Map<String, Value>) -> bool,
+    ) -> bool {
+        let mut records = self.records();
+        let saved = save(&fields);
+        if saved {
+            records.remove(key);
+        } else {
+            records.insert(key.to_owned(), fields);
+        }
+        saved
+    }
+
+    fn get(
+        &self,
+        key: &str,
+        save: impl FnOnce(&Map<String, Value>) -> bool,
+    ) -> Option<Map<String, Value>> {
+        let mut records = self.records();
+        let fields = records.get(key)?.clone();
+        if save(&fields) {
+            records.remove(key);
+        }
+        Some(fields)
+    }
+
+    fn holds(&self, key: &str) -> bool {
+        self.records().contains_key(key)
+    }
+
+    fn drop_record(&self, key: &str) {
+        self.records().remove(key);
+    }
 }
 
 impl Vault for KeystoreVault {
     fn get(&self, key: &str) -> Option<Value> {
-        with_store(&self.app, |store| store.fields(key))
+        self.unsaved
+            .get(key, |fields| self.save_quickly(key, fields))
+            .or_else(|| with_store(&self.app, |store| store.fields(key)))
             .filter(|fields| !fields.is_empty())
             .map(Value::Object)
     }
 
-    fn set(&self, key: &str, value: Value) {
-        if let Value::Object(fields) = value {
-            let _ = with_store(&self.app, |store| store.replace(key, &fields));
-        }
+    fn set(&self, key: &str, value: Value) -> bool {
+        let Value::Object(fields) = value else {
+            return false;
+        };
+        self.unsaved
+            .set(key, fields, |fields| replace_owner(&self.app, key, fields))
     }
 
-    fn remove(&self, key: &str) {
-        forget_owner(&self.app, key);
+    fn remove(&self, key: &str) -> bool {
+        self.unsaved.drop_record(key);
+        keys::forget(&self.app, key)
     }
 }
 
@@ -304,10 +382,11 @@ impl Browser for OpenBrowser {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_runs_the_node_in_the_resource_folder() {
         let resources = tempfile::tempdir().expect("tempdir");
@@ -315,5 +394,37 @@ mod tests {
         std::fs::create_dir_all(&bin).expect("bin");
         std::fs::write(bin.join("node"), "").expect("node");
         assert_eq!(node_path(Some(resources.path())), bin.join("node"));
+    }
+
+    fn record(token: &str) -> Map<String, Value> {
+        Map::from_iter([("access_token".to_owned(), json!(token))])
+    }
+
+    #[test]
+    fn a_sign_in_that_cannot_be_saved_works_until_the_app_quits() {
+        let unsaved = Unsaved::default();
+
+        assert!(!unsaved.set("oauth:docs", record("new"), |_| false));
+
+        for _ in 0..2 {
+            assert_eq!(unsaved.get("oauth:docs", |_| false), Some(record("new")));
+            assert!(unsaved.holds("oauth:docs"));
+        }
+    }
+
+    #[test]
+    fn a_sign_in_whose_save_failed_once_is_saved_by_its_next_use() {
+        let unsaved = Unsaved::default();
+        assert!(!unsaved.set("oauth:docs", record("new"), |_| false));
+        let mut written = None;
+
+        let used = unsaved.get("oauth:docs", |fields| {
+            written = Some(fields.clone());
+            true
+        });
+
+        assert_eq!(used, Some(record("new")));
+        assert_eq!(written, Some(record("new")));
+        assert!(!unsaved.holds("oauth:docs"));
     }
 }

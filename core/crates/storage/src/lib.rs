@@ -126,6 +126,11 @@ struct Opened {
 }
 
 impl Storage {
+    /// The data folder, which holds `draggy.db`.
+    pub fn folder(&self) -> &Path {
+        self.blob_dir.parent().unwrap_or(&self.blob_dir)
+    }
+
     /// Opens `draggy.db` under `user_data`, creating it if needed. A file SQLite finds damaged is set aside
     /// as `draggy.db.corrupt-<time>` and a fresh one is started with whatever could be rescued from it.
     /// Any other failure, and a schema newer than this build, is returned with the file left as it was.
