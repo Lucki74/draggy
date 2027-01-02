@@ -1085,6 +1085,16 @@ pub trait ToolRuntime {
     fn gather_nudge(&mut self) -> Option<String> {
         None
     }
+    /// Checks the marks the model wrote after statements against the pages the tools read, and keeps what they stand on
+    /// on the steps. While `streaming`, what could still change is left out. `None` leaves the text as it is.
+    fn check_marks(
+        &mut self,
+        _text: &str,
+        _streaming: bool,
+        _steps: &mut Vec<SearchStep>,
+    ) -> Option<String> {
+        None
+    }
     /// The turn begins: a research run it carries on shows its step first, before anything the model writes.
     fn start_turn(&mut self, _steps: &mut Vec<SearchStep>) {}
     /// The turn ended with a reply, or was stopped. A research run settles here and may update its steps, which the
@@ -2908,6 +2918,7 @@ impl<'a> Turn<'a> {
         self.note_limit(pass);
         if self.ports.cancel.is_aborted() {
             // The stop came mid-stream: keep what was written as the reply, or the saved turn is blank.
+            pass.text_content = self.clean_text(&pass.raw, false);
             self.stop_mid_pass(pass);
             return Ok(());
         }
@@ -2934,7 +2945,7 @@ impl<'a> Turn<'a> {
             self.repeating = true;
             pass.raw = looped.trimmed_text;
         }
-        pass.text_content = self.clean_text(&pass.raw);
+        pass.text_content = self.clean_text(&pass.raw, false);
 
         // A reply that was trying to be a tool call and came out mangled gets one constrained retry.
         if !self.prepared.native_tools
@@ -3185,7 +3196,7 @@ impl<'a> Turn<'a> {
                 pass.last_update = now;
                 pass.last_emitted = Some(emitted);
                 pass.read_thought(self.thought_apart);
-                pass.text_content = self.clean_text(&pass.raw);
+                pass.text_content = self.clean_text(&pass.raw, true);
                 let thought_time = pass
                     .thought_time
                     .or_else(|| pass.think_start.map(|started| (now - started) / 1000.0));
@@ -3364,7 +3375,6 @@ impl<'a> Turn<'a> {
         }
         self.finish_incomplete_steps();
         self.full_content.push_str(&pass.raw);
-        // TS quirk: the saved text is the last throttled snapshot, up to 50 ms behind the raw stream, not the whole.
         if !pass.text_content.is_empty() {
             self.full_text = join_continuation(&self.full_text, &pass.text_content);
         }
@@ -4542,7 +4552,7 @@ impl<'a> Turn<'a> {
 
     /// The text as the user sees it: tool syntax and reasoning removed, a runaway loop cut. A continued reply keeps
     /// its leading space, which is the only thing keeping the joined words apart.
-    fn clean_text(&self, raw: &str) -> String {
+    fn clean_text(&mut self, raw: &str, streaming: bool) -> String {
         let looped = find_repetition(raw);
         let trimmed = strip_work_recap(looped.as_ref().map_or(raw, |found| &found.trimmed_text));
         let cleaned = if !self.prepared.clean_stream {
@@ -4552,6 +4562,9 @@ impl<'a> Turn<'a> {
         } else {
             trim_js(&strip_thought(&trimmed)).to_string()
         };
+        let tools = &mut self.ports.tools;
+        let checked = tools.check_marks(&cleaned, streaming, &mut self.steps);
+        let cleaned = checked.unwrap_or(cleaned);
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;
         }

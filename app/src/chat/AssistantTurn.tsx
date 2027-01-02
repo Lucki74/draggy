@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
 import { SettledMarkdown } from "./SettledMarkdown";
@@ -13,7 +13,9 @@ import { TaskChip } from "./TaskChip";
 import { isWorkStep, stepIcon } from "./workSummary";
 import ProcessFold from "./ProcessFold";
 import TurnTime from "./TurnTime";
-import { CitationContext, runOf } from "./citationContext";
+import { CitationContext, CitedPagesContext, pagesOf, runOf, withSourceLinks } from "./citationContext";
+import { SourcesLine } from "./SourceMark";
+import { withoutMarks } from "../research/webMarks";
 import { OpenSubagentContext, TurnSettingsContext } from "./turnSettings";
 import SubagentChat from "./SubagentChat";
 import { AnswerAwaitedContext, AskPlaceContext, awaitsAnswer } from "./askPlace";
@@ -294,6 +296,7 @@ export function AssistantTurn({
   const segments: SearchStep[][] = [];
   // In a research reply the run block lists what was searched and read, so those rows stay out of the chain.
   const run = runOf(steps);
+  const citedPages = useMemo(() => pagesOf(steps), [steps]);
   const inRunBlock = (step: SearchStep) =>
     Boolean(run) &&
     (step.type === "searching" ||
@@ -395,6 +398,7 @@ export function AssistantTurn({
 
   return (
     <CitationContext.Provider value={run}>
+    <CitedPagesContext.Provider value={citedPages}>
     <TurnSettingsContext.Provider value={settings}>
     <OpenSubagentContext.Provider value={setViewedSubagent}>
     <AnswerAwaitedContext value={isGenerating && awaitsAnswer(steps)}>
@@ -500,6 +504,8 @@ export function AssistantTurn({
         {showsTailMark(steps, isGenerating, isLast) && quiet && <WorkingStatus language={settings.language} />}
       </div>
 
+      {!isGenerating && <SourcesLine />}
+
       {isLast && !isFailed && <TaskChip chatId={chatId} t={t} />}
 
       {!isFailed && (displayMsg.stopped || msg.interrupted || displayMsg.cut || displayMsg.ending) && (
@@ -516,7 +522,8 @@ export function AssistantTurn({
       {(!isFailed || totalVersions > 1 || hasGeneratedText) && (
         <TurnActions
           idx={idx}
-          text={text}
+          text={withSourceLinks(text, steps)}
+          spoken={withoutMarks(text, steps)}
           speech={settings}
           isGenerating={isGenerating}
           isLast={isLast}
@@ -549,6 +556,7 @@ export function AssistantTurn({
     </AnswerAwaitedContext>
     </OpenSubagentContext.Provider>
     </TurnSettingsContext.Provider>
+    </CitedPagesContext.Provider>
     </CitationContext.Provider>
   );
 }

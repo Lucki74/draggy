@@ -7,6 +7,7 @@ import type { AgentHost, AgentPatch } from "../../agent/agentLoop";
 import type { HookDecision } from "../../agent/hooks";
 import type { ToolAnnotations } from "../../agent/permissions";
 import type { Band, Rater } from "../../agent/smart";
+import type { ReadPage } from "../../research/passages";
 import type { ToolSpec } from "../../tools/registry";
 import type { AppSettings, AskedChange, Message, SearchStep } from "../../types";
 
@@ -41,6 +42,8 @@ interface FixtureTool {
   fileChange?: AskedChange;
   /** The tool records its `steps` as the plan, as the app's own does. */
   writesPlan?: boolean;
+  /** The page each call reads, by turns, which `read_url` keeps for the reply's marks. */
+  pages?: ReadPage[];
 }
 
 interface FixtureCall {
@@ -215,6 +218,7 @@ function stepShape(step: SearchStep): Json {
     isComplete: step.isComplete,
     ...(step.hiddenTokens ? { hiddenTokens: step.hiddenTokens } : {}),
     ...(step.answer ? { answer: step.answer } : {}),
+    ...(step.cited ? { cited: step.cited } : {}),
     ...(step.approval
       ? {
           approval: {
@@ -366,6 +370,7 @@ export async function driveTurn(input: Json): Promise<Json> {
       continue;
     }
     const outputs = [...(tool.outputs ?? [])];
+    const pages = [...(tool.pages ?? [])];
     const spec: ToolSpec = {
       name: tool.name,
       group: "files",
@@ -382,13 +387,16 @@ export async function driveTurn(input: Json): Promise<Json> {
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
-        const stepId = `${tool.name}-step`;
+        const page = pages.shift();
+        const stepId = page ? `${tool.name}-${page.url}` : `${tool.name}-step`;
         if (tool.step) context.pushStep({ id: stepId, type: tool.step as SearchStep["type"], content: tool.name, isComplete: tool.runMs === undefined });
         if (tool.step && tool.runMs !== undefined) {
           clock += tool.runMs;
           events.push({ type: "toolDone", name: tool.name });
           context.patchStep(stepId, { isComplete: true });
         }
+        const mark = page && context.webMarks?.add(page);
+        if (page && mark) context.patchStep(stepId, { cited: { id: mark, title: page.title, url: page.url, passages: [] } });
         if (tool.abortOnCall) controller.abort();
         if (tool.writesPlan) context.onPlan?.(parsePlan(String(args.steps)));
         const output = outputs.shift();
@@ -533,6 +541,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         isContinuation: Boolean(input.isContinuation),
         seed: (input.seed ?? null) as never,
         compaction: (input.compaction ?? null) as never,
+        webMarks: Boolean(input.webMarks),
         ...(permission ? { permission: { mode: permission.mode as never, grants: (permission.grants ?? []) as never, rules: (permission.rules ?? []) as never } } : {}),
         signal: controller.signal,
       },

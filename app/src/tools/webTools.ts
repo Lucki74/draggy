@@ -17,6 +17,9 @@ const SEARCH_FAILURE_BUDGET = 3;
 const runSpent = (tool: string, ctx: ToolContext) =>
   `TOOL RESULT (${tool}): Gathering has ended for the reason below. Stop gathering, call finish_research and write the report from your notes.${runFooter(ctx)}`;
 
+/** Asks for a mark after each statement from a page. It comes with the page, so a turn that reads none pays nothing. */
+const markRequest = (id: string) => `Source id: ${id}. In your answer, put [${id}] after each fact from this page, also in lists and tables.\n`;
+
 const SEARCH_MEMO = "search:asked";
 
 const SEARCH_FAILURES = "search:failures";
@@ -261,7 +264,11 @@ const readUrl: ToolSpec = {
         ok: true,
         ...(page.oaRescue ? { oaProvider: page.oaRescue.provider, rescuedUrl: page.oaRescue.rescuedUrl } : {}),
       });
-      const cite = source ? `Source id: ${source.id}. Next, call add_note for each fact on this page that answers a sub-question, with this id and the exact sentence.\n` : "";
+      // The run asks for notes instead, and its report has marks of its own.
+      const address = page.finalUrl ?? url;
+      const mark = source ? undefined : ctx.webMarks?.add({ url: address, title: page.title, site: page.site, published: page.published, text: page.text });
+      if (mark) ctx.patchStep(stepId, { cited: { id: mark, title: page.title, url: address, passages: [] } });
+      const cite = source ? `Source id: ${source.id}. Next, call add_note for each fact on this page that answers a sub-question, with this id and the exact sentence.\n` : mark ? markRequest(mark) : "";
       const facts = [
         page.site ? `Site: ${page.site}` : "",
         page.author ? `Author: ${page.author}` : "",

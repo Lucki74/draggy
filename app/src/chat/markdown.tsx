@@ -67,11 +67,11 @@ interface HastElement extends UnistParent {
   properties?: { className?: string[] };
 }
 
-// Only note ids become chips: a bare [1] may be a footnote or an array index.
-const CITE_MARK = /\[(n\d+)\]/g;
+// Note ids of a report and the marks webMarks.ts writes: a bare [1] may be a footnote or an array index.
+const CITE_MARK = /\[(n\d+|s\d+\.\d+(?:,s\d+\.\d+)*)\]/g;
 const NO_CITE = new Set(["code", "pre", "a"]);
 
-/** Wraps "[n3]" and "[2]" in a draggy-cite element. Without a research run the chip prints the text back. */
+/** Wraps "[n3]" and "[s1.2]" in a draggy-cite element. Without a research run the chip prints the text back. */
 function rehypeCitations() {
   return (tree: UnistNode) => {
     visit(tree, "text", (node: HastText, index, parent: UnistParent | undefined) => {

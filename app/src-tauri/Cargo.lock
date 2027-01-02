@@ -1894,6 +1894,7 @@ version = "0.1.0"
 dependencies = [
  "draggy-js",
  "draggy-storage",
+ "fancy-regex 0.19.2",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

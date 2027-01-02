@@ -1128,6 +1128,7 @@ version = "0.1.0"
 dependencies = [
  "draggy-js",
  "draggy-providers",
+ "draggy-research",
  "draggy-risk",
  "draggy-testkit",
  "fancy-regex 0.19.2",
@@ -1408,6 +1409,7 @@ dependencies = [
  "draggy-js",
  "draggy-storage",
  "draggy-testkit",
+ "fancy-regex 0.19.2",
  "serde",
  "serde_json",
  "tempfile",

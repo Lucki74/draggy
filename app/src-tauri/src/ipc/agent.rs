@@ -24,6 +24,7 @@ use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::subagent::{SubagentConfig, SubagentSettings, TierModels};
 use draggy_agent::task_manager::{Message, Seed};
 use draggy_research::types::{Depth, ResearchPlan};
+use draggy_research::web_marks::pages_read;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -336,6 +337,9 @@ impl TurnSetup {
             .research_max_depth
             .as_deref()
             .and_then(Depth::parse);
+        let seeded = basis.seed.iter().flat_map(|seed| &seed.steps);
+        let steps = basis.messages.iter().flat_map(|message| &message.steps);
+        let steps = steps.flatten().chain(seeded);
         let tools = ToolSetup {
             workspace_id: self.workspace_id.clone(),
             project_root: project_root.as_ref().map(PathBuf::from),
@@ -351,6 +355,7 @@ impl TurnSetup {
             library_ready: environment.library_ready,
             images: media::chat_images(&basis.messages),
             videos: media::chat_videos(&basis.messages),
+            cited_pages: pages_read(steps.map(|step| &step.extra)),
             unattended: self.unattended,
             subagents_enabled: self.settings.subagents != Some(false)
                 && !environment.read_only_tools,

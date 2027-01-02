@@ -1,4 +1,5 @@
 import type { ChatSession, Message } from "../types";
+import { withSourceLinks } from "./citationContext";
 import { localDay } from "../utils";
 
 /** A conversation as Markdown. Pure on purpose: the file writing lives in the main process, and
@@ -15,7 +16,7 @@ export function visibleText(message: Message): string {
   const index = message.currentVersionIndex ?? (versions ? versions.length - 1 : 0);
   const shown = versions && index < versions.length ? versions[index] : message;
 
-  return (shown.textContent ?? shown.content ?? "").trim();
+  return withSourceLinks(shown.textContent ?? shown.content ?? "", shown.steps ?? []).trim();
 }
 
 /** Pictures the conversation drew, as Markdown images pointing at the saved file. */

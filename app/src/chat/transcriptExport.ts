@@ -10,6 +10,7 @@ import { escapeHtml, localDay } from "../utils";
 import { shownMessage } from "../agent/turnHistory";
 import { dataUrlOf, trackImages } from "../images/imageTracker";
 import { replaceInProse, withPicturesNamed } from "./AnswerImage";
+import { withSourceLinks } from "./citationContext";
 import { exportFilename } from "./export";
 
 /** The whole conversation as a file: every message, thinking, each tool step with its inputs and
@@ -209,7 +210,7 @@ function stepView(step: SearchStep, prose: (text: string) => string): StepView {
 function bodyOf(message: Message, shown: Shown, options: TranscriptOptions, before: Message[]): Body {
   // A picture's ID counts every picture up to and including this version of the reply.
   const images = () => trackImages([...before, { ...message, steps: shown.steps }]);
-  const prose = (written: string) => (message.role === "assistant" ? withPicturesNamed(written, images) : written);
+  const prose = (written: string) => (message.role === "assistant" ? withPicturesNamed(withSourceLinks(written, shown.steps ?? []), images) : written);
   const attachments = shown.attachments ?? message.attachments;
   const text = prose(shown.textContent ?? shown.content ?? "").trim();
   const thinking = options.thinking === false ? "" : (shown.thinkingContent ?? "").trim();

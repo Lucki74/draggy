@@ -732,6 +732,9 @@ pub(crate) fn search_body(message: &Message) -> String {
         indexed_text(message.fields.get("content")),
         indexed_text(message.fields.get("textContent")),
     ];
+    if has_marks(message) {
+        parts = parts.iter().map(|part| without_marks(part)).collect();
+    }
     parts.extend(
         message
             .attachments
@@ -739,6 +742,42 @@ pub(crate) fn search_body(message: &Message) -> String {
             .map(|attachment| attachment.search_name().to_string()),
     );
     utf16_prefix(&parts.join("\n"), SEARCH_BODY_UNITS)
+}
+
+/// Whether the reply read a page its text may have marks for.
+fn has_marks(message: &Message) -> bool {
+    let steps = message.fields.get("steps").and_then(Value::as_array);
+    steps.is_some_and(|steps| steps.iter().any(|step| step.get("cited").is_some()))
+}
+
+/// The text without the marks `[s1]` and `[s1.2,s3.1]` that say which page a statement comes from.
+fn without_marks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("[s") {
+        let end = rest[open..].find(']').map(|end| open + end + 1);
+        let is_mark = end.is_some_and(|end| {
+            let ids = rest[open + 1..end - 1].split([',', ';']);
+            ids.map(|id| id.trim().strip_prefix('s').unwrap_or_default())
+                .all(|id| {
+                    !id.is_empty()
+                        && id
+                            .chars()
+                            .all(|found| found.is_ascii_digit() || found == '.')
+                })
+        });
+        match end.filter(|_| is_mark) {
+            Some(end) => {
+                out.push_str(rest[..open].trim_end_matches(' '));
+                rest = &rest[end..];
+            }
+            None => {
+                out.push_str(&rest[..open + 2]);
+                rest = &rest[open + 2..];
+            }
+        }
+    }
+    out + rest
 }
 
 /// JavaScript's `value || ""` for indexed text, then `String` of it: objects read as `[object Object]`,

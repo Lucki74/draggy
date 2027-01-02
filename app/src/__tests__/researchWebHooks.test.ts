@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerBuiltinTools } from "../tools/builtin";
 import { resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
+import { WebMarks } from "../research/webMarks";
 import { liveRun, resumeRunSession } from "../research/session";
 import { gatheringRun, installResearch, type MemoryResearch } from "./helpers/researchSession";
 
@@ -53,6 +54,28 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("read_url in an ordinary turn", () => {
+  it("asks for marks and names the page on its step where the reader draws them", async () => {
+    const patchStep = vi.fn();
+    const ctx = { ...context(), patchStep, webMarks: new WebMarks(2) } as ToolContext;
+    const read = await runTool("read_url", { url: hit.url }, ctx, WEB);
+    expect(read).toContain("TOOL RESULT (read_url):\nSource id: s3. In your answer, put [s3] after each fact from this page, also in lists and tables.\n");
+    expect(patchStep).toHaveBeenCalledWith(expect.anything(), { cited: { id: "s3", title: "Page A", url: hit.url, passages: [] } });
+    expect(ctx.webMarks!.settle("The answer is forty two [s3].", false).text).toBe("The answer is forty two. [s3.1]");
+  });
+
+  it("asks for nothing where they aren't drawn", async () => {
+    expect(await runTool("read_url", { url: hit.url }, context(), WEB)).not.toContain("Source id");
+  });
+
+  it("leaves a research run to its own notes", async () => {
+    const ctx = Object.assign(await researching(), { webMarks: new WebMarks(0) });
+    const read = await runTool("read_url", { url: hit.url }, ctx, WEB);
+    expect(read).toContain("call add_note");
+    expect(read).not.toContain("end every sentence");
+  });
+});
 
 describe("web tools during a research run", () => {
   it("log searches, give read pages a source id and hand their text to the session", async () => {

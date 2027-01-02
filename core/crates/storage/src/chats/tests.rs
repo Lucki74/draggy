@@ -90,6 +90,32 @@ fn a_saved_chat_is_found_by_search_and_gone_after_delete() {
 }
 
 #[test]
+fn a_search_result_leaves_out_the_marks_for_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(dir.path()).unwrap();
+    let text =
+        "The museum opens at ten. [s1.1] Entry is free. [s1.2,s2.1] Array [1] and [start] stay";
+    let messages = |steps: Value| json!([{"role": "assistant", "id": "m1", "content": "", "textContent": text, "steps": steps}]);
+    for (id, steps) in [
+        ("marked", json!([{"cited": {"id": "s1"}}])),
+        ("old", json!([])),
+    ] {
+        let chat = json!({"id": id, "title": id, "messages": messages(steps)});
+        storage
+            .save_chat(&serde_json::from_value(chat).unwrap())
+            .unwrap();
+    }
+    let mut hits = storage.search_chats("museum");
+    hits.sort_by(|one, other| one.chat_id.cmp(&other.chat_id));
+    assert!(
+        hits[0].excerpt.contains("ten. Entry is free. Array [1]"),
+        "{}",
+        hits[0].excerpt
+    );
+    assert!(hits[1].excerpt.contains("[s1.1]"), "{}", hits[1].excerpt);
+}
+
+#[test]
 fn one_chat_loads_by_its_id_alone() {
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::open(dir.path()).unwrap();

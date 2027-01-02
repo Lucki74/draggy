@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog, IconButton } from "../ui";
 import ModelChoices from "../providers/ModelChoices";
+import { CitedPagesContext, pagesOf } from "../chat/citationContext";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
 import { MetricsFooter } from "../chat/TurnActions";
 import { MAX_COMPARED } from "./startCompare";
@@ -101,7 +102,7 @@ function CompareColumn({
   onContinue: (entry: CompareEntry) => void;
 }) {
   const reply = useLiveSession(session)?.messages.at(-1);
-  const answer = reply?.role === "assistant" ? reply.content || reply.textContent || "" : "";
+  const answer = reply?.role === "assistant" ? reply.textContent || reply.content || "" : "";
   const running = Boolean(session?.isGenerating);
   // A queued or loading reply has no text yet, only the step saying why.
   const waiting = running && !answer ? reply?.steps?.at(-1)?.content : undefined;
@@ -115,7 +116,7 @@ function CompareColumn({
         {running && <IconButton name="stop" label={t("stopGenerating")} size="sm" onClick={() => onStop(entry.chatId)} />}
       </header>
       <div className="max-h-[55vh] min-h-24 overflow-y-auto text-[0.8125rem] text-text-primary">
-        {answer ? <StreamingMarkdown source={answer} streaming={running} animateOnMount={false} /> : <p className="text-text-secondary">{waiting ?? (reply?.stopped ? t("compareStopped") : "")}</p>}
+        {answer ? <CitedPagesContext.Provider value={pagesOf(reply?.steps ?? [])}><StreamingMarkdown source={answer} streaming={running} animateOnMount={false} /></CitedPagesContext.Provider> : <p className="text-text-secondary">{waiting ?? (reply?.stopped ? t("compareStopped") : "")}</p>}
       </div>
       {metrics && <MetricsFooter metrics={metrics} t={t} />}
       <Button variant="secondary" size="dense" disabled={running} onClick={() => onContinue(entry)}>
