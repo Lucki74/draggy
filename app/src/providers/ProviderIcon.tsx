@@ -14,6 +14,9 @@ const MONO = new Set([
 /** Logos drawn on a hard square: rounded to match the tiles beside them. */
 const TILE = new Set(["localai", "textgen"]);
 
+/** Logos in a dark ink, painted lighter on a dark ground. */
+const DARK_INK = new Set(["baidu", "fireworks", "rwkv", "tii"]);
+
 /** A provider's logo, or its first letter on a tile when it has none (the server types without a brand mark). */
 export function ProviderIcon({ type, name, size = "w-5 h-5" }: { type: string | undefined; name: string; size?: string }) {
   const file = type ? logoFile(type) : "";
@@ -39,7 +42,7 @@ export function ProviderIcon({ type, name, size = "w-5 h-5" }: { type: string | 
       />
     );
   }
-  if (src) return <img src={src} alt="" aria-hidden="true" data-icon={file} className={`${box} align-middle object-contain${TILE.has(file) ? " rounded-md" : ""}`} />;
+  if (src) return <img src={src} alt="" aria-hidden="true" data-icon={file} className={`${box} align-middle object-contain${TILE.has(file) ? " rounded-md" : ""}${DARK_INK.has(file) ? " dark-ink" : ""}`} />;
 
   return (
     <span
