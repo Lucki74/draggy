@@ -763,6 +763,14 @@ export function Composer({
     const hasDraft = input.trim() !== "" || fileCount > 0;
     const canSend = hasDraft && !unavailable && !photosUnseen;
 
+    // Files never go along with a note for the running reply, so Enter then waits for its end.
+    const waysToSend = [
+        ...(fileCount > 0 ? [["Enter", "queueAdd"]] : [["Enter", "queueSendNext"], ["Mod+Enter", "queueAdd"]]),
+        ["Mod+Shift+Enter", "queueSendInstead"],
+    ]
+        .map(([keys, way]) => `${keyLabel(keys)}: ${t(way)}`)
+        .join("\n");
+
     const steers = queued?.pendingSteers ?? [];
     const unsteer = queued?.unsteer;
     const takeBackSteer = (index: number) => {
@@ -1324,12 +1332,22 @@ export function Composer({
                                     label={micLabel}
                                     size="dense"
                                     disabled={micBusy}
-                                    onClick={handleMicClick}
+                                    // Send stands beside it during a reply and goes once pressed, so a double-click ends here.
+                                    onClick={(e) => e.detail < 2 && void handleMicClick()}
                                     className={`shrink-0 ${micBusy ? "[&_svg]:animate-spin" : ""} ${micState === "recording" ? "!text-danger" : ""}`}
                                 />
                             )}
 
                             <span role="status" className="sr-only">{waitsToGo ? goesOnce : ""}</span>
+                            {chat.isGenerating && queued && canSend && (
+                                <IconButton
+                                    type="submit"
+                                    name={waitsToGo ? "circle-notch" : "arrow-up"}
+                                    label={t("send")}
+                                    title={waitsToGo ? goesOnce : waysToSend}
+                                    className={`!size-9 shrink-0 ${waitsToGo ? "[&_svg]:animate-spin" : ""}`}
+                                />
+                            )}
                             {chat.isGenerating ? (
                                 // Stop appears where Send was, so the second click of a double-click on Send lands here.
                                 <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9 shrink-0" onClick={(e) => e.detail < 2 && onStopGeneration()} />

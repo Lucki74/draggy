@@ -95,6 +95,38 @@ describe("Composer while a reply generates", () => {
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
+  it("offers Send beside Stop once there is something to send, and its tip names every way to send", () => {
+    const queue = { ...queueFixture(), queue: [] };
+    render(
+      <ComposerQueueContext.Provider value={queue}>
+        <ComposerPreview generating attachedFiles={[]} />
+      </ComposerQueueContext.Provider>,
+    );
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+    fireEvent.change(field(), { target: { value: "in euros please" } });
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send.title.split("\n")).toEqual([
+      "Enter: Add to this reply",
+      "Ctrl+Enter: Send after this reply",
+      "Ctrl+Shift+Enter: Stop this reply and send now",
+    ]);
+    expect(screen.getByRole("button", { name: /^Stop/ })).toBeTruthy();
+
+    fireEvent.click(send);
+    expect(queue.steer).toHaveBeenCalledWith("in euros please");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
+  it("says that a message with files waits for the end of the reply", () => {
+    render(
+      <ComposerQueueContext.Provider value={{ ...queueFixture(), queue: [] }}>
+        <ComposerPreview generating />
+      </ComposerQueueContext.Provider>,
+    );
+    expect(screen.getByRole("button", { name: "Send" }).title).toBe("Enter: Send after this reply\nCtrl+Shift+Enter: Stop this reply and send now");
+  });
+
   it("keeps the Stop button while a reply runs", () => {
     render(
       <ComposerQueueContext.Provider value={queueFixture()}>
