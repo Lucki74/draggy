@@ -32,8 +32,10 @@ const needsFrame = (html: string): boolean => (hasOwnLook(html) || CONTROL.test(
 
 const FENCED_PAGE = /(?:`{3}|~{3})\s*(?:html|svg)\b/i;
 
-/** Whether a reply may hold a drawing, in a fence or without one. */
-export const mayHoldDrawing = (text: string): boolean => FENCED_PAGE.test(text) || needsFrame(text);
+const PLACED_MEDIA = /!\[|<(?:img|video|audio)\b/i;
+
+/** Whether a reply may hold what would begin again when drawn anew: a drawing, or a picture, video or sound. */
+export const mayBeginAgain = (text: string): boolean => FENCED_PAGE.test(text) || needsFrame(text) || PLACED_MEDIA.test(text);
 
 const firstTag = (text: string): string | null => {
   const name = FIRST_TAG.exec(text)?.[1].toLowerCase();
