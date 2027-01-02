@@ -9,7 +9,7 @@
 
 mod address;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,6 +40,9 @@ const SLOW: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(25);
 /// How long an app may say nothing, not even answer a ping, before its room is given up.
 const SILENCE: Duration = Duration::from_secs(75);
+
+/// More forwarded addresses than this are a client's own claim.
+const MAX_NOTED_HOPS: usize = 8;
 
 const PAGE: &str = include_str!("../../../../shared/remote-client/index.html");
 const FRAME: &str = include_str!("../../../../shared/remote-client/frame.html");
@@ -99,6 +102,8 @@ struct Rooms {
     /// App connections, from before their upgrade on: all of them, and those of each network.
     seated: usize,
     networks: HashMap<IpAddr, usize>,
+    /// How many forwarded addresses the apps' requests came with, each number once.
+    hops: BTreeSet<usize>,
 }
 
 /// An app's place on the relay, given back when its connection ends or never comes about.
@@ -199,6 +204,17 @@ impl Relay {
             relay: self.clone(),
             network,
         })
+    }
+
+    /// Writes each new number of forwarded addresses to the log, without the addresses. Whoever runs the relay can read
+    /// from it what `--proxies` has to be.
+    fn note_hops(&self, hops: usize) {
+        if hops <= MAX_NOTED_HOPS && self.rooms().hops.insert(hops) {
+            let proxies = self.options.proxies;
+            eprintln!(
+                "draggy-relay: a computer came with {hops} forwarded addresses, --proxies is {proxies}"
+            );
+        }
     }
 
     fn rooms(&self) -> std::sync::MutexGuard<'_, Rooms> {
@@ -312,6 +328,7 @@ async fn app(
     if !opens(&headers, &room) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    relay.note_hops(address::hops(&headers));
     let peer = peer.map(|Extension(ConnectInfo(address))| address.ip());
     let network = address::network(peer, &headers, relay.options.proxies);
     let seat = match relay.seat(&room, network) {

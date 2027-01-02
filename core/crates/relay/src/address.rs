@@ -20,14 +20,24 @@ pub(crate) fn network(peer: Option<IpAddr>, headers: &HeaderMap, proxies: usize)
         .map(prefix)
 }
 
-/// The address `hop` places from the end of `X-Forwarded-For`. Each entry is read on its own, since a client can claim
-/// bytes that are no text and its proxy adds to the same value.
-fn forwarded(headers: &HeaderMap, hop: usize) -> Option<IpAddr> {
-    let entries: Vec<&[u8]> = headers
+fn entries(headers: &HeaderMap) -> Vec<&[u8]> {
+    headers
         .get_all(FORWARDED)
         .iter()
         .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
-        .collect();
+        .collect()
+}
+
+/// How many addresses a request names in `X-Forwarded-For`. From a client that claims none, that is the number of
+/// proxies in front of the relay.
+pub(crate) fn hops(headers: &HeaderMap) -> usize {
+    entries(headers).len()
+}
+
+/// The address `hop` places from the end of `X-Forwarded-For`. Each entry is read on its own, since a client can claim
+/// bytes that are no text and its proxy adds to the same value.
+fn forwarded(headers: &HeaderMap, hop: usize) -> Option<IpAddr> {
+    let entries = entries(headers);
     let entry = std::str::from_utf8(entries.iter().rev().nth(hop)?)
         .ok()?
         .trim();
@@ -96,6 +106,12 @@ mod tests {
             from("10.0.0.2", &header, 2).as_deref(),
             Some("198.51.100.7")
         );
+        let mut headers = HeaderMap::new();
+        assert_eq!(hops(&headers), 0);
+        for value in header {
+            headers.append(FORWARDED, value.parse().unwrap());
+        }
+        assert_eq!(hops(&headers), 3);
         // Too few entries, or one that is no address, leaves the peer itself.
         assert_eq!(from("10.0.0.2", &header, 4), None);
         assert_eq!(
