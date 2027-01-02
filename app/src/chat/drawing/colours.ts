@@ -108,7 +108,7 @@ function partCss(looks: PageLook[], own: string): string {
   return `${sides.join("\n")}
 :where([${WORDS}]){color:var(--text)}
 :where([${GROUND}]){background:var(--canvas);padding:1rem;border-radius:var(--radius-large)}
-:where(svg[${GROUND}]){padding:0;margin:1rem;max-width:calc(100% - 2rem);box-shadow:0 0 0 1rem var(--canvas)}`;
+:where(svg[${GROUND}]){box-sizing:content-box;max-width:calc(100% - 2rem)}`;
 }
 
 /** Takes all marks away again. */
