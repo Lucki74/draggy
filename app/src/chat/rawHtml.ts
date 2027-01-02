@@ -24,7 +24,11 @@ export const hasOwnLook = (html: string): boolean => /<[^<>]*\sstyle\s*=|<style\
 
 /** What the text of a reply cannot show. */
 const CONTROL = /<(?:button|input|select|textarea|progress|meter)\b/i;
-const needsFrame = (html: string): boolean => hasOwnLook(html) || CONTROL.test(html);
+/** What only a page has. Without any of it, a box with a style around a player is no drawing. */
+const PAGE = /<(?:style|svg|a-scene|script|!doctype\s+html|html)\b/i;
+const PLAYER = /<(?:video|audio)\b/i;
+// A player is the app's own, since a drawing's frame could not give it a file.
+const needsFrame = (html: string): boolean => (hasOwnLook(html) || CONTROL.test(html)) && (!PLAYER.test(html) || PAGE.test(html) || CONTROL.test(html));
 
 const FENCED_PAGE = /(?:`{3}|~{3})\s*(?:html|svg)\b/i;
 
@@ -95,8 +99,7 @@ function pageEnd(children: Nodes[], at: number, source: string, unfinished: bool
   const node = children[at];
   if (node.type !== "html" && node.type !== "paragraph") return -1;
   let tag = firstTag(source.slice(from(node), to(node)));
-  // A player is the app's own, which a drawing's frame could not give a file.
-  if (!tag || tag === "video" || tag === "audio" || (IN_TEXT.has(tag) && node.type === "paragraph")) return -1;
+  if (!tag || (IN_TEXT.has(tag) && node.type === "paragraph")) return -1;
   const looks = (end: number) => (needsFrame(source.slice(from(node), to(children[end]))) ? end : -1);
 
   let opened = 0;
