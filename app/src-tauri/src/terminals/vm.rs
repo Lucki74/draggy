@@ -323,9 +323,20 @@ mod host {
 
     /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
     /// the restart WSL needs, so the renderer goes on with it. An Intel Mac answers `macos`. `fresh` asks WSL, or on a
-    /// Mac the launcher, again at once, for the notice's button.
-    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
+    /// Mac the launcher, again at once, for the notice's button. `ask` asks WSL even when nothing was set up yet.
+    pub async fn status(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        fresh: bool,
+        ask: bool,
+    ) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
+        #[cfg(windows)]
+        if fresh || ask {
+            setup.ask();
+        }
+        #[cfg(not(windows))]
+        let _ = ask;
         #[cfg(not(target_os = "linux"))]
         if fresh {
             setup.forget();
@@ -1276,9 +1287,10 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a sandbox can run commands here: `ready`, `missing`, `needsWsl`, `unavailable`, `failed`, or `macos` on an Intel
-/// Mac. All but `macos` carry `selectedTier`, `tier` once ready, and `tiers`. `fresh` asks WSL again at once.
-pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
-    host::status(data_dir, resource_dir, fresh).await
+/// Mac. All but `macos` carry `selectedTier`, `tier` once ready, and `tiers`. `fresh` asks WSL again at once, `ask`
+/// even when the sandbox was never set up here.
+pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool, ask: bool) -> Value {
+    host::status(data_dir, resource_dir, fresh, ask).await
 }
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup

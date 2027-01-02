@@ -42,7 +42,7 @@ export default function SandboxPage({ settings, onUpdate, t }: SandboxPageProps)
   const sandbox = useSandbox();
   const own = ownSandbox(sandbox.status).state;
   useEffect(() => {
-    void refreshSandbox();
+    void refreshSandbox(false, true);
   }, []);
   const canExist = own !== "loading" && own !== "macos" && own !== "unavailable";
   return (

@@ -65,13 +65,14 @@ export function useSandbox(): SandboxState {
   return useSyncExternalStore(subscribe, () => state);
 }
 
-/** Asks for the status. `fresh` makes WSL be asked again at once instead of core answering from a recent failure. */
-export async function refreshSandbox(fresh = false): Promise<void> {
+/** Asks for the status. `fresh` makes WSL be asked again at once instead of core answering from a recent failure. `ask`
+ * asks WSL, which boots its VM, even when the sandbox was never set up here. */
+export async function refreshSandbox(fresh = false, ask = false): Promise<void> {
   const api = window.draggy?.sandbox;
   if (!api) return;
   publish({ checking: true });
   try {
-    const status = await api.status(fresh ? { fresh: true } : undefined);
+    const status = await api.status(fresh ? { fresh } : ask ? { ask } : undefined);
     publish({ status });
     // WSL's step ran, from the installer or the notice, so the download goes on by itself, once, right away or after
     // the restart: a failure stays in the notice with its button.

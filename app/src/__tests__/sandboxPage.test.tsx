@@ -96,6 +96,13 @@ describe("the page in each state", () => {
     expect(button(en("sandboxRemove"))).toBeNull();
   });
 
+  it("asks WSL itself when opened, which a start without a sandbox does not", async () => {
+    const { api } = await open(missing);
+    expect(api.status).toHaveBeenLastCalledWith({ ask: true });
+    await refreshSandbox();
+    expect(api.status).toHaveBeenLastCalledWith(undefined);
+  });
+
   it("explains an Intel Mac and offers nothing to set up", async () => {
     await open({ state: "macos" });
     expect(screen.getByText(en("sandboxIntelMac"))).toBeTruthy();
