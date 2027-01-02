@@ -21,7 +21,6 @@ export * from "./ShortcutsSheet";
 export * from "./CommandPalette";
 export * from "./Skeleton";
 export * from "./EmptyState";
-export * from "./Lightbox";
 export * from "./ImagePreview";
 
 export * from "./Checkbox";

@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { asksForCode, AsksForCodeContext } from "./asksForCode";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { shownQuestion } from "./shownQuestion";
@@ -13,6 +13,8 @@ import { Button, Icon } from "../ui";
 import { AskPlaceContext } from "./askPlace";
 import { ChatImagesContext } from "./AnswerImage";
 import { ChatIdContext } from "./openEdits";
+import { chatMedia } from "../media/mediaItem";
+import { ChatMediaContext } from "../media/openMedia";
 import { trackImages } from "../images/imageTracker";
 import { shownMessage } from "../agent/turnHistory";
 import type { AppSettings, ApprovalAnswer, ChatSession, Message } from "../types";
@@ -349,6 +351,12 @@ export function Transcript({
 
   // Counted in the versions on screen, as the model counted them when it wrote each one.
   const chatImages = useMemo(() => trackImages(chat.messages.map(shownMessage)), [chat.messages]);
+  // Read when something opens, so a chat of many pictures is not gone through on each word of a reply.
+  const latestMessages = useRef(chat.messages);
+  useEffect(() => {
+    latestMessages.current = chat.messages;
+  });
+  const listMedia = useCallback(() => chatMedia(latestMessages.current.map(shownMessage)), []);
 
   const jumpToLatest = () => {
     if (contentRef.current) contentRef.current.style.minHeight = "";
@@ -416,6 +424,7 @@ export function Transcript({
   return (
     <TranscriptViewContext.Provider value={viewOf(settings.transcriptView, chat)}>
     <ChatImagesContext.Provider value={chatImages}>
+    <ChatMediaContext.Provider value={listMedia}>
     <div data-region="transcript" tabIndex={-1} className="relative flex-1 min-h-0 flex flex-col">
       <div
         ref={scrollContainerRef}
@@ -482,6 +491,7 @@ export function Transcript({
         </div>
       )}
     </div>
+    </ChatMediaContext.Provider>
     </ChatImagesContext.Provider>
     </TranscriptViewContext.Provider>
   );

@@ -30,6 +30,7 @@ import { setUiLanguage, useTranslator } from "../i18n";
 import { ProjectRulesContext } from "../chat/projectRulesContext";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
+import { MediaProvider } from "../media/MediaProvider";
 import type { ComposerQueue } from "../chat/composerQueue";
 import { draftKeyFor, forgetDraft, returnToDraft, updateDraft } from "../chat/composerDrafts";
 import { forgetOpenEdits } from "../chat/openEdits";
@@ -1965,6 +1966,7 @@ export default function AppShell({
     <ProjectRulesContext.Provider value={projectRules}>
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
+    <MediaProvider workspaceId={active.rootPath ? active.id : `chat:${currentChatId}`} notify={store.setStorageWarning}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
     <div className="app-shell w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
@@ -2469,6 +2471,7 @@ export default function AppShell({
       />
     </div>
     </TranscriptViewRevisionContext.Provider>
+    </MediaProvider>
     </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
     </ProjectRulesContext.Provider>

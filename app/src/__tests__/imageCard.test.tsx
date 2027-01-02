@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
 import ImageCard from "../chat/ImageCard";
+import { MediaProvider } from "../media/MediaProvider";
 import { ImageModelRow } from "../settings/ImageModelsSection";
 import { useImageEngine } from "../images/useImageEngine";
 import { translations } from "../translations";
@@ -29,6 +31,8 @@ afterEach(() => {
 
 const bridge = () =>
   window.draggy as unknown as { sd: Record<string, unknown>; files: Record<string, unknown> } & Record<string, unknown>;
+
+const renderInApp = (card: ReactNode) => render(<MediaProvider workspaceId="w" notify={() => {}}>{card}</MediaProvider>);
 
 /** The picture is drawn once its row is opened. */
 const openRow = () => fireEvent.click(screen.getByTestId("step-details-toggle"));
@@ -116,13 +120,13 @@ describe("the image card", () => {
     expect(screen.getByText("Stopped when Draggy closed")).toBeTruthy();
   });
 
-  it("opens the picture full screen and minimizes it again with Escape", () => {
-    render(<ImageCard step={step({ prompt: "a fox", title: "Fox", status: "done", location: "created", filename: "f.png", path: "C:/f.png" })} t={t} />);
+  it("opens the picture full screen and closes it again with Escape", () => {
+    renderInApp(<ImageCard step={step({ prompt: "a fox", title: "Fox", status: "done", location: "created", filename: "f.png", path: "C:/f.png" })} t={t} />);
     openRow();
     fireEvent.click(screen.getByRole("button", { name: "Show full size: Fox" }));
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Minimize/ })).toBeTruthy();
-    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

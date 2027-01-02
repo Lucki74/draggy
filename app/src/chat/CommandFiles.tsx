@@ -1,11 +1,12 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, type MouseEvent } from "react";
 import { Icon, type IconName } from "../ui";
 import { uiText } from "../i18n";
 import { kindOf, type FileKind } from "../fileList";
-import { swallowed } from "../logger";
 import type { CommandFile } from "../types";
 import { filesToShow } from "./filesToShow";
-import { ImageViewer } from "./ImageViewer";
+import { mediaKindOf, type MediaItem, type MediaKind } from "../media/mediaItem";
+import { useMediaSource } from "../media/mediaSource";
+import { useMedia } from "../media/openMedia";
 import { OpenOutsideContext, shownName } from "./openFileContext";
 import type { MadeThingsProps } from "./MadeThings";
 
@@ -19,15 +20,14 @@ const ICONS: Record<FileKind, IconName> = {
   document: "file-text",
   other: "file",
 };
-const MOVING = /\.(mp4|webm|mov)$/i;
-const SOUND = /\.(mp3|wav|ogg|m4a|flac|aac)$/i;
 /** SVG is only named: it can hold a script and addresses of its own. */
 const DRAWN = /\.(png|jpe?g|webp|gif)$/i;
 
-const iconOf = (path: string): IconName =>
-  MOVING.test(path) ? "film-strip" : SOUND.test(path) ? "waveform" : ICONS[kindOf(path.split(".").pop() ?? "")];
+const PLAYED: Partial<Record<MediaKind, IconName>> = { video: "film-strip", audio: "waveform" };
 
-function FileLine({ path, icon, label, note, onOpen }: { path: string; icon: IconName; label: string; note?: string; onOpen?: () => void }) {
+const iconOf = (path: string): IconName => PLAYED[mediaKindOf(path) ?? "image"] ?? ICONS[kindOf(path.split(".").pop() ?? "")];
+
+function FileLine({ path, icon, label, note, onOpen }: { path: string; icon: IconName; label: string; note?: string; onOpen?: (event: MouseEvent<HTMLElement>) => void }) {
   return (
     <div role="listitem" className="flex h-7 items-center gap-2 text-[0.8125rem] leading-none">
       <Icon name={icon} size={16} className="flex-none text-text-tertiary" />
@@ -49,42 +49,35 @@ function FileLine({ path, icon, label, note, onOpen }: { path: string; icon: Ico
   );
 }
 
+const itemOf = ({ path, workspaceId }: CommandFile, kind: MediaKind): MediaItem => ({
+  kind,
+  name: shownName(path),
+  source: { from: "project", workspaceId, path },
+});
+
 function FilePicture({ file, onOpen }: { file: CommandFile; onOpen: () => void }) {
-  const [src, setSrc] = useState<string | null | undefined>(undefined);
-  const [origin, setOrigin] = useState<HTMLElement | null>(null);
-  const { path, workspaceId } = file;
-  useEffect(() => {
-    let live = true;
-    window.draggy?.files
-      .read(workspaceId, path)
-      .then((result) => live && setSrc((result?.success && result.dataUrl) || null))
-      .catch((error: unknown) => {
-        swallowed("chat", "the main process already logged this call")(error);
-        if (live) setSrc(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [path, workspaceId]);
-  const name = shownName(path);
-  if (src === null) return <FileLine path={path} icon="file-image" label={name} note={uiText("fileGone")} />;
+  const { open } = useMedia();
+  const item = itemOf(file, "image");
+  const { src, failed, onError } = useMediaSource(item);
+  const { name } = item;
+  if (failed) return <FileLine path={file.path} icon="file-image" label={name} note={uiText("fileGone")} />;
   return (
     <>
       {src && (
         <div role="listitem">
-          <button type="button" className="img-inline" aria-label={`${uiText("imageEnlarge")}: ${name}`} onClick={(event) => setOrigin(event.currentTarget)}>
-            <img src={src} alt={name} onError={() => setSrc(null)} />
+          <button type="button" className="img-inline" aria-label={`${uiText("imageEnlarge")}: ${name}`} onClick={(event) => open(item, event.currentTarget)}>
+            <img src={src} alt={name} onError={onError} />
           </button>
         </div>
       )}
-      <FileLine path={path} icon="file-image" label={name} onOpen={onOpen} />
-      {src && origin && <ImageViewer image={{ src, title: name, path }} origin={origin} onClose={() => setOrigin(null)} t={uiText} />}
+      <FileLine path={file.path} icon="file-image" label={name} onOpen={onOpen} />
     </>
   );
 }
 
 export function CommandFiles({ steps }: MadeThingsProps) {
   const openOutside = useContext(OpenOutsideContext);
+  const media = useMedia();
   const shown = filesToShow(steps);
   if (!shown) return null;
   // Not a heading and a list: the answer's own text styles would make them look like part of what the model wrote.
@@ -102,10 +95,16 @@ export function CommandFiles({ steps }: MadeThingsProps) {
         ) : (
           shown.files.map((file) => {
             const open = () => openOutside(file.path, file.workspaceId);
-            return DRAWN.test(file.path) ? (
-              <FilePicture key={file.path} file={file} onOpen={open} />
-            ) : (
-              <FileLine key={file.path} path={file.path} icon={iconOf(file.path)} label={shownName(file.path)} onOpen={open} />
+            if (DRAWN.test(file.path)) return <FilePicture key={file.path} file={file} onOpen={open} />;
+            const kind = mediaKindOf(file.path);
+            return (
+              <FileLine
+                key={file.path}
+                path={file.path}
+                icon={iconOf(file.path)}
+                label={shownName(file.path)}
+                onOpen={kind ? (event) => media.open(itemOf(file, kind), event.currentTarget) : open}
+              />
             );
           })
         )}

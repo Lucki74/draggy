@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetOpenEdits } from "../chat/openEdits";
 import type { RemoteChatPatch, RemoteGitStatus } from "../remote/protocol";
@@ -216,6 +216,32 @@ describe("RemoteApp", () => {
     expect(screen.getByDisplayValue("Scattering")).toBeTruthy();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.researchApprove })));
     expect(remote.call).toHaveBeenCalledWith("chats.answer", { questionId: "p1", reply: { choices: ["approve"], text: expect.stringContaining("Scattering") } });
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("pictures and files on the phone", () => {
+  it("opens a sent picture large, and says so for a file that lies on the computer", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: ignore, removeEventListener: ignore }));
+    const state = { language: "en", defaultWorkspaceId: "default", projects: [], commandsOutside: false, composer: { chat: { model: "", effort: "low", webMode: "off" } } };
+    const messages = [
+      { id: "a", role: "user", content: "", attachments: [{ name: "cat.png", type: "image/png", content: "data:image/png;base64,AA" }] },
+      { id: "b", role: "assistant", content: "Listen to [call.wav](call.wav)." },
+    ];
+    history.replaceState({ draggy: { tab: "chat", open: { chatId: "c1", workspaceId: "default" } } }, "");
+    const remote = link({ start: { state, chats: [] }, "models.list": [], "chats.open": { chat: { id: "c1" }, order: ["a", "b"], messages } });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show full size: cat.png" }));
+    expect((await screen.findByRole("dialog", { name: "cat.png" })).querySelector("img[src='data:image/png;base64,AA']")).not.toBeNull();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "call.wav" }));
+    const viewer = await screen.findByRole("dialog", { name: "call.wav" });
+    expect(await within(viewer).findByText("Draggy cannot show this file here.")).toBeTruthy();
+    // Nobody sits at the computer the file would open on.
+    expect(within(viewer).queryByRole("button", { name: "Show in folder" })).toBeNull();
+    history.replaceState(null, "");
     vi.unstubAllGlobals();
   });
 });

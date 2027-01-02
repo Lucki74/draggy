@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 
@@ -23,7 +24,6 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => win }));
 const { followPageZoom, topRowSizes, useTitleBarStart } = await import("../app/windowChrome");
 const { default: TitleBar } = await import("../app/TitleBar");
 const { WindowBar } = await import("../app/WindowControls");
-const { Lightbox } = await import("../ui/Lightbox");
 
 const t = (key: string) => key;
 
@@ -133,7 +133,7 @@ describe("the top row on macOS", () => {
   });
 
   it("stays free above a full-size picture", () => {
-    render(<Lightbox open src="data:," alt="Harbour" onClose={() => {}} />);
-    expect(screen.getByRole("dialog").className.split(/\s+/)).toContain("top-[var(--top-row-height)]");
+    const viewer = readFileSync("src/index.css", "utf8").match(/^\.media-viewer \{[^}]*\}/m)?.[0];
+    expect(viewer).toContain("inset: var(--top-row-height, 40px) 0 0;");
   });
 });

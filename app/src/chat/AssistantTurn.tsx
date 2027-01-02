@@ -25,7 +25,11 @@ import ErrorHelpButton from "./ErrorHelpButton";
 import { ErrorHelpContext, mayPass } from "./errorHelp";
 import SkillDraftCard from "./SkillDraftCard";
 import { skillEdits, useOpenEdit } from "./openEdits";
-import { Button, Icon, Lightbox, Spark } from "../ui";
+import { attachmentItem } from "../media/mediaItem";
+import { AttachedPicture } from "./MediaLink";
+import { VideoTurnCard } from "./VideoAttachment";
+import { videoRefOf } from "./videoRef";
+import { Button, Icon, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { withoutControlChars } from "../utils";
 import { continuesBody } from "./continuation";
@@ -40,7 +44,6 @@ import {
 import type {
   AppSettings,
   ApprovalAnswer,
-  Attachment,
   FoldMarker,
   Message,
   MessageVersion,
@@ -163,7 +166,6 @@ export function AssistantTurn({
   forkDisabled,
   t,
 }: AssistantTurnProps) {
-  const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
   const [askedForSkill, setAskedForSkill] = useState(false);
   const [skillEdit] = useOpenEdit(skillEdits, skillOffer?.id ?? "");
   const draftingSkill = askedForSkill || skillEdit !== undefined;
@@ -398,44 +400,22 @@ export function AssistantTurn({
     <AnswerAwaitedContext value={isGenerating && awaitsAnswer(steps)}>
       {msg.attachments && msg.attachments.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-3">
-          {msg.attachments.map((file, fIdx) =>
-            file.type.startsWith("image/") ? (
-              <button
-                key={fIdx}
-                type="button"
-                onClick={() => setPreviewFile(file)}
-                disabled={!file.content}
-                title={file.name}
-                className="rounded-sm overflow-hidden border border-rule hover:border-rule-strong cursor-pointer"
-              >
-                {file.content ? (
-                  <img
-                    src={file.content}
-                    alt={file.name}
-                    className="block w-32 h-32 object-cover"
-                  />
-                ) : (
-                  <span className="block w-32 h-32 bg-surface-raised" />
-                )}
-              </button>
-            ) : (
+          {msg.attachments.map((file, fIdx) => {
+            const video = videoRefOf(file);
+            if (video) return <VideoTurnCard key={fIdx} video={video} t={t} />;
+            const picture = attachmentItem(file);
+            if (picture) return <AttachedPicture key={fIdx} item={picture} className="h-32 w-32" />;
+            return (
               <span
                 key={fIdx}
                 title={file.name}
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule text-[0.8125rem] text-text-secondary"
               >
-                <Icon
-                  name={
-                    file.type.startsWith("video/") ? "film-strip" : "file-text"
-                  }
-                  size={14}
-                />
-                <span className="truncate max-w-[180px] text-text-primary">
-                  {file.name}
-                </span>
+                <Icon name={file.type.startsWith("video/") ? "film-strip" : "file-text"} size={14} />
+                <span className="truncate max-w-[180px] text-text-primary">{file.name}</span>
               </span>
-            ),
-          )}
+            );
+          })}
         </div>
       )}
 
@@ -561,12 +541,6 @@ export function AssistantTurn({
 
       {msg.fold && <FoldLine fold={msg.fold} t={t} />}
 
-      <Lightbox
-        open={Boolean(previewFile)}
-        src={previewFile?.content}
-        alt={previewFile?.name}
-        onClose={() => setPreviewFile(null)}
-      />
       {steps.filter((step) => step.id === viewedSubagent).map((step) => (
         <AskPlaceContext key={step.id} value={null}>
           <SubagentChat step={step} onClose={() => setViewedSubagent(null)} onApproval={onApproval} onRevert={onRevert} t={t} />

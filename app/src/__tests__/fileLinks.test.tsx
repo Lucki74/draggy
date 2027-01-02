@@ -44,7 +44,7 @@ describe("a link to a file in an answer", () => {
       isGenerating: false,
       messages: [
         { id: "m1", role: "user", content: "draw a plane" },
-        { id: "m2", role: "assistant", content: "Here it is: [the plane](plane.svg)" },
+        { id: "m2", role: "assistant", content: "Here it is: [the plane](plane.dxf)" },
       ],
     };
     const draggy = (window as unknown as { draggy: { db: object; files: object; openFile: unknown } }).draggy;
@@ -67,30 +67,30 @@ describe("a link to a file in an answer", () => {
     openFile.mockResolvedValue({ success: true, revealed: false });
     const link = await openAnswer(chats, "chat");
     await act(async () => void fireEvent.click(link));
-    expect(openFile.mock.calls).toEqual([["plane.svg", "chat:drawing"]]);
-    expect(screen.queryByText(notice("plane.svg"))).toBeNull();
+    expect(openFile.mock.calls).toEqual([["plane.dxf", "chat:drawing"]]);
+    expect(screen.queryByText(notice("plane.dxf"))).toBeNull();
   });
 
   it("opens a project's file in the file pane", async () => {
-    read.mockResolvedValue({ success: true, path: "/p/airfield/plane.svg", text: "<svg/>" });
+    read.mockResolvedValue({ success: true, path: "/p/airfield/plane.dxf", text: "0 SECTION" });
     const link = await openAnswer(project, "code");
     await act(async () => void fireEvent.click(link));
-    expect(await screen.findByRole("tab", { name: /plane\.svg/ })).toBeTruthy();
-    expect(read).toHaveBeenCalledWith("airfield", "plane.svg");
+    expect(await screen.findByRole("tab", { name: /plane\.dxf/ })).toBeTruthy();
+    expect(read).toHaveBeenCalledWith("airfield", "plane.dxf");
     expect(openFile).not.toHaveBeenCalled();
   });
 
   it("names the path when there is no such file", async () => {
     const link = await openAnswer(chats, "chat");
     await act(async () => void fireEvent.click(link));
-    expect(await screen.findByText(notice("plane.svg"))).toBeTruthy();
+    expect(await screen.findByText(notice("plane.dxf"))).toBeTruthy();
   });
 
   it("takes the message about a missing file away with the chat", async () => {
     const link = await openAnswer(chats, "chat");
     await act(async () => void fireEvent.click(link));
-    await screen.findByText(notice("plane.svg"));
+    await screen.findByText(notice("plane.dxf"));
     await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: /^New chat/ })[0]));
-    expect(screen.queryByText(notice("plane.svg"))).toBeNull();
+    expect(screen.queryByText(notice("plane.dxf"))).toBeNull();
   });
 });
