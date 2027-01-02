@@ -184,6 +184,18 @@ interface ArrangeInput {
 const needsApproval = (session: ChatSession) =>
   session.messages?.some((m) => awaitsApproval(m.steps));
 
+/** The days the sidebar and the search dialog group chats by, newest first, each with the moment it starts. */
+export function dayGroups(t: (key: string) => string): { id: string; label: string; from: number }[] {
+  const dayMs = 24 * 60 * 60 * 1000;
+  const todayStart = new Date().setHours(0, 0, 0, 0);
+  return [
+    { id: "today", label: t("today"), from: todayStart },
+    { id: "yesterday", label: t("yesterday"), from: todayStart - dayMs },
+    { id: "week", label: t("thisWeek"), from: todayStart - 6 * dayMs },
+    { id: "earlier", label: t("earlier"), from: -Infinity },
+  ];
+}
+
 /** The sections the sidebar shows when sessions are not grouped by folder. Pinned ones lead, except
  * with no grouping at all. */
 export function arrangeSessions({ sessions, groupBy, sortBy, groups, assignments, runningIds, t }: ArrangeInput): SessionSection[] {
@@ -196,16 +208,8 @@ export function arrangeSessions({ sessions, groupBy, sortBy, groups, assignments
   if (pinned.length) sections.push({ id: "pinned", label: t("pinned"), sessions: pinned });
 
   if (groupBy === "date") {
-    const dayMs = 24 * 60 * 60 * 1000;
-    const todayStart = new Date().setHours(0, 0, 0, 0);
-    const buckets: [string, string, number][] = [
-      ["today", t("today"), todayStart],
-      ["yesterday", t("yesterday"), todayStart - dayMs],
-      ["week", t("thisWeek"), todayStart - 6 * dayMs],
-      ["earlier", t("earlier"), -Infinity],
-    ];
     const taken = new Set<string>();
-    for (const [id, label, from] of buckets) {
+    for (const { id, label, from } of dayGroups(t)) {
       const inBucket = rest.filter((s) => !taken.has(s.id) && (s.updatedAt || Date.now()) >= from);
       inBucket.forEach((s) => taken.add(s.id));
       if (inBucket.length) sections.push({ id, label, sessions: inBucket });
