@@ -69,6 +69,8 @@ fn open_below(root: &Path, name: &Path) -> io::Result<File> {
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
         .open(root)?;
     let file = File::open(root.join(name))?;
+    // Git writes `/` between folders, and Windows answers with `\`.
+    let name: std::path::PathBuf = name.components().collect();
     let (there, expected) = (file.path()?, folder.path()?.join(name));
     // Windows finds a file whatever case its name is written in.
     if there.to_string_lossy().to_lowercase() != expected.to_string_lossy().to_lowercase() {
