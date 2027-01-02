@@ -83,6 +83,19 @@ describe("a link in an answer", () => {
     expect(find).toHaveBeenCalledWith("chat:c1", "plane.svg");
   });
 
+  it("opens from the keyboard as well", async () => {
+    onDisk({ "a.png": "a" });
+    answer("[one](a.png)", [], "chat:c1");
+    const link = screen.getByRole("button", { name: "one" });
+    link.focus();
+    fireEvent.keyDown(link, { key: "Enter" });
+    await dialog("a.png");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(document.activeElement).toBe(link));
+    fireEvent.keyDown(link, { key: " " });
+    await dialog("a.png");
+  });
+
   it("to an SVG in a project stays a link, which the file pane shows with its source", () => {
     answer("[icon](icons/plane.svg)");
     expect(screen.getByRole("link", { name: "icon" }).getAttribute("href")).toBe("icons/plane.svg");

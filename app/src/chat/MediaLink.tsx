@@ -1,4 +1,4 @@
-import { useContext, type AnchorHTMLAttributes } from "react";
+import { useContext, type AnchorHTMLAttributes, type KeyboardEvent } from "react";
 import { Icon } from "../ui";
 import { uiFill, uiText } from "../i18n";
 import { localMediaPath, mediaAddress, type MediaItem } from "../media/mediaItem";
@@ -20,10 +20,16 @@ export function AnswerLink({ node: _node, href, children, ...rest }: AnchorHTMLA
       </a>
     );
   }
+  const press = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    void openPath(path, event.currentTarget);
+  };
+  // A button element would stand in the line as one block and break the text around it.
   return (
-    <button type="button" className="media-link" title={rest.title} onClick={(event) => void openPath(path, event.currentTarget)}>
+    <span role="button" tabIndex={0} className="media-link" title={rest.title} onClick={(event) => void openPath(path, event.currentTarget)} onKeyDown={press}>
       {children}
-    </button>
+    </span>
   );
 }
 
