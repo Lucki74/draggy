@@ -2634,6 +2634,7 @@ fn a_command_that_is_not_text_is_not_asked_about() {
 }
 
 /// How often a connected tool ran, and how often the user was asked, under one path rule.
+#[cfg(unix)]
 fn call_connected(args: Value, effect: &str, value: &str) -> (usize, usize) {
     let mut harness = Harness::new(FakeModel::with_passes(vec![
         native_call("docs__send", args),

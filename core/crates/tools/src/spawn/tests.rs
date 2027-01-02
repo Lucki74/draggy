@@ -301,7 +301,6 @@ async fn kill_tree_after_the_exit_sends_nothing() {
 #[cfg(unix)]
 const LEAVES_A_PROGRAM: &str = "sleep 8 & echo $!";
 
-#[cfg(unix)]
 fn run_options(timeout: Duration, cancel: CancelToken) -> SpawnOptions {
     SpawnOptions {
         cwd: None,
