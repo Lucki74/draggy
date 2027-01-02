@@ -147,6 +147,10 @@ mod export {
             }
         }
         #[cfg(target_os = "linux")]
+        if let Err(why) = linux::recent_files_stay_as_they_are(app, folder).await {
+            failures.push(format!("the desktop's recent files: {why}"));
+        }
+        #[cfg(target_os = "linux")]
         if let Err(why) = linux::a_lost_page_is_an_error(app, folder).await {
             failures.push(format!("a page whose process ends: {why}"));
         }
@@ -966,7 +970,7 @@ mod export {
     #[cfg(target_os = "linux")]
     mod linux {
         use draggy_documents::office_pdf::read_pdf;
-        use gtk::prelude::GtkSettingsExt as _;
+        use gtk::prelude::{GtkSettingsExt as _, RecentManagerExt as _};
         use tauri::Manager as _;
         use webkit2gtk::WebViewExt as _;
 
@@ -1083,6 +1087,25 @@ mod export {
                 other => return Err(format!("{other:?}")),
             }
             write_pdf(app, &path, "# Title").await
+        }
+
+        /// GTK lists what it printed, and that file is gone once the export is written.
+        pub async fn recent_files_stay_as_they_are(
+            app: &AppHandle,
+            folder: &Path,
+        ) -> Result<(), String> {
+            write_pdf(app, &folder.join("recent.pdf"), "# Title").await?;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            app.run_on_main_thread(move || {
+                let items = gtk::RecentManager::default().map(|manager| manager.items());
+                let _ = tx.send(items.map_or(0, |items| items.len()));
+            })
+            .map_err(|error| error.to_string())?;
+            match rx.await.map_err(|error| error.to_string())? {
+                0 => Ok(()),
+                count => Err(format!("{count} were added")),
+            }
         }
 
         /// They are the whole app's, so exports that overlap must not leave their own values in them.

@@ -322,8 +322,26 @@ fn print_to_file(
         }
     });
     UNDER_WAY.replace(Some(print));
+    keep_out_of_recent_files(uri);
     operation.print();
     Ok(())
+}
+
+/// GTK adds every file it prints to the desktop's list of recent files, a moment after it is done. This one is gone by
+/// then, so it is taken out again.
+fn keep_out_of_recent_files(uri: glib::GString) {
+    let Some(recent) = gtk::RecentManager::default() else {
+        return;
+    };
+    let handler = Rc::new(Cell::new(None));
+    let own = handler.clone();
+    handler.set(Some(recent.connect_changed(move |recent| {
+        if recent.remove_item(&uri).is_ok()
+            && let Some(handler) = own.take()
+        {
+            recent.disconnect(handler);
+        }
+    })));
 }
 
 /// A folder only this user can open, removed when dropped.
