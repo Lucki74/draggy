@@ -150,6 +150,7 @@ pub fn plan_save(
         _ => String::new(),
     };
     // A new server under an id in use would replace that server, and deleting it would erase that server's key.
+    // Two that only differ in their arguments look alike, so the page says when it adds one.
     let own = |value: Option<&Value>, field: &str| {
         value
             .and_then(|value| value.get(field))
@@ -159,10 +160,11 @@ pub fn plan_save(
     };
     let taken = known || existing.is_some();
     if taken
-        && ["url", "package", "command"].into_iter().any(|field| {
-            let new = own(Some(entry), field);
-            !new.is_empty() && new != own(existing, field)
-        })
+        && (truthy(entry.get("isNew"))
+            || ["url", "package", "command"].into_iter().any(|field| {
+                let new = own(Some(entry), field);
+                !new.is_empty() && new != own(existing, field)
+            }))
     {
         return Err(format!(
             "A server called \"{id}\" already exists. Choose another name."
@@ -555,6 +557,16 @@ mod tests {
         let package = json!({"package": "pkg-b"});
         let stored = json!({"package": "pkg-a"});
         assert!(plan_save("mine", &package, Some(&stored), false, |_| false).is_err());
+    }
+
+    #[test]
+    fn a_new_server_cannot_replace_one_that_runs_the_same_program() {
+        let stored = json!({"command": "npx", "args": ["files"], "name": "\u{30d5}"});
+        let new = json!({"command": "npx", "args": ["notes"], "name": "\u{30ce}", "isNew": true});
+        let save = |existing| plan_save("local-server", &new, existing, false, |_| false);
+        assert!(save(Some(&stored)).is_err());
+        let saved = save(None).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(saved.entry.get("isNew"), None);
     }
 
     #[test]

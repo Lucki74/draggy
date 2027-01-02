@@ -213,43 +213,48 @@ async fn config_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
 async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
     let entry = arg(&args, 1).cloned().unwrap_or(Value::Null);
-    let stored = match read_object(&app, &MCP_SERVERS).await {
-        Ok(stored) => stored,
-        Err(error) => return Ok(refused(error)),
-    };
-    let known = catalogue::find_entry(&id).is_some();
-    let existing = stored.get(&id).cloned();
-    let plan = match config::plan_save(&id, &entry, existing.as_ref(), known, |field| {
-        catalogue::is_secret_field(&id, field)
-    }) {
-        Ok(plan) => plan,
-        Err(error) => return Ok(refused(&error)),
-    };
-    if existing.is_none() && !known && !clear_old_keys(&app, &id) {
-        return Ok(refused(keys::not_removed(&app)));
+    let handle = app.clone();
+    // The keys change under the list's lock too, so two servers added at once cannot take each other's.
+    let saved = with_lists(&app, move |db| {
+        saved::save_one(db, &MCP_SERVERS, id.clone(), |existing| {
+            plan_with_keys(&handle, &id, &entry, existing)
+        })
+    });
+    Ok(match saved.await {
+        Ok(Ok(())) => json!({ "success": true }),
+        Ok(Err(error)) => refused(&error),
+        Err(error) => refused(error),
+    })
+}
+
+/// Checks a save and puts its keys in the keystore. Gives the entry to keep in the list.
+fn plan_with_keys(
+    app: &AppHandle,
+    id: &str,
+    entry: &Value,
+    existing: Option<&Value>,
+) -> Result<Value, String> {
+    let known = catalogue::find_entry(id).is_some();
+    let plan = config::plan_save(id, entry, existing, known, |field| {
+        catalogue::is_secret_field(id, field)
+    })?;
+    if existing.is_none() && !known && !clear_old_keys(app, id) {
+        return Err(keys::not_removed(app).to_owned());
     }
     // The form was never shown the saved fields, so they stay, or nothing is saved while they are still unread.
     let stay = if config::truthy(entry.get(config::KEYS_UNREAD)) {
-        match keys::saved_fields(&app, &id) {
-            Ok(saved) => catalogue::renamed_fields(&id, &saved).unwrap_or(saved),
-            Err(error) => return Ok(refused(&error)),
-        }
+        let saved = keys::saved_fields(app, id)?;
+        catalogue::renamed_fields(id, &saved).unwrap_or(saved)
     } else {
         Map::new()
     };
     if let Some(fields) = &plan.secrets {
         let present = config::fields_to_store(stay, fields);
-        if !mcp::replace_owner(&app, &id, &present) {
-            return Ok(json!({ "success": false, "error": "Draggy could not save the secret." }));
+        if !mcp::replace_owner(app, id, &present) {
+            return Err("Draggy could not save the secret.".to_owned());
         }
     }
-    let saved = change_object(&app, &MCP_SERVERS, |stored| {
-        stored.insert(id, plan.entry);
-    });
-    Ok(match saved.await {
-        Ok(()) => json!({ "success": true }),
-        Err(error) => refused(error),
-    })
+    Ok(plan.entry)
 }
 
 async fn forget(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

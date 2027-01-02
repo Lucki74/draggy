@@ -29,6 +29,7 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "The embedding engine did not start: {reason}": "backendEmbedEngineReason",
   "Embedding failed: the server did not answer": "backendEmbedNoAnswer",
   "There is no server called \"{id}\".": "backendMcpUnknown",
+  "A server called \"{id}\" already exists. Choose another name.": "backendMcpTaken",
   "A remote server has to be an https address, or a local one.": "backendMcpAddress",
   "That is not a valid npm package name.": "backendMcpPackage",
   "Not configured yet: {}.": "backendMcpNotConfigured",

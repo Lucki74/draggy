@@ -3,6 +3,7 @@ import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Toggle } from "../settings/Controls";
+import { addServer } from "../settings/addServer";
 import { removeAnyway } from "../settings/removeAnyway";
 import { useConfirm } from "../settings/useConfirm";
 import { fill } from "../onboarding/text";
@@ -64,7 +65,7 @@ export default function RemoteServers({
     if (!api || !url.trim()) return;
 
     const id = idFrom(name, url);
-    const saved = await api.save(id, {
+    const saved = await addServer(api, id, {
       enabled: false,
       env: {},
       arguments: {},
@@ -72,8 +73,8 @@ export default function RemoteServers({
       name: name.trim() || id,
     });
 
-    if (!saved?.success) {
-      setProblem(backendError(saved?.error) || null);
+    if (!saved.success) {
+      setProblem(backendError(saved.error) || null);
       return;
     }
 
