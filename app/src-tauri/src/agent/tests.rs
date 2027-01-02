@@ -288,6 +288,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             thinking_allowed: true,
             native_vision: false,
             prompt_profile: PromptProfile::Full,
+            scene_example: false,
             loop_limit: Some(10),
             max_context: Some(32_768),
             fixed_context: None,
