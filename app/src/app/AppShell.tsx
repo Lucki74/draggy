@@ -70,6 +70,7 @@ import { useRoleResolver } from "./modelRoles";
 import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
 import { useShellLayout } from "./useShellLayout";
+import { ProjectNameDialog } from "./ChatProjects";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
 import { useUpdateOffer } from "../updates/offer";
@@ -233,6 +234,8 @@ export default function AppShell({
     () => localStorage.getItem("draggy_sidebar_open") !== "false",
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** A project in Chat is being named from the search. The sidebar may be closed then, so the dialog is not its own. */
+  const [namingProject, setNamingProject] = useState(false);
   /** Opened with the shortcut for commands, so every command is listed and not the recent chats. */
   const [paletteCommands, setPaletteCommands] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -1701,6 +1704,21 @@ export default function AppShell({
           else handleNewChat();
         },
       },
+      ...(mode === "code" && codeHome
+        ? []
+        : [
+            {
+              id: "action-new-project",
+              label: t("newProject"),
+              category: t("paletteSectionActions"),
+              icon: "folder-simple-plus" as const,
+              onSelect: () => {
+                setPaletteOpen(false);
+                if (mode === "code") handleNewProject();
+                else setNamingProject(true);
+              },
+            },
+          ]),
       {
         id: "action-toggle-sidebar",
         label: t("toggleSidebar"),
@@ -2434,6 +2452,8 @@ export default function AppShell({
         language={settings.language}
         t={t}
       />
+
+      {namingProject && <ProjectNameDialog project={null} onClose={() => setNamingProject(false)} onSave={(name) => void handleNewChatProject(name)} t={t} />}
 
       {noLimits.dialog}
 
