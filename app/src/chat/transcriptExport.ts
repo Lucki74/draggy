@@ -6,10 +6,10 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import geologicaFont from "@fontsource-variable/geologica/files/geologica-latin-wght-normal.woff2?inline";
 import monoFont from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?inline";
-import { escapeHtml } from "../utils";
+import { escapeHtml, localDay } from "../utils";
 import { shownMessage } from "../agent/turnHistory";
 import { trackImages } from "../images/imageTracker";
-import { withPicturesNamed } from "./AnswerImage";
+import { replaceInProse, withPicturesNamed } from "./AnswerImage";
 import { exportFilename } from "./export";
 
 /** The whole conversation as a file: every message, thinking, each tool step with its inputs and
@@ -303,7 +303,7 @@ function transcriptView(session: ChatSession, options: TranscriptOptions): Trans
   const messages = messageViews(session.messages.filter(shownInTranscript), assistantName, options);
   return {
     title: oneLine(session.title || "Conversation"),
-    date: now.toISOString().slice(0, 10),
+    date: localDay(now),
     plan: session.plan ?? [],
     messages,
     condensed: Boolean(session.compaction),
@@ -338,9 +338,8 @@ function diffText(before: string, after: string): string {
 
 function seconds(ms: number): string {
   if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`;
-  if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
-  const minutes = Math.floor(ms / 60_000);
-  return `${minutes}m ${Math.round((ms % 60_000) / 1000)}s`;
+  const whole = Math.round(ms / 1000);
+  return whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${whole % 60}s`;
 }
 
 function tokenCount(tokens: number): string {
@@ -439,6 +438,14 @@ function writeMessageMarkdown(lines: string[], message: MessageView): void {
   }
 }
 
+/** At most one blank line in a row, except in code, where they stay as written. */
+function joinBlocks(lines: string[]): string {
+  const blocks = lines.map((line) =>
+    replaceInProse(line.replace(/\r\n/g, "\n"), /\n{3,}/g, false, () => "\n\n").replace(/^\n+|\n+$/g, ""),
+  );
+  return blocks.filter((block, position) => block !== "" || blocks[position - 1] !== "").join("\n");
+}
+
 /** A whole conversation as Markdown: each message under its speaker, with thinking, tool calls and
  * metrics folded away under the reply they belong to. */
 export function chatToMarkdown(session: ChatSession, options: TranscriptOptions = {}): string {
@@ -467,7 +474,7 @@ export function chatToMarkdown(session: ChatSession, options: TranscriptOptions 
     lines.push("---", "", "*Part of this conversation had been condensed into notes for the model.*", "");
   }
 
-  return lines.join("\n").replace(/\r\n/g, "\n").replace(/\n{3,}/g, "\n\n") + "\n";
+  return joinBlocks(lines) + "\n";
 }
 
 // ---------- HTML ----------

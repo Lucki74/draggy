@@ -173,7 +173,8 @@ export function Dock({
                   }}
                   onClick={() => onSelectPane(pane)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
+                    // The close button is inside the tab, and its own Enter and Space have to reach it.
+                    if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
                       e.preventDefault();
                       onSelectPane(pane);
                     } else if (e.key === "ArrowRight") {

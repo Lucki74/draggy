@@ -1,5 +1,5 @@
 import { draggyUrl } from "./appUrl";
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Icon, IconButton, Lightbox, type IconName } from "./ui";
 import { translations } from "./translations";
 import { formatSize, groupFiles, kindOf, matchesQuery } from "./fileList";
@@ -70,6 +70,8 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [spoken, setSpoken] = useState<{ path: string; text: string } | null>(null);
+  /** The open file as of now, for a read that ends after another file was opened. */
+  const openNow = useRef<string | null>(null);
   const [brokenPicture, setBrokenPicture] = useState<string | null>(null);
   const [zoomedPicture, setZoomedPicture] = useState<string | null>(null);
   const [wordFailed, setWordFailed] = useState(false);
@@ -119,20 +121,25 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
 
   const visibleCount = groups.reduce((total, group) => total + group.files.length, 0);
 
+  const showFile = (path: string | null) => {
+    openNow.current = path;
+    setOpenPath(path);
+    setPreview(null);
+  };
+
   const togglePreview = async (file: CreatedFile) => {
     if (openPath === file.path) {
-      setOpenPath(null);
-      setPreview(null);
+      showFile(null);
       return;
     }
 
-    setOpenPath(file.path);
-    setPreview(null);
+    showFile(file.path);
     setBrokenPicture(null);
     setWordFailed(false);
     if (PICTURE_EXTENSIONS.has(file.extension)) return;
 
     const outcome = await window.draggy?.readCreatedFile(file.path);
+    if (openNow.current !== file.path) return;
     if (!outcome?.success) {
       setPreview({ text: outcome?.error ?? "", truncated: false, binary: true });
       return;
@@ -162,10 +169,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     }
 
     setFiles((current) => current.filter((entry) => entry.path !== file.path));
-    if (openPath === file.path) {
-      setOpenPath(null);
-      setPreview(null);
-    }
+    if (openNow.current === file.path) showFile(null);
   };
 
   return (

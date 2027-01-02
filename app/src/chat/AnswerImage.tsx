@@ -22,7 +22,7 @@ const MIXED = /!\[[^\]\n]*\]\(<?(https?:\/\/[^\s<>)]+)>?\)\|([^|\n{}]+)$/gm;
 const escapeTitle = (title: string) => title.replace(/["\\]/g, "\\$&").replace(/[[\]]/g, "\\$&");
 
 /** Rewrites what the pattern finds, except in code. The text is parsed only when there is something to rewrite. */
-function replaceInProse(text: string, pattern: RegExp, streaming: boolean, rewrite: (...groups: string[]) => string): string {
+export function replaceInProse(text: string, pattern: RegExp, streaming: boolean, rewrite: (...groups: string[]) => string): string {
   if (text.search(pattern) < 0) return text;
   const code = codeRanges(text, streaming);
   return text.replace(pattern, (found: string, ...rest: (string | number)[]) => {

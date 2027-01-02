@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Dock } from "../ui/dock/Dock";
 import { PaneHeader } from "../ui/dock/PaneHeader";
 import { translations } from "../translations";
@@ -227,5 +227,31 @@ describe("Dock", () => {
     fireEvent.keyDown(planTab, { key: "ArrowLeft" });
     expect(onSelectPane).toHaveBeenCalledWith("file");
   });
-});
 
+  it("leaves Enter and Space on a tab's close button to the button", () => {
+    const onSelectPane = vi.fn();
+    render(
+      <Dock
+        layout={baseLayout}
+        width={450}
+        t={t}
+        paneTitles={{ plan: "Plan", file: "main.ts" }}
+        renderPane={(pane) => <div>{pane}</div>}
+        onSelectPane={onSelectPane}
+        onClosePane={() => {}}
+        onMovePane={() => {}}
+      />,
+    );
+
+    const fileTab = screen.getByRole("tab", { name: "main.ts" });
+    const close = within(fileTab).getByRole("button");
+    for (const key of ["Enter", " "]) {
+      // False means the default was prevented, and the browser then never presses the button.
+      expect(fireEvent.keyDown(close, { key }), `"${key}" on the button`).toBe(true);
+      expect(onSelectPane).not.toHaveBeenCalled();
+    }
+
+    fireEvent.keyDown(fileTab, { key: "Enter" });
+    expect(onSelectPane).toHaveBeenCalledWith("file");
+  });
+});
