@@ -15,12 +15,12 @@ let cleanedUp = false;
 const answerConsent = vi.fn(async () => ({ success: true }));
 const TITLES: Record<string, string> = { trip: "Trip to Porto", bike: "A new bike" };
 
-function Shell({ chatId = "trip" }: { chatId?: string }) {
+function Shell({ chatId = "trip", language = "en" }: { chatId?: string; language?: "en" | "fr" | "es" | "ru" }) {
   const { questions, settle } = useSiteQuestions();
-  return <BrowserConsentCards questions={questions} chatId={chatId} titleOf={(id) => TITLES[id]} onSettled={settle} t={t} />;
+  return <BrowserConsentCards questions={questions} chatId={chatId} titleOf={(id) => TITLES[id]} onSettled={settle} t={(key) => translations[language][key] || key} />;
 }
 
-const ask = (id: string, more: Partial<BrowserConsentAsk> = {}): BrowserConsentAsk => ({ id, kind: "site", host: `${id}.test`, detail: "", chatId: "trip", ...more });
+const ask = (id: string, more: Partial<BrowserConsentAsk> = {}): BrowserConsentAsk => ({ id, host: `${id}.test`, reason: { kind: "form" }, chatId: "trip", ...more });
 const card = (id: string) => screen.getAllByRole("alertdialog").find((one) => one.textContent?.includes(`${id}.test`))!;
 const button = (id: string, name: string) => within(card(id)).getByRole<HTMLButtonElement>("button", { name: t(name) });
 
@@ -48,11 +48,12 @@ describe("one question", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("names the site and offers session, once and deny", () => {
+  it("names the site and offers once first, then the session and deny", () => {
     render(<Shell />);
     act(() => push(ask("shop")));
     expect(card("shop")).toBeTruthy();
-    for (const name of ["browserConsentSession", "browserConsentOnce", "browserConsentDeny"]) expect(button("shop", name)).toBeTruthy();
+    const offered = within(card("shop")).getAllByRole("button").map((one) => one.textContent);
+    expect(offered).toEqual(["browserConsentOnce", "browserConsentSession", "browserConsentDeny"].map(t));
     expect(screen.queryByText(/always/i)).toBeNull();
   });
 
@@ -66,10 +67,26 @@ describe("one question", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("shows the reason for an action and sends deny", async () => {
+  it.each(["en", "fr", "es", "ru"] as const)("says why it asks in %s, from the kind and the button's name", (language) => {
+    render(<Shell language={language} />);
+    const kinds = ["form", "enter", "frame", "unnamed", "space"] as const;
+    act(() => {
+      push(ask("shop", { reason: { kind: "risky", name: "Buy $& ticket" } }));
+      for (const kind of kinds) push(ask(kind, { reason: { kind } }));
+    });
+    const said = screen.getAllByRole("alertdialog").map((one) => one.querySelector("p:last-of-type")!.textContent!);
+    expect(said).toHaveLength(6);
+    expect(said[0]).toContain("Buy $& ticket");
+    expect(new Set(said).size).toBe(6);
+    for (const sentence of said) {
+      expect(sentence).toMatch(/^\p{Lu}/u);
+      expect(sentence).not.toMatch(/browserReason|\{name\}/);
+    }
+  });
+
+  it("sends deny", async () => {
     render(<Shell />);
-    act(() => push(ask("shop", { kind: "action", detail: "Buy now" })));
-    expect(card("shop").textContent).toContain("Buy now");
+    act(() => push(ask("shop")));
     await act(async () => {
       fireEvent.click(button("shop", "browserConsentDeny"));
     });
@@ -119,7 +136,7 @@ describe("two chats that ask at once", () => {
     expect(button("shop", "browserConsentOnce").disabled).toBe(false);
   });
 
-  it("leaves the focus on the permission card, where an Enter would otherwise allow the site", () => {
+  it("leaves the focus on the permission card, where an Enter would otherwise allow the action", () => {
     render(
       <>
         <div tabIndex={-1} data-testid="permission" />
@@ -147,9 +164,9 @@ describe("two chats that ask at once", () => {
   it("does not let an answer meant for one question reach the next", async () => {
     render(<Shell />);
     act(() => push(ask("shop")));
-    expect(document.activeElement).toBe(button("shop", "browserConsentSession"));
+    expect(document.activeElement).toBe(button("shop", "browserConsentOnce"));
     act(() => push(ask("bank", { chatId: "bike" })));
-    expect(document.activeElement).toBe(button("shop", "browserConsentSession"));
+    expect(document.activeElement).toBe(button("shop", "browserConsentOnce"));
     // The second click of a double click, on the card that moved into the place of the answered one.
     fireEvent.click(button("bank", "browserConsentOnce"), { detail: 2 });
     expect(answerConsent).not.toHaveBeenCalled();

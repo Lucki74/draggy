@@ -9,6 +9,7 @@ use tokio::time::sleep;
 use super::cdp::Cdp;
 use super::keys;
 use super::observe::{Fail, parse_int};
+use super::safety::Reason;
 use super::{pages, safety};
 
 const MAX_REPEAT: i64 = 20;
@@ -113,7 +114,7 @@ pub async fn press_key_asking<F, Fut>(
     ask: F,
 ) -> Result<(), Fail>
 where
-    F: Fn(String) -> Fut,
+    F: Fn(Reason) -> Fut,
     Fut: Future<Output = Result<(), Fail>>,
 {
     let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
@@ -157,18 +158,22 @@ async fn focused(cdp: &impl Cdp) -> Result<Value, Fail> {
 }
 
 /// Why a click at a point of the page needs the user's word, or None for an ordinary one.
-pub async fn click_why(cdp: &impl Cdp, (x, y): (f64, f64)) -> Result<Option<String>, Fail> {
+pub async fn click_why(cdp: &impl Cdp, (x, y): (f64, f64)) -> Result<Option<Reason>, Fail> {
     let point = json!({ "x": x, "y": y });
     let pressed = pages::evaluate(cdp, &format!("({LOOK})({point})")).await?;
     Ok(safety::risky_click(&pressed))
 }
 
 /// Why Enter in the field behind `object_id` needs the user's word. The field is given the focus first, as typing does.
-pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<String, Fail> {
+/// Only a plain search is sent without it.
+pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<Option<Reason>, Fail> {
     call_on(cdp, object_id, "function() { this.focus(); }").await?;
     let focus = focused(cdp).await?;
-    Ok(safety::risky_press(keys::Activation::Enter, &focus)
-        .unwrap_or_else(|| safety::ENTER_WHY.to_owned()))
+    let why = safety::risky_press(keys::Activation::Enter, &focus);
+    if why.is_none() && !safety::is_search(&focus) {
+        return Ok(Some(Reason::Enter));
+    }
+    Ok(why)
 }
 
 /// Clicks a point on the page with a button, one to three times.
@@ -532,6 +537,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enter_in_a_field_is_asked_about_unless_it_is_a_search() {
+        for (focus, asks) in [
+            (json!({ "kind": "field", "search": true }), false),
+            (json!({ "kind": "field", "submits": "Continue" }), true),
+            // The page moved the focus to a button that is fine to press, but that is not what was looked at.
+            (
+                json!({ "kind": "control", "role": "button", "name": "Next" }),
+                true,
+            ),
+        ] {
+            let cdp = FakeCdp::default();
+            focused(&cdp, focus.clone());
+            let why = enter_why(&cdp, "obj").await.unwrap();
+            assert_eq!(why.is_some(), asks, "{focus}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_page_that_cannot_say_what_has_the_focus_gets_no_press() {
         let cdp = FakeCdp::default();
         cdp.fail("Runtime.evaluate", "gone");
@@ -563,14 +586,14 @@ mod tests {
             focused(&cdp, button(name));
         }
         let asked = std::sync::Mutex::new(Vec::new());
-        let allow = |why: String| {
+        let allow = |why: Reason| {
             asked.lock().unwrap().push(why);
             async { Ok(()) }
         };
         press_key_asking(&cdp, "Enter", None, allow).await.unwrap();
         let asked = asked.into_inner().unwrap();
         assert_eq!(asked.len(), 2);
-        assert!(asked[1].contains("Pay"));
+        assert_eq!(asked[1], Reason::Risky("Pay".to_owned()));
         assert_eq!(presses(&cdp), 1);
     }
 

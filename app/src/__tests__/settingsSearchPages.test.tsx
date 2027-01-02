@@ -98,7 +98,7 @@ describe("a setting that moved to another page", () => {
   });
 
   it.each([
-    ["chat", ["Agent browser", "Browser actions", "Trusted sites"]],
+    ["chat", ["Agent browser", "Browser actions"]],
     ["models", ["Local embedding model"]],
     ["code", ["New projects start in"]],
   ] as const)("is no longer on %s", async (tab, names) => {

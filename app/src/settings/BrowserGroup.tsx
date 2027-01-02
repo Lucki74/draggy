@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Badge, Button, ConfirmDialog, Group, Row, Toggle } from "./Controls";
 import type { AppSettings } from "../types";
-import { swallowed } from "../logger";
 import {
   BROWSER_DRIVER_FAILURE_KEYS,
   browserDriverMegabytes,
@@ -14,40 +13,6 @@ import {
 import { AgentBrowserFacts } from "../browser/AgentSetupCard";
 
 type Translate = (key: string) => string;
-
-/** Sites the user chose "always allow" for, listed so they can be taken back. */
-function TrustedSites({ t }: { t: Translate }) {
-  const [sites, setSites] = useState<string[]>([]);
-  useEffect(() => {
-    window.draggy?.browserAgent
-      ?.trustedSites()
-      .then(setSites)
-      .catch(swallowed("settings", "the main process already logged this call"));
-  }, []);
-  if (!sites.length) return null;
-  return (
-    <Row label={t("browserTrustedSites")} description={t("browserTrustedSitesHint")}>
-      <div className="flex flex-col items-start gap-1">
-        {sites.map((origin) => (
-          <div key={origin} className="flex items-center gap-2 text-[0.75rem]">
-            <span className="truncate">{origin}</span>
-            <Button
-              onClick={() => {
-                // The row goes only once the site is really forgotten, so a failed revoke stays visible.
-                window.draggy?.browserAgent
-                  .revokeSite(origin)
-                  .then(() => setSites((list) => list.filter((o) => o !== origin)))
-                  .catch(swallowed("settings", "the main process already logged this call"));
-              }}
-            >
-              {t("browserTrustedRemove")}
-            </Button>
-          </div>
-        ))}
-      </div>
-    </Row>
-  );
-}
 
 /** Chrome for Testing for the agent's browser tools on macOS and Linux. Windows drives WebView2, so it has no row. */
 export function AgentBrowserRow({ t }: { t: Translate }) {
@@ -130,7 +95,6 @@ export function BrowserGroup({ settings, onUpdate, t }: { settings: AppSettings;
           <Toggle label={t("browserActions")} checked={settings.browserActions !== false} onChange={(browserActions) => onUpdate({ browserActions })} />
         </Row>
       )}
-      <TrustedSites t={t} />
     </Group>
   );
 }

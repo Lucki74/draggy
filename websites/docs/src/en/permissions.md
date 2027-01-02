@@ -21,7 +21,13 @@ Every tool call goes through one check before it runs, built-in tools and extens
 
 **Smart** is the default. Every edit shows as a diff and can be undone. Chat, which has no project folder, runs in **Turbo** without prompts, so its commands stay in the sandbox and ask first where there is none. In Code, `Settings → Permissions → New projects start in` sets the mode a new project begins with.
 
-The browser pane asks before the agent acts on a site: **Allow once** or **Allow for this session**.
+In the browser pane the agent clicks and types on any site without asking, in every mode but **Plan only**. Draggy still asks before the agent:
+
+- presses a button that looks like it pays, sends, posts, deletes or changes who may do what
+- sends a form with Enter, and in some cases with its button. A plain search needs no question
+- presses something Draggy cannot read, such as a button without a name
+
+You can answer **Allow once**, **Allow for this session** or **Deny**. No answer within two minutes counts as no. Passwords, card numbers and one-time codes are yours to type. Draggy can miss such a button or field, so watch the agent on sites where you are signed in.
 
 ## The sandbox {#sandbox}
 

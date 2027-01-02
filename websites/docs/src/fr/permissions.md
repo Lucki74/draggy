@@ -21,7 +21,13 @@ Chaque appel d'outil passe par une vérification avant de s'exécuter, qu'il s'a
 
 **Intelligent** est le mode par défaut. Chaque modification s'affiche en diff et peut être annulée. Chat, qui n'a pas de dossier de projet, fonctionne en **Turbo** sans invite : ses commandes restent dans le bac à sable et demandent d'abord là où il n'y en a pas. Dans Code, `Paramètres → Autorisations → Les nouveaux projets démarrent en` fixe le mode dans lequel démarre un nouveau projet.
 
-Le volet du navigateur demande avant que l'agent n'agisse sur un site : **Autoriser une fois** ou **Autoriser pour cette session**.
+Dans le volet du navigateur, l'agent clique et saisit du texte sur n'importe quel site sans demander, dans tous les modes sauf **Plan seulement**. Draggy demande toujours avant que l'agent :
+
+- appuie sur un bouton qui semble payer, envoyer, publier, supprimer ou changer les droits de quelqu'un
+- envoie un formulaire avec Entrée, et dans certains cas avec son bouton. Une simple recherche ne demande rien
+- appuie sur quelque chose que Draggy ne peut pas lire, comme un bouton sans nom
+
+Vous pouvez répondre **Autoriser une fois**, **Autoriser pour cette session** ou **Refuser**. Sans réponse au bout de deux minutes, c'est non. Les mots de passe, les numéros de carte et les codes à usage unique restent à votre charge. Un tel bouton ou champ peut échapper à Draggy, alors gardez un œil sur l'agent sur les sites où vous êtes connecté.
 
 ## Le bac à sable {#sandbox}
 

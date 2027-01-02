@@ -452,8 +452,6 @@ export function installFakeDraggyApi(): FakeApi {
       onState: () => () => {},
       onConsent: () => () => {},
       answerConsent: async () => ({ success: true }),
-      trustedSites: async () => [],
-      revokeSite: async () => ({ success: true }),
     },
     cli: {
       status: async () => fake.cliLink,

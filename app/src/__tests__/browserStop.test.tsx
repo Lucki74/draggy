@@ -61,7 +61,7 @@ const browserClick = vi.fn(
   (_target: unknown, _options: unknown, caller: BrowserCaller) =>
     new Promise<BrowserResult<never>>((resolve) => {
       waiting.set(caller.stepId, resolve);
-      push({ id: `question-of-${caller.stepId}`, kind: "site", host: `${caller.chatId}.test`, detail: "", chatId: caller.chatId });
+      push({ id: `question-of-${caller.stepId}`, host: `${caller.chatId}.test`, reason: { kind: "form" }, chatId: caller.chatId });
     }),
 );
 
@@ -93,7 +93,7 @@ function manager() {
 
 const hosts = () => screen.queryAllByRole("alertdialog").map((card) => /(trip|bike)\.test/.exec(card.textContent ?? "")?.[0]);
 
-/** Two chats that each wait for the user's word about a site. */
+/** Two chats that each wait for the user's word about an action. */
 async function twoQuestions() {
   render(<Shell />);
   const runs = manager();

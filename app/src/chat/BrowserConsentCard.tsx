@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import { underLayer } from "../ui/overlays";
-import type { BrowserConsentAsk } from "../types";
+import type { BrowserConsentAsk, BrowserConsentReason } from "../types";
 
-type Choice = "session" | "once" | "deny";
+type Choice = "once" | "session" | "deny";
+
+const REASONS: Record<BrowserConsentReason["kind"], string> = {
+  risky: "browserReasonRisky",
+  form: "browserReasonForm",
+  enter: "browserReasonEnter",
+  frame: "browserReasonFrame",
+  unnamed: "browserReasonUnnamed",
+  space: "browserReasonSpace",
+};
 
 interface CardProps {
   ask: BrowserConsentAsk;
@@ -22,7 +31,7 @@ function BrowserConsentCard({ ask, from, alone, onSettled, t }: CardProps) {
   const takesFocus = useRef(alone);
 
   useEffect(() => {
-    // Only when nothing has the focus: taken from a permission card, the Enter meant for that would allow the site.
+    // Only when nothing has the focus: taken from a permission card, the Enter meant for that would allow this too.
     if (takesFocus.current && document.activeElement === document.body && !underLayer(firstChoice.current)) firstChoice.current?.focus({ preventScroll: false });
   }, []);
 
@@ -37,7 +46,9 @@ function BrowserConsentCard({ ask, from, alone, onSettled, t }: CardProps) {
     }
   };
 
-  const question = t(ask.kind === "site" ? "browserConsentSite" : "browserConsentAction");
+  const question = t("browserConsentAction");
+  const { reason } = ask;
+  const sentence = t(REASONS[reason.kind]).replace("{name}", () => (reason.kind === "risky" ? reason.name : ""));
 
   return (
     <div
@@ -50,14 +61,15 @@ function BrowserConsentCard({ ask, from, alone, onSettled, t }: CardProps) {
       {from && <p className="mb-1 truncate text-[0.8125rem] text-text-secondary">{from}</p>}
       <p className="text-[0.8125rem] text-warn">{question}</p>
       <p className="mt-2 text-[0.9375rem] font-medium text-text-primary break-all">{ask.host}</p>
-      {ask.detail && <p className="mt-1 text-[0.8125rem] text-text-secondary break-words">{ask.detail}</p>}
+      <p className="mt-1 text-[0.8125rem] text-text-secondary break-words">{sentence}</p>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button ref={firstChoice} variant="primary" size="dense" disabled={sending} onClick={(event) => answer("session", event.detail)}>
-          {t("browserConsentSession")}
-        </Button>
-        <Button variant="secondary" size="dense" disabled={sending} onClick={(event) => answer("once", event.detail)}>
+        {/* The bright button, which also takes the focus, covers this one press and no later payment on the site. */}
+        <Button ref={firstChoice} variant="primary" size="dense" disabled={sending} onClick={(event) => answer("once", event.detail)}>
           {t("browserConsentOnce")}
+        </Button>
+        <Button variant="secondary" size="dense" disabled={sending} onClick={(event) => answer("session", event.detail)}>
+          {t("browserConsentSession")}
         </Button>
         <Button variant="ghost" size="dense" className="!text-danger" disabled={sending} onClick={(event) => answer("deny", event.detail)}>
           {t("browserConsentDeny")}
@@ -76,8 +88,8 @@ interface CardsProps {
   t: (key: string) => string;
 }
 
-/** The browser agent asking to act on a site: allow for the session, allow this once, or deny. Every open question has
- * its own card above the message box, in any chat. The always-allow list lives in Settings. */
+/** The browser agent asking before it pays, deletes, sends or submits: allow once, for the session, or deny. Every open question has
+ * its own card above the message box, in any chat. */
 export default function BrowserConsentCards({ questions, chatId, titleOf, onSettled, t }: CardsProps) {
   if (questions.length === 0) return null;
 

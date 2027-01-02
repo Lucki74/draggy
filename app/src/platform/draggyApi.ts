@@ -547,8 +547,6 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       onState: (callback) => subscribe("browser-agent-state", callback),
       onConsent: (callback) => subscribe("browser-consent", callback),
       answerConsent: (id, choice) => ipc.invoke("browser-consent:answer", String(id), String(choice)),
-      trustedSites: () => ipc.invoke("browser-grants:list"),
-      revokeSite: (origin) => ipc.invoke("browser-grants:revoke", String(origin)),
     },
 
     // The pinned Chrome for Testing the agent's browser tools run in on macOS and Linux.

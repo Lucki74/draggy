@@ -47,7 +47,7 @@ use crate::browser::pages;
 use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner};
 use crate::browser::policy;
 use crate::browser::running_steps::RunningSteps;
-use crate::browser::safety::{Grants, RateLimit, Standing};
+use crate::browser::safety::{RateLimit, Reason};
 use crate::browser::session_state::{
     AgentMode, AgentSession, ControlSignal, HandoffInfo, HandoffKind, StopCause,
 };
@@ -64,8 +64,6 @@ const NAVIGATE_PACE: Duration = Duration::from_secs(2);
 const HISTORY_PACE: Duration = Duration::from_millis(300);
 const TABS_ACTION: &str = "The tabs action is list, new, select or close.";
 const HISTORY_ACTION: &str = "The history action is back, forward or reload.";
-/// The saved trusted sites, under the key the Electron build used.
-const TRUSTED_SITES_KEY: &str = "browserTrustedSites";
 /// A consent the user does not answer within this long is a no.
 const CONSENT_WAIT: Duration = Duration::from_secs(120);
 const DENY: &str = "deny";
@@ -95,7 +93,6 @@ pub struct Panes {
     labels: AtomicU64,
     observer: Arc<Observer>,
     actions: Arc<RateLimit>,
-    grants: Mutex<Option<Grants>>,
     action_sessions: Mutex<Vec<String>>,
     consents: Mutex<HashMap<String, oneshot::Sender<String>>>,
     consent_seq: AtomicU64,
@@ -133,7 +130,6 @@ impl Panes {
             labels: AtomicU64::default(),
             observer: Arc::default(),
             actions: Arc::default(),
-            grants: Mutex::default(),
             action_sessions: Mutex::default(),
             consents: Mutex::default(),
             consent_seq: AtomicU64::default(),
@@ -184,8 +180,6 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-select-option" => select_option);
     register!(registry, "browser-wait" => wait);
     register!(registry, "browser-consent:answer" => consent_answer);
-    register!(registry, "browser-grants:list" => grants_list);
-    register!(registry, "browser-grants:revoke" => grants_revoke);
     register!(registry, "browser-dialog" => answer_dialog);
     register!(registry, "browser-agent:stop" => agent_stop);
     register!(registry, "browser-agent:stop-step" => agent_stop_step);
@@ -1139,7 +1133,7 @@ async fn page_title(_webview: &Webview) -> String {
 }
 
 // The agent's page steps. Reads run straight; acting steps go through `acting`, which applies the
-// rate limit, the site gate and the after-check for a verification page.
+// rate limit and the after-check for a verification page.
 
 /// The page driver on this platform: the WebView2 pane on Windows, the agent's own Chrome elsewhere.
 #[cfg(windows)]
@@ -1332,7 +1326,7 @@ impl Caller {
     }
 }
 
-/// Runs one acting step for `caller`: the rate limit, the site gate, then the step and a check for a verification page.
+/// Runs one acting step for `caller`: the rate limit, then the step and a check for a verification page.
 async fn acting<F, Fut>(
     app: &AppHandle,
     caller: Caller,
@@ -1359,18 +1353,6 @@ where
             let before = pages::evaluate(&*cdp, SIGNATURE)
                 .await
                 .unwrap_or(Value::Null);
-            let url = before
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let allowed = tokio::select! {
-                biased;
-                signal = ended(&gate, since) => return stop_failure(signal),
-                allowed = site_gate(&gate, url) => allowed,
-            };
-            if !allowed {
-                return pages::failure("site_denied", None);
-            }
             let Some(dialogs) = dialogs_of(&gate) else {
                 return pages::failure("pane_unavailable", None);
             };
@@ -1682,15 +1664,6 @@ async fn interrupted(app: &AppHandle, since: u64) -> ControlSignal {
     let rx = app.state::<Panes>().agent.subscribe();
     signal_where(rx, since, |signal| {
         matches!(signal, ControlSignal::Takeover | ControlSignal::Stopped(_))
-    })
-    .await
-}
-
-/// Resolves once the session a step started in is over. A question to the user can stay open while they have the page.
-async fn ended(app: &AppHandle, since: u64) -> ControlSignal {
-    let rx = app.state::<Panes>().agent.subscribe();
-    signal_where(rx, since, |signal| {
-        matches!(signal, ControlSignal::Stopped(_))
     })
     .await
 }
@@ -2121,7 +2094,12 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
                     let spot = read_json(&cdp, &elements::click_target_script(index)).await?;
                     let point = point_of(&spot).ok_or_else(no_such_element)?;
                     let info = read_json(&cdp, &elements::index_info_script(index)).await?;
-                    if let Some(why) = risky_index(&info) {
+                    let why = match risky_index(&info) {
+                        // The number alone does not say whether the form is a search. What lies at the point does.
+                        Some(why) if why.only_submits() => act::click_why(&*cdp, point).await?,
+                        why => why,
+                    };
+                    if let Some(why) = why {
                         confirm(&gate, &cdp, &why).await?;
                     }
                     point
@@ -2209,8 +2187,7 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
                     ),
                 ));
             }
-            if submit {
-                let why = act::enter_why(&*cdp, &object).await?;
+            if submit && let Some(why) = act::enter_why(&*cdp, &object).await? {
                 confirm(&gate, &cdp, &why).await?;
             }
             let (value, landed) =
@@ -2228,7 +2205,7 @@ pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value,
     let gate = app.clone();
     Ok(
         acting(&app, caller, "pressing", None, move |cdp| async move {
-            let ask = |why: String| {
+            let ask = |why: Reason| {
                 let (gate, cdp) = (&gate, &cdp);
                 async move { confirm(gate, cdp, &why).await }
             };
@@ -2381,90 +2358,34 @@ fn locked<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The saved trusted sites, read from the app store.
-fn saved_trusted(app: &AppHandle) -> Vec<String> {
-    let raw = app
-        .state::<AppState>()
-        .storage
-        .handle()
-        .and_then(|store| store.get_value(TRUSTED_SITES_KEY).ok().flatten());
-    safety::parse_trusted(raw.as_deref())
-}
-
-fn save_trusted(app: &AppHandle, trusted: &[String]) {
-    let Some(store) = app.state::<AppState>().storage.handle() else {
-        return;
-    };
-    if let Ok(text) = serde_json::to_string(trusted) {
-        let _ = store.set_value(TRUSTED_SITES_KEY, &text);
-    }
-}
-
-/// Reads or changes the grants; the saved trusted sites follow any change to them.
-fn with_grants<T>(app: &AppHandle, f: impl FnOnce(&mut Grants) -> T) -> T {
-    let panes = app.state::<Panes>();
-    let mut slot = locked(&panes.grants);
-    let grants = slot.get_or_insert_with(|| Grants::new(saved_trusted(app)));
-    let before = grants.list().to_vec();
-    let out = f(&mut *grants);
-    if grants.list() != before.as_slice() {
-        save_trusted(app, grants.list());
-    }
-    out
-}
-
-/// The first thing the agent does on a site needs the user's word. Returns whether it may go on.
-async fn site_gate(app: &AppHandle, url: &str) -> bool {
-    let Some(origin) = safety::origin_of(url) else {
-        return true;
-    };
-    if with_grants(app, |g| g.standing(&origin)) != Standing::Unknown {
-        return true;
-    }
-    let host = safety::host_of(&origin);
-    match ask_consent(app, "site", &host, "").await.as_str() {
-        "always" => with_grants(app, |g| g.trust(&origin)),
-        "session" => with_grants(app, |g| g.allow_session(&origin)),
-        "once" => {}
-        _ => return false,
-    }
-    true
-}
-
-/// A click or submit that pays, deletes or sends needs the user's word unless they trust the site.
-async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
+/// A click or submit that pays, deletes or sends needs the user's word, once or for the session.
+async fn action_gate(app: &AppHandle, url: &str, why: &Reason) -> bool {
     let origin = safety::origin_of(url);
-    // A search box is asked about too, so a yes to sending a form for the session does not cover paying or deleting.
-    let granted = |origin: &str| match safety::only_submits(why) {
+    // Many harmless forms are asked about, so a yes to sending a form for the session does not cover paying or deleting.
+    let granted = |origin: &str| match why.only_submits() {
         true => format!("submit {origin}"),
         false => origin.to_owned(),
     };
     if let Some(origin) = origin.as_deref() {
-        let trusted = with_grants(app, |g| g.standing(origin) == Standing::Trusted);
         let session = locked(&app.state::<Panes>().action_sessions)
             .iter()
             .any(|o| o == origin || *o == granted(origin));
-        if trusted || session {
+        if session {
             return true;
         }
     }
     let host = safety::host_of(origin.as_deref().unwrap_or(""));
-    let choice = ask_consent(app, "action", &host, why).await;
-    if let Some(origin) = origin.as_deref() {
-        match choice.as_str() {
-            "always" => with_grants(app, |g| g.trust(origin)),
-            "session" => {
-                let panes = app.state::<Panes>();
-                locked(&panes.action_sessions).push(granted(origin));
-            }
-            _ => {}
-        }
+    let choice = ask_consent(app, &host, why).await;
+    if choice == "session"
+        && let Some(origin) = origin.as_deref()
+    {
+        locked(&app.state::<Panes>().action_sessions).push(granted(origin));
     }
-    matches!(choice.as_str(), "once" | "always" | "session")
+    matches!(choice.as_str(), "once" | "session")
 }
 
 /// Asks the user through the main window and waits for the answer. No answer in time is a deny.
-async fn ask_consent(app: &AppHandle, kind: &str, host: &str, detail: &str) -> String {
+async fn ask_consent(app: &AppHandle, host: &str, reason: &Reason) -> String {
     let panes = app.state::<Panes>().inner();
     let seq = panes.consent_seq.fetch_add(1, Ordering::Relaxed) + 1;
     let (asked, waiting) = PendingConsent::ask(panes, format!("consent-{seq}"), |id| {
@@ -2474,8 +2395,12 @@ async fn ask_consent(app: &AppHandle, kind: &str, host: &str, detail: &str) -> S
     emit(
         app,
         "browser-consent",
-        json!({ "id": asked.id, "chatId": chat, "kind": kind, "host": host, "detail": detail }),
+        json!({ "id": asked.id, "chatId": chat, "host": host, "reason": reason }),
     );
+    answer_or_deny(waiting).await
+}
+
+async fn answer_or_deny(waiting: oneshot::Receiver<String>) -> String {
     match tokio::time::timeout(CONSENT_WAIT, waiting).await {
         Ok(Ok(choice)) => choice,
         _ => DENY.to_owned(),
@@ -2528,25 +2453,13 @@ async fn consent_answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 /// Settles the consent a step is waiting on. Anything but a known choice is a deny; an unknown id is not
 /// an answer at all.
 fn answer_consent(panes: &Panes, id: &str, choice: &str) -> bool {
-    let choice = if matches!(choice, "session" | "once" | "always") {
+    let choice = if matches!(choice, "session" | "once") {
         choice
     } else {
         DENY
     };
     let sender = locked(&panes.consents).remove(id);
     sender.is_some_and(|tx| tx.send(choice.to_owned()).is_ok())
-}
-
-async fn grants_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!(with_grants(&app, |g| g.list().to_vec())))
-}
-
-async fn grants_revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let Some(origin) = args.first().and_then(Value::as_str).map(str::to_owned) else {
-        return Ok(json!({ "success": false }));
-    };
-    with_grants(&app, |g| g.revoke(&origin));
-    Ok(json!({ "success": true }))
 }
 
 pub(crate) async fn answer_dialog(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -2638,7 +2551,7 @@ fn no_such_element() -> Fail {
     Fail::new("element_not_found", "No element has that index.")
 }
 
-fn risky_index(info: &Value) -> Option<String> {
+fn risky_index(info: &Value) -> Option<Reason> {
     let role = info.get("role").and_then(Value::as_str).unwrap_or_default();
     let name = info.get("name").and_then(Value::as_str).unwrap_or_default();
     let input = info
@@ -2649,7 +2562,7 @@ fn risky_index(info: &Value) -> Option<String> {
 }
 
 /// Asks before an action that pays, deletes, sends, posts or submits. A refusal is `needs_confirmation`.
-async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> {
+async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &Reason) -> Result<(), Fail> {
     let url = page_url(cdp).await;
     if action_gate(app, &url, why).await {
         return Ok(());
@@ -3768,9 +3681,9 @@ mod tests {
         let panes = Panes::new(&std::env::temp_dir());
         let (tx, mut rx) = oneshot::channel();
         locked(&panes.consents).insert("consent-1".to_owned(), tx);
-        assert!(answer_consent(&panes, "consent-1", "bogus"));
+        assert!(answer_consent(&panes, "consent-1", "always"));
         assert_eq!(rx.try_recv().ok().as_deref(), Some(DENY));
-        assert!(!answer_consent(&panes, "consent-1", "always"));
+        assert!(!answer_consent(&panes, "consent-1", "once"));
     }
 
     #[test]
@@ -3787,8 +3700,8 @@ mod tests {
             "a step cut off mid-question clears its card"
         );
         assert!(
-            !answer_consent(&panes, "consent-1", "always"),
-            "a late Always records nothing"
+            !answer_consent(&panes, "consent-1", "session"),
+            "a late answer allows nothing"
         );
 
         let (answered, mut waiting) = PendingConsent::ask(&panes, "consent-2".to_owned(), withdraw);
@@ -3800,6 +3713,14 @@ mod tests {
             1,
             "an answered card was already taken down"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_question_nobody_answers_is_a_no() {
+        let (_open, waiting) = oneshot::channel();
+        let asked = tokio::time::Instant::now();
+        assert_eq!(answer_or_deny(waiting).await, DENY);
+        assert_eq!(asked.elapsed(), CONSENT_WAIT);
     }
 
     #[test]

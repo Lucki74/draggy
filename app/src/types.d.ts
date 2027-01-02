@@ -177,10 +177,12 @@ export interface BrowserConsentAsk {
   id: string;
   /** The chat whose model asks. */
   chatId?: string;
-  kind: "site" | "action";
   host: string;
-  detail: string;
+  reason: BrowserConsentReason;
 }
+
+/** What the step looks like it does. `name` is the start of what the page calls the button. */
+export type BrowserConsentReason = { kind: "risky"; name: string } | { kind: "form" | "enter" | "frame" | "unnamed" | "space" };
 
 /** Who runs an acting step: the chat a question about it names, and an id that a stop of the turn can name. */
 export interface BrowserCaller {
@@ -3466,9 +3468,7 @@ declare global {
         sendInput: (input: BrowserAgentInput) => Promise<{ success: boolean }>;
         onState: (callback: (state: BrowserAgentState) => void) => Unsubscribe;
         onConsent: (callback: (event: BrowserConsentEvent) => void) => Unsubscribe;
-        answerConsent: (id: string, choice: "session" | "once" | "always" | "deny") => Promise<{ success: boolean }>;
-        trustedSites: () => Promise<string[]>;
-        revokeSite: (origin: string) => Promise<{ success: boolean }>;
+        answerConsent: (id: string, choice: "once" | "session" | "deny") => Promise<{ success: boolean }>;
       };
 
 

@@ -81,17 +81,43 @@
   const button = form && Array.from(el.getRootNode().querySelectorAll('button, input')).find((other) =>
     other.form === form && ['submit', 'image'].includes(other.type));
   const submits = button ? { submits: nameOf(button) } : {};
+  // Some searches say so only in the address they open. One that is just the page's own says nothing.
+  const opensSearch = () => {
+    const from = button && button.hasAttribute('formaction') ? button.getAttribute('formaction') : form.getAttribute('action');
+    const action = (from || '').trim();
+    if (!action || '?#'.includes(action[0])) return false;
+    let opens = null;
+    try { opens = new URL(action, el.baseURI); } catch { return false; }
+    return ['http:', 'https:'].includes(opens.protocol) && /\/search\/?$/.test(opens.pathname);
+  };
+  // A field without a name is never sent, and nobody types in one that is not drawn. Bing's form holds two such fields.
+  const isLeftOut = (part) => {
+    if (part.getAttribute('name')) return false;
+    for (let at = part; at; at = at.parentElement) if (getComputedStyle(at).display === 'none') return true;
+    return false;
+  };
+  // The one field of a form that says it is a search and posts nothing. A second field could carry a message.
+  const searchBox = () => {
+    const says = 'search, [role~="search"]';
+    const notTyped = ['hidden', 'checkbox', 'radio', 'submit', 'image', 'button', 'reset'];
+    const typed = Array.from(form.elements).filter((part) => part.tagName === 'TEXTAREA' || (part.tagName === 'INPUT' && !notTyped.includes(part.type))).filter((part) => !isLeftOut(part));
+    const methods = [form.getAttribute('method'), button && button.getAttribute('formmethod')].filter(Boolean);
+    if (typed.length !== 1 || methods.some((method) => method.toLowerCase() !== 'get')) return null;
+    return typed[0].type === 'search' || typed[0].matches('[role~="searchbox"]') || form.closest(says) || opensSearch() ? typed[0] : null;
+  };
+  const box = form && searchBox();
+  const search = box && (el === box || el === button) ? { search: true } : {};
   const tag = el.tagName;
   const type = String(el.type || '').toLowerCase();
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return { kind: 'field', ...submits };
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return { kind: 'field', ...submits, ...search };
   const name = named(el);
   if (tag === 'INPUT') {
     if (type === 'checkbox' || type === 'radio') return { kind: 'toggle', role: 'checkbox', ...name, ...submits };
-    if (type === 'submit' || type === 'image') return { kind: 'control', role: 'button', ...name, inputType: 'submit' };
+    if (type === 'submit' || type === 'image') return { kind: 'control', role: 'button', ...name, inputType: 'submit', ...search };
     if (type === 'button' || type === 'reset') return { kind: 'control', role: 'button', ...name };
-    return { kind: 'field', ...submits };
+    return { kind: 'field', ...submits, ...search };
   }
-  if (tag === 'BUTTON') return { kind: 'control', role: 'button', ...name, inputType: type === 'submit' && el.form ? 'submit' : '' };
+  if (tag === 'BUTTON') return { kind: 'control', role: 'button', ...name, inputType: type === 'submit' && el.form ? 'submit' : '', ...search };
   if (tag === 'SUMMARY') return { kind: 'control', role: 'button', ...name };
   const role = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
   if (['button', 'link', 'menuitem', 'checkbox', 'switch', 'tab', 'option'].includes(role)) return { kind: 'control', role, ...name };
