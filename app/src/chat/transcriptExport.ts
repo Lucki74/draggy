@@ -627,8 +627,12 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   pre, .prose table { overflow: visible; }
   /* The PDF export's own styles color the headings and draw lines around the cells. */
   h1, h2, h3, h4 { font-family: inherit; color: inherit; }
-  /* Room below the last line could take one more, empty page. */
-  footer { padding-bottom: 0; }
+  /* At the end, the date or the room below the last line could take one more page for itself. So the date goes to the top. */
+  main { position: relative; padding-top: 14px; }
+  footer { position: absolute; top: 0; padding: 0; border: 0; font-size: 11px; line-height: 14px; }
+  .timeline, .ev:last-child .ct { padding-bottom: 0; }
+  /* Closed, it is a line that says nothing, and it could be the only one on the last page. */
+  .metrics:not([open]) { display: none; }
   /* Every table as paperTables.ts laid it out. With fixed columns none can run off the page, whatever its size. */
   .prose table { display: table; table-layout: fixed; width: min(100%, var(--width)); font-size: var(--letters); }
   .prose :is(th, td) { padding: 5px var(--padding); }
@@ -689,7 +693,7 @@ function htmlNotes(body: Body): string {
 function htmlMetrics(body: Body): string {
   if (body.metrics.length === 0) return "";
   const rows = body.metrics.map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`).join("");
-  return `<details class="fold"><summary>Metrics</summary><div class="inner"><dl class="fields">${rows}</dl></div></details>`;
+  return `<details class="fold metrics"><summary>Metrics</summary><div class="inner"><dl class="fields">${rows}</dl></div></details>`;
 }
 
 /** Short enough to stay on one sheet of paper, with a picture or two. */
