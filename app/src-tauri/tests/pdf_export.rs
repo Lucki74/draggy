@@ -1,11 +1,17 @@
-//! Exports PDFs through the app's real hidden window on macOS, where WebKit loads and prints them. WebKit needs the
-//! main thread, which the test harness keeps for itself, so this target has its own `main`.
+//! Exports PDFs through the app's real hidden window on macOS and Linux, where WebKit loads and prints them. WebKit
+//! needs the main thread, which the test harness keeps for itself, so this target has its own `main`. On Linux it also
+//! needs a display, so it runs only when asked: `DRAGGY_PDF_TEST=1 xvfb-run -a cargo test --test pdf_export`.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn main() {}
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DRAGGY_PDF_TEST").is_none() {
+        println!("pdf_export: skipped, DRAGGY_PDF_TEST is not set");
+        return;
+    }
     // Without the harness nobody else reads the arguments, and these cases take many seconds.
     let mut arguments =
         std::env::args()
@@ -35,14 +41,21 @@ fn main() {
     }
     // In the target folder, because WebKit's own processes may put a file back after the folder is removed.
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("temp home");
-    // SAFETY: nothing else runs yet. It keeps the web view's storage out of the real Library folder.
-    unsafe { std::env::set_var("CFFIXED_USER_HOME", home.path()) };
+    // SAFETY: nothing else runs yet. It keeps the web view's storage out of the user's real folders.
+    unsafe {
+        for name in ["CFFIXED_USER_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+            std::env::set_var(name, home.path());
+        }
+    }
     let mut context = draggy_win::context();
     context.config_mut().app.windows.clear();
-    let mut app = tauri::Builder::default()
+    let app = tauri::Builder::default()
         .build(context)
         .expect("the app builds");
+    #[cfg(target_os = "macos")]
+    let mut app = app;
     // Set before the app starts, which would otherwise take the focus from whoever is working.
+    #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     // A case that panics or hangs must fail the test, not leave it running.
     let left_behind = home.path().to_owned();
@@ -70,7 +83,7 @@ fn main() {
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 mod export {
     use std::net::TcpListener;
     use std::ops::RangeInclusive;
@@ -98,10 +111,15 @@ mod export {
             }
         }
         for (name, page, expected) in paged() {
+            #[cfg(target_os = "linux")]
+            if linux::DIFFERENT.contains(&name) {
+                continue;
+            }
             if let Err(why) = prints_in_pages(app, folder, &page, &expected).await {
                 failures.push(format!("{name}: {why}"));
             }
         }
+        #[cfg(target_os = "macos")]
         for (name, page, reason) in REFUSED {
             match write_pdf(app, &folder.join("refused.pdf"), page).await {
                 Err(why) if why.contains(reason) => {}
@@ -113,6 +131,28 @@ mod export {
         }
         if let Err(why) = exports_at_once(app, folder).await {
             failures.push(format!("exports at once: {why}"));
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::every_page_is_printed(app, folder).await {
+            failures.push(format!("a long document: {why}"));
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::gtk_settings_come_back(app, folder).await {
+            failures.push(format!("GTK's settings: {why}"));
+        }
+        #[cfg(target_os = "linux")]
+        for (name, page, wanted) in linux::KEPT {
+            if let Err(why) = linux::keeps(app, folder, page, wanted).await {
+                failures.push(format!("{name}: {why}"));
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::recent_files_stay_as_they_are(app, folder).await {
+            failures.push(format!("the desktop's recent files: {why}"));
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::a_lost_page_is_an_error(app, folder).await {
+            failures.push(format!("a page whose process ends: {why}"));
         }
         failures
     }
@@ -127,7 +167,8 @@ mod export {
                 .await
                 .map_err(|error| format!("export {turn}: {error}"))?;
         }
-        // An export that misses the end of its window waits five seconds for it, which is a minute for all of them.
+        // Five seconds of waiting in each is a minute for all of them. On macOS an export that misses the end of its
+        // window waits that long for it, on Linux one that asks a desktop that does not answer for its theme.
         match started.elapsed() {
             took if took < Duration::from_secs(40) => Ok(()),
             took => Err(format!("they took {took:?}")),
@@ -250,6 +291,12 @@ mod export {
     fn pages_in(bytes: &[u8]) -> usize {
         squeezed(bytes).matches("/Type/Page/").count()
     }
+
+    /// The size of a page as the file says it. GTK rounds it to whole points.
+    #[cfg(target_os = "macos")]
+    const A4: &str = "/MediaBox[00595.44841.68]";
+    #[cfg(target_os = "linux")]
+    const A4: &str = "/MediaBox[00595842]";
 
     /// How many pages a document must fill, and text that must be on them once, spaces aside.
     struct Expected {
@@ -862,7 +909,7 @@ mod export {
         if !raw.contains(&format!("({pages}/{pages})")) {
             return Err("the last page has no number".to_owned());
         }
-        if raw.matches("/MediaBox[00595.44841.68]").count() != pages {
+        if raw.matches(A4).count() != pages {
             return Err("not every page is A4".to_owned());
         }
         // A link within the page leads nowhere yet, and must not lead to some other part of the file.
@@ -896,6 +943,7 @@ mod export {
     }
 
     /// Pages that would lose something on paper, and what the reason must say.
+    #[cfg(target_os = "macos")]
     const REFUSED: [(&str, &str, &str); 4] = [
         (
             "a page without end",
@@ -918,4 +966,176 @@ mod export {
             "three times as wide",
         ),
     ];
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use draggy_documents::office_pdf::read_pdf;
+        use gtk::prelude::{GtkSettingsExt as _, RecentManagerExt as _};
+        use tauri::Manager as _;
+        use webkit2gtk::WebViewExt as _;
+
+        use super::*;
+
+        /// WebKitGTK cuts the pages itself, and these come out with breaks in other places or without what sticks out.
+        pub const DIFFERENT: [&str; 23] = [
+            "a long document",
+            "page breaks between boxes stacked by a flex layout",
+            "a margin that reaches over the foot of the page",
+            "columns of the page's own that need several sheets",
+            "empty space that reaches over the foot of the page",
+            "a bar that the page cuts off at the side",
+            "a box that sticks out at the left",
+            "a margin at the foot of a page with a gradient",
+            "a chart that fills the rest of the window",
+            "a page break beside a side bar",
+            "a chart in a column with a height of its own",
+            "boxes with margins, stacked by a flex layout",
+            "cards stacked by a flex layout",
+            "centred boxes with margins at their sides",
+            "headings in a row",
+            "a page break in a box that has nothing to scroll",
+            "a page break in a row of a grid",
+            "boxes stacked by a flex layout on a page with a zoom",
+            "text far off the screen",
+            "zoom:1.5",
+            "writing-mode:vertical-rl",
+            "position:absolute;left:300px",
+            "transform:rotate(90deg)",
+        ];
+
+        pub async fn every_page_is_printed(app: &AppHandle, folder: &Path) -> Result<(), String> {
+            let mut content =
+                "# Quarterly report\n\nПривет, café.\n\nThe first office files it.\n".to_owned();
+            for line in 1..=120 {
+                content.push_str(&format!("\nParagraph number {line} of the report.\n"));
+            }
+            let path = folder.join("a name with spaces é.pdf");
+            write_pdf(app, &path, &content).await?;
+            let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+            let text = read_pdf(&bytes).map_err(|error| error.to_string())?;
+            for wanted in [
+                "Quarterly report",
+                "Привет, café.",
+                // Joined letters would lose their text.
+                "The first office files it.",
+                "Paragraph number 120 of the report.",
+                "--- Page 2 ---",
+            ] {
+                if !text.contains(wanted) {
+                    return Err(format!("{wanted:?} is missing from:\n{text}"));
+                }
+            }
+            let pages: Vec<&str> = text.split("--- Page ").skip(1).collect();
+            for (index, page) in pages.iter().enumerate() {
+                let number = format!("{} / {}", index + 1, pages.len());
+                if !page.contains(&number) {
+                    return Err(format!("{number:?} is missing from:\n{page}"));
+                }
+            }
+            Ok(())
+        }
+
+        /// Pages, and a text in each that must be on paper.
+        pub const KEPT: [(&str, &str, &str); 2] = [
+            (
+                "text for a browser without scripts",
+                "<html><body><p>text</p><noscript><p>Without scripts.</p></noscript></body></html>",
+                "Without scripts.",
+            ),
+            (
+                "a wide table on a page that names a form like a part of the document",
+                "<html><body><form name=images></form><form name=querySelectorAll></form><table><tr>\
+                 <td style='min-width:1600px'>first</td><td>Rightmost</td></tr></table></body></html>",
+                "Rightmost",
+            ),
+        ];
+
+        pub async fn keeps(
+            app: &AppHandle,
+            folder: &Path,
+            page: &str,
+            wanted: &str,
+        ) -> Result<(), String> {
+            let path = folder.join("kept.pdf");
+            write_pdf(app, &path, page).await?;
+            let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+            let text = read_pdf(&bytes).map_err(|error| error.to_string())?;
+            match text.contains(wanted) {
+                true => Ok(()),
+                false => Err(format!("{wanted:?} is missing from:\n{text}")),
+            }
+        }
+
+        /// WebKit lays a page out in a process of its own. Printing one whose process had ended took the app with it.
+        pub async fn a_lost_page_is_an_error(app: &AppHandle, folder: &Path) -> Result<(), String> {
+            let path = folder.join("lost.pdf");
+            let export = {
+                let (app, path) = (app.clone(), path.clone());
+                tauri::async_runtime::spawn(async move { write_pdf(&app, &path, "# Title").await })
+            };
+            while !export.inner().is_finished() {
+                for (label, window) in app.webview_windows() {
+                    if label.starts_with("pdf-writer") {
+                        let _ = window
+                            .with_webview(|platform| platform.inner().terminate_web_process());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            match export.await.map_err(|error| error.to_string())? {
+                Err(why) if why.contains("WebKit stopped") => {}
+                other => return Err(format!("{other:?}")),
+            }
+            write_pdf(app, &path, "# Title").await
+        }
+
+        /// GTK lists what it printed, and that file is gone once the export is written.
+        pub async fn recent_files_stay_as_they_are(
+            app: &AppHandle,
+            folder: &Path,
+        ) -> Result<(), String> {
+            write_pdf(app, &folder.join("recent.pdf"), "# Title").await?;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            app.run_on_main_thread(move || {
+                let items = gtk::RecentManager::default().map(|manager| manager.items());
+                let _ = tx.send(items.map_or(0, |items| items.len()));
+            })
+            .map_err(|error| error.to_string())?;
+            match rx.await.map_err(|error| error.to_string())? {
+                0 => Ok(()),
+                count => Err(format!("{count} were added")),
+            }
+        }
+
+        /// They are the whole app's, so exports that overlap must not leave their own values in them.
+        pub async fn gtk_settings_come_back(app: &AppHandle, folder: &Path) -> Result<(), String> {
+            let before = settings(app, Some("file,draggy-test")).await?;
+            exports_at_once(app, folder).await?;
+            match settings(app, None).await? {
+                after if after == before => Ok(()),
+                after => Err(format!("they were {before:?} and are {after:?}")),
+            }
+        }
+
+        /// Sets the print backends if `backends` is given, and answers what they and the hinting are then.
+        async fn settings(
+            app: &AppHandle,
+            backends: Option<&'static str>,
+        ) -> Result<(Option<String>, i32), String> {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            app.run_on_main_thread(move || {
+                let Some(settings) = gtk::Settings::default() else {
+                    return;
+                };
+                if backends.is_some() {
+                    settings.set_gtk_print_backends(backends);
+                }
+                let now = settings.gtk_print_backends().map(Into::into);
+                let _ = tx.send((now, settings.gtk_xft_hinting()));
+            })
+            .map_err(|error| error.to_string())?;
+            rx.await.map_err(|error| error.to_string())
+        }
+    }
 }

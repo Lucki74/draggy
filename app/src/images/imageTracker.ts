@@ -27,7 +27,7 @@ export interface TrackedImage {
   dataUrl?: string;
 }
 
-function dataUrlOf(file: Attachment): string | null {
+export function dataUrlOf(file: Attachment): string | null {
   if (!file.type.startsWith("image/") || !file.content) return null;
   return file.content.startsWith("data:") ? file.content : `data:${file.type};base64,${file.content}`;
 }
