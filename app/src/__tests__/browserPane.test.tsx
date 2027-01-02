@@ -359,6 +359,60 @@ describe("BrowserPane", () => {
     ]);
   });
 
+  /** What an input method does with the field that has the focus: it writes, and at the end it says so. */
+  const compose = (field: HTMLTextAreaElement, steps: string[]) => {
+    fireEvent.compositionStart(field);
+    for (const step of steps) {
+      fireEvent.keyDown(field, { key: "Process", keyCode: 229 });
+      fireEvent.input(field, { target: { value: step }, isComposing: true });
+    }
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+    fireEvent.compositionEnd(field);
+  };
+  const takeOver = async () => {
+    render(<BrowserPane t={t} />);
+    await act(async () => pushAgent({ ...AGENT, mode: "takeover" }));
+    const viewport = screen.getByRole("application", { name: t("browserAgentViewport") });
+    fireEvent.click(viewport.querySelector("img") as HTMLImageElement, { clientX: 1000, clientY: 380 });
+    await act(async () => {});
+    sendInput.mockClear();
+    return document.activeElement as HTMLTextAreaElement;
+  };
+
+  it("relays accents and other scripts whole, once the input method is done with them", async () => {
+    const field = await takeOver();
+    fireEvent.keyDown(field, { key: "Dead" });
+    compose(field, ["´", "é"]);
+    compose(field, ["n", "に", "にほ", "日本"]);
+    fireEvent.keyDown(field, { key: "Enter" });
+    // An emoji picker or dictation writes without composing.
+    fireEvent.input(field, { target: { value: "🙂" } });
+    await act(async () => {});
+    expect(sendInput.mock.calls).toEqual([
+      [{ kind: "type", text: "é" }],
+      [{ kind: "type", text: "日本" }],
+      [{ kind: "key", key: "Enter" }],
+      [{ kind: "type", text: "🙂" }],
+    ]);
+  });
+
+  it("relays nothing when the input method is cancelled", async () => {
+    const field = await takeOver();
+    compose(field, ["に", ""]);
+    await act(async () => {});
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", { kind: "type", text: "@" }],
+    ["Mozilla/5.0 (X11; Linux x86_64)", { kind: "key", key: "Alt+@" }],
+  ])("reads Option as part of the character on a Mac only (%s)", async (agent, input) => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+    fireEvent.keyDown(await takeOver(), { key: "@", altKey: true });
+    await act(async () => {});
+    expect(sendInput.mock.calls).toEqual([[input]]);
+  });
+
   it("stops the agent on Esc from its page without reaching the dock", async () => {
     const dock = vi.fn();
     window.addEventListener("keydown", dock);
