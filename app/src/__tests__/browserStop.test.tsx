@@ -4,6 +4,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import type { AgentHost, AgentRequest, AgentResult } from "../agent/agentLoop";
 import type { TaskHost } from "../agent/taskManager";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
+import { translations } from "../translations";
 import type { BrowserCaller, BrowserConsentEvent, BrowserResult, ChatSession } from "../types";
 
 /** Stopping a turn, or deleting its chat, takes down the question its browser step has open, and no other. */
@@ -67,7 +68,7 @@ const browserClick = vi.fn(
 
 function Shell() {
   const { questions, settle } = useSiteQuestions();
-  return <BrowserConsentCards questions={questions} chatId="trip" titleOf={(id) => id} onSettled={settle} t={(key) => key} />;
+  return <BrowserConsentCards questions={questions} chatId="trip" titleOf={(id) => id} onSettled={settle} t={(key) => translations.en[key]} />;
 }
 
 function manager() {
