@@ -1,4 +1,6 @@
 # Runs one command as root and ends it when Draggy goes away or the time is up.
+# Only the system's own folders, never one that the user's programs can write to.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 token=$1 leash=$2 limit=$3 folder=$4 command=$5 until=$6
 echo "$token start"
 # A password prompt can outlive Draggy. After `until` the leash's number may belong to another program.
