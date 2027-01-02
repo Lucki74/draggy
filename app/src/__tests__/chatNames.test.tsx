@@ -156,14 +156,14 @@ describe("the name of a new chat", () => {
     expect(row("Lisbon Kids Trip")).toBe(false);
   });
 
-  it("gives way to another chat", async () => {
+  it("still comes when another chat is opened meanwhile", async () => {
     await open();
     await send(QUESTION);
     await asking();
     await act(async () => screen.getAllByRole("button", { name: /new chat/i })[0].click());
-    expect(signal?.aborted).toBe(true);
+    expect(signal?.aborted).toBe(false);
     await act(async () => give("Lisbon Kids Trip"));
-    expect(row(FIRST_NAME)).toBe(true);
+    expect(row("Lisbon Kids Trip")).toBe(true);
   });
 
   it.each<[string, Partial<AgentResult>]>([

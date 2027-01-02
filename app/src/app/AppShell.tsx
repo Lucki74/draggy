@@ -1063,10 +1063,11 @@ export default function AppShell({
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
   useChatNames({
     chatId: currentChatId,
-    session: currentSession,
-    running: runs.running,
     model: turnModel ?? "",
-    turn: { settings: { ...effectiveSettings, projectInstructions: projectInstructions(active.id) }, environment, workspaceId: active.id },
+    sessions: store.sessions,
+    running: runs.running,
+    enabled: settings.nameChats !== false,
+    turnBaseOf: runs.turnBaseOf,
     updateSession: store.updateSession,
     t,
   });

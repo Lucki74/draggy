@@ -73,6 +73,7 @@ export interface AgentRuns {
   dismissOutOfContext: (chatId: string) => void;
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   setChatContext: TaskManager["setChatContext"];
+  turnBaseOf: TaskManager["turnBaseOf"];
   setProjectMode?: TaskManager["setProjectMode"];
   getQueues?: TaskManager["queues"];
   keepDevices?: TaskManager["keepDevices"];
@@ -231,6 +232,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,
+      turnBaseOf: manager.turnBaseOf,
       setProjectMode: manager.setProjectMode,
       getQueues: manager.queues,
       keepDevices:
