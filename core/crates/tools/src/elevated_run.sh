@@ -7,7 +7,8 @@ if ! kill -0 "$leash" 2>/dev/null || [ "$(date +%s)" -gt "$until" ]; then
 fi
 cd -- "$folder" 2>&1 || { echo; echo "$token end 1 0"; exit; }
 # The output passes through this cat, so that the script can close it whoever still writes there.
-{ pipe=$(mktemp -d) && mkfifo "$pipe/out"; } 2>&1 || { echo; echo "$token end 1 0"; exit; }
+# Nobody else can swap a folder in /tmp, as they could in a TMPDIR of their own.
+{ pipe=$(mktemp -d /tmp/draggy.XXXXXXXXXX) && mkfifo "$pipe/out"; } 2>&1 || { echo; echo "$token end 1 0"; exit; }
 exec 2>/dev/null
 cat <"$pipe/out" &
 output=$!

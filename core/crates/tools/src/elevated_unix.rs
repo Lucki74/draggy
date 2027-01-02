@@ -342,6 +342,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_script_does_not_depend_on_the_users_folder_for_temporary_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (leash, folder) = (leash(), dir.path().display().to_string());
+        let id = leash.id().expect("runs").to_string();
+        let (program, args) =
+            RootPrompt::Skipped.call(&[TOKEN, &id, "60", &folder, "echo ok", &clock(PROMPT_TIME)]);
+        let gone = dir.path().join("gone").into_os_string();
+        let options = SpawnOptions {
+            cwd: None,
+            env: Some(vec![
+                ("PATH".into(), "/usr/bin:/bin".into()),
+                ("TMPDIR".into(), gone),
+            ]),
+            timeout: Duration::from_secs(30),
+            cancel: CancelToken::new(),
+            merge_output: false,
+            capture: OUTPUT_LIMITS,
+        };
+        let output = spawn::run(program, &args, options).await.expect("runs");
+        let (text, ended) = marks(TOKEN, output.stdout).expect("started");
+        assert_eq!(
+            (ended, text.head.as_str()),
+            (Some(RootEnded::Exit(0)), "ok\n")
+        );
+    }
+
+    #[tokio::test]
     async fn a_stop_ends_the_command_through_the_script_alone() {
         let dir = tempfile::tempdir().expect("temp dir");
         for command in ["echo $$; sleep 60", "sleep 60 & echo $!"] {
