@@ -7,7 +7,7 @@ export interface ProjectFiles {
   whole: { name: string; text: string }[];
   /** Too long to send, and indexed for `search_library`. */
   searched: string[];
-  /** Too long to send, and not indexed. */
+  /** Too long to send and not indexed, or not readable. */
   unread: string[];
 }
 
@@ -18,6 +18,8 @@ export interface ProjectFile {
   searchable: boolean;
   /** Longer than Draggy reads, so only its first part counts. */
   cut: boolean;
+  /** Its text can't be read right now. */
+  unreadable?: boolean;
 }
 
 /** Why a file was not taken. */
@@ -48,6 +50,6 @@ export function renderProjectFiles(files: ProjectFiles, canSearch: boolean): str
   const unread = canSearch ? files.unread : [...files.searched, ...files.unread];
   if (searched.length) parts.push(`Too long to show here. Look things up in them with search_library: ${searched.join(", ")}`);
   if (unread.length)
-    parts.push(`Too long to show here, and not searchable yet. If the question needs one of them, say that you cannot read it: ${unread.join(", ")}`);
+    parts.push(`Not shown here, and not searchable. If the question needs one of them, say that you cannot read it: ${unread.join(", ")}`);
   return parts.length ? `${INTRO}\n\n${parts.join("\n\n")}` : null;
 }

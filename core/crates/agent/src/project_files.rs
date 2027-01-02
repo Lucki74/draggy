@@ -15,7 +15,7 @@ pub struct ProjectFiles {
     pub whole: Vec<ProjectFile>,
     /// Too long to send, and indexed for `search_library`.
     pub searched: Vec<String>,
-    /// Too long to send, and not indexed.
+    /// Too long to send and not indexed, or not readable.
     pub unread: Vec<String>,
 }
 
@@ -47,7 +47,7 @@ pub fn render_project_files(files: &ProjectFiles, can_search: bool) -> Option<St
     if !unread.is_empty() {
         let names: Vec<&str> = unread.into_iter().map(String::as_str).collect();
         parts.push(format!(
-            "Too long to show here, and not searchable yet. If the question needs one of them, say that you cannot read it: {}",
+            "Not shown here, and not searchable. If the question needs one of them, say that you cannot read it: {}",
             names.join(", ")
         ));
     }

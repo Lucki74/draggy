@@ -62,6 +62,7 @@ async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
                         "whole": file.whole,
                         "searchable": indexed.contains(&file.name),
                         "cut": file.chars >= DOCUMENT_TEXT_LIMIT,
+                        "unreadable": file.unreadable,
                     })
                 })
                 .collect();

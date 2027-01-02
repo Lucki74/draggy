@@ -507,6 +507,13 @@ describe("a project's files", () => {
     expect(within(listing()).queryByRole("button", { name: words.makeSearchable })).toBeNull();
   });
 
+  it("say when one can't be read, and offer no preparing for it", async () => {
+    files = [kept("scan.pdf", { whole: false, unreadable: true })];
+    await openThesis();
+    expect(await within(listing()).findByText(words.projectFileUnreadable)).toBeTruthy();
+    expect(within(listing()).queryByRole("button", { name: words.makeSearchable })).toBeNull();
+  });
+
   it("say that long ones aren't read while the Library is off", async () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", libraryEnabled: false }));
     files = [kept("long interviews.pdf", { whole: false, searchable: true })];

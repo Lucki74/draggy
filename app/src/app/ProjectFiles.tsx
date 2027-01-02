@@ -121,7 +121,7 @@ export function ProjectFiles({ ref, projectId, model, fixedContext, embedModel, 
     setRefused(problems);
     const listed = await refresh();
     setAdding(false);
-    if (libraryOn && !download && listed?.folder && listed.files?.some((file) => !file.whole && !file.searchable)) await index(listed.folder);
+    if (libraryOn && !download && listed?.folder && listed.files?.some((file) => !file.whole && !file.searchable && !file.unreadable)) await index(listed.folder);
   };
 
   useImperativeHandle(ref, () => ({
@@ -146,11 +146,12 @@ export function ProjectFiles({ ref, projectId, model, fixedContext, embedModel, 
   };
 
   const noteFor = (file: ProjectFile) => {
+    if (file.unreadable) return t("projectFileUnreadable");
     if (!file.whole && !(file.searchable && libraryOn)) return t("projectFileUnread");
     if (file.cut) return t("projectFileCut");
     return file.whole ? "" : t("projectFileSearched");
   };
-  const waiting = files.some((file) => !file.whole && !file.searchable);
+  const waiting = files.some((file) => !file.whole && !file.searchable && !file.unreadable);
   const problems = [...refused, ...(error ? [error] : [])];
 
   return (
@@ -188,7 +189,7 @@ export function ProjectFiles({ ref, projectId, model, fixedContext, embedModel, 
         <PullProgress state={pull} t={t} />
       ) : progress ? (
         <ProgressLine className="mt-2" progress={progress.total > 0 ? progress.current / progress.total : undefined} label={t("indexing")} />
-      ) : !libraryOn && files.some((file) => !file.whole) ? (
+      ) : !libraryOn && files.some((file) => !file.whole && !file.unreadable) ? (
         <p className="mt-1 text-[0.75rem] leading-4 text-text-secondary">{t("projectFilesLibraryOff")}</p>
       ) : (
         waiting && (
