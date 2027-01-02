@@ -76,6 +76,20 @@ test("each search index lists every page of its language", () => {
   }
 });
 
+test("the search index has the text of a page to its end", () => {
+  for (const lang of ["en", "fr", "es", "ru"]) {
+    // The build adds cards to the home page that lead to other pages, so its text is found there.
+    const entries = JSON.parse(read(join(base, `search-${lang}.json`))).filter((entry) => !["/", `/${lang}`].includes(entry.u));
+    for (const entry of entries) {
+      const [, page] = withoutCode(read(join(base, `${entry.u}.html`))).match(/<main\b([^]*?)<\/main>/);
+      for (const [, text] of page.matchAll(/<p>([^<]{40,})<\/p>/g)) {
+        const words = text.replace(/&\w+;|&#\d+;/g, " ").match(/\p{L}{4,}/gu) ?? [];
+        for (const word of words) assert.ok(entry.x.includes(word), `${entry.u}: "${word}" cannot be found`);
+      }
+    }
+  }
+});
+
 test("stylesheets, scripts and shots carry a version that matches the file", () => {
   const assets = [/<link rel="stylesheet" href="([^"]+)"/g, /<script src="([^"]+)"/g, /srcset="([^"]+)"/g, /<img src="(\/assets\/img\/[^"]+)"/g];
   for (const file of pages) {
