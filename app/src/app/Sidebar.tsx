@@ -800,7 +800,13 @@ export function Sidebar({
                 }}
                 onMoveCancelled={() => setProjectFor(null)}
                 chatCount={(id) => chatsByProject.get(id)?.length ?? 0}
-                onDelete={onDeleteChatProject}
+                onDelete={
+                  onDeleteChatProject &&
+                  ((id, withChats) => {
+                    nextRow.current = "";
+                    onDeleteChatProject(id, withChats);
+                  })
+                }
                 onCreate={(name) => {
                   void onNewChatProject(name, projectFor ? [projectFor] : undefined);
                   setProjectFor(null);
