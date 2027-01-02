@@ -403,6 +403,14 @@ describe("a server somewhere else", () => {
       expect(signIn).toHaveBeenCalledWith("tickets");
     });
 
+    it("counts a single tool as one", async () => {
+      const one = { ...state("ready"), tools: [{ name: "find" }] };
+      stubBridge({ reach: async () => ({ success: true, state: one }) });
+      render(<RemoteServers config={config} enabled={["tickets"]} t={t} onChanged={() => {}} />);
+      await vi.waitFor(() => expect(row()).toContain("Connected · 1 tool"));
+      expect(row()).not.toContain("1 tools");
+    });
+
     it("does not show the last answer of a deleted server under a new one of the same name", async () => {
       stubBridge({
         reach: async () => ({ success: true, state: state("error", REFUSED) }),

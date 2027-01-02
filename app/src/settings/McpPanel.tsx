@@ -8,7 +8,7 @@ import { SegmentedControl } from "../ui/SegmentedControl";
 import type { StatusKind } from "../ui/StatusDot";
 import { localDescription } from "../extensions/descriptions";
 import { ExtensionList, ExtensionRow } from "../extensions/ExtensionRow";
-import { fill } from "../onboarding/text";
+import { counted, fill } from "../onboarding/text";
 import { Toggle } from "./Controls";
 import { ListUnread } from "./ListUnread";
 import { addServer } from "./addServer";
@@ -100,7 +100,9 @@ function statusOf(
   t: (key: string) => string,
 ): { kind: StatusKind; text: string } {
   if (busy) return { kind: "idle", text: t(on ? "serverStarting" : "serverStopping") };
-  if (live?.status === "ready") return { kind: "ok", text: `${t("serverRunning")} · ${live.tools.length} ${t("mcpTools")}` };
+  if (live?.status === "ready") {
+    return { kind: "ok", text: `${t("serverRunning")} · ${counted(live.tools.length, t("mcpToolCount_one"), t("mcpToolCount_other"))}` };
+  }
   if (live?.status === "error") return { kind: "danger", text: t("serverFailed") };
   if (on && missing.length > 0) return { kind: "warn", text: t("serverNeedsSetup") };
   if (on) return { kind: "idle", text: t("serverIdle") };
