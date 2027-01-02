@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Block, Button, ConfirmDialog, FIELD, Group, NUMBER_FIELD, Page, Row, Select, Toggle } from "./Controls";
+import { Block, Button, ConfirmDialog, FIELD, Group, NUMBER_FIELD, Page, Row, Select } from "./Controls";
+import { ListRow } from "./ListRow";
 import { loadProjectHooks, type ProjectHooks } from "../agent/projectHooks";
 import { HOOK_EVENTS, type HookEntry, type HookEvent } from "../agent/hooks";
 import { workspaceLabel } from "../workspaces";
@@ -31,6 +32,7 @@ function UserHooks({ settings, onUpdate, t }: { settings: AppSettings; onUpdate:
   const hooks = settings.hooks;
   const setHooks = (next: HookEntry[]) => onUpdate({ hooks: next });
   const [deleting, setDeleting] = useState<HookEntry | null>(null);
+  const turn = (index: number, enabled: boolean) => setHooks(hooks.map((item, i) => (i === index ? { ...item, enabled } : item)));
   return (
     <>
       {deleting && (
@@ -53,16 +55,16 @@ function UserHooks({ settings, onUpdate, t }: { settings: AppSettings; onUpdate:
           </Block>
         ) : (
           hooks.map((hook, index) => (
-            <Row key={index} label={hookTitle(hook)}>
-              <div className="flex items-center gap-3">
-                <Toggle
-                  label={t("hooksEnabled")}
-                  checked={hook.enabled}
-                  onChange={(enabled) => setHooks(hooks.map((item, i) => (i === index ? { ...item, enabled } : item)))}
-                />
-                <Button onClick={() => setDeleting(hook)}>{t("hooksDelete")}</Button>
-              </div>
-            </Row>
+            <ListRow
+              key={index}
+              title={hook.command}
+              code
+              toggle={{ label: t("hooksEnabled"), checked: hook.enabled, onChange: (enabled) => turn(index, enabled) }}
+              actions={[{ id: "delete", label: t("hooksDelete"), danger: true, onSelect: () => setDeleting(hook) }]}
+              t={t}
+            >
+              {[hook.event, TOOL_EVENTS.includes(hook.event) && hook.matcher].filter(Boolean).join(" · ")}
+            </ListRow>
           ))
         )}
       </Group>

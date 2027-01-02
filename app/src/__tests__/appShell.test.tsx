@@ -171,7 +171,7 @@ describe("the app shell", () => {
     await screen.findAllByText("Appearance");
     await act(async () => screen.getByRole("button", { name: "Settings" }).click());
     await act(async () => screen.getByRole("button", { name: translations.en.routinesPage }).click());
-    await act(async () => screen.getByRole("switch", { name: translations.en.routineEnabled }).click());
+    await act(async () => screen.getByRole("switch", { name: `${translations.en.routineEnabled}: Digest` }).click());
 
     const [saved] = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}").routines;
     expect(saved).toMatchObject({ enabled: true, lastRunAt: 1 });

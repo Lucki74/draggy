@@ -48,7 +48,8 @@ describe("a split model in the installed list", () => {
     expect(screen.getByText("128k")).toBeTruthy();
     expect(screen.getByText(SPLIT)).toBeTruthy();
 
-    fireEvent.click(screen.getByLabelText(/Qwen3-Coder-Next/, { selector: "button[aria-label^='Remove']" }));
+    fireEvent.click(screen.getByRole("button", { name: /^More: Qwen3-Coder-Next/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     expect(remove).not.toHaveBeenCalled();
 
     const dialog = screen.getByRole("dialog");
