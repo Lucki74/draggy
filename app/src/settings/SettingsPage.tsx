@@ -217,7 +217,7 @@ export default function SettingsPage(props: SettingsPageProps) {
 
             {tab === "usage" && (
               <div className="space-y-8 pb-12">
-                <StatisticsTab t={t} onNewChat={props.onNewChat} />
+                <StatisticsTab t={t} onNewChat={props.onNewChat} limitsOn={settings.budgets?.enabled} />
                 <BudgetsGroup settings={settings} onUpdate={onUpdate} t={t} />
                 <PricesGroup settings={settings} onUpdate={onUpdate} t={t} />
               </div>

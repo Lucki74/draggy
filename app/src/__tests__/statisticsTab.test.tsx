@@ -167,6 +167,15 @@ describe("the Statistics tab", () => {
     await waitFor(() => expect(clear).toHaveBeenCalled());
   });
 
+  it("says before clearing that the amount spent toward the limits starts again, only while limits are on", async () => {
+    install({ summary: today });
+    const { rerender } = render(<StatisticsTab t={en} limitsOn />);
+    fireEvent.click(await screen.findByRole("button", { name: en("statsClear") }));
+    expect(within(await screen.findByRole("dialog")).getByText(en("statsClearResetsLimits"))).toBeTruthy();
+    rerender(<StatisticsTab t={en} />);
+    expect(within(screen.getByRole("dialog")).queryByText(en("statsClearResetsLimits"))).toBeNull();
+  });
+
   it("shows plan usage when no reply was recorded yet", async () => {
     install({ summary: { unit: "day", firstAt: null, recordedSince: null, chats: 0, groups: [] }, statuses: { claude } });
     render(<StatisticsTab t={en} />);

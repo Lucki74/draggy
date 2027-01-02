@@ -12,7 +12,8 @@ interface BudgetsGroupProps {
 
 const MICROS_PER_DOLLAR = 1_000_000;
 
-/** A dollar amount typed in, kept as micro-dollars. Empty means no limit. */
+/** A dollar amount typed in, kept as micro-dollars. Empty means no limit, and 0 allows nothing. Anything else that is
+ * not an amount keeps the limit there was and marks the field. */
 function MoneyInput({
   micros,
   label,
@@ -23,12 +24,18 @@ function MoneyInput({
   onChange: (micros: number | null) => void;
 }) {
   const [text, setText] = useState(micros === null ? "" : String(micros / MICROS_PER_DOLLAR));
-  const commit = (value: string) => {
-    const amount = Number(value);
-    onChange(value.trim() !== "" && Number.isFinite(amount) && amount > 0 ? Math.round(amount * MICROS_PER_DOLLAR) : null);
+  const [invalid, setInvalid] = useState(false);
+  const commit = (input: HTMLInputElement) => {
+    const amount = Number(text);
+    // A number field reads as empty while it holds other text, and only `badInput` tells the two apart.
+    const readable = !input.validity.badInput && Number.isFinite(amount) && amount >= 0;
+    setInvalid(!readable);
+    if (readable) onChange(text === "" ? null : Math.round(amount * MICROS_PER_DOLLAR));
   };
   return (
-    <label className="flex h-8 w-32 items-center gap-1.5 rounded-sm bg-surface-base px-2.5 shadow-[inset_0_0_0_1px_var(--rule-control)] focus-within:ring-2 focus-within:ring-focus">
+    <label
+      className={`flex h-8 w-32 items-center gap-1.5 rounded-sm bg-surface-base px-2.5 focus-within:ring-2 focus-within:ring-focus ${invalid ? "shadow-[inset_0_0_0_1px_var(--danger)]" : "shadow-[inset_0_0_0_1px_var(--rule-control)]"}`}
+    >
       <span aria-hidden="true" className="text-[0.8125rem] text-text-tertiary">
         $
       </span>
@@ -39,9 +46,13 @@ function MoneyInput({
         inputMode="decimal"
         value={text}
         aria-label={label}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={() => commit(text)}
-        onKeyDown={(event) => event.key === "Enter" && commit(text)}
+        aria-invalid={invalid}
+        onChange={(event) => {
+          setText(event.target.value);
+          setInvalid(false);
+        }}
+        onBlur={(event) => commit(event.currentTarget)}
+        onKeyDown={(event) => event.key === "Enter" && commit(event.currentTarget)}
         className="min-w-0 flex-1 bg-transparent text-[0.8125rem] tabular-nums text-text-primary outline-none"
       />
     </label>

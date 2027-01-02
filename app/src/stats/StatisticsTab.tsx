@@ -294,7 +294,7 @@ function usePlans() {
 
 /** The Statistics tab: what the replies cost and used, plan limits, and how fast each model answered. From turns
  * kept on this machine, and clearable. */
-export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => string; onNewChat?: () => void }) {
+export default function StatisticsTab({ t, onNewChat, limitsOn = false }: { t: (key: string) => string; onNewChat?: () => void; limitsOn?: boolean }) {
   const api = window.draggy?.metrics;
   const [period, setPeriod] = useState<StatsPeriod>("30d");
   const [metric, setMetric] = useState<ChartMetric>("cost");
@@ -473,6 +473,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
         open={confirming}
         onClose={() => setConfirming(false)}
         title={t("statsConfirmClear")}
+        description={limitsOn ? t("statsClearResetsLimits") : undefined}
         closeLabel={t("closeDialog")}
         actions={
           <>
