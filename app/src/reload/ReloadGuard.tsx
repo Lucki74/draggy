@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { restoreDraftFiles, saveDraftTexts } from "../chat/composerDrafts";
 import { uiText } from "../i18n";
 import { Toast } from "../ui/Toast";
-import { registerOverlay } from "../ui/overlays";
 import { onMac } from "../ui/shortcuts";
 import { keepPlace } from "./place";
 import { RELOAD_EVENT, isReloadKey, reloadInFront, reloadWindow } from "./reload";
@@ -36,7 +35,6 @@ const RECHECK_MS = 1000;
 /** The reload key for the whole window, and the notice when a reload would cut something off. */
 export function ReloadGuard() {
   const [held, setHeld] = useState<Unfinished[]>([]);
-  const noticeRef = useRef<HTMLDivElement>(null);
   const open = held.length > 0;
 
   const reload = useCallback((anyway = false) => void reloadWindow({ anyway }).then(setHeld), []);
@@ -90,27 +88,19 @@ export function ReloadGuard() {
     };
   }, [open]);
 
-  // The pane's native page is drawn above all HTML, so it steps aside where the notice is.
-  useEffect(() => {
-    if (!open || !document.querySelector("[data-browser-body]")) return;
-    return registerOverlay(() => noticeRef.current?.firstElementChild?.getBoundingClientRect() ?? null);
-  }, [open]);
-
   return (
-    <div ref={noticeRef}>
-      <Toast
-        open={open}
-        onClose={() => setHeld([])}
-        title={uiText("reloadHeld")}
-        description={listed(held)}
-        action={{
-          label: uiText("reloadAnyway"),
-          onClick: () => {
-            setHeld([]);
-            reload(true);
-          },
-        }}
-      />
-    </div>
+    <Toast
+      open={open}
+      onClose={() => setHeld([])}
+      title={uiText("reloadHeld")}
+      description={listed(held)}
+      action={{
+        label: uiText("reloadAnyway"),
+        onClick: () => {
+          setHeld([]);
+          reload(true);
+        },
+      }}
+    />
   );
 }

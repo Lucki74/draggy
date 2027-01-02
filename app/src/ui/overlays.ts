@@ -11,6 +11,8 @@ interface Layer {
 
 /** In the order they opened, so the last one is on top. */
 const layers = new Set<Layer>();
+/** Open notices. They take no keys, so only the browser page looks at them. */
+const notices = new Set<Area>();
 const listeners = new Set<() => void>();
 let queued = false;
 
@@ -34,6 +36,16 @@ export function registerOverlay(area: Area, content?: Layer["content"]): () => v
     notify();
     return () => {
         layers.delete(entry);
+        notify();
+    };
+}
+
+/** Registers the area of an open notice, which the browser page would cover. Returns the call that unregisters it. */
+export function registerNotice(area: Area): () => void {
+    notices.add(area);
+    notify();
+    return () => {
+        notices.delete(area);
         notify();
     };
 }
@@ -81,7 +93,7 @@ export function subscribeOverlays(listener: () => void): () => void {
 export const wholeWindow = () => new DOMRect(0, 0, window.innerWidth, window.innerHeight);
 
 export function overlapsOverlay(rect: { left: number; top: number; right: number; bottom: number }): boolean {
-    for (const { area } of layers) {
+    for (const area of [...[...layers].map((layer) => layer.area), ...notices]) {
         const box = area();
         if (!box || box.width === 0 || box.height === 0) continue;
         if (box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top) return true;
