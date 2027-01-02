@@ -244,6 +244,7 @@ describe("BrowserPane", () => {
     expect(said("certificate")).toContain("The certificate of nowhere.example can't be trusted");
     expect(said("timedOut")).toBe("nowhere.example took too long to answer.");
     expect(said("failed")).toBe(t("browserLoadFailed"));
+    expect(said("timedOut", "http://sam:secret@router.local:8080/")).toBe("router.local:8080 took too long to answer.");
 
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     expect(said("notFound")).toBe(t("browserOffline"));
