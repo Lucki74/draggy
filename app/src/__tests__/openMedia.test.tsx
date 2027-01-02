@@ -158,6 +158,22 @@ describe("a file an answer places", () => {
     expect((await dialog("clip.mp4")).querySelector("video")).not.toBeNull();
   });
 
+  it("shows a frame of a video before it is opened, and the name of one without a frame", async () => {
+    onDisk({ "trip.mp4": "trip", "broken.mp4": "broken" });
+    const poster = vi.fn(async (video: { address?: string }) =>
+      video.address === "media/trip" ? { success: true, image: { mime: "image/jpeg", data: "FRAME" } } : { success: false, error: "no frame" },
+    );
+    window.draggy!.video.poster = poster as never;
+    answer("![](trip.mp4)\n\n![](broken.mp4)");
+    const trip = await screen.findByRole("button", { name: "Play trip.mp4" });
+    await waitFor(() => expect(trip.querySelector("img")?.getAttribute("src")).toBe("data:image/jpeg;base64,FRAME"));
+    expect(trip.textContent).toBe("");
+    const broken = await screen.findByRole("button", { name: "Play broken.mp4" });
+    await waitFor(() => expect(poster).toHaveBeenCalledWith({ address: "media/broken" }));
+    expect(broken.textContent).toBe("broken.mp4");
+    expect(broken.querySelector("img, video")).toBeNull();
+  });
+
   it("is stepped through with what else the chat shows", async () => {
     onDisk({ "a.png": "a", "b.png": "b", "song.mp3": "song" });
     const sent = chatMedia([{ id: "m", role: "user", content: "", attachments: [PHOTO] } as Message]);

@@ -2873,7 +2873,8 @@ declare global {
             times?: number[];
           }>
         >;
-        poster: (hash: string) => Promise<VideoReply<{ meta: VideoMeta; image: VideoImage }>>;
+        /** One kept with the chats, or one an answer shows, by the address `media.open` gave for it. */
+        poster: (video: { hash: string } | { address: string }) => Promise<VideoReply<{ meta: VideoMeta; image: VideoImage }>>;
         cancel: (hash: string) => Promise<VideoReply<{ cancelled: boolean }>>;
         onIndexProgress: (callback: (state: VideoIndexState) => void) => () => void;
       };

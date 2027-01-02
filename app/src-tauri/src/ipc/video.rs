@@ -26,6 +26,8 @@ const MAX_IMPORT_BYTES: usize = 200 * 1024 * 1024;
 /// Indexing decodes the whole file; two at once keeps a batch of attachments from starving the machine.
 const INDEX_SLOTS: usize = 2;
 const POSTER_SIDE: u32 = 320;
+/// In an answer a video is shown larger than beside a message.
+const PLACED_POSTER_SIDE: u32 = 640;
 const PROGRESS_EVENT: &str = "video-index-progress";
 /// The renderer's largest cap for a file it reads into memory (documents); bigger files go by their path only.
 const MAX_PICK_READ_BYTES: u64 = 25 * 1024 * 1024;
@@ -750,15 +752,38 @@ async fn frames(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": true, "frames": out }))
 }
 
+/// The same for a video that an answer shows from its own folder, by the address the page was given for it.
+async fn open_placed(
+    app: &AppHandle,
+    address: &str,
+) -> Result<(FfmpegPaths, PathBuf, VideoMeta), Value> {
+    let address = address.to_owned();
+    let file = super::storage::blocking(move || super::media::at_address(&address))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| failed("E_VIDEO_MISSING", "The video is no longer there."))?;
+    let paths =
+        ffmpeg_paths(app.path().resource_dir().ok().as_deref()).map_err(|error| refusal(&error))?;
+    let meta = draggy_media::probe(&paths, &file.path)
+        .await
+        .map_err(|error| refusal(&error))?;
+    Ok((paths, file.path, meta))
+}
+
 async fn poster(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let request = request(&args);
-    let (paths, file, meta) = match open_video(&app, request).await {
+    let (opened, side) = match request["address"].as_str() {
+        Some(address) => (open_placed(&app, address).await, PLACED_POSTER_SIDE),
+        None => (open_video(&app, request).await, POSTER_SIDE),
+    };
+    let (paths, file, meta) = match opened {
         Ok(opened) => opened,
         Err(refused) => return Ok(refused),
     };
     let time_s = clamp_time(meta.duration_s * 0.1, meta.duration_s);
     Ok(
-        match draggy_media::extract_frame(&paths, &file, time_s, POSTER_SIDE).await {
+        match draggy_media::extract_frame(&paths, &file, time_s, side).await {
             Ok(bytes) => json!({ "success": true, "meta": meta, "image": jpeg(&bytes) }),
             Err(error) => refusal(&error),
         },
