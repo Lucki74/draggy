@@ -152,7 +152,7 @@ describe("the draft of a deleted chat", () => {
     act(() => screen.result.current.setInput("kept"));
     act(() => forgetDraft(chat.id));
     expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
-    expect(readDraft(`draft_${chat.id}`)).toEqual({ text: "", files: [] });
+    expect(readDraft(`draft_${chat.id}`)).toMatchObject({ text: "", files: [], reading: [] });
     expect(screen.result.current.input).toBe("kept");
   });
 
@@ -171,7 +171,7 @@ describe("the draft of a deleted chat", () => {
       await reading;
     });
     expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
-    expect(readDraft(`draft_${chat.id}`)).toEqual({ text: "", files: [] });
+    expect(readDraft(`draft_${chat.id}`)).toMatchObject({ text: "", files: [], reading: [] });
     expect(screen.result.current.notice).toBeNull();
   });
 

@@ -44,7 +44,8 @@ import { SoundTile } from "./SoundAttachment";
 import { attachmentItem } from "../media/mediaItem";
 import { ChatMediaContext, MediaViewerContext } from "../media/openMedia";
 import { soundRefOf } from "./soundRef";
-import { useWritingWords } from "./soundWords";
+import { useWordsToDecide, useWritingWords } from "./soundWords";
+import type { FileBeingRead } from "./composerDrafts";
 import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
 import type { CompactOutcome } from "../agent/taskManager";
@@ -108,8 +109,9 @@ export interface ComposerProps {
     input: string;
     setInput: React.Dispatch<React.SetStateAction<string>>;
     attachedFiles: Attachment[];
-    /** The names of files that are still being read or copied. */
-    readingFiles?: string[];
+    /** Files that are still being read or copied. */
+    reading: FileBeingRead[];
+    remarks: number;
     fileErrors: string[];
     notice: string | null;
     micState: MicState;
@@ -170,6 +172,7 @@ export interface ComposerProps {
     pickFiles?: () => Promise<void>;
     setCompactLimit: (arg: string) => boolean;
     clearAttachments: () => void;
+    stopReading: (file: FileBeingRead) => void;
     /** Code mode: the project folder and branch the turn works in. */
     workContext?: WorkContext;
 }
@@ -230,7 +233,8 @@ export function Composer({
     input,
     setInput,
     attachedFiles,
-    readingFiles = [],
+    reading,
+    remarks,
     fileErrors,
     notice,
     micState,
@@ -276,6 +280,7 @@ export function Composer({
     onPaste,
     onDrop,
     processFiles,
+    stopReading,
     pickFiles,
     setCompactLimit,
     clearAttachments,
@@ -349,7 +354,12 @@ export function Composer({
         if (toolsUnavailable) askToForce("tools", () => onPatchSettings({ webMode: "on" }));
         else onPatchSettings({ webMode: webMode === "on" ? "off" : "on" });
     };
-    const chooseFiles = () => (pickFiles ? void pickFiles() : fileInputRef.current?.click());
+    const chooseFiles = () => {
+        // So that Enter sends once the dialog closes.
+        inputRef.current?.focus();
+        if (pickFiles) void pickFiles();
+        else fileInputRef.current?.click();
+    };
 
     /** The commands that work a control of this box; the session runs the others. */
     const controlCommands: Partial<Record<string, () => void>> = {
@@ -486,7 +496,38 @@ export function Composer({
 
     // A message sent now would go without these files, or without the words of its recording.
     const writingWords = useWritingWords(attachedFiles);
-    const isReading = readingFiles.length > 0;
+    const wordsToDecide = useWordsToDecide(attachedFiles);
+    const isReading = reading.length > 0;
+    const isUnready = isReading || writingWords;
+    const fileCount = attachedFiles.length + reading.length;
+
+    // Enter meanwhile: the message goes by itself once all of it is there, exactly as it stood.
+    // Typing on, adding or removing a file, another chat or a decision to take ends that, so nothing leaves that was not seen.
+    const [held, setHeld] = useState<{
+        chatId: string;
+        text: string;
+        remarks: number;
+        wordsToDecide: number;
+        fileCount: number;
+        reading: FileBeingRead[];
+        mode: SendMode;
+    } | null>(null);
+    const holding =
+        held !== null &&
+        held.chatId === chat.id &&
+        held.text === input &&
+        held.remarks === remarks &&
+        wordsToDecide <= held.wordsToDecide &&
+        fileCount === held.fileCount &&
+        reading.every((file) => held.reading.includes(file));
+    if (held && !holding) setHeld(null);
+    const heldBack = (mode: SendMode = "steer"): boolean => {
+        if (!isUnready) return false;
+        setHeld({ chatId: chat.id, text: input, remarks, wordsToDecide, fileCount, reading, mode });
+        return true;
+    };
+    const waitsToGo = holding && isUnready;
+    const goesOnce = t(isReading ? "sendsOnceRead" : "sendsOnceWritten");
 
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: SendMode) => {
@@ -497,7 +538,7 @@ export function Composer({
             onStopGeneration();
             return;
         }
-        if (isReading || writingWords) return;
+        if (heldBack(mode)) return;
         const { content, typedText } = expandTyped(line);
         if (!content && attachedFiles.length === 0) return;
         // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
@@ -506,6 +547,12 @@ export function Composer({
         else queued.steer(content);
         setInput("");
         clearAttachments();
+        inputRef.current?.focus();
+    };
+
+    /** Back to the box, where Enter sends the message without the file. */
+    const stopAndReturn = (file: FileBeingRead) => {
+        stopReading(file);
         inputRef.current?.focus();
     };
 
@@ -545,7 +592,7 @@ export function Composer({
         const line = withoutControlChars(input).trim();
         // Before the model check: with none loaded, /model is how to pick one.
         if (ranCommand(line)) return;
-        if (unavailable || isReading || writingWords) return;
+        if (unavailable || heldBack()) return;
         if (!line && attachedFiles.length === 0) return;
 
         const { content, typedText } = expandTyped(line);
@@ -555,6 +602,13 @@ export function Composer({
         clearAttachments();
         inputRef.current?.focus();
     };
+
+    const sendHeld = useEffectEvent((mode: SendMode) => (chat.isGenerating ? sendWhileGenerating(mode) : handleSubmit()));
+    const goesNow = holding && !isUnready ? held.mode : null;
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- sending empties the draft, as pressing Enter does
+        if (goesNow) sendHeld(goesNow);
+    }, [goesNow]);
 
     const webMode = toolsUnavailable || webOffByPersona ? "off" : settings.webMode;
     const showContext = surface === "code" || contextView.percent > CHAT_CONTEXT_SHOWN_AT;
@@ -700,8 +754,8 @@ export function Composer({
         <Logo className="w-4 h-4" />
     );
 
-    const hasDraft = input.trim() !== "" || attachedFiles.length > 0;
-    const canSend = hasDraft && !unavailable && !photosUnseen && !isReading && !writingWords;
+    const hasDraft = input.trim() !== "" || fileCount > 0;
+    const canSend = hasDraft && !unavailable && !photosUnseen;
 
     const steers = queued?.pendingSteers ?? [];
     const unsteer = queued?.unsteer;
@@ -885,7 +939,7 @@ export function Composer({
                         {(notice || fileErrors.length > 0 || attachedFiles.length > 0 || isReading) && (
                             <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
                                 {/* Image, video and sound tiles */}
-                                {(attachedFiles.some(isTile) || isReading) && (
+                                {(attachedFiles.some(isTile) || reading.some((file) => file.isMedia)) && (
                                     <ChatMediaContext value={waitingMedia}>
                                         <div className="flex flex-wrap gap-2">
                                             {attachedFiles.filter(isTile).map((file, idx) => {
@@ -905,7 +959,9 @@ export function Composer({
                                                     />
                                                 );
                                             })}
-                                            {readingFiles.map((name, idx) => <ReadingTile key={`reading-${idx}`} name={name} />)}
+                                            {reading.filter((file) => file.isMedia).map((file, idx) => (
+                                                <ReadingTile key={`reading-${idx}`} name={file.name} onDelete={() => stopAndReturn(file)} />
+                                            ))}
                                         </div>
                                     </ChatMediaContext>
                                 )}
@@ -924,7 +980,7 @@ export function Composer({
                                     />
                                 )}
                                 {/* Non-image file chips */}
-                                {(notice || fileErrors.length > 0 || attachedFiles.some((f) => !isTile(f))) && (
+                                {(notice || fileErrors.length > 0 || reading.some((file) => !file.isMedia) || attachedFiles.some((f) => !isTile(f))) && (
                                     <div className="flex flex-wrap gap-1.5">
                                         {notice && (
                                             <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[0.75rem] text-text-secondary">
@@ -957,6 +1013,19 @@ export function Composer({
                                                     onDelete={() => removeFile(attachedFiles.indexOf(file))}
                                                 />
                                             ))}
+                                        {reading.filter((file) => !file.isMedia).map((file, idx) => (
+                                            <Chip
+                                                key={`reading-${idx}`}
+                                                size="dense"
+                                                tabIndex={-1}
+                                                aria-busy
+                                                title={t("fileReading").replace("{name}", file.name)}
+                                                className="max-w-[200px] cursor-default"
+                                                icon={<Icon name="circle-notch" size={16} className="animate-spin" />}
+                                                label={file.name}
+                                                onDelete={() => stopAndReturn(file)}
+                                            />
+                                        ))}
                                     </div>
                                 )}
                             </div>
@@ -1232,18 +1301,19 @@ export function Composer({
                                 />
                             )}
 
+                            <span role="status" className="sr-only">{waitsToGo ? goesOnce : ""}</span>
                             {chat.isGenerating ? (
                                 // Stop appears where Send was, so the second click of a double-click on Send lands here.
                                 <IconButton data-stop="true" name="stop" filled label={t("stopGenerating")} shortcut="Esc" variant="primary" className="!size-9 shrink-0" onClick={(e) => e.detail < 2 && onStopGeneration()} />
                             ) : (
                                 <IconButton
                                     type="submit"
-                                    name="arrow-up"
+                                    name={waitsToGo ? "circle-notch" : "arrow-up"}
                                     label={t("send")}
                                     variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
-                                    title={unavailable ?? t(photosUnseen ? "photoNeedsEyes" : isReading ? "filesWait" : writingWords ? "soundWait" : "send")}
-                                    className={`!size-9 shrink-0 ${canSend ? "" : "bg-surface-tint"}`}
+                                    title={unavailable ?? (photosUnseen ? t("photoNeedsEyes") : isUnready ? goesOnce : t("send"))}
+                                    className={`!size-9 shrink-0 ${canSend ? "" : "bg-surface-tint"} ${waitsToGo ? "[&_svg]:animate-spin" : ""}`}
                                 />
                             )}
                         </div>

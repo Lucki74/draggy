@@ -102,8 +102,7 @@ describe("picking a video and an image together", () => {
 });
 
 describe("a file that takes a while to read", () => {
-  it("shows its name at once, and holds the message back until it is there", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("shows its name at once, and sends a waiting message once it is there", async () => {
     let finish = (_reply: unknown) => {};
     (window as { draggy?: unknown }).draggy = {
       video: {
@@ -116,10 +115,9 @@ describe("a file that takes a while to read", () => {
     };
     const onSendMessage = vi.fn();
     const box = session();
-    const ui = () => <ComposerPreview attachedFiles={box.current.attachedFiles} readingFiles={box.current.readingFiles} onSendMessage={onSendMessage} />;
+    const ui = () => <ComposerPreview attachedFiles={box.current.attachedFiles} reading={box.current.reading} onSendMessage={onSendMessage} />;
     let picking = Promise.resolve();
     await act(async () => void (picking = box.current.pickFiles()));
-    act(() => vi.advanceTimersByTime(200));
     const { rerender } = render(ui());
     expect(screen.getByText("Reading clip.mp4")).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "what is this" } });
@@ -132,7 +130,6 @@ describe("a file that takes a while to read", () => {
     });
     rerender(ui());
     expect(screen.queryByText("Reading clip.mp4")).toBeNull();
-    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     expect(onSendMessage).toHaveBeenCalledTimes(1);
   });
 

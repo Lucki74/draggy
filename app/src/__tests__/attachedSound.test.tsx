@@ -199,7 +199,7 @@ describe("attaching a recording", () => {
     expect(screen.getByRole("button", { name: en.retry })).toBeTruthy();
   });
 
-  it("holds the message back while the words are being written, and says how far it is", async () => {
+  it("says how far the words are, and sends a waiting message with them", async () => {
     let finish = (_heard: HeardRecording) => {};
     let report = (_progress: RecordingProgress) => {};
     vi.mocked(transcribeRecording).mockImplementation((_recording, onProgress) => {
@@ -208,16 +208,56 @@ describe("attaching a recording", () => {
     });
     const { result } = session();
     await act(() => result.current.processFiles([memo()]));
-    const onSendMessage = show(result.current.attachedFiles);
+    const onSendMessage = vi.fn();
+    const ui = () => <ComposerPreview attachedFiles={result.current.attachedFiles} onSendMessage={onSendMessage} />;
+    const { rerender } = render(ui());
     act(() => report({ stage: "writing", percent: 40 }));
 
     expect(screen.getByText(en.soundWriting.replace("{percent}", "40"))).toBeTruthy();
-    expect(screen.getByTitle(en.soundWait).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTitle(en.sendsOnceWritten).hasAttribute("disabled")).toBe(false);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "sum this up" } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     expect(onSendMessage).not.toHaveBeenCalled();
 
-    await act(async () => finish({ words: "buy milk", seconds: 70 }));
+    await act(async () => {
+      finish({ words: "buy milk", seconds: 70 });
+      rerender(ui());
+    });
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the words as well when Enter came while the recording was still being stored", async () => {
+    let store = (_reply: unknown) => {};
+    const { result } = session({ importSound: () => new Promise((resolve) => (store = resolve)) });
+    const onSendMessage = vi.fn();
+    const ui = () => <ComposerPreview attachedFiles={result.current.attachedFiles} reading={result.current.reading} onSendMessage={onSendMessage} />;
+    let reading = Promise.resolve();
+    await act(async () => void (reading = result.current.processFiles([memo()])));
+    const { rerender } = render(ui());
+    await waitFor(() => expect(screen.getByText(en.fileReading.replace("{name}", "memo.m4a"))).toBeTruthy());
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "sum this up" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await act(async () => {
+      store({ success: true, hash: HASH, name: "memo.m4a", size: 5 });
+      await reading;
+    });
+    rerender(ui());
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
+    expect(words(onSendMessage.mock.calls[0][1])).toEqual(["buy milk"]);
+  });
+
+  it("leaves a waiting message in the box when speech recognition has to be downloaded first", async () => {
+    let answer = (_bytes: number) => {};
+    vi.mocked(speechDownloadBytes).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const { result } = session();
+    await act(() => result.current.processFiles([memo()]));
+    const onSendMessage = show(result.current.attachedFiles);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "sum this up" } });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    await act(async () => answer(80e6));
+    expect(screen.getByRole("button", { name: en.soundDownload })).toBeTruthy();
+    expect(onSendMessage).not.toHaveBeenCalled();
+
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     expect(onSendMessage).toHaveBeenCalledTimes(1);
   });

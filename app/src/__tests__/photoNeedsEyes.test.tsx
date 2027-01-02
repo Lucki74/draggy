@@ -151,9 +151,9 @@ describe("a photo and a model that cannot see", () => {
     world();
     mount();
     paste(photo("one.png"), notes(), photo("two.png"));
-    expect(await screen.findAllByText(SENTENCE)).toHaveLength(1);
+    expect(await screen.findByRole("img", { name: "two.png" })).toBeTruthy();
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
     expect(screen.getByRole("img", { name: "one.png" })).toBeTruthy();
-    expect(screen.getByRole("img", { name: "two.png" })).toBeTruthy();
     expect(screen.getByText("notes.txt")).toBeTruthy();
   });
 
@@ -164,7 +164,7 @@ describe("a photo and a model that cannot see", () => {
     await screen.findByText("notes.txt");
     expect(screen.queryByText(SENTENCE)).toBeNull();
     fireEvent.click(sendButton());
-    expect(onSendMessage).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(1));
   });
 
   it("is not sent by Enter or by the button, and the question stays", async () => {
@@ -195,7 +195,7 @@ describe("a photo and a model that cannot see", () => {
     world();
     mount();
     paste(photo("one.png"), photo("two.png"));
-    await screen.findByText(SENTENCE);
+    await screen.findByRole("img", { name: "two.png" });
     fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
     expect(screen.getByText(SENTENCE)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));

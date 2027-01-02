@@ -34,7 +34,7 @@ describe("temporary chat", () => {
     expect(readDraft(key).text).toBe("a private draft");
 
     forgetDraft("temp-2");
-    expect(readDraft(key)).toEqual({ text: "", files: [] });
+    expect(readDraft(key)).toMatchObject({ text: "", files: [], reading: [] });
   });
 
   it("turns memory off and keeps only the web and question tools", () => {

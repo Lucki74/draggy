@@ -10,6 +10,17 @@ import { isPasted } from "./pastedText";
 export interface Draft {
   text: string;
   files: Attachment[];
+  reading: FileBeingRead[];
+  /** Counts the files that brought up a line for the user, such as why one was refused. */
+  remarks: number;
+}
+
+/** A file on its way into the draft. Its signal ends when the user takes it out. */
+export interface FileBeingRead {
+  name: string;
+  /** Becomes a tile, as pictures, videos and sounds do. Any other file becomes a chip. */
+  isMedia: boolean;
+  takenOut: AbortController;
 }
 
 const SAVE_DELAY_MS = 300;
@@ -86,7 +97,7 @@ export const draftFiles = (): Attachment[] => [...drafts.values()].flatMap((draf
 export function readDraft(key: string): Draft {
   let draft = drafts.get(key);
   if (!draft) {
-    draft = { text: storedText(key), files: storedPastes(key) };
+    draft = { text: storedText(key), files: storedPastes(key), reading: [], remarks: 0 };
     drafts.set(key, draft);
   }
   return draft;
@@ -128,7 +139,8 @@ export const draftKeyOfChat = (chatId: string): string => keyOfChat.get(chatId) 
 /** A deleted chat's draft goes with it. A file or dictation still on its way finds no chat to go to. */
 export function forgetDraft(chatId: string): void {
   for (const key of [`draft_${chatId}`, `${TEMPORARY_PREFIX}${chatId}`]) {
-    updateDraft(key, () => ({ text: "", files: [] }));
+    for (const file of readDraft(key).reading) file.takenOut.abort();
+    updateDraft(key, () => ({ text: "", files: [], reading: [] }));
     drafts.delete(key);
   }
   keyOfChat.delete(chatId);
@@ -148,7 +160,8 @@ export function returnToDraft(chatId: string, text: string, files: Attachment[] 
 
 /** Text that is safely stored need not stay in memory. Attachments have no other place. */
 function releaseDraft(key: string): void {
-  if (saveText(key) && drafts.get(key)?.files.length === 0) drafts.delete(key);
+  const draft = drafts.get(key);
+  if (saveText(key) && draft?.files.length === 0 && draft.reading.length === 0) drafts.delete(key);
 }
 
 /** Writes text typed in the last moment, which the pause in typing had not saved yet. */
@@ -159,10 +172,11 @@ export function saveDraftTexts(): void {
 /** Holds the attachments of every draft while the window reloads. Local storage is too small for pictures. */
 const FILES_KEY = "draggy_reload_draft_files";
 
-/** Puts attachments where the reloaded page finds them. False when they could not be kept. */
+/** Puts attachments where the reloaded page finds them. False when one could not be kept, as one that is still being read. */
 export async function keepDraftFiles(): Promise<boolean> {
   const files = Object.fromEntries([...drafts].filter(([key, draft]) => draft.files.length > 0 && !memoryOnly(key)).map(([key, draft]) => [key, draft.files]));
-  if (Object.keys(files).length === 0) return true;
+  const allRead = [...drafts.values()].every((draft) => draft.reading.length === 0);
+  if (Object.keys(files).length === 0) return allRead;
   try {
     const answer = await window.draggy?.db?.set(FILES_KEY, JSON.stringify(files));
     if (!answer?.success) {
@@ -170,7 +184,7 @@ export async function keepDraftFiles(): Promise<boolean> {
       return false;
     }
     sessionStorage.setItem(FILES_KEY, "kept");
-    return true;
+    return allRead;
   } catch (error) {
     logSwallow("chat", error, "the user is asked before the attachments are lost");
     return false;
@@ -209,7 +223,7 @@ const next = <T,>(action: SetStateAction<T>, current: T): T =>
   typeof action === "function" ? (action as (current: T) => T)(current) : action;
 
 export function useDraft(chatId: string, key: string) {
-  const { text, files } = useSyncExternalStore(subscribe, () => readDraft(key));
+  const { text, files, reading, remarks } = useSyncExternalStore(subscribe, () => readDraft(key));
 
   // A new chat gets its own key once its first message is in. What was typed since the send moves along.
   const shown = useRef({ chatId, key });
@@ -218,9 +232,9 @@ export function useDraft(chatId: string, key: string) {
     shown.current = { chatId, key };
     if (before.chatId !== chatId || before.key === key || key !== `draft_${chatId}`) return;
     const typed = readDraft(before.key);
-    if (!typed.text && typed.files.length === 0) return;
+    if (!typed.text && typed.files.length === 0 && typed.reading.length === 0) return;
     updateDraft(key, () => typed);
-    updateDraft(before.key, () => ({ text: "", files: [] }));
+    updateDraft(before.key, () => ({ text: "", files: [], reading: [] }));
   }, [chatId, key]);
 
   useEffect(() => {
@@ -237,5 +251,5 @@ export function useDraft(chatId: string, key: string) {
     (action: SetStateAction<Attachment[]>) => updateDraft(key, (draft) => ({ files: next(action, draft.files) })),
     [key],
   );
-  return { text, files, setText, setFiles };
+  return { text, files, reading, remarks, setText, setFiles };
 }
