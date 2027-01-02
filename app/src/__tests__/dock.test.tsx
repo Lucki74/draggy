@@ -128,13 +128,13 @@ describe("Dock", () => {
     expect(screen.getByTestId("split-plan")).toBeTruthy();
   });
 
-  it("renders as overlay when isOverlay is true", () => {
+  it("stands above the chat without lying over it, as wide as the chat is", () => {
     const { container } = render(
       <Dock
         layout={baseLayout}
         width={450}
         t={t}
-        isOverlay
+        isAbove
         renderPane={(pane) => <div>{pane}</div>}
         onSelectPane={() => {}}
         onClosePane={() => {}}
@@ -144,9 +144,9 @@ describe("Dock", () => {
 
     const dockEl = container.querySelector('[data-region="dock"]');
     expect(dockEl).toBeTruthy();
-    expect(dockEl?.className).toContain("absolute");
-    // A width saved in a wider window must not push the overlay past its left edge.
-    expect(dockEl?.className).toContain("max-w-full");
+    expect(dockEl?.className).not.toContain("absolute");
+    expect(dockEl?.querySelector("[style]")).toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
   });
 
   it("returns null if no panes are present", () => {

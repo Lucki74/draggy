@@ -295,7 +295,7 @@ export default function AppShell({
   const {
     setTreeOpen,
     rightPaneWidth,
-    dockOverlay,
+    dockAbove,
     observeWorkArea,
     paneResize,
   } = useShellLayout({ canvasPath, initialRightPaneWidth: returning?.dockWidth });
@@ -1370,7 +1370,7 @@ export default function AppShell({
   const dockUsable = panesUsable && !codeHome;
   const dockOpen = dockUsable && isDockOpen(currentDockLayout);
   const chatCovered =
-    settingsOpen || (dockOpen && (dockOverlay || (currentDockLayout.active !== null && isPaneMaximized(currentDockLayout, currentDockLayout.active))));
+    settingsOpen || (dockOpen && currentDockLayout.active !== null && isPaneMaximized(currentDockLayout, currentDockLayout.active));
   const hideDock = useCallback(() => {
     updateSettings({ dockHidden: true });
     setShownHere([]);
@@ -2230,6 +2230,7 @@ export default function AppShell({
         <ErrorBoundary scope="area" resetKey={`${viewMode} ${currentChatId}`} className="flex-1 min-w-0">
         <MainColumn
           covered={chatCovered}
+          dockAbove={dockAbove}
           arrivingModel={arrivingModel}
           engineInstall={engineInstall}
           settings={settings}
@@ -2377,7 +2378,7 @@ export default function AppShell({
               onSendReviewComment={(prompt) =>
                 currentChatId && runs.send(currentChatId, prompt)
               }
-              isOverlay={dockOverlay}
+              isAbove={dockAbove}
               task={activeTask?.task ?? null}
               onTaskDone={() => {
                 if (!activeTask) return;

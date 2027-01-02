@@ -111,6 +111,8 @@ export interface MainColumnProps {
     dockNode?: React.ReactNode;
     /** Something lies over the chat, so notices stand in the middle of the window instead. */
     covered?: boolean;
+    /** The dock stands above the chat and not beside it. */
+    dockAbove?: boolean;
 }
 
 /* Primary workspace column presenting transcripts, file trees, home or explorer screens. */
@@ -179,6 +181,7 @@ export function MainColumn({
     onOpenDiff,
     dockNode,
     covered = false,
+    dockAbove = false,
 }: MainColumnProps) {
     const workspaceId = active.id;
     const rootPath = active.rootPath;
@@ -230,8 +233,8 @@ export function MainColumn({
                 />
                 </ErrorHelpContext.Provider>
             ) : currentChatId ? (
-                <div ref={observeWorkArea} className="flex-1 flex min-h-0 min-w-0 relative">
-                    <div ref={covered ? undefined : noticesOver} className="flex-1 min-w-[340px] flex">
+                <div ref={observeWorkArea} className={`flex-1 flex min-h-0 min-w-0 relative ${dockAbove ? "flex-col-reverse" : ""}`}>
+                    <div ref={covered ? undefined : noticesOver} className="flex-1 min-w-[340px] min-h-0 flex">
                         <OpenDiffContext.Provider value={onOpenDiff ?? null}>
                         <OpenFileContext.Provider value={active.rootPath ? onSelectFile : null}>
                         <ProjectRootContext.Provider value={active.rootPath ?? null}>

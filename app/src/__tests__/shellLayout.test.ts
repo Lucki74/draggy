@@ -5,9 +5,9 @@ import { useShellLayout } from "../app/useShellLayout";
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** A work area of `width`, which holds the chat and the docked pane, in a wide window. */
+/** A work area of `width`, which holds the chat and the docked pane, with the window as wide. */
 function layoutIn(width: number, pane: number) {
-  vi.stubGlobal("innerWidth", 1600);
+  vi.stubGlobal("innerWidth", width);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -48,7 +48,7 @@ describe("dragging the side pane", () => {
 
     // 1000 of work area less the 420 the chat keeps.
     expect(result.current.rightPaneWidth).toBe(580);
-    expect(result.current.dockOverlay).toBe(false);
+    expect(result.current.dockAbove).toBe(false);
   });
 
   it("moves from the keyboard too, up to the same limit", () => {
@@ -62,6 +62,19 @@ describe("dragging the side pane", () => {
     const result = layoutIn(1000, 900);
 
     expect(result.current.rightPaneWidth).toBe(580);
-    expect(result.current.dockOverlay).toBe(false);
+    expect(result.current.dockAbove).toBe(false);
+  });
+});
+
+describe("a side pane with the chat in a narrow window", () => {
+  // 1280 px at 100 to 200 % and a 760 px window, each with the sidebar's 256 px and without them.
+  it.each([1280, 1024, 1024 - 256, 914, 853, 760])("stands beside the chat in %i px and leaves it 420 px", (width) => {
+    const result = layoutIn(width, 500);
+    expect(result.current.dockAbove).toBe(false);
+    expect(width - result.current.rightPaneWidth).toBeGreaterThanOrEqual(420);
+  });
+
+  it.each([914 - 256, 853 - 256, 640, 640 - 256, 760 - 256])("stands above the chat in %i px, where both have no room side by side", (width) => {
+    expect(layoutIn(width, 500).current.dockAbove).toBe(true);
   });
 });

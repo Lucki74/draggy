@@ -34,7 +34,8 @@ export interface DockProps {
   paneBadges?: Partial<Record<PaneId, "ember" | "warn">>;
   /** Opens the start page in a tab of its own. */
   onNewPane?: () => void;
-  isOverlay?: boolean;
+  /** Above the chat and as wide, where the two have no room side by side. */
+  isAbove?: boolean;
   className?: string;
 }
 
@@ -65,7 +66,7 @@ export function Dock({
   paneIcons = {},
   paneBadges = {},
   onNewPane,
-  isOverlay = false,
+  isAbove = false,
   className = "",
 }: DockProps) {
   const { panes, active, split } = layout;
@@ -99,6 +100,7 @@ export function Dock({
 
   if (panes.length === 0 || !active) return null;
 
+  const fillsWidth = isMaximized || isAbove;
   const titleOf = (pane: PaneId) => paneTitles[pane] ?? t(pane);
   const iconOf = (pane: PaneId) => paneIcons[pane] ?? DEFAULT_PANE_ICONS[pane] ?? (pane.startsWith("file:") ? "file-code" : pane.startsWith("terminal:") ? "terminal-window" : "file");
 
@@ -118,12 +120,12 @@ export function Dock({
       className={`${
         isMaximized
           ? "absolute inset-0 z-30 flex bg-surface-base"
-          : isOverlay
-          ? "absolute inset-y-0 end-0 z-30 flex max-w-full shadow-2xl bg-surface-base border-s border-rule"
+          : isAbove
+          ? "flex h-[45%] flex-shrink-0 border-b border-rule"
           : "flex h-full flex-shrink-0 relative"
       } ${className}`}
     >
-      {resize && !isMaximized && (
+      {resize && !fillsWidth && (
         <ResizeHandle
           label={t("resizePane")}
           width={width}
@@ -137,8 +139,8 @@ export function Dock({
       )}
 
       <div
-        className={`flex flex-col border-s border-rule h-full overflow-hidden bg-surface-canvas ${isMaximized ? "flex-1 min-w-0" : ""}`}
-        style={isMaximized ? undefined : { width: `${width}px` }}
+        className={`flex flex-col border-s border-rule h-full overflow-hidden bg-surface-canvas ${fillsWidth ? "flex-1 min-w-0" : ""}`}
+        style={fillsWidth ? undefined : { width: `${width}px` }}
       >
         <div className="h-9 px-2 flex items-center justify-between border-b border-rule bg-surface-base select-none flex-shrink-0 gap-1 overflow-x-auto">
           <div

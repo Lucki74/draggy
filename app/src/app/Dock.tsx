@@ -57,7 +57,7 @@ export interface DockProps {
   onFollowCanvas: (path: string) => void;
   onOpenFile?: (path: string) => void;
   onSendReviewComment?: (prompt: string) => void;
-  isOverlay?: boolean;
+  isAbove?: boolean;
   /** Set when the project is a task worktree. */
   task?: TaskWorktree | null;
   onTaskDone?: () => void;
@@ -90,7 +90,7 @@ export function Dock({
   onFollowCanvas,
   onOpenFile,
   onSendReviewComment,
-  isOverlay = false,
+  isAbove = false,
   task,
   onTaskDone,
   onOpenParent,
@@ -306,7 +306,7 @@ export function Dock({
       onToggleMaximize={handleToggleMaximize}
       onNewPane={onNewPane}
       resize={resize}
-      isOverlay={isOverlay}
+      isAbove={isAbove}
     />
   );
 }
