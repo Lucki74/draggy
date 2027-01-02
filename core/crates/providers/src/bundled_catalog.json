@@ -357,6 +357,14 @@
         "capabilities": []
       },
       {
+        "match": "^(qwen/qwen3\\.8-27b|meta-models/muse-spark-open)",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
+      {
         "match": "qwen3|gpt-oss|deepseek-r1",
         "capabilities": [
           "tools",
@@ -403,6 +411,14 @@
     "auth": "bearer",
     "capabilityPatterns": [
       {
+        "match": "inkling-2-small|qwen-3\\.8-27b|gemma-4-31b|kimi-k2\\.7-code|kimi-k3($|\\.1-pro)",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
+      {
         "match": "",
         "capabilities": [
           "tools"
@@ -421,6 +437,21 @@
     "keyUrl": "https://api.together.ai/settings/api-keys",
     "auth": "bearer",
     "capabilityPatterns": [
+      {
+        "match": "^(moonshotai/kimi-k3|qwen/qwen3\\.5-9b)$",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
+      {
+        "match": "^(moonshotai/kimi-k3\\.1-pro|nvidia/nvidia-nemotron-3\\.5-super-vl|stepfun-ai/step-5|tencent/hy4|thinkingmachines/inkling-2-small)$",
+        "capabilities": [
+          "tools",
+          "vision"
+        ]
+      },
       {
         "match": "",
         "capabilities": [
@@ -627,6 +658,14 @@
     "auth": "bearer",
     "capabilityPatterns": [
       {
+        "match": "^(qwen4-max|qwen3\\.8-(max|flash)|qwen3\\.[567]-(plus|flash)|deepseek-v4\\.1-flash(-1017)?$)",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
+      {
         "match": "vl",
         "capabilities": [
           "tools",
@@ -662,6 +701,14 @@
     "keyUrl": "https://platform.moonshot.ai/console/api-keys",
     "auth": "bearer",
     "capabilityPatterns": [
+      {
+        "match": "^kimi-k3($|\\.1-pro|\\.2-flash)",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
       {
         "match": "thinking",
         "capabilities": [
@@ -699,6 +746,14 @@
     "auth": "bearer",
     "capabilityPatterns": [
       {
+        "match": "^glm-5\\.(4|3-flash)",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
+      {
         "match": "\\d(\\.\\d+)?v\\b|vision",
         "capabilities": [
           "tools",
@@ -728,6 +783,14 @@
     "keyUrl": "https://www.minimax.io/platform",
     "auth": "bearer",
     "capabilityPatterns": [
+      {
+        "match": "^(minimax-m(3|3\\.1-flash|4(-highspeed)?)|deepseek-flash)$",
+        "capabilities": [
+          "tools",
+          "vision",
+          "thinking"
+        ]
+      },
       {
         "match": "",
         "capabilities": [

@@ -1503,6 +1503,77 @@
       }
     },
     {
+      "name": "Mistral's listing decides what sees, not the patterns",
+      "input": {
+        "type": "mistral",
+        "routes": {
+          "https://api.mistral.ai/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "mistral-large-2512",
+                  "capabilities": {
+                    "reasoning": false,
+                    "vision": true,
+                    "function_calling": true
+                  }
+                },
+                {
+                  "id": "mistral-small-2501",
+                  "capabilities": {
+                    "reasoning": false,
+                    "vision": false,
+                    "function_calling": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "mistral-large-2512",
+            "ref": "@mistral/mistral-large-2512",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "mistral-small-2501",
+            "ref": "@mistral/mistral-small-2501",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
       "name": "Mistral states each capability as yes or no",
       "input": {
         "type": "mistral",
