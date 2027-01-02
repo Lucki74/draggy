@@ -137,6 +137,11 @@ impl<H: HttpClient> ModelLister<H> {
         }
     }
 
+    /// Keeps what another lister has listed.
+    pub fn take_over(&mut self, other: Self) {
+        self.cache.extend(other.cache);
+    }
+
     /// A forced listing of an enabled instance, then the auto-pin plan written through the registry. A refusal or a
     /// switched-off instance writes nothing, so the menu keeps what it had.
     pub fn refresh_auto_pins<K: KvStore, S: Keystore>(
@@ -160,6 +165,7 @@ impl<H: HttpClient> ModelLister<H> {
             &listed,
             &conn.instance.pinned_models,
             conn.instance.seen_models.as_deref(),
+            conn.is_server(),
         );
         registry
             .update(

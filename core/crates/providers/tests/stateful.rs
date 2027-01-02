@@ -342,6 +342,26 @@ fn every_listing_request_carries_the_fifteen_second_timeout() {
 }
 
 #[test]
+fn a_model_taken_off_the_menu_counts_as_seen() {
+    let vault = Vault::default();
+    let mut registry = openai_registry(&vault);
+    let id = registry.list().expect("read")[0].id.clone();
+    let pins = |ids: &[&str]| Some(ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    let ticked = Patch {
+        pinned_models: pins(&["a", "new"]),
+        seen_models: pins(&["a"]),
+        ..Patch::default()
+    };
+    registry.update(&id, ticked).expect("ticked");
+    let unticked = Patch {
+        pinned_models: pins(&["a"]),
+        ..Patch::default()
+    };
+    let view = registry.update(&id, unticked).expect("unticked");
+    assert_eq!(view.seen_models, pins(&["a", "new"]));
+}
+
+#[test]
 fn a_catalog_swap_changes_which_models_are_offered_as_new() {
     let vault = Vault::default();
     let mut registry = openai_registry(&vault);

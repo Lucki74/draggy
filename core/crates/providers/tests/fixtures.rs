@@ -942,7 +942,8 @@ fn autopin_case(input: &Value) -> Value {
     let listed = list(&input["listed"]).unwrap_or_default();
     let pinned = list(&input["pinned"]).unwrap_or_default();
     let seen = list(&input["seen"]);
-    let plan = plan_pins(Some(&entry), &listed, &pinned, seen.as_deref());
+    let server = input["server"].as_bool().unwrap_or(false);
+    let plan = plan_pins(Some(&entry), &listed, &pinned, seen.as_deref(), server);
     json!({
         "seenModels": plan.seen_models,
         "pinnedModels": plan.pinned_models,

@@ -62,10 +62,9 @@ export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: fal
 const neverTicked = (instance: ProviderInstance) =>
   instance.kind !== "account" && !instance.needsKey && instance.pinnedModels.length === 0 && !instance.seenModels;
 
-/** The chat models a provider lists; none when it gives no answer. */
-async function chatModelsOf(id: string): Promise<string[]> {
-  const answer = await api()?.models(id).catch(swallowed("providers", "the main process already logged this call", null));
-  return answer?.success ? answer.models.filter((model) => !model.noise).map((model) => model.id) : [];
+/** Asks the providers for their models in the background, so one added to a server since is in the menus by itself. */
+export function refreshModels(): void {
+  void api()?.refresh?.().catch(swallowed("providers", "the menus keep the models they know"));
 }
 
 /** The providers the user set up, the catalog to add from, and the servers found on this computer.
@@ -146,13 +145,17 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
    * they reach the menus by themselves. Every way of adding one ends here. */
   const tickListed = async (server: ProviderInstance) => {
     if (!neverTicked(server)) return;
-    const pinnedModels = await chatModelsOf(server.id);
+    const answer = await api()?.models(server.id).catch(swallowed("providers", "the main process already logged this call", null));
+    const listed = answer?.success ? answer.models : [];
+    const pinnedModels = listed.filter((model) => !model.noise).map((model) => model.id);
     if (pinnedModels.length === 0) return;
     // Read again: the user may have switched it, ticked a model or changed its address while it answered.
     const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
     const kept = list?.find((instance) => instance.id === server.id);
     if (!kept || kept.pinnedModels.length > 0 || kept.enabled !== server.enabled || kept.baseUrl !== server.baseUrl) return;
-    await change((p) => p.update(server.id, server.enabled ? { pinnedModels } : { enabled: true, pinnedModels }));
+    // With what it listed, so the background refresh can tell a model added later from one left out here.
+    const ticks = { pinnedModels, seenModels: listed.map((model) => model.id) };
+    await change((p) => p.update(server.id, server.enabled ? ticks : { enabled: true, ...ticks }));
   };
   const thenTick = async (changing: Promise<ChangeResult>) => {
     const result = await changing;
