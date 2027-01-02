@@ -65,8 +65,9 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
 export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
-  // A command that cannot be read safely is never remembered, so only "once" is offered for it.
-  const remembers = !command || Boolean(approval?.allows?.length);
+  // A command that cannot be read safely is never remembered, nor is a post to somebody else's repository, so only
+  // "once" is offered for them.
+  const remembers = approval?.allows ? approval.allows.length > 0 : !command;
   const fallback = useHostFallback(approval, t);
   const offered = fallback?.choices ?? CHOICES.filter((choice) => remembers || choice.answer === "once");
   const answers: ApprovalAnswer[] = [...offered.map((choice) => choice.answer), "no"];

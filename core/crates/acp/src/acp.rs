@@ -1152,9 +1152,13 @@ impl Asker for Permissions {
             }));
         }
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
+        let mut call = json!({"toolCallId": self.current.back_id()});
+        if let Some(destination) = &request.destination {
+            call["title"] = json!(format!("{} {}", request.tool, printable(destination)));
+        }
         let params = json!({
             "sessionId": self.editor.session,
-            "toolCall": {"toolCallId": self.current.back_id()},
+            "toolCall": call,
             "options": options,
         });
         let answer = self.halt.while_asking(|| {

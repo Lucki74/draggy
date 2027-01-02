@@ -232,6 +232,11 @@ describe("RemoteApproval", () => {
     expect(onAnswer.mock.calls).toEqual([["a1", "once"], ["a1", "task"], ["a1", "no"]]);
   });
 
+  it("offers no session approval for a post to somebody else's repository", () => {
+    render(<RemoteApproval step={step({ tool: "pr_create", target: "github.com/up/lib", allows: [] })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["allowOnce", "remoteDeny"]);
+  });
+
   it("offers no session approval for a command that leaves the sandbox", () => {
     render(<RemoteApproval step={step({ kind: "command", allows: ["npm test"], sandbox: true })} t={t} onAnswer={vi.fn()} />);
     expect(screen.queryByText("remoteThisSession")).toBeNull();

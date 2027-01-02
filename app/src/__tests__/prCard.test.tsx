@@ -11,6 +11,7 @@ const pull = (title: string, conclusion: string | null): GithubPrCard => ({
   number: 7,
   title,
   url: "https://github.com/o/r/pull/7",
+  repo: "o/r",
   state: "open",
   draft: false,
   checks: [{ id: 1, name: "tests", url: "https://github.com/o/r/runs/1", status: conclusion ? "completed" : "in_progress", conclusion, actions: true }],
@@ -86,5 +87,43 @@ describe("PrCard", () => {
     unmount();
     await pass(90_000);
     expect(pr).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that all checks passed only when all of them were read", async () => {
+    found({ ...pull("Fix it", "success"), unread: "Only 500 of 620 check runs were read." });
+    render(card());
+    await pass(0);
+    expect(screen.getByText(t("githubChecksUnread"))).toBeTruthy();
+    expect(screen.queryByText(t("githubChecksPassed"))).toBeNull();
+  });
+
+  it("offers to fix a failing Actions job, and not a commit status, which has no log", async () => {
+    const run = pull("Fix it", "failure");
+    const status = { id: -21, name: "jenkins/build", url: "https://ci.example.com/12", status: "completed", conclusion: "failure", actions: false };
+    const withButton = (pullRequest: GithubPrCard) => {
+      found(pullRequest);
+      return render(<PrCard workspaceId="w" branch="one" t={t} onSendMessage={() => {}} />);
+    };
+    const { unmount } = withButton({ ...run, checks: [status] });
+    await pass(0);
+    expect(screen.getByText("jenkins/build")).toBeTruthy();
+    expect(screen.queryByText(t("githubFixCi"))).toBeNull();
+    unmount();
+    withButton({ ...run, checks: [status, ...run.checks] });
+    await pass(0);
+    expect(screen.getByText(t("githubFixCi"))).toBeTruthy();
+  });
+
+  it("asks for the log in the repository the pull request is in", async () => {
+    const ciLog = vi.fn(async () => ({ success: true, log: "1 failing" }));
+    window.draggy = { github: { pr, ciLog } } as unknown as typeof window.draggy;
+    found({ ...pull("Fix it", "failure"), repo: "me/fork" });
+    const send = vi.fn();
+    render(<PrCard workspaceId="w" branch="one" t={t} onSendMessage={send} />);
+    await pass(0);
+    screen.getByText(t("githubFixCi")).click();
+    await pass(0);
+    expect(ciLog).toHaveBeenCalledWith("w", "me/fork", 7);
+    expect(send).toHaveBeenCalledOnce();
   });
 });

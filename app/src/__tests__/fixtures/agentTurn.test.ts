@@ -24,6 +24,12 @@ interface FixtureTool {
   annotations?: ToolAnnotations;
   outputs?: string[];
   abortOnCall?: boolean;
+  /** The place the tool posts to, which the question names. */
+  destination?: string;
+  /** Whether that place may belong to someone else. */
+  others?: boolean;
+  /** The result of a call whose place cannot be found out, which is not asked about. */
+  noDestination?: string;
   /** Offered and run only where the app's own `request_outside_sandbox` is. */
   hiddenWithoutSandbox?: boolean;
   /** The type of the step the tool shows as it runs, as a real tool's own row; without it the tool shows none. */
@@ -194,7 +200,8 @@ function stepShape(step: SearchStep): Json {
             ...(step.approval.rerouted ? { rerouted: true } : {}),
             ...(step.approval.change ? { change: step.approval.change } : {}),
             // What "Always" would remember, so a card that offers it where it must not differs.
-            ...(step.approval.allows?.length ? { allows: step.approval.allows } : {}),
+            // Empty on a card that is no command: no lasting answer is offered for it.
+            ...(step.approval.allows?.length || (!step.approval.kind && step.approval.allows) ? { allows: step.approval.allows } : {}),
           },
         }
       : {}),
@@ -342,6 +349,9 @@ export async function driveTurn(input: Json): Promise<Json> {
       annotations: tool.annotations ?? {},
       ...(tool.hiddenWithoutSandbox ? { available: outsideAvailable } : {}),
       ...(tool.fileChange ? { change: () => tool.fileChange! } : {}),
+      ...(tool.destination || tool.noDestination
+        ? { destination: async () => (tool.noDestination ? { refused: tool.noDestination } : { target: tool.destination!, others: tool.others }) }
+        : {}),
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });

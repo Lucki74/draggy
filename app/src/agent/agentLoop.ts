@@ -84,6 +84,7 @@ import type { GatewayError, GatewayRetry, PromptProgress, ToolArguments } from "
 import { TransientError, isTransientStatus, openStream, withRetries } from "./retry";
 import {
   annotationsFor,
+  destinationOf,
   parametersFor,
   requiredFor,
   availableTools,
@@ -112,6 +113,7 @@ import {
 import type { RepairedCall } from "./toolChannel";
 import {
   addGrant,
+  ASKED_EVERY_TIME,
   decide,
   deniedByUser,
   nobodyToAsk,
@@ -1481,8 +1483,15 @@ async function runTurn(
     }
     logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision, concern: verdict.concern }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
-    // What "always" would remember, shown on the card so the user knows before choosing.
-    const remembered = typing || hostFallback ? [] : grantsFor(name, target, annotations, shell);
+    const findDestination = destinationOf(name);
+    let destination: { target: string; others?: boolean } | undefined;
+    const agreedContext = () => (destination ? { ...toolContext, approvedDestination: destination.target } : toolContext);
+    if (verdict.decision === "allow" && findDestination) {
+      const found = await raceAbort(signal, () => findDestination(args, toolContext), { refused: CANCELLED_RESULT });
+      if ("refused" in found) return found.refused;
+      destination = found;
+      if (found.others) verdict = ASKED_EVERY_TIME;
+    }
 
     if (verdict.decision === "allow") {
       const toolStart = performance.now();
@@ -1490,7 +1499,7 @@ async function runTurn(
       try {
         const toolOutput = await raceAbort(
           signal,
-          () => runNamed(name, args, placed),
+          () => runNamed(name, args, placed, agreedContext()),
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
@@ -1530,13 +1539,24 @@ async function runTurn(
       return signal.aborted ? refusalFor(name, verdict) : nobodyToAsk(name);
     }
 
+    if (findDestination && !destination) {
+      const found = await raceAbort(signal, () => findDestination(args, toolContext), { refused: refusalFor(name, verdict) });
+      if ("refused" in found) return found.refused;
+      destination = found;
+      if (found.others) verdict = ASKED_EVERY_TIME;
+    }
+    const shownTarget = destination?.target ?? target;
+    // What "always" would remember, shown on the card so the user knows before choosing. No answer covers a later post
+    // to somebody else's place.
+    const remembered = typing || hostFallback || destination?.others ? [] : grantsFor(name, target, annotations, shell);
+
     const approval: SearchStep["approval"] = {
       id: stepId,
       tool: name,
-      target,
+      target: shownTarget,
       reason: verdict.reason,
       kind,
-      allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
+      allows: kind || destination?.others ? remembered.map((grant) => grant.target ?? "") : undefined,
       ...(verdict.concern ? { concern: verdict.concern } : {}),
       ...(leftYolo ? { outside: true } : {}),
       ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
@@ -1547,7 +1567,7 @@ async function runTurn(
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
     // Stopping a child alone leaves the parent's prompts open, so its stop answers no here.
-    const answer = await raceAbort(signal, () => host.requestApproval!({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
+    const answer = await raceAbort(signal, () => host.requestApproval!({ id: stepId, tool: name, target: shownTarget, reason: verdict.reason }), "no");
     logRendererEvent(
       "agent",
       "INFO",
@@ -1588,16 +1608,16 @@ async function runTurn(
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
       if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, () => runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
     }
-    return withPostHooks(name, args, await raceAbort(signal, () => runNamed(name, args, placed), CANCELLED_RESULT));
+    return withPostHooks(name, args, await raceAbort(signal, () => runNamed(name, args, placed, agreedContext()), CANCELLED_RESULT));
   }
 
   /** Runs a tool. A plan is first held against the user's changes, which it may be too old to know. */
-  async function runNamed(name: string, args: Record<string, unknown>, place: ToolEnvironment): Promise<string> {
-    if (name !== "update_plan") return runTool(name, args, toolContext, place);
+  async function runNamed(name: string, args: Record<string, unknown>, place: ToolEnvironment, context: ToolContext): Promise<string> {
+    if (name !== "update_plan") return runTool(name, args, context, place);
     const settled = settlePlan(String(args.steps ?? ""), lastSeenPlan, host.getPlan?.() ?? null);
     if ("refusal" in settled) return settled.refusal;
-    if (!settled.note) return runTool(name, args, toolContext, place);
-    return (await runTool(name, { ...args, steps: settled.steps }, toolContext, place)) + settled.note;
+    if (!settled.note) return runTool(name, args, context, place);
+    return (await runTool(name, { ...args, steps: settled.steps }, context, place)) + settled.note;
   }
 
   /** A call's result after its PostToolUse hooks, whether the call was allowed or the user approved it. A deny adds

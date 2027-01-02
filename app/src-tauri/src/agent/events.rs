@@ -187,7 +187,10 @@ impl EventBody {
         Self::Approval {
             id: request.id.clone(),
             tool: request.tool.clone(),
-            target: request.target.clone(),
+            target: request
+                .destination
+                .clone()
+                .or_else(|| request.target.clone()),
             reason: request.reason.clone(),
         }
     }
