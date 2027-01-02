@@ -237,7 +237,7 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
             )}
           </>
         ) : shown && (
-          <pre tabIndex={0} dir="ltr" className="mt-3 max-h-60 min-h-9 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-sm bg-surface-tint px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
+          <pre tabIndex={0} dir="ltr" className="mt-3 max-h-60 min-h-9 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-sm bg-surface-tint px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap wrap-anywhere text-text-primary">
             {command ? <CoveredCommand command={shown} starts={showsMore ? (approval.allows ?? []) : []} lit={pointsAtWider} /> : shown}
           </pre>
         )
