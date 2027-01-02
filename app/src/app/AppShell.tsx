@@ -64,6 +64,7 @@ import { useRecheckOnline } from "./useRecheckOnline";
 import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
 import { useSettingsFocus } from "./useSettingsFocus";
+import { useSiteQuestions } from "./useSiteQuestions";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -114,6 +115,7 @@ import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
 import { ChatUnreadBanner } from "../chat/ChatUnreadBanner";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
+import BrowserConsentCards from "../chat/BrowserConsentCard";
 import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace, QueuedMessage } from "../types";
 import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView, viewOf } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
@@ -949,6 +951,7 @@ export default function AppShell({
   ) : chatResumable ? (
     <ResearchResumeBanner run={chatResumable} onResume={() => resumeResearchRun(chatResumable)} onDiscard={() => interrupted.discard(chatResumable.id)} t={t} />
   ) : undefined;
+  const siteQuestions = useSiteQuestions();
   useVmBoot({
     commands: environment.commandSandbox,
     runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession && !currentSession.temporary)),
@@ -2032,6 +2035,15 @@ export default function AppShell({
           onSelectFile={handleOpenFile}
           agentErrors={agentErrors}
           chatNotice={chatNotice}
+          siteQuestions={
+            <BrowserConsentCards
+              questions={siteQuestions.questions}
+              chatId={currentChatId}
+              titleOf={(id) => store.sessions.find((one) => one.id === id)?.title}
+              onSettled={siteQuestions.settle}
+              t={t}
+            />
+          }
           onSendMessage={(content, attachments, typedText) => {
             const chatId = currentChatId!;
             withAgent(typedText, (agent) =>

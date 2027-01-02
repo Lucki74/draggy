@@ -1,25 +1,36 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import BrowserConsentCard from "../chat/BrowserConsentCard";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import BrowserConsentCards from "../chat/BrowserConsentCard";
+import { useSiteQuestions } from "../app/useSiteQuestions";
 import { translations } from "../translations";
+import type { BrowserConsentAsk, BrowserConsentEvent } from "../types";
 
-/** The agent asks in the chat, with three answers. */
+/** The agent asks above the message box, with three answers, whichever chat is on screen. */
 
 const t = (key: string) => translations.en[key] || key;
 
-type Ask = { id: string; kind: "site" | "action"; host: string; detail: string } | null;
-let pushConsent: (ask: Ask) => void = () => {};
+let push: (event: BrowserConsentEvent) => void = () => {};
 let cleanedUp = false;
 const answerConsent = vi.fn(async () => ({ success: true }));
+const TITLES: Record<string, string> = { trip: "Trip to Porto", bike: "A new bike" };
+
+function Shell({ chatId = "trip" }: { chatId?: string }) {
+  const { questions, settle } = useSiteQuestions();
+  return <BrowserConsentCards questions={questions} chatId={chatId} titleOf={(id) => TITLES[id]} onSettled={settle} t={t} />;
+}
+
+const ask = (id: string, more: Partial<BrowserConsentAsk> = {}): BrowserConsentAsk => ({ id, kind: "site", host: `${id}.test`, detail: "", chatId: "trip", ...more });
+const card = (id: string) => screen.getAllByRole("alertdialog").find((one) => one.textContent?.includes(`${id}.test`))!;
+const button = (id: string, name: string) => within(card(id)).getByRole<HTMLButtonElement>("button", { name: t(name) });
 
 beforeEach(() => {
   answerConsent.mockClear();
   cleanedUp = false;
   (window as unknown as { draggy: unknown }).draggy = {
     browserAgent: {
-      onConsent: (callback: typeof pushConsent) => {
-        pushConsent = callback;
+      onConsent: (callback: typeof push) => {
+        push = callback;
         return () => {
           cleanedUp = true;
         };
@@ -31,60 +42,116 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("the consent card in the chat", () => {
+describe("one question", () => {
   it("shows nothing until the agent asks", () => {
-    render(<BrowserConsentCard t={t} />);
+    render(<Shell />);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("names the site and offers session, once and deny", async () => {
-    render(<BrowserConsentCard t={t} />);
-    act(() => pushConsent({ id: "c1", kind: "site", host: "shop.test", detail: "" }));
-    expect(screen.getByRole("alertdialog").textContent).toContain("shop.test");
-    expect(screen.getByRole("button", { name: t("browserConsentSession") })).toBeTruthy();
-    expect(screen.getByRole("button", { name: t("browserConsentOnce") })).toBeTruthy();
-    expect(screen.getByRole("button", { name: t("browserConsentDeny") })).toBeTruthy();
+  it("names the site and offers session, once and deny", () => {
+    render(<Shell />);
+    act(() => push(ask("shop")));
+    expect(card("shop")).toBeTruthy();
+    for (const name of ["browserConsentSession", "browserConsentOnce", "browserConsentDeny"]) expect(button("shop", name)).toBeTruthy();
     expect(screen.queryByText(/always/i)).toBeNull();
   });
 
   it("sends the choice and closes", async () => {
-    render(<BrowserConsentCard t={t} />);
-    act(() => pushConsent({ id: "c1", kind: "site", host: "shop.test", detail: "" }));
+    render(<Shell />);
+    act(() => push(ask("shop")));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: t("browserConsentSession") }));
+      fireEvent.click(button("shop", "browserConsentSession"));
     });
-    expect(answerConsent).toHaveBeenCalledWith("c1", "session");
+    expect(answerConsent).toHaveBeenCalledWith("shop", "session");
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("shows the reason for an action and sends deny", async () => {
-    render(<BrowserConsentCard t={t} />);
-    act(() => pushConsent({ id: "c2", kind: "action", host: "shop.test", detail: "Buy now" }));
-    expect(screen.getByRole("alertdialog").textContent).toContain("Buy now");
+    render(<Shell />);
+    act(() => push(ask("shop", { kind: "action", detail: "Buy now" })));
+    expect(card("shop").textContent).toContain("Buy now");
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: t("browserConsentDeny") }));
+      fireEvent.click(button("shop", "browserConsentDeny"));
     });
-    expect(answerConsent).toHaveBeenCalledWith("c2", "deny");
+    expect(answerConsent).toHaveBeenCalledWith("shop", "deny");
   });
 
   it("disables the buttons while the answer is on its way", () => {
     answerConsent.mockImplementationOnce(() => new Promise(() => {}));
-    render(<BrowserConsentCard t={t} />);
-    act(() => pushConsent({ id: "c3", kind: "site", host: "shop.test", detail: "" }));
-    fireEvent.click(screen.getByRole("button", { name: t("browserConsentOnce") }));
-    expect((screen.getByRole("button", { name: t("browserConsentSession") }) as HTMLButtonElement).disabled).toBe(true);
+    render(<Shell />);
+    act(() => push(ask("shop")));
+    fireEvent.click(button("shop", "browserConsentOnce"));
+    expect(button("shop", "browserConsentSession").disabled).toBe(true);
   });
 
   it("clears when main withdraws the question", () => {
-    render(<BrowserConsentCard t={t} />);
-    act(() => pushConsent({ id: "c4", kind: "site", host: "shop.test", detail: "" }));
-    act(() => pushConsent(null));
+    render(<Shell />);
+    act(() => push(ask("shop")));
+    act(() => push({ id: "shop", settled: true }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("stops listening when it unmounts", () => {
-    const { unmount } = render(<BrowserConsentCard t={t} />);
+    const { unmount } = render(<Shell />);
     unmount();
     expect(cleanedUp).toBe(true);
+  });
+});
+
+describe("two chats that ask at once", () => {
+  it("keeps the first question when the second comes", () => {
+    render(<Shell />);
+    act(() => push(ask("shop")));
+    act(() => push(ask("bank", { chatId: "bike" })));
+    expect(screen.getAllByRole("alertdialog")).toHaveLength(2);
+  });
+
+  it("answers one and leaves the other open, also when main says the first is settled", async () => {
+    render(<Shell />);
+    act(() => push(ask("shop")));
+    act(() => push(ask("bank", { chatId: "bike" })));
+    await act(async () => {
+      fireEvent.click(button("bank", "browserConsentOnce"));
+    });
+    act(() => push({ id: "bank", settled: true }));
+    expect(answerConsent.mock.calls).toEqual([["bank", "once"]]);
+    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    expect(button("shop", "browserConsentOnce").disabled).toBe(false);
+  });
+
+  it("leaves the focus on the permission card, where an Enter would otherwise allow the site", () => {
+    render(
+      <>
+        <div tabIndex={-1} data-testid="permission" />
+        <Shell />
+      </>,
+    );
+    screen.getByTestId("permission").focus();
+    act(() => push(ask("shop")));
+    expect(document.activeElement).toBe(screen.getByTestId("permission"));
+  });
+
+  it("says which chat asks only when another one is on screen", () => {
+    const { rerender } = render(<Shell chatId="trip" />);
+    act(() => push(ask("shop")));
+    act(() => push(ask("bank", { chatId: "bike" })));
+    act(() => push(ask("mail", { chatId: "gone" })));
+    expect(card("shop").textContent).not.toContain("Trip to Porto");
+    expect(card("bank").textContent).toContain("A new bike");
+    expect(card("mail").textContent).toContain(t("browserConsentFromOther"));
+    rerender(<Shell chatId="bike" />);
+    expect(card("shop").textContent).toContain("Trip to Porto");
+    expect(card("bank").textContent).not.toContain("A new bike");
+  });
+
+  it("does not let an answer meant for one question reach the next", async () => {
+    render(<Shell />);
+    act(() => push(ask("shop")));
+    expect(document.activeElement).toBe(button("shop", "browserConsentSession"));
+    act(() => push(ask("bank", { chatId: "bike" })));
+    expect(document.activeElement).toBe(button("shop", "browserConsentSession"));
+    // The second click of a double click, on the card that moved into the place of the answered one.
+    fireEvent.click(button("bank", "browserConsentOnce"), { detail: 2 });
+    expect(answerConsent).not.toHaveBeenCalled();
   });
 });

@@ -1304,9 +1304,15 @@ fn panes_parts(app: &AppHandle) -> (Arc<Observer>, Arc<RateLimit>) {
     (panes.observer.clone(), panes.actions.clone())
 }
 
-/// Runs one acting step: the rate limit, the site gate, then the step and a check for a verification page.
+tokio::task_local! {
+    /// The chat whose model runs the acting step, so a question the step asks can say which chat it is.
+    static ASKING_CHAT: String;
+}
+
+/// Runs one acting step for `chat`: the rate limit, the site gate, then the step and a check for a verification page.
 async fn acting<F, Fut>(
     app: &AppHandle,
+    chat: String,
     step: &'static str,
     target_ref: Option<String>,
     f: F,
@@ -1323,7 +1329,7 @@ where
         return pages::failure("rate_limited", None);
     }
     let gate = app.clone();
-    agent_step(app, step, target_ref, |since| {
+    let run = agent_step(app, step, target_ref, |since| {
         with_page(app, move |cdp| async move {
             let before = pages::evaluate(&*cdp, SIGNATURE)
                 .await
@@ -1399,8 +1405,8 @@ where
             }
             out
         })
-    })
-    .await
+    });
+    ASKING_CHAT.scope(chat, run).await
 }
 
 /// Where a pane page may go. A page in the agent's tab cannot send it to a loopback or private address,
@@ -2027,6 +2033,7 @@ pub(crate) async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, 
 }
 
 pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 2);
     let target = args.first().cloned().unwrap_or(Value::Null);
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let by_ref = target
@@ -2047,70 +2054,73 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let gate = app.clone();
     let color = accent(&app);
     let shown_ref = by_ref.clone();
-    Ok(acting(&app, "clicking", shown_ref, move |cdp| async move {
-        let point = match (&by_ref, by_index) {
-            (Some(reference), _) => {
-                let entry = observer.resolve(&*cdp, reference).await?;
-                update_session(&gate, |session| session.label_target(&entry.name));
-                if let Some(why) = safety::risky_action(&entry.role, &entry.name, "") {
-                    confirm(&gate, &cdp, &why).await?;
+    Ok(
+        acting(&app, chat, "clicking", shown_ref, move |cdp| async move {
+            let point = match (&by_ref, by_index) {
+                (Some(reference), _) => {
+                    let entry = observer.resolve(&*cdp, reference).await?;
+                    update_session(&gate, |session| session.label_target(&entry.name));
+                    if let Some(why) = safety::risky_action(&entry.role, &entry.name, "") {
+                        confirm(&gate, &cdp, &why).await?;
+                    }
+                    observer.point_of(&*cdp, reference).await?
                 }
-                observer.point_of(&*cdp, reference).await?
-            }
-            (None, Some(index)) => {
-                let spot = read_json(&cdp, &elements::click_target_script(index)).await?;
-                let point = point_of(&spot).ok_or_else(no_such_element)?;
-                let info = read_json(&cdp, &elements::index_info_script(index)).await?;
-                if let Some(why) = risky_index(&info) {
-                    confirm(&gate, &cdp, &why).await?;
+                (None, Some(index)) => {
+                    let spot = read_json(&cdp, &elements::click_target_script(index)).await?;
+                    let point = point_of(&spot).ok_or_else(no_such_element)?;
+                    let info = read_json(&cdp, &elements::index_info_script(index)).await?;
+                    if let Some(why) = risky_index(&info) {
+                        confirm(&gate, &cdp, &why).await?;
+                    }
+                    point
                 }
-                point
-            }
-            (None, None) => {
-                let point = observer.shot_point(
-                    options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-                    options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-                )?;
-                if let Some(why) = act::click_why(&*cdp, point).await? {
-                    confirm(&gate, &cdp, &why).await?;
+                (None, None) => {
+                    let point = observer.shot_point(
+                        options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+                        options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+                    )?;
+                    if let Some(why) = act::click_why(&*cdp, point).await? {
+                        confirm(&gate, &cdp, &why).await?;
+                    }
+                    point
                 }
-                point
-            }
-        };
-        let button = options
-            .get("button")
-            .and_then(Value::as_str)
-            .unwrap_or("left");
-        let modifiers: Vec<&str> = options
-            .get("modifiers")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        point_at(&*cdp, point, color).await;
-        act::click_at(
-            &*cdp,
-            point.0,
-            point.1,
-            button,
-            options.get("count"),
-            &modifiers,
-        )
-        .await?;
-        Ok(json!({}))
-    })
-    .await)
+            };
+            let button = options
+                .get("button")
+                .and_then(Value::as_str)
+                .unwrap_or("left");
+            let modifiers: Vec<&str> = options
+                .get("modifiers")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            point_at(&*cdp, point, color).await;
+            act::click_at(
+                &*cdp,
+                point.0,
+                point.1,
+                button,
+                options.get("count"),
+                &modifiers,
+            )
+            .await?;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let target_value = args.first().cloned().unwrap_or(Value::Null);
     let text = text_arg(&args, 1);
+    let chat = text_arg(&args, 3);
     let Some(target) = target_value
         .as_str()
         .filter(|t| observe::is_ref(t))
         .map(str::to_owned)
     else {
         return Ok(match elements::parse_index(&target_value) {
-            Some(index) => type_by_index(&app, index, &text).await,
+            Some(index) => type_by_index(&app, chat, index, &text).await,
             None => pages::failure("invalid_index", None),
         });
     };
@@ -2131,6 +2141,7 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
     let gate = app.clone();
     Ok(acting(
         &app,
+        chat,
         "typing",
         Some(target.clone()),
         move |cdp| async move {
@@ -2159,10 +2170,11 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
 }
 
 pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 2);
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
     let gate = app.clone();
-    Ok(acting(&app, "pressing", None, move |cdp| async move {
+    Ok(acting(&app, chat, "pressing", None, move |cdp| async move {
         let ask = |why: String| {
             let (gate, cdp) = (&gate, &cdp);
             async move { confirm(gate, cdp, &why).await }
@@ -2175,6 +2187,7 @@ pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value,
 }
 
 pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 1);
     let target = args.first().cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let color = accent(&app);
@@ -2182,21 +2195,24 @@ pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         .as_str()
         .filter(|value| observe::is_ref(value))
         .map(str::to_owned);
-    Ok(acting(&app, "hovering", shown_ref, move |cdp| async move {
-        let (x, y) = locate(&observer, &cdp, &target).await?;
-        act::hover(&*cdp, x, y).await?;
-        paint(&*cdp, Some((x, y)), false, color).await;
-        Ok(json!({}))
-    })
-    .await)
+    Ok(
+        acting(&app, chat, "hovering", shown_ref, move |cdp| async move {
+            let (x, y) = locate(&observer, &cdp, &target).await?;
+            act::hover(&*cdp, x, y).await?;
+            paint(&*cdp, Some((x, y)), false, color).await;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 2);
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
-    Ok(acting(&app, "dragging", None, move |cdp| async move {
+    Ok(acting(&app, chat, "dragging", None, move |cdp| async move {
         let a = locate(&observer, &cdp, &from).await?;
         let b = locate(&observer, &cdp, &to).await?;
         // A drag that ends where it began is a click, and one onto a button may do what the button does.
@@ -2210,6 +2226,7 @@ pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
 }
 
 pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 1);
     let options = args.first().cloned().unwrap_or(Value::Null);
     let reference = options
         .get("ref")
@@ -2220,20 +2237,23 @@ pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let dy = options.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
     let to = options.get("to").and_then(Value::as_str).map(str::to_owned);
     let (observer, _) = panes_parts(&app);
-    Ok(acting(&app, "scrolling", None, move |cdp| async move {
-        let position = match reference {
-            Some(reference) => {
-                observer.point_of(&*cdp, &reference).await?;
-                act::position(&*cdp).await
-            }
-            None => act::scroll(&*cdp, dx, dy, to.as_deref()).await?,
-        };
-        Ok(json!({ "scroll": position }))
-    })
-    .await)
+    Ok(
+        acting(&app, chat, "scrolling", None, move |cdp| async move {
+            let position = match reference {
+                Some(reference) => {
+                    observer.point_of(&*cdp, &reference).await?;
+                    act::position(&*cdp).await
+                }
+                None => act::scroll(&*cdp, dx, dy, to.as_deref()).await?,
+            };
+            Ok(json!({ "scroll": position }))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 2);
     let reference = args
         .first()
         .and_then(Value::as_str)
@@ -2257,6 +2277,7 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
     let (observer, _) = panes_parts(&app);
     Ok(acting(
         &app,
+        chat,
         "selecting",
         Some(reference.clone()),
         move |cdp| async move {
@@ -2269,6 +2290,7 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
 }
 
 pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let chat = text_arg(&args, 1);
     let options = args.first().cloned().unwrap_or(Value::Null);
     let text = options
         .get("text")
@@ -2282,7 +2304,7 @@ pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         .map(str::to_owned);
     let ms = options.get("ms").cloned();
     let timeout = options.get("timeoutMs").cloned();
-    Ok(acting(&app, "waiting", None, move |cdp| async move {
+    Ok(acting(&app, chat, "waiting", None, move |cdp| async move {
         let spent = act::wait(
             &*cdp,
             text.as_deref(),
@@ -2387,13 +2409,14 @@ async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
 async fn ask_consent(app: &AppHandle, kind: &str, host: &str, detail: &str) -> String {
     let panes = app.state::<Panes>().inner();
     let seq = panes.consent_seq.fetch_add(1, Ordering::Relaxed) + 1;
-    let (asked, waiting) = PendingConsent::ask(panes, format!("consent-{seq}"), || {
-        emit(app, "browser-consent", Value::Null);
+    let (asked, waiting) = PendingConsent::ask(panes, format!("consent-{seq}"), |id| {
+        emit(app, "browser-consent", consent_settled(id));
     });
+    let chat = ASKING_CHAT.try_with(Clone::clone).unwrap_or_default();
     emit(
         app,
         "browser-consent",
-        json!({ "id": asked.id, "kind": kind, "host": host, "detail": detail }),
+        json!({ "id": asked.id, "chatId": chat, "kind": kind, "host": host, "detail": detail }),
     );
     match tokio::time::timeout(CONSENT_WAIT, waiting).await {
         Ok(Ok(choice)) => choice,
@@ -2401,15 +2424,20 @@ async fn ask_consent(app: &AppHandle, kind: &str, host: &str, detail: &str) -> S
     }
 }
 
+/// Takes one question's card down. Another chat's question stays open.
+fn consent_settled(id: &str) -> Value {
+    json!({ "id": id, "settled": true })
+}
+
 /// A consent the user has not answered yet. Dropping it, when the wait times out or the step is cut off by the pane
 /// closing, takes the card down.
-struct PendingConsent<'a, F: FnMut()> {
+struct PendingConsent<'a, F: FnMut(&str)> {
     panes: &'a Panes,
     id: String,
     withdraw: F,
 }
 
-impl<'a, F: FnMut()> PendingConsent<'a, F> {
+impl<'a, F: FnMut(&str)> PendingConsent<'a, F> {
     fn ask(panes: &'a Panes, id: String, withdraw: F) -> (Self, oneshot::Receiver<String>) {
         let (tx, rx) = oneshot::channel();
         locked(&panes.consents).insert(id.clone(), tx);
@@ -2422,10 +2450,10 @@ impl<'a, F: FnMut()> PendingConsent<'a, F> {
     }
 }
 
-impl<F: FnMut()> Drop for PendingConsent<'_, F> {
+impl<F: FnMut(&str)> Drop for PendingConsent<'_, F> {
     fn drop(&mut self) {
         if locked(&self.panes.consents).remove(&self.id).is_some() {
-            (self.withdraw)();
+            (self.withdraw)(&self.id);
         }
     }
 }
@@ -2434,7 +2462,7 @@ async fn consent_answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     let id = text_arg(&args, 0);
     let success = answer_consent(&app.state::<Panes>(), &id, &text_arg(&args, 1));
     if success {
-        emit(&app, "browser-consent", Value::Null);
+        emit(&app, "browser-consent", consent_settled(&id));
     }
     Ok(json!({ "success": success }))
 }
@@ -2572,9 +2600,9 @@ async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> 
 }
 
 /// Types into a numbered field. A password or payment field is left to the user.
-async fn type_by_index(app: &AppHandle, index: i64, text: &str) -> Value {
+async fn type_by_index(app: &AppHandle, chat: String, index: i64, text: &str) -> Value {
     let text = text.to_owned();
-    acting(app, "typing", None, move |cdp| async move {
+    acting(app, chat, "typing", None, move |cdp| async move {
         type_at(&*cdp, index, &text).await
     })
     .await
@@ -3691,7 +3719,7 @@ mod tests {
     fn a_consent_left_unanswered_takes_its_card_down_once() {
         let panes = Panes::new(&std::env::temp_dir());
         let withdrawn = std::cell::Cell::new(0);
-        let withdraw = || withdrawn.set(withdrawn.get() + 1);
+        let withdraw = |_: &str| withdrawn.set(withdrawn.get() + 1);
         let (cut_off, _waiting) = PendingConsent::ask(&panes, "consent-1".to_owned(), withdraw);
         drop(cut_off);
         assert!(locked(&panes.consents).is_empty());
@@ -3714,6 +3742,27 @@ mod tests {
             1,
             "an answered card was already taken down"
         );
+    }
+
+    #[test]
+    fn two_consents_at_once_are_settled_one_by_one() {
+        let panes = Panes::new(&std::env::temp_dir());
+        let settled = std::cell::RefCell::new(Vec::new());
+        let withdraw = |id: &str| settled.borrow_mut().push(consent_settled(id));
+        let (first, mut first_waits) =
+            PendingConsent::ask(&panes, "consent-1".to_owned(), withdraw);
+        let (second, _) = PendingConsent::ask(&panes, "consent-2".to_owned(), withdraw);
+        drop(second);
+        assert_eq!(
+            *settled.borrow(),
+            [json!({ "id": "consent-2", "settled": true })],
+            "only the question that ended loses its card"
+        );
+        assert!(first_waits.try_recv().is_err(), "the other one still waits");
+        assert!(answer_consent(&panes, "consent-1", "once"));
+        assert_eq!(first_waits.try_recv().ok().as_deref(), Some("once"));
+        drop(first);
+        assert_eq!(settled.borrow().len(), 1);
     }
 
     #[test]

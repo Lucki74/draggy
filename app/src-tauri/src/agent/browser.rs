@@ -49,6 +49,11 @@ impl BrowserGroup {
         }
     }
 
+    /// The chat this turn answers. An acting handler takes it as its last argument, for the questions it may ask.
+    fn chat(&self) -> Value {
+        json!(self.run.chat_id)
+    }
+
     /// Runs one pane handler to the end. An error reads as no answer, as a rejected invoke does.
     fn call<F, Fut>(&self, handler: F, args: Vec<Value>) -> Option<Value>
     where
@@ -413,7 +418,7 @@ impl ToolGroup for BrowserGroup {
                 let key = js_text(args.get("key"));
                 let repeat = number(args.get("repeat")).filter(|repeat| *repeat > 1.0);
                 let mut label = text.text("bsKey").replacen("{key}", &key, 1);
-                let mut call = vec![json!(key), Value::Null];
+                let mut call = vec![json!(key), Value::Null, self.chat()];
                 if let Some(repeat) = repeat {
                     label.push_str(&format!(" x{}", number_text(repeat)));
                     call[1] = json!({ "repeat": number_value(repeat) });
@@ -429,7 +434,7 @@ impl ToolGroup for BrowserGroup {
                         text,
                         &text.text("bsHovered"),
                         pane::hover,
-                        vec![target],
+                        vec![target, self.chat()],
                     );
                     acted(result.as_ref(), "Hovered.")
                 }
@@ -446,7 +451,7 @@ impl ToolGroup for BrowserGroup {
                     text,
                     &text.text("bsDragged"),
                     pane::drag,
-                    vec![from, to],
+                    vec![from, to, self.chat()],
                 );
                 acted(result.as_ref(), "Dragged.")
             }
@@ -462,7 +467,7 @@ impl ToolGroup for BrowserGroup {
                     text,
                     &scroll_words(args, text),
                     pane::scroll,
-                    vec![scroll],
+                    vec![scroll, self.chat()],
                 );
                 match &result {
                     Some(reply) if succeeded(result.as_ref()) => format!(
@@ -481,7 +486,7 @@ impl ToolGroup for BrowserGroup {
                     ("label", text_arg(args.get("label")).map(Value::from)),
                     ("value", text_arg(args.get("value")).map(Value::from)),
                 ]);
-                let call = vec![json!(reference), choice];
+                let call = vec![json!(reference), choice, self.chat()];
                 let result =
                     self.action(ctx, text, &text.text("bsChose"), pane::select_option, call);
                 let chosen = result.as_ref().map(|reply| js_text(reply.get("chosen")));
@@ -500,7 +505,13 @@ impl ToolGroup for BrowserGroup {
                         number(args.get("timeout_ms")).map(number_value),
                     ),
                 ]);
-                let result = self.action(ctx, text, &text.text("bsWaited"), pane::wait, vec![wait]);
+                let result = self.action(
+                    ctx,
+                    text,
+                    &text.text("bsWaited"),
+                    pane::wait,
+                    vec![wait, self.chat()],
+                );
                 if succeeded(result.as_ref()) {
                     "Done waiting.".to_owned()
                 } else {
@@ -708,7 +719,10 @@ impl BrowserGroup {
             ])
         });
         let id = push_step(ctx, "clicking", text.text("bsClicking"));
-        let result = self.call(pane::click, vec![target, click.unwrap_or(Value::Null)]);
+        let result = self.call(
+            pane::click,
+            vec![target, click.unwrap_or(Value::Null), self.chat()],
+        );
         let clicked = text.text("bsClicked");
         finish_step(ctx, &id, Done::Action(&clicked), result.as_ref(), text);
         acted(result.as_ref(), "Clicked.")
@@ -724,7 +738,10 @@ impl BrowserGroup {
             "slowly": args.get("slowly") == Some(&json!(true)),
         });
         let id = push_step(ctx, "typing", text.text("bsTyping"));
-        let result = self.call(pane::type_text, vec![target, json!(typed), flags]);
+        let result = self.call(
+            pane::type_text,
+            vec![target, json!(typed), flags, self.chat()],
+        );
         let done = text.text("bsTyped");
         finish_step(ctx, &id, Done::Action(&done), result.as_ref(), text);
         let Some(reply) = result.as_ref().filter(|_| succeeded(result.as_ref())) else {

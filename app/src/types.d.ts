@@ -172,13 +172,18 @@ export interface BrowserFailure {
   hint: string;
 }
 
-/** The agent asking, in the Browser pane's bar, to act on a site or to do something that cannot be undone. */
+/** The agent asking to act on a site or to do something that cannot be undone. */
 export interface BrowserConsentAsk {
   id: string;
+  /** The chat whose model asks. */
+  chatId?: string;
   kind: "site" | "action";
   host: string;
   detail: string;
 }
+
+/** A new question, or the id of one that was answered, ran out of time or was cut off. */
+export type BrowserConsentEvent = BrowserConsentAsk | { id: string; settled: true };
 
 export type BrowserResult<T = object> = ({ ok: true } & T) | { ok: false; error: BrowserFailure };
 
@@ -2623,6 +2628,7 @@ declare global {
       browserClick: (
         target: number | string | null,
         options?: { x?: number; y?: number; button?: string; count?: number; modifiers?: string[] },
+        chatId?: string,
       ) => Promise<BrowserResult<{ title: string; url: string; changed?: string }>>;
       browserSnapshot: (options?: { scope?: string; more?: boolean }) => Promise<
         BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number; note?: string }>
@@ -2634,20 +2640,22 @@ declare global {
         target: number | string,
         text: string,
         options?: { clear?: boolean; submit?: boolean; slowly?: boolean },
+        chatId?: string,
       ) => Promise<BrowserResult<{ value?: string; landed?: boolean; changed?: string }>>;
-      browserPressKey: (key: string, options?: { repeat?: number }) => Promise<BrowserResult<{ changed?: string }>>;
-      browserHover: (target: string | { x: number; y: number }) => Promise<BrowserResult<{ changed?: string }>>;
+      browserPressKey: (key: string, options?: { repeat?: number }, chatId?: string) => Promise<BrowserResult<{ changed?: string }>>;
+      browserHover: (target: string | { x: number; y: number }, chatId?: string) => Promise<BrowserResult<{ changed?: string }>>;
       browserDrag: (
         from: string | { x: number; y: number },
         to: string | { x: number; y: number },
+        chatId?: string,
       ) => Promise<BrowserResult<{ changed?: string }>>;
-      browserScroll: (options: { ref?: string; dx?: number; dy?: number; to?: "top" | "bottom" }) => Promise<
+      browserScroll: (options: { ref?: string; dx?: number; dy?: number; to?: "top" | "bottom" }, chatId?: string) => Promise<
         BrowserResult<{ scroll: { y: number; max: number } }>
       >;
-      browserSelectOption: (ref: string, choice: { value?: string; label?: string }) => Promise<
+      browserSelectOption: (ref: string, choice: { value?: string; label?: string }, chatId?: string) => Promise<
         BrowserResult<{ chosen: string; value: string; changed?: string }>
       >;
-      browserWait: (options: { text?: string; url?: string; ms?: number; timeoutMs?: number }) => Promise<
+      browserWait: (options: { text?: string; url?: string; ms?: number; timeoutMs?: number }, chatId?: string) => Promise<
         BrowserResult<{ waited: number }>
       >;
       browserHistory: (action: "back" | "forward" | "reload") => Promise<BrowserResult<{ title: string; url: string }>>;
@@ -3366,7 +3374,7 @@ declare global {
         takeOver: () => Promise<{ success: boolean }>;
         sendInput: (input: BrowserAgentInput) => Promise<{ success: boolean }>;
         onState: (callback: (state: BrowserAgentState) => void) => Unsubscribe;
-        onConsent: (callback: (ask: BrowserConsentAsk | null) => void) => Unsubscribe;
+        onConsent: (callback: (event: BrowserConsentEvent) => void) => Unsubscribe;
         answerConsent: (id: string, choice: "session" | "once" | "always" | "deny") => Promise<{ success: boolean }>;
         trustedSites: () => Promise<string[]>;
         revokeSite: (origin: string) => Promise<{ success: boolean }>;
