@@ -848,6 +848,7 @@ mod tests {
             pinned: false,
             noise: false,
             tools_stop_thinking: false,
+            answers_at_once: false,
             override_flags: None,
         }])
     }
@@ -1038,6 +1039,7 @@ mod tests {
                 noise: false,
                 tools_stop_thinking: false,
                 override_flags: None,
+                answers_at_once: false,
             }]
         });
         assert_eq!(listed[0].context_length, Some(2000));

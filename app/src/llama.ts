@@ -20,6 +20,8 @@ export interface ModelInfo {
   capabilities: string[];
   parameterCount: number | null;
   quantization: string | null;
+  /** What the weights call their design, such as "qwen3". Only for a model the built-in engine runs. */
+  architecture?: string;
   /** A provider's model only; the built-in engine always gets the compact prompt. */
   promptProfile?: PromptProfile;
   /** A provider's model that is shown a whole 3D scene even in the full prompt. */
@@ -171,6 +173,7 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | null> {
       capabilities: entry.capabilities ?? ["tools", "completion"],
       parameterCount: null,
       quantization: entry.fileType !== null && entry.fileType !== undefined ? String(entry.fileType) : null,
+      ...(entry.architecture ? { architecture: entry.architecture } : {}),
     };
   } catch (error) {
     logSwallow("app", error, "describing a model failed: it shows without its details");

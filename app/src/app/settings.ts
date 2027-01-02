@@ -38,6 +38,7 @@ export const defaultSettings: AppSettings = {
   effort: EFFORT_DEFAULT,
   defaultEffort: EFFORT_DEFAULT,
   knowsAuto: true,
+  nameChats: true,
   allowMaxInChat: true,
   newChatStart: "last",
   slowModelThinking: false,

@@ -454,6 +454,8 @@ struct Upstream<'a> {
     own_server: bool,
     /// The user picked a level to think at, so it is never switched off for them.
     picked: bool,
+    /// How often a request that failed is sent again. None at all also means no second wording of it.
+    retries: u64,
 }
 
 /// What a request says about thinking: the level, the switch alone, or else the wish to see it, which only some
@@ -838,6 +840,12 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 .is_none_or(|entry| entry.kind == "local" || entry.id == "custom"),
             picked,
             facts,
+            // A small request nobody waits for is not worth a second try, least of all at a limit.
+            retries: if truthy(body.get("draggy_once")) {
+                0
+            } else {
+                MAX_RETRIES
+            },
         };
         if truthy(body.get("stream")) {
             return self.stream_answer(adapter, &instance_id, &upstream, cid, cors, &label, sink);
@@ -859,14 +867,18 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         let mut asked = Vec::new();
         let mut refused_tools = None;
         loop {
-            let refusal = match self.fetch_with_retries(&request, cid, &mut on_retry) {
-                Ok(answer) => {
-                    self.learn(upstream, lessons);
-                    return Ok(answer);
-                }
-                Err(Stopped::Failed(refusal)) => refusal,
-                gone => return gone,
-            };
+            let refusal =
+                match self.fetch_with_retries(&request, upstream.retries, cid, &mut on_retry) {
+                    Ok(answer) => {
+                        self.learn(upstream, lessons);
+                        return Ok(answer);
+                    }
+                    Err(Stopped::Failed(refusal)) => refusal,
+                    gone => return gone,
+                };
+            if upstream.retries == 0 {
+                return Err(Stopped::Failed(refusal));
+            }
             // Switching thinking off for the tools did not help, so that is not what was wrong.
             lessons.retain(|lesson| *lesson != Lesson::ToolsStopThinking);
             let sent = level_sent(&request);
@@ -931,6 +943,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
     fn fetch_with_retries(
         &self,
         request: &HttpRequest,
+        retries: u64,
         cid: Option<&str>,
         mut on_retry: impl FnMut(u64, f64) -> bool,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
@@ -965,7 +978,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 Some(seconds) => seconds * 1000.0,
                 None => 1000.0 * 2f64.powi(i32::try_from(attempt).unwrap_or(i32::MAX)),
             };
-            if attempt >= MAX_RETRIES || !is_retryable(&failure) || wait_ms > MAX_WAIT_MS {
+            if attempt >= retries || !is_retryable(&failure) || wait_ms > MAX_WAIT_MS {
                 return Err(Stopped::Failed(failure));
             }
             // A reader gone before the retry, or during its wait, gets no second request, as the reference's aborted signal.

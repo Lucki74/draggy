@@ -65,6 +65,9 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
         <Row label={t("keepAwake")} description={t("keepAwakeHint")}>
           <Toggle label={t("keepAwake")} checked={settings.keepAwake} onChange={(keepAwake) => onUpdate({ keepAwake })} />
         </Row>
+        <Row label={t("nameChats")} description={t("nameChatsHint")}>
+          <Toggle label={t("nameChats")} checked={settings.nameChats !== false} onChange={(nameChats) => onUpdate({ nameChats })} />
+        </Row>
       </Group>
 
       {shells.length > 0 && (

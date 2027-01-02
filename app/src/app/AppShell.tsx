@@ -54,6 +54,7 @@ import { syncMcpTools } from "../tools/mcp";
 import type { McpServerState } from "../tools/mcp";
 import { storageProblemText, useSessions } from "./useSessions";
 import { useShownChats } from "./chatLoading";
+import { useChatNames } from "./useChatNames";
 import { useAgentRuns } from "./useAgentRuns";
 import { createAnswerNotices, useAnswerNotices } from "./answerNotices";
 import { useBackgroundChats } from "./useBackgroundChats";
@@ -978,6 +979,15 @@ export default function AppShell({
   const chatId = currentChatId ?? "";
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
+  useChatNames({
+    chatId: currentChatId,
+    session: currentSession,
+    running: runs.running,
+    model: turnModel ?? "",
+    turn: { settings: effectiveSettings, environment, workspaceId: active.id },
+    updateSession: store.updateSession,
+    t,
+  });
   // A chat that holds an interrupted research run offers to resume it, unless a turn is already running there.
   const chatResumable = currentChatId && !runs.running.includes(currentChatId) ? interrupted.runs.find((run) => run.chatId === currentChatId) : undefined;
   const preview = currentChatId ? store.previews.get(currentChatId) : undefined;
