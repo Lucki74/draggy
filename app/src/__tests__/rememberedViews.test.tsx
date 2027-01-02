@@ -264,6 +264,29 @@ describe("the panes", () => {
     expect(localStorage.getItem("draggy_open_files")).not.toContain("README.md");
   });
 
+  it("read a chat's file again on the way back to it, with the Files pane closed", async () => {
+    saveChats("default");
+    onDisk = ["README.md"];
+    const inFolder = vi.fn();
+    Object.assign(window.draggy!.files!, {
+      read: async (folder: string, path: string) => {
+        inFolder(folder);
+        return folder.startsWith("chat:") ? { success: true, path, text: `About ${path}` } : { success: false, error: "no folder" };
+      },
+    });
+    await open("chat");
+    for (const title of ["Chat first", "Chat second"]) {
+      await goTo(title);
+      await press("F");
+      await act(async () => (await screen.findByText("README.md", { selector: "[role=tabpanel] *" })).click());
+      await paneShows("README.md");
+      await act(async () => pane(text.projectFiles)!.click());
+    }
+    inFolder.mockClear();
+    await goTo("Chat first");
+    await waitFor(() => expect(inFolder).toHaveBeenLastCalledWith("chat:first"));
+  });
+
   it("stay in a new session, with the last one picked in front and one shell for the project", async () => {
     await open("code");
     await press("T");
