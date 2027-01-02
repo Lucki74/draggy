@@ -13,6 +13,7 @@ import { Embers } from "./ui/signature/Embers";
 import { EMBER_BUDGET } from "./ui/signature/emberBudget";
 import { Fuse } from "./ui/signature/Fuse";
 import { HearthGlow } from "./ui/signature/HearthGlow";
+import ErrorHelpButton from "./chat/ErrorHelpButton";
 import TalkCaptions from "./voice/TalkCaptions";
 import TalkControls from "./voice/TalkControls";
 import VoicePackSetup from "./voice/VoicePackSetup";
@@ -483,6 +484,7 @@ export default function TalkScreen({ settings: saved, instructions, seed, onTurn
             <span>{errorText}</span>
           </p>
         )}
+        <ErrorHelpButton text={errorText} t={t} />
 
         {unsupported && !live && <p className="text-[0.8125rem] text-danger">{t("voiceOutputUnavailable")}</p>}
 

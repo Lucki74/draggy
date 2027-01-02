@@ -27,6 +27,12 @@ export type SettingsTab =
   | "routines"
   | "permissions";
 
+/** What to land on when a page opens: a section or row by its translation key, or a provider by its id. */
+export type SettingsTarget = { setting: string } | { provider: string };
+
+/** Opens a settings page, at its top without a target. */
+export type OpenSettings = (tab: SettingsTab, target?: SettingsTarget) => void;
+
 export interface SettingsPageEntry {
   id: SettingsTab;
   label: string;

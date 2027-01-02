@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { translations } from "../translations";
 import { hearthHeat, isMicBlocked } from "../voice/talkHeat";
 import { emptyConversationView, type ConversationConfig, type ConversationHooks } from "../voice/conversation";
+import { engineFailure } from "../ai/engineErrors";
+import type { MainColumnProps } from "../app/MainColumn";
 import type { AppSettings } from "../types";
 
 /** Talk opens on arrival, carries the chat into the conversation, files turns back into it, and
@@ -26,6 +28,7 @@ vi.mock("../voice/conversation", async (importOriginal) => ({
 }));
 
 const { default: TalkScreen } = await import("../TalkScreen");
+const { MainColumn } = await import("../app/MainColumn");
 
 const t = (key: string) => translations.en[key] || key;
 const settings = { language: "en", voiceEngine: "system", webMode: "off" } as unknown as AppSettings;
@@ -122,6 +125,19 @@ describe("a cloud voice that ends", () => {
     const { onUpdateSettings } = await talkOn(last, { ...openai, cloudProvider: "gemini" });
     expect(opened[0].config.engine).toBe("cloud");
     expect(onUpdateSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Talk whose error names a place in the app", () => {
+  it("puts the button to the provider under the error", async () => {
+    const error = engineFailure({ kind: "provider-invalid-key", params: { provider: "Anthropic" } });
+    openResult = () => Promise.reject(new Error(error));
+    const onOpenSettings = vi.fn();
+    const column = { settings: { ...settings, modelName: "@anthropic/claude" }, t, viewMode: "talk", mode: "chat", currentChatId: "c1", projects: [], active: { id: "w1" }, onOpenSettings };
+    render(<MainColumn {...(column as unknown as MainColumnProps)} />);
+    await screen.findByText(error);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: t("errorOpenProvider") })));
+    expect(onOpenSettings).toHaveBeenCalledWith("providers", { provider: "anthropic" });
   });
 });
 

@@ -8,6 +8,7 @@ import { StepLine } from "./StepLine";
 import { useRow } from "./transcriptView";
 import { NoiseThumb } from "./NoiseThumb";
 import { ImageViewer } from "./ImageViewer";
+import ErrorHelpButton from "./ErrorHelpButton";
 
 /** A picture from the local image engine as one step of the work: a line saying what it is doing, a small
  * placeholder while it draws, then the thumbnail that opens it full screen. */
@@ -137,6 +138,7 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
           <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={INLINE_COMPONENTS}>
             {info.error}
           </ReactMarkdown>
+          <ErrorHelpButton text={info.error} t={t} />
         </div>
       )}
 

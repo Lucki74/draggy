@@ -9,6 +9,7 @@ import type { Pane } from "../providers/providerParts";
 import { InstanceRow } from "../providers/ProviderRows";
 import { serverOf } from "../providers/providerFacts";
 import { useProviders } from "../providers/useProviders";
+import type { SettingsRequest } from "./SettingsPage";
 
 type Translate = (key: string) => string;
 
@@ -27,9 +28,24 @@ function ListGroup({ title, children }: { title: string; children: React.ReactNo
 }
 
 /** Two panes: every provider in a list on the left, grouped by where it runs, and the picked one's details on the right. */
-export default function ProvidersPage({ engineModels, t }: { engineModels: InstalledModel[]; t: Translate }) {
+export default function ProvidersPage({
+  engineModels,
+  request,
+  t,
+}: {
+  engineModels: InstalledModel[];
+  /** What settings were last opened for: a failed reply names the provider to show. */
+  request?: Pick<SettingsRequest, "id" | "target">;
+  t: Translate;
+}) {
   const providers = useProviders();
-  const [picked, setPicked] = useState(ENGINE);
+  const asked = request?.target && "provider" in request.target ? request.target.provider : null;
+  const [picked, setPicked] = useState(asked ?? ENGINE);
+  const [seenRequest, setSeenRequest] = useState(request?.id);
+  if (request?.id !== seenRequest) {
+    setSeenRequest(request?.id);
+    if (asked) setPicked(asked);
+  }
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const plans = useRef(new Map<string, () => void>());
   const register = (id: string, begin: (() => void) | null) => (begin ? plans.current.set(id, begin) : plans.current.delete(id));
@@ -52,7 +68,9 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
     ...accounts.map((entry) => ACCOUNT + entry.id),
   ]);
   const promoted = picked.startsWith(FOUND) ? instances.find((instance) => serverOf(instance.baseUrl) === serverOf(picked.slice(FOUND.length)))?.id : undefined;
-  const selected = keys.has(picked) ? picked : (promoted ?? ENGINE);
+  // A plan is listed by its vendor, whether signed in or not.
+  const plan = instances.find((instance) => instance.id === picked && instance.kind === "account");
+  const selected = plan ? ACCOUNT + plan.type : keys.has(picked) ? picked : (promoted ?? ENGINE);
   const pane = (key: string): Pane => ({ selected: selected === key, select: () => setPicked(key), target });
 
   return (

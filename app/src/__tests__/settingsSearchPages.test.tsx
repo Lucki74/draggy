@@ -20,7 +20,7 @@ function open(tab: SettingsTab, settings: Partial<AppSettings> = {}, setting?: s
     <SettingsPage
       settings={{ ...defaultSettings, language: "en", libraryEnabled: true, ...settings }}
       chatModel="qwen3:8b"
-      request={{ tab, setting, id: 0 }}
+      request={{ tab, target: setting ? { setting } : undefined, id: 0 }}
       onUpdate={() => {}}
       onSelectChatModel={() => {}}
       projects={[PROJECT]}

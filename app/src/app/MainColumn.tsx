@@ -5,6 +5,7 @@ import TalkScreen from "../TalkScreen";
 import Explorer from "../files/Explorer";
 import { OpenFileContext, ProjectRootContext } from "../chat/openFileContext";
 import { OpenDiffContext } from "../chat/openDiffContext";
+import { ErrorHelpContext } from "../chat/errorHelp";
 import { relativePaths } from "../chat/mentions";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { folderName, permissionModeOf } from "../workspaces";
@@ -28,7 +29,7 @@ import type {
 import type { ContextMeasurement } from "../agent/agentLoop";
 import type { CompactOutcome } from "../agent/taskManager";
 import type { Utterance } from "../voice/conversation";
-import type { SettingsTab } from "../settings/pages";
+import type { OpenSettings } from "../settings/pages";
 
 export interface MainColumnProps {
     arrivingModel?: FirstDownload;
@@ -86,7 +87,7 @@ export interface MainColumnProps {
     /** Opens the compare view, which sends one prompt to several models. */
     onCompare?: () => void;
     onToggleTemporary?: () => void;
-    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
+    onOpenSettings: OpenSettings;
     onNewChat: () => void;
     /** Opens Talk from the empty chat's home. */
     onTalkTurn: (turn: Utterance) => void;
@@ -205,6 +206,7 @@ export function MainColumn({
                     initialPath={canvasPath}
                 />
             ) : viewMode === "talk" && mode === "chat" ? (
+                <ErrorHelpContext.Provider value={{ model: settings.modelName, openSettings: onOpenSettings }}>
                 <TalkScreen
                     key={`${currentChatId ?? "talk"}${currentSession?.unloaded ? " unloaded" : ""}`}
                     settings={talkSettings(settings, currentChatId ?? "", currentSession)}
@@ -214,6 +216,7 @@ export function MainColumn({
                     onLeave={onLeaveTalk}
                     onUpdateSettings={onUpdateSettings}
                 />
+                </ErrorHelpContext.Provider>
             ) : currentChatId ? (
                 <div ref={observeWorkArea} className="flex-1 flex min-h-0 min-w-0 relative">
                     <div className="flex-1 min-w-[340px] flex">

@@ -16,7 +16,7 @@ import type { SettingsRequest } from "../settings/SettingsPage";
 import { providePlace, returningTo } from "../reload/place";
 import { askToReload } from "../reload/reload";
 import { useUnfinished, whileUnfinished } from "../reload/unfinished";
-import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
+import { SETTINGS_GROUPS, type OpenSettings, type SettingsTab } from "../settings/pages";
 import { OLD_PLACES, wordsFor } from "../settings/searchWords";
 import { ConfirmDialog } from "../settings/Controls";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
@@ -300,12 +300,12 @@ export default function AppShell({
 
   const updateOffer = useUpdateOffer();
 
-  const openSettings = useCallback((tab: SettingsTab, setting?: string) => {
-    setSettingsRequest((current) => ({ tab, setting, id: current.id + 1 }));
+  const openSettings = useCallback<OpenSettings>((tab, target) => {
+    setSettingsRequest((current) => ({ tab, target, id: current.id + 1 }));
     setViewMode("settings");
   }, []);
 
-  const openUpdates = useCallback(() => openSettings("general", "settingsUpdates"), [openSettings]);
+  const openUpdates = useCallback(() => openSettings("general", { setting: "settingsUpdates" }), [openSettings]);
 
   const closeSettings = useCallback(() => {
     setViewMode("chat");

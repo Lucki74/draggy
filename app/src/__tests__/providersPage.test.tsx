@@ -593,3 +593,20 @@ describe("the Providers page", () => {
     expect(await screen.findByText(en("noKeystoreProviders"))).toBeTruthy();
   });
 });
+
+describe("the Providers page opened for one provider", () => {
+  const chosen = () => screen.getAllByRole("button").filter((button) => button.getAttribute("aria-current") || button.getAttribute("aria-expanded") === "true").map((button) => button.textContent);
+  const opened = (id: number, provider: string) => <ProvidersPage engineModels={[]} request={{ id, target: { provider } }} t={en} />;
+
+  it("shows that provider, and the next one asked for while it is open", async () => {
+    const main = stubMain({
+      instances: [instance("openai", { label: "OpenAI" }), instance("claude-1", { type: "claude", label: "Claude", kind: "account" })],
+      catalog: [entry("openai"), entry("claude", { name: "Claude", kind: "account" })],
+    });
+    Object.assign(main, { accountStatus: async () => ({ success: true, status: { signedIn: false } }) });
+    const view = render(opened(1, "openai"));
+    await waitFor(() => expect(chosen().join()).toContain("OpenAI"));
+    view.rerender(opened(2, "claude-1"));
+    await waitFor(() => expect(chosen().join()).toContain("Claude"));
+  });
+});
