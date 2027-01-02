@@ -9,6 +9,7 @@ import { EnterSendsContext } from "../../chat/enterSendsContext";
 import { forgetOpenEdits } from "../../chat/openEdits";
 import { AnswerQuestionContext } from "../../chat/questionContext";
 import { Transcript } from "../../chat/Transcript";
+import { useEscapeStops } from "../../chat/useEscapeStops";
 import { useTypingBeside } from "../../chat/useTypingBeside";
 import Logo from "../../Logo";
 import { MediaProvider } from "../../media/MediaProvider";
@@ -172,6 +173,7 @@ export function Session(props: SessionProps) {
   const stop = () => {
     if (chatId) connection.call("chats.stop", { chatId }).catch(fail);
   };
+  useEscapeStops(running, stop);
 
   // As in the app, a wide page asks in the place of the message box. On a phone the card stays in the chat.
   const screen = useRef<HTMLDivElement>(null);
