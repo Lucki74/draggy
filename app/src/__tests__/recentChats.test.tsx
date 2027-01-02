@@ -88,6 +88,7 @@ describe("Ctrl+K in the app", () => {
     const all = [chat("now", "On screen", 1), chat("a", "First", 2), chat("b", "Second", 3), chat("c", "Third", 4)];
     const asked: string[] = [];
     const waiting: (() => void)[] = [];
+    const readAtStart: string[] = [];
     let palette = false;
     Object.assign(db, {
       loadChats: async () => ({ success: true, chats: all.map((one) => ({ ...one, messages: null, messageCount: 1 })) }),
@@ -96,12 +97,16 @@ describe("Ctrl+K in the app", () => {
           asked.push(id);
           await new Promise<void>((go) => waiting.push(go));
           if (id === "b") return { success: false, error: "damaged" };
+        } else {
+          readAtStart.push(id);
         }
         return { success: true, chat: all.find((one) => one.id === id) };
       },
     });
     render(<App />);
     await opened("now");
+    // On a slow computer the open chat is read after its row is there.
+    await waitFor(() => expect(readAtStart).toEqual(["now"]));
     palette = true;
     await press("k");
     // The list is there before any of them is read.
