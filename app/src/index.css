@@ -1203,6 +1203,9 @@ main h2:focus {
 .img-thumb .htitle { font-size: 0.75rem; left: 8px; top: 6px; }
 .img-thumb:hover .htitle, .img-inline:hover .htitle, .img-inline:focus-visible .htitle, .img-thumb:focus-visible .htitle { opacity: 1; transform: none; }
 
+/* A logo in dark ink would be lost on a dark ground. */
+.dark .dark-ink { filter: brightness(2); }
+
 /* A picture the answer placed: its own proportions, height capped. */
 .img-inline { position: relative; display: block; width: fit-content; max-width: 100%; margin: 12px 0 16px; border-radius: 10px; overflow: hidden; cursor: zoom-in; background: var(--surface-raised); animation: img-rise .45s cubic-bezier(.23,1,.32,1) both; }
 .img-missing { display: flex; width: fit-content; align-items: center; gap: 8px; margin: 12px 0 16px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 10px; font-size: 0.8125rem; color: var(--text-secondary); }
