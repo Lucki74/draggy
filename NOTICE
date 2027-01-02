@@ -47,7 +47,8 @@ All three include dav1d (https://code.videolan.org/videolan/dav1d), Copyright (c
 under the BSD 2-Clause license.
 The Linux AppImage also includes GStreamer's libav plugin 1.24.13 (https://gstreamer.freedesktop.org/src/gst-libav/)
 with the decoders of FFmpeg 7.1.6 (https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz), built from the official sources by
-app/scripts/build-gst-libav-linux.sh. Both are licensed under the GNU Lesser General Public License version 2.1 or later.
+app/scripts/build-gst-libav-linux.sh. Copyright (c) 2000-2025 the FFmpeg developers and the GStreamer developers. Both are
+licensed under the GNU Lesser General Public License version 2.1 or later, whose text is in licenses/LGPL-2.1.txt.
 FFmpeg source: https://github.com/FFmpeg/FFmpeg
 
 The Windows installer includes the embeddable Python 3.14 from python.org, which
