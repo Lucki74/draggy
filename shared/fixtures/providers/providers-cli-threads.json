@@ -1028,6 +1028,917 @@
           }
         }
       ]
+    },
+    {
+      "name": "starts over when another model is picked",
+      "input": {
+        "fn": "threads",
+        "instanceId": "chatgpt",
+        "key": "threadId",
+        "ops": [
+          {
+            "op": "record",
+            "id": "t1",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "plan",
+            "model": "gpt-two",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              },
+              {
+                "role": "assistant",
+                "content": "r1",
+                "draggy_ref": {
+                  "id": "a1",
+                  "hash": "h-a1"
+                },
+                "provider_state": {
+                  "instanceId": "chatgpt",
+                  "state": {
+                    "threadId": "t1",
+                    "consumed": 1,
+                    "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                  }
+                }
+              },
+              {
+                "role": "user",
+                "content": "u2",
+                "draggy_ref": {
+                  "id": "u2",
+                  "hash": "h-u2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "instanceId": "chatgpt",
+          "state": {
+            "threadId": "t1",
+            "consumed": 1,
+            "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+          }
+        },
+        {
+          "id": null,
+          "history": [
+            {
+              "role": "user",
+              "content": "u1",
+              "draggy_ref": {
+                "id": "u1",
+                "hash": "h-u1"
+              }
+            },
+            {
+              "role": "assistant",
+              "content": "r1",
+              "draggy_ref": {
+                "id": "a1",
+                "hash": "h-a1"
+              },
+              "provider_state": {
+                "instanceId": "chatgpt",
+                "state": {
+                  "threadId": "t1",
+                  "consumed": 1,
+                  "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                }
+              }
+            }
+          ],
+          "input": {
+            "role": "user",
+            "content": "u2",
+            "draggy_ref": {
+              "id": "u2",
+              "hash": "h-u2"
+            }
+          },
+          "outdated": "t1"
+        }
+      ]
+    },
+    {
+      "name": "starts over when the system prompt changes, as from Plan to act",
+      "input": {
+        "fn": "threads",
+        "instanceId": "chatgpt",
+        "key": "threadId",
+        "ops": [
+          {
+            "op": "record",
+            "id": "t1",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "plan",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nDo the work."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              },
+              {
+                "role": "assistant",
+                "content": "r1",
+                "draggy_ref": {
+                  "id": "a1",
+                  "hash": "h-a1"
+                },
+                "provider_state": {
+                  "instanceId": "chatgpt",
+                  "state": {
+                    "threadId": "t1",
+                    "consumed": 1,
+                    "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                  }
+                }
+              },
+              {
+                "role": "user",
+                "content": "u2",
+                "draggy_ref": {
+                  "id": "u2",
+                  "hash": "h-u2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "instanceId": "chatgpt",
+          "state": {
+            "threadId": "t1",
+            "consumed": 1,
+            "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+          }
+        },
+        {
+          "id": null,
+          "history": [
+            {
+              "role": "user",
+              "content": "u1",
+              "draggy_ref": {
+                "id": "u1",
+                "hash": "h-u1"
+              }
+            },
+            {
+              "role": "assistant",
+              "content": "r1",
+              "draggy_ref": {
+                "id": "a1",
+                "hash": "h-a1"
+              },
+              "provider_state": {
+                "instanceId": "chatgpt",
+                "state": {
+                  "threadId": "t1",
+                  "consumed": 1,
+                  "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                }
+              }
+            }
+          ],
+          "input": {
+            "role": "user",
+            "content": "u2",
+            "draggy_ref": {
+              "id": "u2",
+              "hash": "h-u2"
+            }
+          },
+          "outdated": "t1"
+        }
+      ]
+    },
+    {
+      "name": "starts over when a tool is added, as web search is",
+      "input": {
+        "fn": "threads",
+        "instanceId": "chatgpt",
+        "key": "threadId",
+        "ops": [
+          {
+            "op": "record",
+            "id": "t1",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "plan",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "web_search",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              },
+              {
+                "role": "assistant",
+                "content": "r1",
+                "draggy_ref": {
+                  "id": "a1",
+                  "hash": "h-a1"
+                },
+                "provider_state": {
+                  "instanceId": "chatgpt",
+                  "state": {
+                    "threadId": "t1",
+                    "consumed": 1,
+                    "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                  }
+                }
+              },
+              {
+                "role": "user",
+                "content": "u2",
+                "draggy_ref": {
+                  "id": "u2",
+                  "hash": "h-u2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "instanceId": "chatgpt",
+          "state": {
+            "threadId": "t1",
+            "consumed": 1,
+            "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+          }
+        },
+        {
+          "id": null,
+          "history": [
+            {
+              "role": "user",
+              "content": "u1",
+              "draggy_ref": {
+                "id": "u1",
+                "hash": "h-u1"
+              }
+            },
+            {
+              "role": "assistant",
+              "content": "r1",
+              "draggy_ref": {
+                "id": "a1",
+                "hash": "h-a1"
+              },
+              "provider_state": {
+                "instanceId": "chatgpt",
+                "state": {
+                  "threadId": "t1",
+                  "consumed": 1,
+                  "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                }
+              }
+            }
+          ],
+          "input": {
+            "role": "user",
+            "content": "u2",
+            "draggy_ref": {
+              "id": "u2",
+              "hash": "h-u2"
+            }
+          },
+          "outdated": "t1"
+        }
+      ]
+    },
+    {
+      "name": "starts over when a tool describes itself differently",
+      "input": {
+        "fn": "threads",
+        "instanceId": "chatgpt",
+        "key": "threadId",
+        "ops": [
+          {
+            "op": "record",
+            "id": "t1",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "plan",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "in a sandbox",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              },
+              {
+                "role": "assistant",
+                "content": "r1",
+                "draggy_ref": {
+                  "id": "a1",
+                  "hash": "h-a1"
+                },
+                "provider_state": {
+                  "instanceId": "chatgpt",
+                  "state": {
+                    "threadId": "t1",
+                    "consumed": 1,
+                    "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                  }
+                }
+              },
+              {
+                "role": "user",
+                "content": "u2",
+                "draggy_ref": {
+                  "id": "u2",
+                  "hash": "h-u2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "instanceId": "chatgpt",
+          "state": {
+            "threadId": "t1",
+            "consumed": 1,
+            "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+          }
+        },
+        {
+          "id": null,
+          "history": [
+            {
+              "role": "user",
+              "content": "u1",
+              "draggy_ref": {
+                "id": "u1",
+                "hash": "h-u1"
+              }
+            },
+            {
+              "role": "assistant",
+              "content": "r1",
+              "draggy_ref": {
+                "id": "a1",
+                "hash": "h-a1"
+              },
+              "provider_state": {
+                "instanceId": "chatgpt",
+                "state": {
+                  "threadId": "t1",
+                  "consumed": 1,
+                  "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                }
+              }
+            }
+          ],
+          "input": {
+            "role": "user",
+            "content": "u2",
+            "draggy_ref": {
+              "id": "u2",
+              "hash": "h-u2"
+            }
+          },
+          "outdated": "t1"
+        }
+      ]
+    },
+    {
+      "name": "goes on when only the date in the system prompt changed",
+      "input": {
+        "fn": "threads",
+        "instanceId": "chatgpt",
+        "key": "threadId",
+        "ops": [
+          {
+            "op": "record",
+            "id": "t1",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "plan",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/28/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              },
+              {
+                "role": "assistant",
+                "content": "r1",
+                "draggy_ref": {
+                  "id": "a1",
+                  "hash": "h-a1"
+                },
+                "provider_state": {
+                  "instanceId": "chatgpt",
+                  "state": {
+                    "threadId": "t1",
+                    "consumed": 1,
+                    "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                  }
+                }
+              },
+              {
+                "role": "user",
+                "content": "u2",
+                "draggy_ref": {
+                  "id": "u2",
+                  "hash": "h-u2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "instanceId": "chatgpt",
+          "state": {
+            "threadId": "t1",
+            "consumed": 1,
+            "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+          }
+        },
+        {
+          "id": "t1",
+          "history": [],
+          "input": {
+            "role": "user",
+            "content": "u2",
+            "draggy_ref": {
+              "id": "u2",
+              "hash": "h-u2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "goes on when the same tools come in another order",
+      "input": {
+        "fn": "threads",
+        "instanceId": "chatgpt",
+        "key": "threadId",
+        "ops": [
+          {
+            "op": "record",
+            "id": "t1",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "plan",
+            "model": "gpt-one",
+            "tools": [
+              {
+                "type": "function",
+                "name": "run_command",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              {
+                "type": "function",
+                "name": "read_file",
+                "description": "d",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": {}
+                }
+              }
+            ],
+            "messages": [
+              {
+                "role": "system",
+                "content": "You are Draggy.\n\nToday's date: 12/27/2026\n\nPlan first."
+              },
+              {
+                "role": "user",
+                "content": "u1",
+                "draggy_ref": {
+                  "id": "u1",
+                  "hash": "h-u1"
+                }
+              },
+              {
+                "role": "assistant",
+                "content": "r1",
+                "draggy_ref": {
+                  "id": "a1",
+                  "hash": "h-a1"
+                },
+                "provider_state": {
+                  "instanceId": "chatgpt",
+                  "state": {
+                    "threadId": "t1",
+                    "consumed": 1,
+                    "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+                  }
+                }
+              },
+              {
+                "role": "user",
+                "content": "u2",
+                "draggy_ref": {
+                  "id": "u2",
+                  "hash": "h-u2"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": [
+        {
+          "instanceId": "chatgpt",
+          "state": {
+            "threadId": "t1",
+            "consumed": 1,
+            "prefixHash": "b2fb02bae0517ab0654d7684aae0070f5aa5a55b511e41363ce534ca25500e1f"
+          }
+        },
+        {
+          "id": "t1",
+          "history": [],
+          "input": {
+            "role": "user",
+            "content": "u2",
+            "draggy_ref": {
+              "id": "u2",
+              "hash": "h-u2"
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use draggy_providers::account::env::{account_env, private_home};
 use draggy_providers::account::supervisor::{Instance, State, Supervisor};
-use draggy_providers::account::threads::Threads;
+use draggy_providers::account::threads::{Start, Threads};
 use draggy_providers::catalog::Catalog;
 use draggy_providers::claude;
 use draggy_providers::claude::binary as claude_binary;
@@ -253,18 +253,24 @@ fn run_threads(input: &Value) -> Value {
     let mut threads = Threads::new(&text(input, "instanceId"), &text(input, "key"));
     let mut out = Vec::new();
     for op in input["ops"].as_array().cloned().unwrap_or_default() {
+        let said = messages(&op["messages"]);
+        let start_hash = Start::new(&text(&op, "model"), &said, messages(&op["tools"])).hash();
         let result = match text(&op, "op").as_str() {
             "plan" => {
-                let plan = threads.plan(&messages(&op["messages"]));
-                json!({ "id": plan.id, "history": plan.history, "input": plan.input.unwrap_or(Value::Null) })
+                let plan = threads.plan(&said, &start_hash);
+                let mut answer = json!({ "id": plan.id, "history": plan.history, "input": plan.input.unwrap_or(Value::Null) });
+                if let Some(outdated) = plan.outdated {
+                    answer["outdated"] = json!(outdated);
+                }
+                answer
             }
-            "stored" => match threads.stored(&messages(&op["messages"])) {
+            "stored" => match threads.stored(&said) {
                 Some(stored) => {
                     json!({ "state": stored.state, "history": stored.history, "input": stored.input.unwrap_or(Value::Null) })
                 }
                 None => Value::Null,
             },
-            "record" => threads.record(&text(&op, "id"), &messages(&op["messages"])),
+            "record" => threads.record(&text(&op, "id"), &said, &start_hash),
             "forget" => {
                 threads.forget(&text(&op, "id"));
                 Value::Null

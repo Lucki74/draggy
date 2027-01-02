@@ -32,6 +32,9 @@ use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_inbox::{TaskInboxItem, TaskStatus};
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
+use draggy_providers::account::threads::Start;
+use draggy_providers::claude::adapter::mcp_tools;
+use draggy_providers::codex::adapter::dynamic_tools;
 use draggy_risk::{Band, Rater, RaterError, Rating, Shell};
 use serde_json::{Value, json};
 
@@ -3035,6 +3038,62 @@ fn the_model_own_plan_update_is_not_reported_as_the_users_doing() {
             .to_lowercase()
             .contains("user edited")
     );
+}
+
+/// An account's process takes the model, the system prompt and the tools only as it starts. A request that brings
+/// others ends it and sends the whole conversation again.
+#[test]
+fn a_turn_that_reads_plans_edits_and_runs_a_command_keeps_the_accounts_process() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("read_file", json!({"path": "src/a.txt"})),
+        native_call("update_plan", json!({"steps": "[x] Read it\n[>] Fix it"})),
+        native_call(
+            "edit_file",
+            json!({"path": "src/a.txt", "find": "one", "replace": "two"}),
+        ),
+        native_call("run_command", json!({"command": "npm test"})),
+        reply(&["Done."]),
+    ]));
+    for name in ["read_file", "edit_file", "run_command"] {
+        h.tools.bodies.insert(
+            name.to_string(),
+            Box::new(move |_, _| format!("TOOL RESULT ({name}): done")),
+        );
+    }
+    h.tools.bodies.insert(
+        "update_plan".to_string(),
+        Box::new(|args: &Value, ctx: &mut ToolContext<'_>| {
+            ctx.plan = args["steps"].as_str().map(parse_plan);
+            "Plan updated.".to_string()
+        }),
+    );
+    h.host.plan = Some(plan_items("[ ] Read it"));
+    h.host.steering = VecDeque::from([Vec::new(), vec!["Keep it short.".to_string()]]);
+    let mut turn = guarded_request(PermissionMode::Turbo, Vec::new());
+    turn.environment.project_root = Some(std::env::temp_dir().display().to_string());
+    turn.tools = vec![
+        definition("read_file", &["path"]),
+        definition("update_plan", &["steps"]),
+        definition("edit_file", &["path", "find", "replace"]),
+        definition("run_command", &["command"]),
+    ];
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.tools.calls.len(), 4);
+    let starts = |tools_of: fn(&Value) -> Vec<Value>| -> Vec<String> {
+        let hash = |request: &ChatRequest| {
+            let messages: Vec<Value> = request
+                .messages
+                .iter()
+                .map(|message| json!({"role": message.role, "content": message.content}))
+                .collect();
+            Start::new(&request.model, &messages, tools_of(&json!(request.tools))).hash()
+        };
+        h.model.requests.iter().map(hash).collect()
+    };
+    for hashes in [starts(dynamic_tools), starts(mcp_tools)] {
+        assert_eq!(hashes, vec![hashes[0].clone(); 5]);
+    }
 }
 
 // -- a tool call the model got wrong -----------------------------------------------------------------------------
