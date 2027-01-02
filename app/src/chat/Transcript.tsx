@@ -425,7 +425,9 @@ export function Transcript({
         onScroll={handleScroll}
         {...scrollInput}
         onClickCapture={holdPlace}
-        className="flex-1 overflow-y-auto p-6 pt-10"
+        // The 8px scrollbar always keeps its place and the start side is as much wider, so the text lines up with the
+        // message box below.
+        className="flex-1 overflow-y-scroll pb-6 ps-8 pe-6 pt-10"
         // At the bottom this view holds its own place; the browser's anchoring would nudge it up as a turn slides in.
         style={{ overflowAnchor: scrolledAway ? undefined : "none" }}
       >
