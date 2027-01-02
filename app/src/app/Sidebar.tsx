@@ -781,13 +781,16 @@ export function Sidebar({
             />
 
             <div className="space-y-0.5">
-              <NavRow
-                icon="plus"
-                label={mode === "code" ? (codeHome ? t("newProject") : t("newSession")) : t("newDiscussion")}
-                // A browser keeps this key for a window of its own.
-                shortcut={remote ? undefined : keyLabel("Mod+N")}
-                onClick={mode === "code" && codeHome ? onNewProject : onNewChat}
-              />
+              {/* A paired device adds no project, so without one a session has no place. */}
+              {(!remote || mode === "chat" || projects.length > 0) && (
+                <NavRow
+                  icon="plus"
+                  label={mode === "code" ? (codeHome ? t("newProject") : t("newSession")) : t("newDiscussion")}
+                  // A browser keeps this key for a window of its own.
+                  shortcut={remote ? undefined : keyLabel("Mod+N")}
+                  onClick={mode === "code" && codeHome ? onNewProject : onNewChat}
+                />
+              )}
               {onOpenPalette && <NavRow icon="magnifying-glass" label={t("search")} shortcut={keyLabel("Mod+K")} onClick={onOpenPalette} />}
               {mode === "chat" && onViewTalk && <NavRow icon="waveform" label={t("talk")} badge={{ text: t("wipShort"), title: t("workInProgress") }} onClick={onViewTalk} />}
             </div>
