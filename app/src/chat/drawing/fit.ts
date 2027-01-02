@@ -83,3 +83,6 @@ export function fitTables(page: Document): void {
     }
   }
 }
+
+// One script brings both into a page.
+export { paintPage } from "./colours";
