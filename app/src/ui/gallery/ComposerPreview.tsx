@@ -70,11 +70,11 @@ export function ComposerPreview({
     noLimits?: boolean;
     onNoLimits?: (on: boolean) => void;
     pickFiles?: ComposerProps["pickFiles"];
-    /** The level the gauge starts at; Max shows the steady lit edge. */
+    /** The thinking level it starts at. */
     effort?: EffortLevel;
     /** A model without tools, which turns the Code tab to its warning. */
     toolsUnavailable?: boolean;
-    /** A model without thinking, whose gauge asks before it lights. */
+    /** A model without thinking, whose control asks before it turns thinking on. */
     thinkingUnavailable?: boolean;
     modelInfo?: ComposerProps["modelInfo"];
     surface?: "chat" | "code";

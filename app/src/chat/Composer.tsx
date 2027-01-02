@@ -1,8 +1,9 @@
 import { useProviderGroups } from "../providers/modelOptions";
 import React, { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { WorkTab } from "./WorkTab";
-import { EffortBackdrop } from "./EffortBackdrop";
-import { EffortGauge } from "./EffortGauge";
+import { EffortBackdropPixel } from "./EffortBackdropPixel";
+import { EffortPixelControl } from "./EffortPixelControl";
+import { effortAge } from "./useEffortLevel";
 import { TOOL_BUTTON } from "./toolButton";
 import { WebSwitch } from "./WebSwitch";
 import ContextWheel from "./ContextWheel";
@@ -390,10 +391,12 @@ export function Composer({
     const { row: nameRow, hasRoom: hasRoomForName } = useRoomForName("[data-model-button]", modelLabel(model), tightToolbar);
 
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
-    // Ctrl+Shift+E and /think step to the next level; the gauge shows it, and plays Ignition on the way into Max.
+    /** How often the level that is already on was picked again. */
+    const [effortAgain, setEffortAgain] = useState(0);
+    // Ctrl+Shift+E and /think step to the next level; the animal in the box grows or shrinks with it.
     const stepEffort = () => {
         const next = nextEffort(settings.effort, { mode: surface, allowMaxInChat: settings.allowMaxInChat });
-        // The gauge shows nothing lit here, so a yes brings back the saved level instead of stepping past it.
+        // The control shows Off here, so a yes brings back the saved level instead of stepping past it.
         if (thinkingUnavailable) askForThinking(settings.effort === "off" ? next : settings.effort);
         else onPatchSettings({ effort: next });
     };
@@ -653,6 +656,22 @@ export function Composer({
     }).sent;
     const toolsStopThinking = modelInfo?.toolsStopThinking === true && !toolsUnavailable;
 
+    const effortProps = {
+        value: settings.effort,
+        sent: toolsStopThinking ? ("off" as const) : sentLevel,
+        mode: surface,
+        allowMaxInChat: settings.allowMaxInChat,
+        endpointDefault: modelInfo?.defaultEffort,
+        thinksUnasked: modelInfo?.thinksUnasked,
+        toolsStopThinking,
+        toolsStopAuto: modelInfo ? modelInfo.toolsStopAuto === true : undefined,
+        unavailable: thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined,
+        onEnableThinking: askForThinking,
+        onChange: (effort: AppSettings["effort"]) => onPatchSettings({ effort }),
+        onAllowMax: () => onOpenSettings("chat", { setting: "allowMaxInChat" }),
+        t,
+    };
+
     const modelGlyph = modelLogo(model) || modelProvider ? (
         <ProviderIcon type={modelLogo(model) ?? modelProvider?.type} name={modelProvider?.label ?? model} size="w-4 h-4" />
     ) : isRemote(model) ? (
@@ -806,8 +825,8 @@ export function Composer({
                     onSubmit={handleSubmit}
                     className="relative rounded-lg bg-surface-base border border-rule shadow-elev-1 focus-within:border-rule-strong transition-colors duration-120"
                 >
-                    <EffortBackdrop level={settings.effort} quiet={thinkingUnavailable} />
-                    <div className="flex flex-col">
+                    <EffortBackdropPixel level={settings.effort} age={effortAge(effortProps)} again={effortAgain} quiet={thinkingUnavailable} />
+                    <div className="relative flex flex-col">
                         <div className="overflow-hidden rounded-t-lg flex-shrink-0">
                             <RemoteFilesNotice
                                 model={model}
@@ -1027,7 +1046,7 @@ export function Composer({
 
                         {/* A narrow window folds No limits, the context wheel and the mic into the add menu. */}
                         <div ref={nameRow} data-testid="composer-row" className="flex items-center justify-end gap-1 px-2 pb-2 min-w-0">
-                            {/* What shapes a turn. It never clips, so the Ignition spark can rise past the last cell. */}
+                            {/* What shapes a turn. It never clips, as the animal is higher than the row. */}
                             <div data-testid="composer-tools" className="me-auto flex shrink-0 items-center gap-1">
                                 <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
                                 <Menu
@@ -1058,21 +1077,7 @@ export function Composer({
                                         t={t}
                                     />
                                 )}
-                                <EffortGauge
-                                    value={settings.effort}
-                                    sent={toolsStopThinking ? "off" : sentLevel}
-                                    mode={surface}
-                                    allowMaxInChat={settings.allowMaxInChat}
-                                    endpointDefault={modelInfo?.defaultEffort}
-                                    thinksUnasked={modelInfo?.thinksUnasked}
-                                    toolsStopThinking={toolsStopThinking}
-                                    toolsStopAuto={modelInfo ? modelInfo.toolsStopAuto === true : undefined}
-                                    unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
-                                    onEnableThinking={askForThinking}
-                                    onChange={(effort) => onPatchSettings({ effort })}
-                                    onAllowMax={() => onOpenSettings("chat", { setting: "allowMaxInChat" })}
-                                    t={t}
-                                />
+                                <EffortPixelControl tight={tightToolbar} onAgain={() => setEffortAgain((times) => times + 1)} {...effortProps} />
                             </div>
                             {onPickPersona && Boolean(settings.personas?.length) && (
                                 <PersonaPicker personas={settings.personas!} activeId={personaId} onPick={onPickPersona} t={t} />
