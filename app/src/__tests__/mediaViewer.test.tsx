@@ -258,6 +258,23 @@ describe("video and sound in the viewer", () => {
     expect(freed).toHaveBeenCalledWith("blob:copy");
   });
 
+  it("are no longer read once another is on screen", async () => {
+    let answer = () => {};
+    const asked = servedAs(10, 4);
+    const reply = asked.getMockImplementation()!;
+    asked.mockImplementation(async (url, init) => {
+      await new Promise<void>((resolve) => void (answer = resolve));
+      return reply(url, init);
+    });
+    openPicture([CLIP, SONG]);
+    await act(async () => void fireEvent.error(document.querySelector("video")!));
+    expect(asked).toHaveBeenCalledOnce();
+    press("ArrowRight");
+    await act(async () => answer());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    expect(asked).toHaveBeenCalledOnce();
+  });
+
   it("leave Space on a button to the button, and the arrows on the player to the player", () => {
     const { play } = players();
     openPicture([CLIP, SONG]);

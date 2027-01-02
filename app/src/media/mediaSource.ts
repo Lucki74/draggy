@@ -12,15 +12,16 @@ const MAX_COPIED_BYTES = 200 * 1024 * 1024;
 export const startsOnceLoaded = (src: string | null) => src?.startsWith("blob:") ?? false;
 
 /**
- * A video or a sound as an address of its own, read in the ranges the draggy:// host serves; null when it is over the cap.
- * data: where it fits, which WebKitGTK plays best.
+ * A video or a sound as an address of its own, read in the ranges the draggy:// host serves; null when it is over the cap
+ * or `left` says it is no longer on screen. data: where it fits, which WebKitGTK plays best.
  */
-async function copyInRanges(url: string, cap: number): Promise<string | null> {
+async function copyInRanges(url: string, cap: number, left: AbortSignal): Promise<string | null> {
   const parts: ArrayBuffer[] = [];
   let read = 0;
   let size = Infinity;
   let type = "";
   while (read < size) {
+    if (left.aborted) return null;
     const reply = await loggedFetch(url, { headers: { Range: `bytes=${read}-` } });
     size = Number(reply.headers.get("content-range")?.split("/")[1]);
     if (!reply.ok || !(size <= cap)) return null;
@@ -64,6 +65,8 @@ export function useMediaSource(item: MediaItem | null): { src: string | null; fa
 
   /** The key on screen, so a read that ends after the item changed or went away is dropped. */
   const wanted = useRef("");
+  /** The copy being read, which stops with the item on screen: a long film is not read for nobody. */
+  const copying = useRef<AbortController | null>(null);
   useEffect(() => {
     wanted.current = key;
     if (item && !address) {
@@ -75,6 +78,7 @@ export function useMediaSource(item: MediaItem | null): { src: string | null; fa
     }
     return () => {
       wanted.current = "";
+      copying.current?.abort();
     };
     // The key stands for the item, which callers build anew on each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -88,10 +92,12 @@ export function useMediaSource(item: MediaItem | null): { src: string | null; fa
     // WebKitGTK's player reads no app scheme, so when draggy:// fails a copy is tried.
     if (!item || item.kind === "image" || !src?.startsWith(draggyUrl(""))) return setFound({ key, src: null });
     // Only a video the user opened is worth this much memory; a sound is read as soon as its card shows.
-    copyInRanges(src, item.kind === "video" ? MAX_COPIED_BYTES : MAX_DATA_BYTES)
+    copying.current?.abort();
+    const { signal } = (copying.current = new AbortController());
+    copyInRanges(src, item.kind === "video" ? MAX_COPIED_BYTES : MAX_DATA_BYTES, signal)
       .catch((error) => logSwallow("media.copy", error, "the file shows its name instead"))
       .then((copy) => {
-        if (wanted.current === key) setFound({ key, src: copy ?? null });
+        if (!signal.aborted) setFound({ key, src: copy ?? null });
         else if (copy && startsOnceLoaded(copy)) URL.revokeObjectURL(copy);
       });
   };
