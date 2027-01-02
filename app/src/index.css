@@ -1443,9 +1443,8 @@ main h2:focus {
 
 /* A link in an answer that opens in the viewer looks like any other link. */
 .media-link {
-    display: inline;
-    text-align: start;
-    overflow-wrap: anywhere;
+    cursor: pointer;
+    border-radius: 2px;
     color: var(--accent-ink);
     text-decoration: underline;
     text-decoration-color: var(--rule-strong);
