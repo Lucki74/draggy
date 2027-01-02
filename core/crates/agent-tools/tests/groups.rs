@@ -668,6 +668,36 @@ fn search_web_is_offered_only_with_a_backend() {
     assert_eq!(names(&registry), ["search_web", "read_url"]);
 }
 
+/// `shared/fixtures/tools/repeated-search.json` pins for both runtimes which second search is the first one again.
+#[test]
+fn only_the_same_search_again_gets_the_first_results() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/tools/repeated-search.json"
+    ))
+    .expect("the fixture");
+    let runtime = runtime();
+    for source in ["web", "papers"] {
+        for case in fixture["cases"].as_array().expect("cases") {
+            let (mut registry, calls) = search_registry(found(vec![paper()], Status::Ok), &runtime);
+            let mut turn = Turn::default();
+            for query in [&case["input"]["first"], &case["input"]["second"]] {
+                turn.call(
+                    &mut registry,
+                    "search_web",
+                    json!({ "query": query, "source": source }),
+                );
+            }
+            let repeat = calls.load(Ordering::SeqCst) == 1;
+            assert_eq!(
+                json!({ "repeat": repeat }),
+                case["expected"],
+                "{} ({source})",
+                case["name"]
+            );
+        }
+    }
+}
+
 #[test]
 fn search_web_formats_results_and_shows_searching_then_results() {
     let runtime = runtime();
