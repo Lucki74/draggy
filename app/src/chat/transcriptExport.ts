@@ -584,6 +584,9 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   body { background: #fff; } main { margin: 0; max-width: none; border-radius: 0; }
   details > :not(summary) { display: block; }
   .ev { break-inside: avoid-page; } pre { max-height: none; }
+  pre, .prose table { overflow: visible; }
+  /* More columns than ten would run off the page. */
+  .prose table:not(:has(th:nth-child(11))) :is(th, td) { min-width: 4.5em; }
 }
 `;
 
