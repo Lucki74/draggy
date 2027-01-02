@@ -127,7 +127,11 @@ impl TaskManager {
             if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
                 message.steps = Some(result.steps.clone());
                 message.text_content = Some(result.text_content.clone());
-                if result.out_of_context || result.ending == Some(ReplyEnding::OutputLimit) {
+                let stopped_short = matches!(
+                    result.ending,
+                    Some(ReplyEnding::OutputLimit | ReplyEnding::Repeating)
+                );
+                if result.out_of_context || stopped_short {
                     message.cut = Some(true);
                 }
                 message.ending = result.ending.map(|ending| ending.name().to_string());

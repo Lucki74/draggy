@@ -248,7 +248,26 @@ fn tool_parsing(input: &Value) -> Value {
 }
 
 fn repetition(input: &Value) -> Value {
-    let source = text(input);
+    // A case that repeats something many times names it once: "text", then "unit" as often as "copies" says, then "after".
+    let part = |key: &str| input[key].as_str().unwrap_or_default();
+    let copies = input["copies"].as_u64().unwrap_or_default() as usize;
+    let source = &format!(
+        "{}{}{}",
+        text(input),
+        part("unit").repeat(copies),
+        part("after")
+    );
+    if op(input) == "stopsAt" {
+        // How much of a reply arrives before it is stopped, in UTF-16 units, or null for one that is left alone.
+        let mut units = 0;
+        for (index, c) in source.char_indices() {
+            units += c.len_utf16();
+            if detect_repetition(&source[..index + c.len_utf8()]).has_loop {
+                return json!(units);
+            }
+        }
+        return Value::Null;
+    }
     if op(input) == "prefixLoops" {
         // Every code-point prefix of a streamed reply goes through the check. The TypeScript runner walks the same points.
         let flags = source

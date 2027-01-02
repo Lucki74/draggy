@@ -1,6 +1,6 @@
 {
   "area": "agent",
-  "description": "Runaway-token and repeated-line detection on streamed text, returning the cut point (repetition.rs). Lengths and windows are in UTF-16 units.",
+  "description": "When a reply is stopped because it repeats itself, and what is left of it (repetition.rs). Lengths are in UTF-16 units.",
   "cases": [
     {
       "name": "refusal loop of REDACTED markers",
@@ -39,45 +39,6 @@
         "pattern": "== [REDACTED] ==",
         "repeatCount": 2,
         "trimmedText": "== [REDACTED] =="
-      }
-    },
-    {
-      "name": "a line repeated three times",
-      "input": {
-        "op": "detect",
-        "text": "Starting summary.\nThe quick brown fox jumps over the lazy dog.\nThe quick brown fox jumps over the lazy dog.\nThe quick brown fox jumps over the lazy dog."
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "The quick brown fox jumps over the lazy dog.",
-        "repeatCount": 3,
-        "trimmedText": "Starting summary.\nThe quick brown fox jumps over the lazy dog."
-      }
-    },
-    {
-      "name": "a block repeated three times",
-      "input": {
-        "op": "detect",
-        "text": "Chapter 1\nItem A: Description\nItem B: Description\nItem A: Description\nItem B: Description\nItem A: Description\nItem B: Description"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Item A: Description\nItem B: Description",
-        "repeatCount": 3,
-        "trimmedText": "Chapter 1\nItem A: Description\nItem B: Description"
-      }
-    },
-    {
-      "name": "repeating inline phrases",
-      "input": {
-        "op": "detect",
-        "text": "Analysis complete. I agree with that. I agree with that. I agree with that."
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "I agree with that.",
-        "repeatCount": 3,
-        "trimmedText": "Analysis complete. I agree with that."
       }
     },
     {
@@ -352,149 +313,6 @@
       }
     },
     {
-      "name": "a table row that never ends",
-      "input": {
-        "op": "detect",
-        "text": "| Feature | Draggy | Continue | Aider | Cursor |\n| --- | --- | --- | --- | --- |\n| same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | same | "
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "same |",
-        "repeatCount": 3,
-        "trimmedText": "| Feature | Draggy | Continue | Aider | Cursor |\n| --- | --- | --- | --- | --- |\n| same |"
-      }
-    },
-    {
-      "name": "a whole table row repeated without end",
-      "input": {
-        "op": "detect",
-        "text": "| Feature | Draggy | Continue | Aider | Cursor |\n| --- | --- | --- | --- | --- |\n| Local first | Yes | No | No | Yes |\n| Local first | Yes | No | No | Yes |\n| Local first | Yes | No | No | Yes |\n| Local first | Yes | No | No | Yes |"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "| Local first | Yes | No | No | Yes |",
-        "repeatCount": 4,
-        "trimmedText": "| Feature | Draggy | Continue | Aider | Cursor |\n| --- | --- | --- | --- | --- |\n| Local first | Yes | No | No | Yes |"
-      }
-    },
-    {
-      "name": "a NEL before the line break is not trimmed (JS keeps it)",
-      "input": {
-        "op": "detect",
-        "text": "Intro line\nrepeat me\nrepeat me\nrepeat me"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "repeat me",
-        "repeatCount": 3,
-        "trimmedText": "Intro line\nrepeat me"
-      }
-    },
-    {
-      "name": "a BOM at the end of a repeated line is trimmed (JS trims it)",
-      "input": {
-        "op": "detect",
-        "text": "Intro\nitem﻿\nitem﻿\nitem﻿"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "item",
-        "repeatCount": 3,
-        "trimmedText": "Intro\nitem"
-      }
-    },
-    {
-      "name": "NBSP around repeated lines is trimmed",
-      "input": {
-        "op": "detect",
-        "text": "Intro\n ok line here \n ok line here \n ok line here "
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "ok line here",
-        "repeatCount": 3,
-        "trimmedText": "Intro\n ok line here"
-      }
-    },
-    {
-      "name": "Russian block repeated",
-      "input": {
-        "op": "detect",
-        "text": "Начало\nЭто повторяющееся предложение.\nЭто повторяющееся предложение.\nЭто повторяющееся предложение."
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Это повторяющееся предложение.",
-        "repeatCount": 3,
-        "trimmedText": "Начало\nЭто повторяющееся предложение."
-      }
-    },
-    {
-      "name": "emoji lines repeated",
-      "input": {
-        "op": "detect",
-        "text": "Start\n🙂🙂🙂 ok ok ok\n🙂🙂🙂 ok ok ok\n🙂🙂🙂 ok ok ok"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "🙂🙂🙂 ok ok ok",
-        "repeatCount": 3,
-        "trimmedText": "Start\n🙂🙂🙂 ok ok ok"
-      }
-    },
-    {
-      "name": "Cyrillic phrase repeated inline",
-      "input": {
-        "op": "detect",
-        "text": "Анализ завершён. Я согласен с этим. Я согласен с этим. Я согласен с этим."
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Я согласен с этим.",
-        "repeatCount": 3,
-        "trimmedText": "Анализ завершён. Я согласен с этим."
-      }
-    },
-    {
-      "name": "emoji phrase repeated inline",
-      "input": {
-        "op": "detect",
-        "text": "Ответ готов. Ок 🙂 Ок 🙂 Ок 🙂 Ок 🙂 Ок 🙂 Ок 🙂 "
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Ок 🙂",
-        "repeatCount": 3,
-        "trimmedText": "Ответ готов. Ок 🙂"
-      }
-    },
-    {
-      "name": "CRLF line endings with a repeated line",
-      "input": {
-        "op": "detect",
-        "text": "Head line\r\nRepeat this line\r\nRepeat this line\r\nRepeat this line\r\n"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Repeat this line",
-        "repeatCount": 3,
-        "trimmedText": "Head line\r\nRepeat this line"
-      }
-    },
-    {
-      "name": "trailing blank lines after a repeated line",
-      "input": {
-        "op": "detect",
-        "text": "Head line here\nLoop line here\nLoop line here\nLoop line here\n\n\n"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Loop line here",
-        "repeatCount": 3,
-        "trimmedText": "Head line here\nLoop line here"
-      }
-    },
-    {
       "name": "a repeated line that is only symbols is not a loop",
       "input": {
         "op": "detect",
@@ -508,32 +326,6 @@
       }
     },
     {
-      "name": "a long prose prefix then an inline loop",
-      "input": {
-        "op": "detect",
-        "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. ha ha ha ha ha ha"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "ha ha",
-        "repeatCount": 3,
-        "trimmedText": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. ha ha"
-      }
-    },
-    {
-      "name": "a table row repeated nineteen times is a line loop",
-      "input": {
-        "op": "detect",
-        "text": "| a | b |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |\n| x | y |"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "| x | y |",
-        "repeatCount": 19,
-        "trimmedText": "| a | b |\n| x | y |"
-      }
-    },
-    {
       "name": "inline table cells repeated nineteen times are not a loop",
       "input": {
         "op": "detect",
@@ -544,71 +336,6 @@
         "pattern": null,
         "repeatCount": null,
         "trimmedText": "| Feature |\n| a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | "
-      }
-    },
-    {
-      "name": "inline table cells repeated twenty-five times are a loop",
-      "input": {
-        "op": "detect",
-        "text": "| Feature |\n| a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | a | b | "
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "a | b |",
-        "repeatCount": 3,
-        "trimmedText": "| Feature |\n| a | b |"
-      }
-    },
-    {
-      "name": "loop window starts inside a surrogate pair",
-      "input": {
-        "op": "detect",
-        "text": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂ha ha ha ha ha ha ha ha ha ha ha "
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "ha ha",
-        "repeatCount": 3,
-        "trimmedText": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂ha ha ha"
-      }
-    },
-    {
-      "name": "a loop of astral characters at the end of long prose",
-      "input": {
-        "op": "detect",
-        "text": "Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. 🙂 🙂 🙂 🙂 🙂 🙂"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "🙂 🙂",
-        "repeatCount": 3,
-        "trimmedText": "Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. Texte long. 🙂 🙂"
-      }
-    },
-    {
-      "name": "long prose with a loop well inside the window",
-      "input": {
-        "op": "detect",
-        "text": "Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Je suis là. Je suis là. Je suis là. Je suis là."
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "Je suis là.",
-        "repeatCount": 3,
-        "trimmedText": "Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Une phrase normale ici. Je suis là."
-      }
-    },
-    {
-      "name": "three-line block repeated three times ends at the first copy",
-      "input": {
-        "op": "detect",
-        "text": "intro line\nalpha\nbeta\ngamma\nalpha\nbeta\ngamma\nalpha\nbeta\ngamma"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "alpha\nbeta\ngamma",
-        "repeatCount": 3,
-        "trimmedText": "intro line\nalpha\nbeta\ngamma"
       }
     },
     {
@@ -651,19 +378,6 @@
       }
     },
     {
-      "name": "twenty units of one letter are a loop",
-      "input": {
-        "op": "detect",
-        "text": "xxxxxxxxxxxxxxxxxxxx"
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "xxxx",
-        "repeatCount": 3,
-        "trimmedText": "xxxx"
-      }
-    },
-    {
       "name": "a loop that ends before the last thousand units is not found",
       "input": {
         "op": "detect",
@@ -674,19 +388,6 @@
         "pattern": null,
         "repeatCount": null,
         "trimmedText": "repeat me now. repeat me now. repeat me now. sentence 0 is unique. sentence 1 is unique. sentence 2 is unique. sentence 3 is unique. sentence 4 is unique. sentence 5 is unique. sentence 6 is unique. sentence 7 is unique. sentence 8 is unique. sentence 9 is unique. sentence 10 is unique. sentence 11 is unique. sentence 12 is unique. sentence 13 is unique. sentence 14 is unique. sentence 15 is unique. sentence 16 is unique. sentence 17 is unique. sentence 18 is unique. sentence 19 is unique. sentence 20 is unique. sentence 21 is unique. sentence 22 is unique. sentence 23 is unique. sentence 24 is unique. sentence 25 is unique. sentence 26 is unique. sentence 27 is unique. sentence 28 is unique. sentence 29 is unique. sentence 30 is unique. sentence 31 is unique. sentence 32 is unique. sentence 33 is unique. sentence 34 is unique. sentence 35 is unique. sentence 36 is unique. sentence 37 is unique. sentence 38 is unique. sentence 39 is unique. sentence 40 is unique. sentence 41 is unique. sentence 42 is unique. sentence 43 is unique. sentence 44 is unique. sentence 45 is unique. sentence 46 is unique. sentence 47 is unique. sentence 48 is unique. sentence 49 is unique. sentence 50 is unique. sentence 51 is unique. sentence 52 is unique. sentence 53 is unique. sentence 54 is unique. sentence 55 is unique. sentence 56 is unique. sentence 57 is unique. sentence 58 is unique. sentence 59 is unique. sentence 60 is unique. sentence 61 is unique. sentence 62 is unique. sentence 63 is unique. sentence 64 is unique. sentence 65 is unique. sentence 66 is unique. sentence 67 is unique. sentence 68 is unique. sentence 69 is unique. sentence 70 is unique. sentence 71 is unique. sentence 72 is unique. sentence 73 is unique. sentence 74 is unique. sentence 75 is unique. sentence 76 is unique. sentence 77 is unique. sentence 78 is unique. sentence 79 is unique."
-      }
-    },
-    {
-      "name": "a loop inside the last thousand units is found",
-      "input": {
-        "op": "detect",
-        "text": "sentence 0 is unique. sentence 1 is unique. sentence 2 is unique. sentence 3 is unique. sentence 4 is unique. sentence 5 is unique. sentence 6 is unique. sentence 7 is unique. sentence 8 is unique. sentence 9 is unique. sentence 10 is unique. sentence 11 is unique. sentence 12 is unique. sentence 13 is unique. sentence 14 is unique. sentence 15 is unique. sentence 16 is unique. sentence 17 is unique. sentence 18 is unique. sentence 19 is unique. sentence 20 is unique. sentence 21 is unique. sentence 22 is unique. sentence 23 is unique. sentence 24 is unique. sentence 25 is unique. sentence 26 is unique. sentence 27 is unique. sentence 28 is unique. sentence 29 is unique. sentence 30 is unique. sentence 31 is unique. sentence 32 is unique. sentence 33 is unique. sentence 34 is unique. sentence 35 is unique. sentence 36 is unique. sentence 37 is unique. sentence 38 is unique. sentence 39 is unique. sentence 40 is unique. sentence 41 is unique. sentence 42 is unique. sentence 43 is unique. sentence 44 is unique. sentence 45 is unique. sentence 46 is unique. sentence 47 is unique. sentence 48 is unique. sentence 49 is unique. sentence 50 is unique. sentence 51 is unique. sentence 52 is unique. sentence 53 is unique. sentence 54 is unique. sentence 55 is unique. sentence 56 is unique. sentence 57 is unique. sentence 58 is unique. sentence 59 is unique. sentence 60 is unique. sentence 61 is unique. sentence 62 is unique. sentence 63 is unique. sentence 64 is unique. sentence 65 is unique. sentence 66 is unique. sentence 67 is unique. sentence 68 is unique. sentence 69 is unique. sentence 70 is unique. sentence 71 is unique. sentence 72 is unique. sentence 73 is unique. sentence 74 is unique. sentence 75 is unique. sentence 76 is unique. sentence 77 is unique. sentence 78 is unique. sentence 79 is unique. repeat me now. repeat me now. repeat me now."
-      },
-      "expected": {
-        "hasLoop": true,
-        "pattern": "repeat me now.",
-        "repeatCount": 3,
-        "trimmedText": "sentence 0 is unique. sentence 1 is unique. sentence 2 is unique. sentence 3 is unique. sentence 4 is unique. sentence 5 is unique. sentence 6 is unique. sentence 7 is unique. sentence 8 is unique. sentence 9 is unique. sentence 10 is unique. sentence 11 is unique. sentence 12 is unique. sentence 13 is unique. sentence 14 is unique. sentence 15 is unique. sentence 16 is unique. sentence 17 is unique. sentence 18 is unique. sentence 19 is unique. sentence 20 is unique. sentence 21 is unique. sentence 22 is unique. sentence 23 is unique. sentence 24 is unique. sentence 25 is unique. sentence 26 is unique. sentence 27 is unique. sentence 28 is unique. sentence 29 is unique. sentence 30 is unique. sentence 31 is unique. sentence 32 is unique. sentence 33 is unique. sentence 34 is unique. sentence 35 is unique. sentence 36 is unique. sentence 37 is unique. sentence 38 is unique. sentence 39 is unique. sentence 40 is unique. sentence 41 is unique. sentence 42 is unique. sentence 43 is unique. sentence 44 is unique. sentence 45 is unique. sentence 46 is unique. sentence 47 is unique. sentence 48 is unique. sentence 49 is unique. sentence 50 is unique. sentence 51 is unique. sentence 52 is unique. sentence 53 is unique. sentence 54 is unique. sentence 55 is unique. sentence 56 is unique. sentence 57 is unique. sentence 58 is unique. sentence 59 is unique. sentence 60 is unique. sentence 61 is unique. sentence 62 is unique. sentence 63 is unique. sentence 64 is unique. sentence 65 is unique. sentence 66 is unique. sentence 67 is unique. sentence 68 is unique. sentence 69 is unique. sentence 70 is unique. sentence 71 is unique. sentence 72 is unique. sentence 73 is unique. sentence 74 is unique. sentence 75 is unique. sentence 76 is unique. sentence 77 is unique. sentence 78 is unique. sentence 79 is unique. repeat me now."
       }
     },
     {
@@ -711,23 +412,606 @@
         false,
         false,
         false,
-        true,
-        true,
-        true,
-        true
+        false,
+        false,
+        false,
+        false
       ]
     },
     {
-      "name": "an emoji line repeated three times is a loop",
+      "name": "nested elements that open and close in a row",
+      "input": {
+        "op": "stopsAt",
+        "text": "```html\n<div class=\"a\">\n  <div>\n    <div>\n    <div>\n    <div>\n    <p>Hi</p>\n    </div>\n    </div>\n    </div>\n  </div>\n</div>\n```"
+      },
+      "expected": null
+    },
+    {
+      "name": "a list of forty None values",
+      "input": {
+        "op": "stopsAt",
+        "text": "x = [\n",
+        "unit": "    None,\n",
+        "copies": 40,
+        "after": "]\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "a game map with eighteen equal rows",
+      "input": {
+        "op": "stopsAt",
+        "text": "[\n",
+        "unit": "  [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],\n",
+        "copies": 18,
+        "after": "]\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "the sixty-four squares of a chess board",
+      "input": {
+        "op": "stopsAt",
+        "text": "<div class=\"board\">\n",
+        "unit": "  <div class=\"square\"></div>\n",
+        "copies": 64,
+        "after": "</div>\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "the eighty-one fields of a sudoku written inside a call",
+      "input": {
+        "op": "stopsAt",
+        "text": "<tool>{\"name\":\"create_file\",\"args\":{\"filename\":\"sudoku.html\",\"content\":\"",
+        "unit": "      <input type=\\\"text\\\" maxlength=\\\"1\\\">\\n",
+        "copies": 81
+      },
+      "expected": null
+    },
+    {
+      "name": "eighty-one fields with a class, in a code block",
+      "input": {
+        "op": "stopsAt",
+        "text": "```html\n",
+        "unit": "      <input type=\"text\" maxlength=\"1\" class=\"cell\">\n",
+        "copies": 81,
+        "after": "```\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "eighty-one fields with a class, inside a call",
+      "input": {
+        "op": "stopsAt",
+        "text": "<tool>{\"name\":\"create_file\",\"args\":{\"filename\":\"sudoku.html\",\"content\":\"",
+        "unit": "      <input type=\\\"text\\\" maxlength=\\\"1\\\" class=\\\"cell\\\">\\n",
+        "copies": 81,
+        "after": "\"}}</tool>"
+      },
+      "expected": null
+    },
+    {
+      "name": "eighty-one fields with a pattern, in a code block",
+      "input": {
+        "op": "stopsAt",
+        "text": "```html\n",
+        "unit": "      <input type=\"text\" maxlength=\"1\" class=\"cell\" inputmode=\"numeric\" pattern=\"[1-9]\">\n",
+        "copies": 81,
+        "after": "```\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "eighty-one fields with a pattern, inside a call",
+      "input": {
+        "op": "stopsAt",
+        "text": "<tool>{\"name\":\"create_file\",\"args\":{\"filename\":\"sudoku.html\",\"content\":\"",
+        "unit": "      <input type=\\\"text\\\" maxlength=\\\"1\\\" class=\\\"cell\\\" inputmode=\\\"numeric\\\" pattern=\\\"[1-9]\\\">\\n",
+        "copies": 81,
+        "after": "\"}}</tool>"
+      },
+      "expected": null
+    },
+    {
+      "name": "nine equal rows of a sudoku table",
+      "input": {
+        "op": "stopsAt",
+        "text": "<table>\n",
+        "unit": "  <tr>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n    <td><input type=\"text\" maxlength=\"1\" class=\"cell\"></td>\n  </tr>\n",
+        "copies": 9,
+        "after": "</table>\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "the sixteen cards of a memory game",
+      "input": {
+        "op": "stopsAt",
+        "text": "<div class=\"board\">\n",
+        "unit": "  <div class=\"card\">\n    <div class=\"front\"></div>\n    <div class=\"back\"></div>\n  </div>\n",
+        "copies": 16,
+        "after": "</div>\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "a CSV with forty equal rows",
+      "input": {
+        "op": "stopsAt",
+        "text": "name,ok,admin\n",
+        "unit": "yes,no,no\n",
+        "copies": 40
+      },
+      "expected": null
+    },
+    {
+      "name": "a table with forty equal rows",
+      "input": {
+        "op": "stopsAt",
+        "text": "| a | b | c |\n|---|---|---|\n",
+        "unit": "| Yes | No | Yes |\n",
+        "copies": 40
+      },
+      "expected": null
+    },
+    {
+      "name": "a log in a code block with thirty equal lines",
+      "input": {
+        "op": "stopsAt",
+        "text": "Here is the log:\n\n```\n",
+        "unit": "connection refused by the server, trying again\n",
+        "copies": 30,
+        "after": "```\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "a song line sung nine times",
+      "input": {
+        "op": "stopsAt",
+        "text": "",
+        "unit": "This is the way we wash our hands\n",
+        "copies": 9
+      },
+      "expected": null
+    },
+    {
+      "name": "a refrain of three lines sung four times",
+      "input": {
+        "op": "stopsAt",
+        "text": "",
+        "unit": "Row, row, row your boat\nGently down the stream\nLife is but a dream\n\n",
+        "copies": 4
+      },
+      "expected": null
+    },
+    {
+      "name": "a wide diagram with twenty empty rows",
+      "input": {
+        "op": "stopsAt",
+        "text": "┌──────────────────────────────┐\n",
+        "unit": "│                              │\n",
+        "copies": 20,
+        "after": "└──────────────────────────────┘\n"
+      },
+      "expected": null
+    },
+    {
+      "name": "a sentence on its own line without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "Starting summary.\n",
+        "unit": "The quick brown fox jumps over the lazy dog.\n",
+        "copies": 30
+      },
+      "expected": 556
+    },
+    {
+      "name": "a sentence repeated inline without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "Analysis complete.",
+        "unit": " I agree with that.",
+        "copies": 60
+      },
+      "expected": 435
+    },
+    {
+      "name": "two lines in turn without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "Chapter 1\n",
+        "unit": "Item A: Description\nItem B: Description\n",
+        "copies": 30
+      },
+      "expected": 489
+    },
+    {
+      "name": "three lines in turn without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "Intro\n",
+        "unit": "Question: what is tea?\nAnswer: a drink made of leaves\nNext question follows\n\n",
+        "copies": 30
+      },
+      "expected": 928
+    },
+    {
+      "name": "a paragraph longer than the longest phrase",
+      "input": {
+        "op": "stopsAt",
+        "text": "Intro\n\n",
+        "unit": "The castle was built on the hill above the river, where the old road crossed it, and the people of the valley paid for every stone of it with the wool of their sheep and the grain of their fields.\n\n",
+        "copies": 20
+      },
+      "expected": 2381
+    },
+    {
+      "name": "four rules of a style sheet without end",
       "input": {
         "op": "detect",
-        "text": "intro\n🙂🙂🙂 done\n🙂🙂🙂 done\n🙂🙂🙂 done"
+        "text": ".card {\n",
+        "unit": "  margin-top: 10px;\n  margin-bottom: 10px;\n  margin-left: 10px;\n  margin-right: 10px;\n",
+        "copies": 60
       },
       "expected": {
         "hasLoop": true,
-        "pattern": "🙂🙂🙂 done",
-        "repeatCount": 3,
-        "trimmedText": "intro\n🙂🙂🙂 done"
+        "pattern": "margin-top: 10px;\n  margin-bottom: 10px;\n  margin-left: 10px;\n  margin-right: 10px;",
+        "repeatCount": 60,
+        "trimmedText": ".card {\n  margin-top: 10px;\n  margin-bottom: 10px;\n  margin-left: 10px;\n  margin-right: 10px;"
+      }
+    },
+    {
+      "name": "a verse of four lines without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "",
+        "unit": "I wander the paths of the past,\nThrough the veil of the past I find my way,\nI wander the paths of the past,\nAnd the night has nothing more to say.\n\n",
+        "copies": 14
+      },
+      "expected": 1774
+    },
+    {
+      "name": "eleven copies are never a loop, however long",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\n",
+        "copies": 11
+      },
+      "expected": {
+        "hasLoop": false,
+        "pattern": null,
+        "repeatCount": null,
+        "trimmedText": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\nw0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\n"
+      }
+    },
+    {
+      "name": "twelve copies of a long paragraph",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119\n",
+        "copies": 12
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119",
+        "repeatCount": 12,
+        "trimmedText": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18 w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 w30 w31 w32 w33 w34 w35 w36 w37 w38 w39 w40 w41 w42 w43 w44 w45 w46 w47 w48 w49 w50 w51 w52 w53 w54 w55 w56 w57 w58 w59 w60 w61 w62 w63 w64 w65 w66 w67 w68 w69 w70 w71 w72 w73 w74 w75 w76 w77 w78 w79 w80 w81 w82 w83 w84 w85 w86 w87 w88 w89 w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105 w106 w107 w108 w109 w110 w111 w112 w113 w114 w115 w116 w117 w118 w119"
+      }
+    },
+    {
+      "name": "a Russian sentence without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "Вступление.\n",
+        "unit": "Кошка сидит на окне и смотрит на улицу.\n",
+        "copies": 30
+      },
+      "expected": 490
+    },
+    {
+      "name": "a Chinese sentence without end",
+      "input": {
+        "op": "stopsAt",
+        "text": "开始。",
+        "unit": "我同意这个说法。",
+        "copies": 80
+      },
+      "expected": 402
+    },
+    {
+      "name": "one word is no sentence, so it may repeat longer",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "very ",
+        "copies": 700
+      },
+      "expected": {
+        "hasLoop": false,
+        "pattern": null,
+        "repeatCount": null,
+        "trimmedText": "very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very "
+      }
+    },
+    {
+      "name": "one word without end",
+      "input": {
+        "op": "detect",
+        "text": "It was ",
+        "unit": "very ",
+        "copies": 900
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "very",
+        "repeatCount": 900,
+        "trimmedText": "It was very"
+      }
+    },
+    {
+      "name": "one letter without end",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "a",
+        "copies": 4000
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "a",
+        "repeatCount": 4000,
+        "trimmedText": "a"
+      }
+    },
+    {
+      "name": "one letter just short of a loop",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "a",
+        "copies": 3999
+      },
+      "expected": {
+        "hasLoop": false,
+        "pattern": null,
+        "repeatCount": null,
+        "trimmedText": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "a list of None values without end",
+      "input": {
+        "op": "detect",
+        "text": "x = [\n",
+        "unit": "    None,\n",
+        "copies": 500
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "None,",
+        "repeatCount": 500,
+        "trimmedText": "x = [\n    None,"
+      }
+    },
+    {
+      "name": "dashes without end",
+      "input": {
+        "op": "detect",
+        "text": "| a | b |\n|",
+        "unit": "---",
+        "copies": 1400
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "-",
+        "repeatCount": 4200,
+        "trimmedText": "| a | b |\n|-"
+      }
+    },
+    {
+      "name": "empty table rows without end",
+      "input": {
+        "op": "detect",
+        "text": "| a | b |\n",
+        "unit": "|   |   |\n",
+        "copies": 500
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "|",
+        "repeatCount": 1501,
+        "trimmedText": "| a | b |"
+      }
+    },
+    {
+      "name": "table cells without end",
+      "input": {
+        "op": "detect",
+        "text": "| a | b |\n| ",
+        "unit": "same | ",
+        "copies": 700
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "same |",
+        "repeatCount": 700,
+        "trimmedText": "| a | b |\n| same |"
+      }
+    },
+    {
+      "name": "the squares of a board without end, inside a call",
+      "input": {
+        "op": "detect",
+        "text": "<tool>{\"name\":\"create_file\",\"args\":{\"content\":\"",
+        "unit": "<div class=\\\"square\\\"></div>\\n",
+        "copies": 400
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "<div class=\\\"square\\\"></div>\\n",
+        "repeatCount": 400,
+        "trimmedText": "<tool>{\"name\":\"create_file\",\"args\":{\"content\":\"<div class=\\\"square\\\"></div>\\n"
+      }
+    },
+    {
+      "name": "a sentence in a code block without end",
+      "input": {
+        "op": "detect",
+        "text": "```\n",
+        "unit": "connection refused by the server, trying again\n",
+        "copies": 250
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "connection refused by the server, trying again",
+        "repeatCount": 250,
+        "trimmedText": "```\nconnection refused by the server, trying again"
+      }
+    },
+    {
+      "name": "fields without end, in a code block",
+      "input": {
+        "op": "stopsAt",
+        "text": "```html\n",
+        "unit": "      <input type=\"text\" maxlength=\"1\" class=\"cell\">\n",
+        "copies": 400
+      },
+      "expected": 10024
+    },
+    {
+      "name": "fields without end, inside a call",
+      "input": {
+        "op": "stopsAt",
+        "text": "<tool>{\"name\":\"create_file\",\"args\":{\"filename\":\"sudoku.html\",\"content\":\"",
+        "unit": "      <input type=\\\"text\\\" maxlength=\\\"1\\\" class=\\\"cell\\\">\\n",
+        "copies": 400
+      },
+      "expected": 10092
+    },
+    {
+      "name": "a sentence after a closed code block",
+      "input": {
+        "op": "detect",
+        "text": "```\nls\n```\n",
+        "unit": "I will now run the next command.\n",
+        "copies": 14
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "I will now run the next command.",
+        "repeatCount": 14,
+        "trimmedText": "```\nls\n```\nI will now run the next command."
+      }
+    },
+    {
+      "name": "no-break spaces between the copies",
+      "input": {
+        "op": "detect",
+        "text": "Intro\n",
+        "unit": " The same line comes back. \n",
+        "copies": 30
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "The same line comes back.",
+        "repeatCount": 30,
+        "trimmedText": "Intro\n The same line comes back."
+      }
+    },
+    {
+      "name": "a byte order mark at the end of each copy",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "The same line comes back.﻿\n",
+        "copies": 30
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "The same line comes back.",
+        "repeatCount": 30,
+        "trimmedText": "The same line comes back."
+      }
+    },
+    {
+      "name": "CRLF line ends",
+      "input": {
+        "op": "detect",
+        "text": "Intro\r\n",
+        "unit": "The same line comes back.\r\n",
+        "copies": 30
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "The same line comes back.",
+        "repeatCount": 30,
+        "trimmedText": "Intro\r\nThe same line comes back."
+      }
+    },
+    {
+      "name": "blank lines between the copies and after them",
+      "input": {
+        "op": "detect",
+        "text": "Intro\n\n",
+        "unit": "The same line comes back.\n\n\n",
+        "copies": 30,
+        "after": "\n\n"
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "The same line comes back.",
+        "repeatCount": 30,
+        "trimmedText": "Intro\n\nThe same line comes back."
+      }
+    },
+    {
+      "name": "an emoji in every copy",
+      "input": {
+        "op": "detect",
+        "text": "Intro 🙂\n",
+        "unit": "🙂🚀 the same line comes back 🙂🚀\n",
+        "copies": 200
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "🙂🚀 the same line comes back 🙂🚀",
+        "repeatCount": 200,
+        "trimmedText": "Intro 🙂\n🙂🚀 the same line comes back 🙂🚀"
+      }
+    },
+    {
+      "name": "a loop of emoji only",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "🙂🚀",
+        "copies": 1000
+      },
+      "expected": {
+        "hasLoop": true,
+        "pattern": "🙂🚀",
+        "repeatCount": 1000,
+        "trimmedText": "🙂🚀"
+      }
+    },
+    {
+      "name": "a loop that ended before new text",
+      "input": {
+        "op": "detect",
+        "text": "",
+        "unit": "The same line comes back.\n",
+        "copies": 30,
+        "after": "And then the reply goes on."
+      },
+      "expected": {
+        "hasLoop": false,
+        "pattern": null,
+        "repeatCount": null,
+        "trimmedText": "The same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nThe same line comes back.\nAnd then the reply goes on."
       }
     }
   ]

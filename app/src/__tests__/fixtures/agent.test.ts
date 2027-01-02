@@ -142,7 +142,17 @@ function runToolParsing(input: Fixture): unknown {
 }
 
 function runRepetition(input: Fixture): unknown {
-  const source = text(input, "text");
+  // A case that repeats something many times names it once: "text", then "unit" as often as "copies" says, then "after".
+  const source = text(input, "text") + String(input.unit ?? "").repeat(Number(input.copies ?? 0)) + String(input.after ?? "");
+  if (input.op === "stopsAt") {
+    // How much of a reply arrives before it is stopped, or null for one that is left alone.
+    let end = 0;
+    for (const character of source) {
+      end += character.length;
+      if (detectRepetition(source.slice(0, end), character).hasLoop) return end;
+    }
+    return null;
+  }
   if (input.op === "prefixLoops") {
     // Every code-point prefix of a streamed reply goes through the check. Rust walks the same points, since a
     // string there cannot end inside a surrogate pair.

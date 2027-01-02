@@ -53,6 +53,7 @@ const RUN_TOOLS = new Set(["add_note", "search_web", "read_url"]);
 const ENDING_KEYS: Record<ReplyEnding, string> = {
   outputLimit: "replyOutputLimit",
   contextFull: "replyContextFull",
+  repeating: "replyRepeating",
   nothing: "replyNothing",
 };
 

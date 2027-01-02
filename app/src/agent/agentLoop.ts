@@ -1699,9 +1699,10 @@ async function runTurn(
   let loopCount = 0;
   let isFinished = false;
   let turnState: ProviderState | undefined;
-  // How the last pass ended: with the window full, or at the most the model may write at once.
+  // How the last pass ended: with the window full, at the most the model may write at once, or going round in circles.
   let outOfContext = false;
   let outputLimit = false;
+  let repeating = false;
   let unreadablePasses = 0;
   // Assigned on the first pass of the loop below, which always runs.
   let numCtx: number;
@@ -2110,6 +2111,7 @@ async function runTurn(
         },
       );
 
+      repeating = false;
       let rawChunk = "";
       let thinkingText = "";
       let currentThought = "";
@@ -2255,6 +2257,7 @@ async function runTurn(
             // Break degenerate model repetition loops before runaway output.
             const loopCheck = detectRepetition(rawChunk, added);
             if (loopCheck.hasLoop) {
+              repeating = true;
               rawChunk = loopCheck.trimmedText;
               loopController.abort();
               break;
@@ -2450,13 +2453,17 @@ async function runTurn(
       currentThought = thoughtSoFar();
       if (!nativeTools && !toolMatch) toolMatch = detectToolCall(rawChunk);
       const postLoop = detectRepetition(rawChunk);
-      if (postLoop.hasLoop) rawChunk = postLoop.trimmedText;
+      if (postLoop.hasLoop) {
+        repeating = true;
+        rawChunk = postLoop.trimmedText;
+      }
       textContent = cleanText(rawChunk);
 
       // A reply that was trying to be a tool call and came out mangled: worth
       // one constrained retry before it is shown to the user as prose.
       if (
         !nativeTools &&
+        !repeating &&
         toolMatch === null &&
         looksLikeCall(rawChunk, definitions.map((one) => one.function.name))
       ) {
@@ -2763,7 +2770,7 @@ async function runTurn(
   }
   // The reasoning and the tool output are no answer, so a reply without one says so instead of showing them as its text.
   const blank = !fullFinalTextContent.trim() && !signal.aborted;
-  const ending: ReplyEnding | undefined = outOfContext ? "contextFull" : outputLimit ? "outputLimit" : blank ? "nothing" : undefined;
+  const ending: ReplyEnding | undefined = outOfContext ? "contextFull" : outputLimit ? "outputLimit" : repeating ? "repeating" : blank ? "nothing" : undefined;
 
   if (!signal.aborted) host.onPatch(combine("", ""));
 

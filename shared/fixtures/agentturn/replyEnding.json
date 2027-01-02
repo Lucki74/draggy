@@ -1,6 +1,6 @@
 {
   "area": "agentturn",
-  "description": "How a turn ends when the reply is cut off, stays empty or calls tools with arguments that cannot be read.",
+  "description": "How a turn ends when the reply is cut off, repeats itself, stays empty or calls tools with arguments that cannot be read.",
   "cases": [
     {
       "name": "a cloud reply that reached its output limit is cut, not out of context",
@@ -177,6 +177,268 @@
             "type": "metrics",
             "promptTokens": 31000,
             "responseTokens": 1700
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reply that repeats one sentence without end is stopped and says so",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is in the file?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "tools": [],
+        "passes": [
+          {
+            "content": [
+              "Here is what I found.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n",
+              "I will check the file again now.\n"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "windowDetails": true,
+        "model": "@c1/cloud-model"
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is in the file?\n\n[Current time: 12:00]"
+              }
+            ],
+            "numCtx": 32768,
+            "grammar": false
+          }
+        ],
+        "result": {
+          "content": "Here is what I found.\nI will check the file again now.",
+          "textContent": "Here is what I found.\nI will check the file again now.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": [],
+          "ending": "repeating",
+          "toolResults": [],
+          "outOfContextInfo": null
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Here is what I found.\nI will check the file again now.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 2382,
+            "responseTokens": 14
+          }
+        ]
+      }
+    },
+    {
+      "name": "a game board of equal squares is written to its end",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write a chess board in HTML."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true,
+          "fixedContext": null
+        },
+        "tools": [],
+        "passes": [
+          {
+            "content": [
+              "```html\n<div class=\"board\">\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "  <div class=\"square\"></div>\n",
+              "</div>\n```"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "windowDetails": true,
+        "model": "@c1/cloud-model"
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write a chess board in HTML.\n\n[Current time: 12:00]"
+              }
+            ],
+            "numCtx": 32768,
+            "grammar": false
+          }
+        ],
+        "result": {
+          "content": "```html\n<div class=\"board\">\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n</div>\n```",
+          "textContent": "```html\n<div class=\"board\">\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n</div>\n```",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": [],
+          "toolResults": [],
+          "outOfContextInfo": null
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "```html\n<div class=\"board\">\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n  <div class=\"square\"></div>\n</div>\n```",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
           }
         ]
       }
