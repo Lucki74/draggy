@@ -140,6 +140,10 @@ mod export {
         if let Err(why) = linux::gtk_settings_come_back(app, folder).await {
             failures.push(format!("GTK's settings: {why}"));
         }
+        #[cfg(target_os = "linux")]
+        if let Err(why) = linux::a_lost_page_is_an_error(app, folder).await {
+            failures.push(format!("a page whose process ends: {why}"));
+        }
         failures
     }
 
@@ -957,6 +961,8 @@ mod export {
     mod linux {
         use draggy_documents::office_pdf::read_pdf;
         use gtk::prelude::GtkSettingsExt as _;
+        use tauri::Manager as _;
+        use webkit2gtk::WebViewExt as _;
 
         use super::*;
 
@@ -1017,6 +1023,29 @@ mod export {
                 }
             }
             Ok(())
+        }
+
+        /// WebKit lays a page out in a process of its own. Printing one whose process had ended took the app with it.
+        pub async fn a_lost_page_is_an_error(app: &AppHandle, folder: &Path) -> Result<(), String> {
+            let path = folder.join("lost.pdf");
+            let export = {
+                let (app, path) = (app.clone(), path.clone());
+                tauri::async_runtime::spawn(async move { write_pdf(&app, &path, "# Title").await })
+            };
+            while !export.inner().is_finished() {
+                for (label, window) in app.webview_windows() {
+                    if label.starts_with("pdf-writer") {
+                        let _ = window
+                            .with_webview(|platform| platform.inner().terminate_web_process());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            match export.await.map_err(|error| error.to_string())? {
+                Err(why) if why.contains("WebKit stopped") => {}
+                other => return Err(format!("{other:?}")),
+            }
+            write_pdf(app, &path, "# Title").await
         }
 
         /// They are the whole app's, so exports that overlap must not leave their own values in them.

@@ -10,7 +10,7 @@ use draggy_documents::pdf_pages::number_pages;
 use gtk::glib;
 use gtk::prelude::*;
 use tauri::{AppHandle, Theme, Webview};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use webkit2gtk::{
     PrintOperation, PrintOperationExt, SettingsExt, UserContentInjectedFrames,
     UserContentManagerExt, UserStyleLevel, UserStyleSheet, WebView, WebViewExt,
@@ -75,6 +75,8 @@ const PREPARE: &str = "(() => {
     const cutsOff = [page, document.body].some((part) => getComputedStyle(part).overflowX !== 'visible');
     return cutsOff ? room : page.scrollWidth;
 })()";
+
+const ENDED: &str = "WebKit stopped while it laid out the document.";
 
 /// A page wider than the paper is scaled down, but not below this. What makes it even wider, such as a link for screen
 /// readers, was put out of sight on purpose.
@@ -156,6 +158,27 @@ async fn on_view<T: Send + 'static>(
 }
 
 pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
+    // WebKit draws the page in a process of its own, which a huge document can bring down.
+    let (ended, mut has_ended) = watch::channel(false);
+    on_view(webview, move |view| {
+        view.connect_web_process_terminated(move |_, _| {
+            ended.send_replace(true);
+        });
+    })
+    .await?;
+    let alive = has_ended.clone();
+    tokio::select! {
+        printed = print_page(app, webview, html, alive) => printed,
+        Ok(_) = has_ended.wait_for(|ended| *ended) => Err(ENDED.to_owned()),
+    }
+}
+
+async fn print_page(
+    app: &AppHandle,
+    webview: &Webview,
+    html: &str,
+    has_ended: watch::Receiver<bool>,
+) -> Result<Vec<u8>, String> {
     let html = html.to_owned();
     on_view(webview, move |view| {
         // The page's own scripts stay off, and only the app's may run.
@@ -201,7 +224,14 @@ pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec
     let _turn = ONE_AT_A_TIME.lock().await;
     let _end = EndPrint(app.clone());
     let (tx, rx) = oneshot::channel();
-    on_view(webview, move |view| print_to_file(view, &target, scale, tx)).await??;
+    on_view(webview, move |view| {
+        // Without its process the view has no page, and WebKit would crash the whole app on it.
+        if *has_ended.borrow() {
+            return Err(ENDED.to_owned());
+        }
+        print_to_file(view, &target, scale, tx)
+    })
+    .await??;
     match tokio::time::timeout(PRINT_TIMEOUT, rx).await {
         Ok(Ok(result)) => result?,
         Ok(Err(_)) => return Err("the print window closed".to_owned()),
