@@ -3,6 +3,7 @@ import { Icon } from "../ui/icons/Icon";
 import { Button, FIELD, Toggle } from "../settings/Controls";
 import { engineFailure } from "../ai/engineErrors";
 import { failureOf } from "../ai/llamaStream";
+import { formatBytes } from "../formatBytes";
 import { fill } from "../onboarding/text";
 import { ProviderIcon } from "./ProviderIcon";
 import { accountSubtitle } from "./accountSubtitle";
@@ -222,7 +223,7 @@ export function AccountRow({
           <Button onClick={() => void start()}>{fill(t("signInWith"), { name: entry.name })}</Button>
           {entry.download && !fetched && (
             <span className="text-xs font-medium text-text-secondary">
-              {fill(t("onbSourceDownload"), { size: `${Math.round(entry.download / 1e6)} MB` })}
+              {fill(t("onbSourceDownload"), { size: formatBytes(entry.download) })}
             </span>
           )}
         </>

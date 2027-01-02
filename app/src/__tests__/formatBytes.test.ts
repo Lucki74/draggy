@@ -28,4 +28,10 @@ describe("formatBytes edges", () => {
   it("rounds a size just under a gigabyte up to GB", () => {
     expect(formatBytes(999_600_000, "en")).toBe("1.0 GB");
   });
+  it("names the unit as the language does", () => {
+    expect(formatBytes(4_920_000_000, "fr")).toBe("4,9 Go");
+    expect(formatBytes(335_304_388, "ru")).toBe("335 МБ");
+    expect(formatTransferred(50_000_000, 200_000_000, "fr")).toBe("50 / 200 Mo");
+    expect(formatBytes(4_200, "es")).toBe("4 KB");
+  });
 });
