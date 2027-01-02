@@ -11,6 +11,7 @@ import { shownMessage } from "../agent/turnHistory";
 import { dataUrlOf, trackImages } from "../images/imageTracker";
 import { replaceInProse, withPicturesNamed } from "./AnswerImage";
 import { withSourceLinks } from "./citationContext";
+import { rehypeLongWords } from "./longWords";
 import { exportFilename } from "./export";
 
 /** The whole conversation as a file: every message, thinking, each tool step with its inputs and
@@ -495,7 +496,7 @@ const MARKDOWN_ELEMENTS = {
  * emptied, so a reply cannot put a script or a remote file into the page. */
 function markdownHtml(text: string): string {
   return renderToStaticMarkup(
-    createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], components: MARKDOWN_ELEMENTS }, closeFences(text)),
+    createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeLongWords], components: MARKDOWN_ELEMENTS }, closeFences(text)),
   );
 }
 
@@ -572,7 +573,8 @@ details.fold[open] > summary::before, details.step[open] > summary .tn::before {
 .prose code { font-size: 0.86em; background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
 .prose pre code { background: none; padding: 0; font-size: 12.5px; }
 .prose table { border-collapse: collapse; font-size: 0.92em; display: block; overflow-x: auto; }
-.prose th, .prose td { border-bottom: 1px solid var(--rule); padding: 5px 14px 5px 0; text-align: start; }
+.prose th, .prose td { border-bottom: 1px solid var(--rule); padding: 5px 14px 5px 0; text-align: start; overflow-wrap: break-word; }
+.prose .long-word { display: inline-block; min-width: 16ch; overflow-wrap: anywhere; text-decoration: inherit; }
 .prose th { font-weight: 600; color: var(--fg2); }
 .prose blockquote { padding-inline-start: 12px; border-inline-start: 3px solid var(--rule); color: var(--fg2); }
 .prose hr { border: 0; border-top: 1px solid var(--rule); }
@@ -606,6 +608,9 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   footer { padding-bottom: 0; }
   /* With more than seven columns, letters of the usual size would run off the page. */
   .prose table:has(th:nth-child(8)) { font-size: 0.76em; }
+  .prose :is(th, td) { overflow-wrap: anywhere; }
+  .prose .long-word { min-width: 0; }
+  /* More columns than ten would run off the page. */
   .prose table:not(:has(th:nth-child(11))) :is(th, td) { min-width: 4.5em; }
 }
 `;

@@ -13,6 +13,7 @@ import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
 import { AnswerLink } from "./MediaLink";
+import { rehypeLongWords } from "./longWords";
 import { rehypeMediaTags } from "./mediaTags";
 import { rehypeSafeStyle } from "./safeCss";
 import { HtmlPre } from "./HtmlBlock";
@@ -105,6 +106,7 @@ export const REHYPE_PLUGINS = [
   rehypeSafeStyle,
   rehypeKatex,
   rehypeCitations,
+  rehypeLongWords,
 ] as never;
 
 /** For plain Markdown without the chat's code blocks. A web picture still waits for a click. */
