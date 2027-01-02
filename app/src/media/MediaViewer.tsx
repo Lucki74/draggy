@@ -36,9 +36,16 @@ function CopyButton({ item, src }: { item: MediaItem; src: string }) {
     void work.then(setCopied);
   };
   return (
-    <button type="button" onClick={copy}>
-      <Icon name={copied ? "check" : "copy"} size={16} />
-      {uiText(copied ? "imageCopied" : source.from === "web" ? "copyLink" : "copy")}
+    <BarButton icon={copied ? "check" : "copy"} label={uiText(copied ? "imageCopied" : source.from === "web" ? "copyLink" : "copy")} onClick={copy} />
+  );
+}
+
+/** A button of the bar with its word, which a narrow bar leaves out. */
+function BarButton({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label}>
+      <Icon name={icon} size={16} />
+      <span className="word">{label}</span>
     </button>
   );
 }
@@ -61,10 +68,7 @@ function SaveButton({ item }: { item: MediaItem }) {
           {problem}
         </span>
       )}
-      <button type="button" onClick={() => void save()}>
-        <Icon name="download-simple" size={16} />
-        {uiText("save")}
-      </button>
+      <BarButton icon="download-simple" label={uiText("save")} onClick={() => void save()} />
     </>
   );
 }
@@ -75,16 +79,14 @@ function FileButtons({ item, onClose }: { item: MediaItem; onClose: () => void }
   const { source } = item;
   if (source.from === "web") {
     return (
-      <button
-        type="button"
+      <BarButton
+        icon="arrow-square-out"
+        label={uiText("openInBrowser")}
         onClick={() => {
           window.open(source.url, "_blank");
           onClose();
         }}
-      >
-        <Icon name="arrow-square-out" size={16} />
-        {uiText("openInBrowser")}
-      </button>
+      />
     );
   }
   // On a phone the file lies on another computer, where nobody would see it open.
@@ -96,14 +98,8 @@ function FileButtons({ item, onClose }: { item: MediaItem; onClose: () => void }
   };
   return (
     <>
-      <button type="button" onClick={() => openOutside(path, source.from === "project" ? source.workspaceId : undefined)}>
-        <Icon name="arrow-square-out" size={16} />
-        {uiText("openFile")}
-      </button>
-      <button type="button" onClick={reveal}>
-        <Icon name="folder-open" size={16} />
-        {uiText("showInFolder")}
-      </button>
+      <BarButton icon="arrow-square-out" label={uiText("openFile")} onClick={() => openOutside(path, source.from === "project" ? source.workspaceId : undefined)} />
+      <BarButton icon="folder-open" label={uiText("showInFolder")} onClick={reveal} />
     </>
   );
 }
@@ -336,10 +332,7 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
             </button>
             {src && <CopyButton key={key} item={item} src={src} />}
             {item.recipe && (
-              <button type="button" onClick={() => item.recipe && onCompare(item.recipe)}>
-                <Icon name="table" size={16} />
-                {uiText("imageBatchTitle")}
-              </button>
+              <BarButton icon="table" label={uiText("imageBatchTitle")} onClick={() => item.recipe && onCompare(item.recipe)} />
             )}
           </>
         )}

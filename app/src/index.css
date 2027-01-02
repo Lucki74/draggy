@@ -1568,6 +1568,13 @@ main h2:focus {
     padding-inline: 16px;
     /* A picture zoomed in lies under the bar, and may be bright. */
     background: linear-gradient(#0b0c0ee6 70%, #0b0c0e00);
+    container-type: inline-size;
+}
+/* The words of the widest language fit from here on. */
+@container (max-width: 52rem) {
+    .media-viewer .bar .word {
+        display: none;
+    }
 }
 .media-viewer .bar b {
     min-width: 0;
