@@ -6,6 +6,13 @@ import SkillsTab from "../extensions/SkillsTab";
 import RemoteServers from "../extensions/RemoteServers";
 import McpPanel from "../settings/McpPanel";
 import { translations } from "../translations";
+import { ES } from "../extensions/descriptions.es";
+import { FR } from "../extensions/descriptions.fr";
+import { RU } from "../extensions/descriptions.ru";
+import servers from "../../../core/crates/mcp/data/catalogue.json";
+import type { McpCatalogueEntry } from "../types";
+
+const catalogue = servers as unknown as McpCatalogueEntry[];
 
 /** The extensions screen: a remote server is labelled before it is switched on, and switches are
  * global, the same for Chat and every project. */
@@ -341,6 +348,63 @@ describe("a server row", () => {
     });
 
     expect(screen.getByText("Off", { selector: "span.tabular-nums" })).toBeTruthy();
+  });
+
+  it("lets a server that is no longer offered be deleted", async () => {
+    const calls = stubBridge({
+      catalogue: async () => ({ success: true, servers: [{ ...github, retired: true }] }),
+    });
+
+    await act(async () => {
+      render(<McpPanel t={t} />);
+    });
+    expect(screen.getByText(/^No longer offered\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for GitHub" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    });
+    expect(calls.find((call) => call.method === "forget")?.args).toEqual(["github"]);
+  });
+
+  it("offers no deletion for a server that is still in the list", async () => {
+    stubBridge({ catalogue: async () => ({ success: true, servers: [github] }) });
+
+    await act(async () => {
+      render(<McpPanel t={t} />);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for GitHub" }));
+    expect(await screen.findByRole("menuitem", { name: "Package docs" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  });
+});
+
+describe("the text under a field", () => {
+  const hinted = catalogue.flatMap((entry) =>
+    entry.env.filter((field) => field.hint).map((field) => ({ entry, field, key: `mcp:${entry.id}.${field.key}` })),
+  );
+
+  it("exists in every language", () => {
+    expect(hinted.length).toBeGreaterThan(0);
+    for (const { key } of hinted) {
+      for (const table of [ES, FR, RU]) expect(table[key], key).toBeTruthy();
+    }
+  });
+
+  it.each(["en", "fr", "es", "ru"])("is shown in the user's language: %s", async (language) => {
+    const { entry, field, key } = hinted[0];
+    const words = (name: string) => translations[language][name] || name;
+    stubBridge({ catalogue: async () => ({ success: true, servers: [{ ...entry, docs: "" }] }) });
+    await act(async () => {
+      render(<McpPanel t={words} />);
+    });
+    fireEvent.click(screen.getByRole("switch", { name: entry.name }));
+
+    const hint = { en: field.hint, fr: FR[key], es: ES[key], ru: RU[key] }[language];
+    const input = screen.getByLabelText(field.label);
+    expect(document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent).toBe(hint);
   });
 });
 

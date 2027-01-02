@@ -205,44 +205,6 @@
           "docs": "https://www.npmjs.com/package/@stripe/mcp"
         },
         {
-          "id": "google-drive",
-          "name": "Google Drive",
-          "description": "Search Drive and read the contents of documents.",
-          "package": "@modelcontextprotocol/server-gdrive",
-          "site": "https://drive.google.com",
-          "args": [],
-          "env": [
-            {
-              "key": "GDRIVE_CREDENTIALS_PATH",
-              "label": "Path to credentials JSON",
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/@modelcontextprotocol/server-gdrive"
-        },
-        {
-          "id": "gmail",
-          "name": "Gmail",
-          "description": "Search email threads, inspect message contents and send emails through Gmail.",
-          "package": "@gongrzhe/server-gmail-autoauth-mcp",
-          "site": "https://mail.google.com",
-          "args": [],
-          "env": [
-            {
-              "key": "GMAIL_CLIENT_ID",
-              "label": "Google OAuth client ID",
-              "required": true
-            },
-            {
-              "key": "GMAIL_CLIENT_SECRET",
-              "label": "Google OAuth client secret",
-              "secret": true,
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/@gongrzhe/server-gmail-autoauth-mcp"
-        },
-        {
           "id": "google-calendar",
           "name": "Google Calendar",
           "description": "List upcoming events, create calendar entries and manage schedules.",
@@ -252,8 +214,9 @@
           "env": [
             {
               "key": "GOOGLE_OAUTH_CREDENTIALS",
-              "label": "Path to Google OAuth credentials JSON",
-              "required": true
+              "label": "Path to your Google credentials file",
+              "required": true,
+              "hint": "The credentials file you download from the Google Cloud console for an OAuth client of the type Desktop app. Before the first use, ask Draggy to sign in to Google Calendar, and your browser opens for it."
             }
           ],
           "docs": "https://www.npmjs.com/package/@cocal/google-calendar-mcp"
@@ -337,11 +300,22 @@
         {
           "id": "docker",
           "name": "Docker",
-          "description": "Inspect containers, list images, check container status and execute container commands.",
+          "description": "Run commands inside the Docker containers you allow.",
           "package": "mcp-server-docker",
           "site": "https://www.docker.com",
           "args": [],
-          "env": [],
+          "env": [
+            {
+              "key": "ALLOWED_CONTAINERS",
+              "label": "Allowed containers as service:container, separated by commas",
+              "required": true
+            },
+            {
+              "key": "DEFAULT_SERVICE",
+              "label": "Service used when none is named",
+              "required": false
+            }
+          ],
           "docs": "https://www.npmjs.com/package/mcp-server-docker"
         },
         {
@@ -350,7 +324,9 @@
           "description": "List deployments, inspect projects, manage domains and check build logs in Vercel.",
           "package": "vercel-mcp",
           "site": "https://vercel.com",
-          "args": [],
+          "args": [
+            "VERCEL_API_KEY={VERCEL_TOKEN}"
+          ],
           "env": [
             {
               "key": "VERCEL_TOKEN",
@@ -367,7 +343,16 @@
           "description": "Manage Workers, KV, R2 and D1 on a Cloudflare account.",
           "package": "@cloudflare/mcp-server-cloudflare",
           "site": "https://www.cloudflare.com",
-          "args": [],
+          "args": [
+            "run"
+          ],
+          "arguments": [
+            {
+              "key": "account",
+              "label": "Cloudflare account ID",
+              "required": true
+            }
+          ],
           "env": [
             {
               "key": "CLOUDFLARE_API_TOKEN",
@@ -446,7 +431,7 @@
           "id": "perplexity",
           "name": "Perplexity",
           "description": "Ask Perplexity a question and get an answer with its sources, rather than a page of results to read yourself.",
-          "package": "server-perplexity-ask",
+          "package": "@perplexity-ai/mcp-server",
           "site": "https://www.perplexity.ai",
           "args": [],
           "env": [
@@ -457,7 +442,7 @@
               "required": true
             }
           ],
-          "docs": "https://www.npmjs.com/package/server-perplexity-ask"
+          "docs": "https://www.npmjs.com/package/@perplexity-ai/mcp-server"
         },
         {
           "id": "exa",
@@ -519,10 +504,11 @@
           "args": [],
           "env": [
             {
-              "key": "DISCORD_TOKEN",
+              "key": "DISCORD_BOT_TOKEN",
               "label": "Discord bot token",
               "secret": true,
-              "required": true
+              "required": true,
+              "was": "DISCORD_TOKEN"
             }
           ],
           "docs": "https://www.npmjs.com/package/discord-mcp"
@@ -698,14 +684,7 @@
               "required": true
             }
           ],
-          "env": [
-            {
-              "key": "AZURE_DEVOPS_EXT_PAT",
-              "label": "Personal access token",
-              "secret": true,
-              "required": false
-            }
-          ],
+          "env": [],
           "docs": "https://www.npmjs.com/package/@azure-devops/mcp"
         },
         {
@@ -781,6 +760,12 @@
               "key": "CLICKUP_TEAM_ID",
               "label": "ClickUp team ID",
               "required": false
+            },
+            {
+              "key": "CLICKUP_MCP_LICENSE_KEY",
+              "label": "Licence key from the server's maker (paid)",
+              "secret": true,
+              "required": true
             }
           ],
           "docs": "https://www.npmjs.com/package/@taazkareem/clickup-mcp-server"
@@ -925,23 +910,6 @@
           "docs": "https://www.npmjs.com/package/@sinco-lab/mcp-youtube-transcript"
         },
         {
-          "id": "telegram",
-          "name": "Telegram",
-          "description": "Send messages, read channels and interact with Telegram bots.",
-          "package": "telegram-mcp",
-          "site": "https://telegram.org",
-          "args": [],
-          "env": [
-            {
-              "key": "TELEGRAM_BOT_TOKEN",
-              "label": "Telegram bot token",
-              "secret": true,
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/telegram-mcp"
-        },
-        {
           "id": "strapi",
           "name": "Strapi",
           "description": "Query content types, entries and media in a headless Strapi CMS.",
@@ -962,28 +930,6 @@
             }
           ],
           "docs": "https://www.npmjs.com/package/strapi-mcp"
-        },
-        {
-          "id": "spotify",
-          "name": "Spotify",
-          "description": "Search tracks and artists, control playback and manage playlists on Spotify.",
-          "package": "spotify-mcp",
-          "site": "https://open.spotify.com",
-          "args": [],
-          "env": [
-            {
-              "key": "SPOTIFY_CLIENT_ID",
-              "label": "Spotify client ID",
-              "required": true
-            },
-            {
-              "key": "SPOTIFY_CLIENT_SECRET",
-              "label": "Spotify client secret",
-              "secret": true,
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/spotify-mcp"
         },
         {
           "id": "resend",
@@ -1039,6 +985,9 @@
               "required": true
             }
           ],
+          "set": {
+            "MAILJET_API_KEY": "{MJ_APIKEY_PUBLIC}:{MJ_APIKEY_PRIVATE}"
+          },
           "docs": "https://www.npmjs.com/package/@mailjet/mailjet-mcp-server"
         },
         {
@@ -1051,13 +1000,23 @@
           "env": [
             {
               "key": "CLICKHOUSE_HOST",
-              "label": "ClickHouse host URL",
+              "label": "ClickHouse host name, without https://",
               "required": true
+            },
+            {
+              "key": "CLICKHOUSE_PORT",
+              "label": "Port, 8443 unless you enter another",
+              "required": false
+            },
+            {
+              "key": "CLICKHOUSE_SECURE",
+              "label": "Use https: true or false",
+              "required": false
             },
             {
               "key": "CLICKHOUSE_USER",
               "label": "Username",
-              "required": false
+              "required": true
             },
             {
               "key": "CLICKHOUSE_PASSWORD",
@@ -1096,31 +1055,29 @@
               "label": "Snowflake password",
               "secret": true,
               "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/snowflake-mcp-server"
-        },
-        {
-          "id": "qdrant",
-          "name": "Qdrant",
-          "description": "Search vector embeddings, manage collections and query vector payloads in Qdrant.",
-          "package": "qdrant-mcp-server",
-          "site": "https://qdrant.tech",
-          "args": [],
-          "env": [
+            },
             {
-              "key": "QDRANT_URL",
-              "label": "Qdrant cluster URL",
+              "key": "SNOWFLAKE_DATABASE",
+              "label": "Database",
               "required": true
             },
             {
-              "key": "QDRANT_API_KEY",
-              "label": "Qdrant API key",
-              "secret": true,
-              "required": false
+              "key": "SNOWFLAKE_SCHEMA",
+              "label": "Schema",
+              "required": true
+            },
+            {
+              "key": "SNOWFLAKE_WAREHOUSE",
+              "label": "Warehouse",
+              "required": true
+            },
+            {
+              "key": "SNOWFLAKE_ROLE",
+              "label": "Role",
+              "required": true
             }
           ],
-          "docs": "https://www.npmjs.com/package/qdrant-mcp-server"
+          "docs": "https://www.npmjs.com/package/snowflake-mcp-server"
         },
         {
           "id": "upstash",
@@ -1145,33 +1102,6 @@
           "docs": "https://www.npmjs.com/package/@upstash/mcp-server"
         },
         {
-          "id": "couchdb",
-          "name": "Apache CouchDB",
-          "description": "Query documents, manage views and inspect databases in Apache CouchDB.",
-          "package": "couchdb-mcp",
-          "site": "https://couchdb.apache.org",
-          "args": [],
-          "env": [
-            {
-              "key": "COUCHDB_URL",
-              "label": "CouchDB URL",
-              "required": true
-            },
-            {
-              "key": "COUCHDB_USER",
-              "label": "CouchDB username",
-              "required": false
-            },
-            {
-              "key": "COUCHDB_PASSWORD",
-              "label": "CouchDB password",
-              "secret": true,
-              "required": false
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/couchdb-mcp"
-        },
-        {
           "id": "meilisearch",
           "name": "Meilisearch",
           "description": "Search documents, manage indexes and configure ranking rules in Meilisearch.",
@@ -1180,9 +1110,10 @@
           "args": [],
           "env": [
             {
-              "key": "MEILISEARCH_HOST",
+              "key": "MEILISEARCH_URL",
               "label": "Meilisearch host URL",
-              "required": true
+              "required": true,
+              "was": "MEILISEARCH_HOST"
             },
             {
               "key": "MEILISEARCH_API_KEY",
@@ -1192,28 +1123,6 @@
             }
           ],
           "docs": "https://www.npmjs.com/package/meilisearch-mcp"
-        },
-        {
-          "id": "typesense",
-          "name": "Typesense",
-          "description": "Perform typo-tolerant search, manage collections and query documents in Typesense.",
-          "package": "typesense-mcp",
-          "site": "https://typesense.org",
-          "args": [],
-          "env": [
-            {
-              "key": "TYPESENSE_HOST",
-              "label": "Typesense host",
-              "required": true
-            },
-            {
-              "key": "TYPESENSE_API_KEY",
-              "label": "Typesense API key",
-              "secret": true,
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/typesense-mcp"
         },
         {
           "id": "aws-s3",
@@ -1243,22 +1152,6 @@
           "docs": "https://www.npmjs.com/package/aws-s3-mcp"
         },
         {
-          "id": "kafka",
-          "name": "Apache Kafka",
-          "description": "Inspect topics, consumer groups and stream messages from an Apache Kafka cluster.",
-          "package": "kafka-mcp",
-          "site": "https://kafka.apache.org",
-          "args": [],
-          "env": [
-            {
-              "key": "KAFKA_BROKERS",
-              "label": "Broker addresses (comma-separated)",
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/kafka-mcp"
-        },
-        {
           "id": "rabbitmq",
           "name": "RabbitMQ",
           "description": "Inspect message queues, exchanges, bindings and consumers on a RabbitMQ broker.",
@@ -1267,9 +1160,30 @@
           "args": [],
           "env": [
             {
-              "key": "RABBITMQ_URL",
-              "label": "RabbitMQ connection URL",
+              "key": "RABBITMQ_HOST",
+              "label": "RabbitMQ host name",
               "required": true
+            },
+            {
+              "key": "RABBITMQ_MANAGEMENT_PORT",
+              "label": "Port of the management plugin, such as 15671",
+              "required": true
+            },
+            {
+              "key": "RABBITMQ_USERNAME",
+              "label": "Username",
+              "required": true
+            },
+            {
+              "key": "RABBITMQ_PASSWORD",
+              "label": "Password",
+              "secret": true,
+              "required": true
+            },
+            {
+              "key": "RABBITMQ_PROTOCOL",
+              "label": "Protocol, https unless you enter http",
+              "required": false
             }
           ],
           "docs": "https://www.npmjs.com/package/rabbitmq-mcp"
@@ -1304,29 +1218,14 @@
               "required": true
             },
             {
-              "key": "GRAPHQL_TOKEN",
+              "key": "GRAPHQL_AUTH_TOKEN",
               "label": "Authorization bearer token",
               "secret": true,
-              "required": false
+              "required": false,
+              "was": "GRAPHQL_TOKEN"
             }
           ],
           "docs": "https://www.npmjs.com/package/graphql-mcp"
-        },
-        {
-          "id": "openapi",
-          "name": "OpenAPI",
-          "description": "Load an OpenAPI or Swagger specification and make exploratory API requests.",
-          "package": "openapi-mcp",
-          "site": "https://www.openapis.org",
-          "args": [],
-          "env": [
-            {
-              "key": "OPENAPI_SPEC_URL",
-              "label": "URL to OpenAPI/Swagger specification",
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/openapi-mcp"
         },
         {
           "id": "railway",
@@ -1376,10 +1275,11 @@
           "args": [],
           "env": [
             {
-              "key": "CODA_API_TOKEN",
+              "key": "API_KEY",
               "label": "Coda API token",
               "secret": true,
-              "required": true
+              "required": true,
+              "was": "CODA_API_TOKEN"
             }
           ],
           "docs": "https://www.npmjs.com/package/coda-mcp"
@@ -1398,10 +1298,11 @@
               "required": true
             },
             {
-              "key": "BITBUCKET_APP_PASSWORD",
-              "label": "Bitbucket app password",
+              "key": "BITBUCKET_PASSWORD",
+              "label": "Bitbucket API token or app password",
               "secret": true,
-              "required": true
+              "required": true,
+              "was": "BITBUCKET_APP_PASSWORD"
             }
           ],
           "docs": "https://www.npmjs.com/package/bitbucket-mcp"
@@ -1517,6 +1418,16 @@
               "label": "Twilio auth token",
               "secret": true,
               "required": true
+            },
+            {
+              "key": "TWILIO_PHONE_NUMBER",
+              "label": "Twilio phone number, such as +15551234567",
+              "required": true
+            },
+            {
+              "key": "WEBHOOK_BASE_URL",
+              "label": "Public address for incoming messages, starting with https://",
+              "required": true
             }
           ],
           "docs": "https://www.npmjs.com/package/twilio-mcp"
@@ -1549,28 +1460,6 @@
           "docs": "https://www.npmjs.com/package/zendesk-mcp"
         },
         {
-          "id": "salesforce",
-          "name": "Salesforce",
-          "description": "Describe Salesforce schemas, query standard and custom sObjects, and inspect fields.",
-          "package": "salesforce-mcp",
-          "site": "https://www.salesforce.com",
-          "args": [],
-          "env": [
-            {
-              "key": "SALESFORCE_INSTANCE_URL",
-              "label": "Instance URL (https://...)",
-              "required": true
-            },
-            {
-              "key": "SALESFORCE_ACCESS_TOKEN",
-              "label": "OAuth access token",
-              "secret": true,
-              "required": true
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/salesforce-mcp"
-        },
-        {
           "id": "transcend",
           "name": "Transcend Privacy",
           "description": "Manage data privacy requests, data inventory and compliance workflows in Transcend.",
@@ -1593,7 +1482,19 @@
           "description": "Query RESTful database endpoints and filter records served by PostgREST.",
           "package": "@supabase/mcp-server-postgrest",
           "site": "https://postgrest.org",
-          "args": [],
+          "args": [
+            "--apiUrl={POSTGREST_URL}",
+            "--apiKey={POSTGREST_TOKEN}",
+            "--schema={schema}"
+          ],
+          "arguments": [
+            {
+              "key": "schema",
+              "label": "Database schema",
+              "placeholder": "public",
+              "required": true
+            }
+          ],
           "env": [
             {
               "key": "POSTGREST_URL",
@@ -1615,18 +1516,22 @@
           "description": "Inspect Kubernetes deployments, sync application states and query clusters in Argo CD.",
           "package": "argocd-mcp",
           "site": "https://argo-cd.readthedocs.io",
-          "args": [],
+          "args": [
+            "stdio"
+          ],
           "env": [
             {
-              "key": "ARGOCD_SERVER",
+              "key": "ARGOCD_BASE_URL",
               "label": "Argo CD server URL",
-              "required": true
+              "required": true,
+              "was": "ARGOCD_SERVER"
             },
             {
-              "key": "ARGOCD_AUTH_TOKEN",
+              "key": "ARGOCD_API_TOKEN",
               "label": "Auth token",
               "secret": true,
-              "required": true
+              "required": true,
+              "was": "ARGOCD_AUTH_TOKEN"
             }
           ],
           "docs": "https://www.npmjs.com/package/argocd-mcp"
@@ -1637,7 +1542,9 @@
           "description": "Query PromQL metrics, check target health and inspect alerts in Prometheus.",
           "package": "prometheus-mcp",
           "site": "https://prometheus.io",
-          "args": [],
+          "args": [
+            "stdio"
+          ],
           "env": [
             {
               "key": "PROMETHEUS_URL",
@@ -1670,7 +1577,9 @@
           "description": "Look up stock market quotes, company profiles, analyst ratings and financial news.",
           "package": "finnhub-mcp",
           "site": "https://finnhub.io",
-          "args": [],
+          "args": [
+            "--stdio"
+          ],
           "env": [
             {
               "key": "FINNHUB_API_KEY",
@@ -1724,10 +1633,11 @@
           "args": [],
           "env": [
             {
-              "key": "NEWSAPI_API_KEY",
+              "key": "NEWSAPI_KEY",
               "label": "NewsAPI.ai API key",
               "secret": true,
-              "required": true
+              "required": true,
+              "was": "NEWSAPI_API_KEY"
             }
           ],
           "docs": "https://www.npmjs.com/package/newsapi-mcp"
@@ -1743,22 +1653,6 @@
           "docs": "https://www.npmjs.com/package/wikipedia-mcp"
         },
         {
-          "id": "polygon-crypto",
-          "name": "Polygon Crypto",
-          "description": "Query onchain balances, smart contract events and transactions on Polygon network.",
-          "package": "polygon-mcp",
-          "site": "https://polygon.technology",
-          "args": [],
-          "env": [
-            {
-              "key": "POLYGON_RPC_URL",
-              "label": "Polygon RPC URL",
-              "required": false
-            }
-          ],
-          "docs": "https://www.npmjs.com/package/polygon-mcp"
-        },
-        {
           "id": "swagger",
           "name": "Swagger API Docs",
           "description": "Parse and test REST endpoints from Swagger and OpenAPI documentation schemas.",
@@ -1767,9 +1661,15 @@
           "args": [],
           "env": [
             {
-              "key": "SWAGGER_URL",
+              "key": "API_DOCS_URL",
               "label": "Swagger schema URL",
-              "required": true
+              "required": true,
+              "was": "SWAGGER_URL"
+            },
+            {
+              "key": "API_BASE_URL",
+              "label": "Base URL for requests to the API",
+              "required": false
             }
           ],
           "docs": "https://www.npmjs.com/package/swagger-mcp"
@@ -1876,7 +1776,7 @@
           "id": "hostinger",
           "name": "Hostinger Cloud",
           "description": "Manage VPS servers, DNS zones, domain records and cloud hosting via Hostinger API.",
-          "package": "hostinger-api-mcp",
+          "package": "@hostinger/mcp",
           "site": "https://www.hostinger.com",
           "args": [],
           "env": [
@@ -1887,7 +1787,7 @@
               "required": true
             }
           ],
-          "docs": "https://www.npmjs.com/package/hostinger-api-mcp"
+          "docs": "https://www.npmjs.com/package/@hostinger/mcp"
         },
         {
           "id": "dataforseo",
@@ -1946,6 +1846,7 @@
           "site": "https://phantom.app",
           "args": [],
           "env": [],
+          "caution": "Can send and swap real money from your wallet.",
           "docs": "https://www.npmjs.com/package/@phantom/mcp-server"
         },
         {

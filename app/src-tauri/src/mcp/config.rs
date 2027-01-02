@@ -271,8 +271,13 @@ pub fn custom_entries(config: &Map<String, Value>, shipped: &[String]) -> Vec<Va
         .collect()
 }
 
-/// The entry with its env merged over the secrets kept for its server. The stored secrets win.
-pub fn with_secrets(entry: &Value, owner: &Map<String, Value>) -> Value {
+/// The entry with its env merged over the secrets kept for its server. The stored secrets win. `rename` puts values saved
+/// by an earlier version under the names the server reads now; saving the server stores them that way.
+pub fn with_secrets(
+    entry: &Value,
+    owner: &Map<String, Value>,
+    rename: impl Fn(&Map<String, Value>) -> Option<Map<String, Value>>,
+) -> Value {
     let mut out = entry.clone();
     if let Some(object) = out.as_object_mut() {
         let mut env = entry
@@ -281,6 +286,7 @@ pub fn with_secrets(entry: &Value, owner: &Map<String, Value>) -> Value {
             .cloned()
             .unwrap_or_default();
         env.extend(owner.clone());
+        let env = rename(&env).unwrap_or(env);
         object.insert("env".into(), Value::Object(env));
     }
     out
@@ -374,6 +380,37 @@ mod tests {
         let plan = plan_save("github", &entry, None, true, |f| f == "TOKEN").unwrap();
         assert_eq!(plan.entry["env"], json!({"MODE": "x"}));
         assert_eq!(plan.secrets.unwrap()["TOKEN"], json!("t"));
+    }
+
+    #[test]
+    fn values_saved_by_an_earlier_version_are_read_under_their_new_names() {
+        let read = |id: &str, entry: Value, kept: Value| {
+            with_secrets(&entry, kept.as_object().unwrap(), |env| {
+                draggy_mcp::catalogue::renamed_fields(id, env)
+            })["env"]
+                .clone()
+        };
+        assert_eq!(
+            read("discord", json!({"env": {}}), json!({"DISCORD_TOKEN": "t"})),
+            json!({"DISCORD_BOT_TOKEN": "t"})
+        );
+        assert_eq!(
+            read(
+                "meilisearch",
+                json!({"env": {"MEILISEARCH_HOST": "http://localhost:7700"}}),
+                json!({"MEILISEARCH_API_KEY": "k"})
+            ),
+            json!({"MEILISEARCH_API_KEY": "k", "MEILISEARCH_URL": "http://localhost:7700"})
+        );
+        // A name another server happens to use is left alone.
+        assert_eq!(
+            read(
+                "local-bot",
+                json!({"env": {}}),
+                json!({"DISCORD_TOKEN": "t"})
+            ),
+            json!({"DISCORD_TOKEN": "t"})
+        );
     }
 
     #[test]

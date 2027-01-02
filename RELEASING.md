@@ -10,8 +10,10 @@ shows it as "build N". Version `3.0.0` in `package.json` is the development buil
 released.
 
 1. Check that `main` is green on Windows, macOS and Linux.
-2. Write the notes (see below).
-3. From the Actions tab, run Release on `main` with the notes, or from a terminal:
+2. From `app/`, run `node scripts/check-mcp-catalogue.mjs`. It needs the network and looks for each setting the MCP
+   catalogue asks for in the newest package. Correct an entry it reports before you release.
+3. Write the notes (see below).
+4. From the Actions tab, run Release on `main` with the notes, or from a terminal:
 
 ```bash
 gh workflow run release.yml --ref main -f notes="$(cat notes.md)"

@@ -305,6 +305,7 @@ fn env_of(package: &Value, server: &Value) -> Vec<EnvVar> {
                     variable.get("is_secret"),
                     variable.get("secret"),
                 ))),
+                ..EnvVar::default()
             }
         })
         .collect()

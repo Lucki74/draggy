@@ -119,6 +119,29 @@
         "id": "brave"
       },
       "expected": null
+    },
+    {
+      "name": "finds a server that is no longer offered",
+      "input": {
+        "id": "kafka"
+      },
+      "expected": {
+        "id": "kafka",
+        "name": "Apache Kafka",
+        "description": "Inspect topics, consumer groups and stream messages from an Apache Kafka cluster.",
+        "package": "kafka-mcp",
+        "site": "https://kafka.apache.org",
+        "args": [],
+        "env": [
+          {
+            "key": "KAFKA_BROKERS",
+            "label": "Broker addresses (comma-separated)",
+            "required": true
+          }
+        ],
+        "retired": true,
+        "docs": "https://www.npmjs.com/package/kafka-mcp"
+      }
     }
   ]
 }
