@@ -243,10 +243,65 @@ describe("citation chips", () => {
     md("It is fast [n1].", view());
     const chip = screen.getByRole("button", { name: /Alpha page/ });
     expect(chip.textContent).toBe("1");
-    expect(screen.getByText("It is fast.")).toBeTruthy();
-    expect(screen.getByText("Quote found on the page")).toBeTruthy();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.mouseEnter(chip);
+    const card = within(screen.getByRole("tooltip"));
+    expect(card.getByText("It is fast.")).toBeTruthy();
+    expect(card.getByText("Quote found on the page")).toBeTruthy();
     fireEvent.click(chip);
     expect(open).toHaveBeenCalledWith("https://example.com/a", "_blank");
+    fireEvent.mouseLeave(chip);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("draws the card outside the message row, which would cut it off", () => {
+    const { container } = md("| House | Source |\n| --- | --- |\n| Old | Trial [n1] |", view());
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /Alpha page/ }));
+    expect(container.contains(screen.getByRole("tooltip"))).toBe(false);
+  });
+
+  it("keeps the card inside the text column and below the mark, or above it at the window's end", () => {
+    const { container } = md("It is fast [n1].", view());
+    container.className = "markdown-body";
+    const chip = screen.getByRole("button", { name: /Alpha page/ });
+    let chipTop = 100;
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 2000));
+    vi.spyOn(chip, "getBoundingClientRect").mockImplementation(() => new DOMRect(550, chipTop, 18, 18));
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(288);
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(140);
+    fireEvent.mouseEnter(chip);
+    const card = screen.getByRole("tooltip");
+    expect(parseFloat(card.style.left) + 288).toBeLessThanOrEqual(600);
+    expect(parseFloat(card.style.top)).toBe(chipTop + 18 + 6);
+    chipTop = window.innerHeight - 30;
+    fireEvent(window, new Event("resize"));
+    expect(parseFloat(card.style.top) + 140).toBe(chipTop - 6);
+    chipTop = 200;
+    fireEvent.scroll(document);
+    expect(parseFloat(card.style.top)).toBe(chipTop + 18 + 6);
+  });
+
+  it("shows the card for the keyboard, tied to the mark", () => {
+    md("It is fast [n1].", view());
+    const chip = screen.getByRole("button", { name: /Alpha page/ });
+    act(() => chip.focus());
+    expect(chip.getAttribute("aria-describedby")).toBe(screen.getByRole("tooltip").id);
+    act(() => chip.blur());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("stays closed when the window comes back after a click, which focuses the mark again", () => {
+    vi.spyOn(window, "open").mockReturnValue(null);
+    md("It is fast [n1].", view());
+    const chip = screen.getByRole("button", { name: /Alpha page/ });
+    fireEvent.mouseEnter(chip);
+    fireEvent.click(chip);
+    fireEvent.mouseLeave(chip);
+    // A browser gives a clicked button focus without :focus-visible; jsdom does not tell the two apart.
+    vi.spyOn(chip, "matches").mockReturnValue(false);
+    act(() => chip.focus());
+    expect(document.activeElement).toBe(chip);
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("leaves markers alone without a run or for unknown ids", () => {

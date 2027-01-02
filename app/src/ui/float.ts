@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { registerOverlay } from "./overlays";
 
 export type PopoverAlign = "start" | "end";
@@ -72,4 +72,40 @@ export function placeInWindow(anchor: Box, size: { width: number; height: number
     const wanted = align === "end" ? anchor.right - size.width : anchor.left;
     const left = Math.max(MARGIN, Math.min(wanted, view.width - MARGIN - size.width));
     return { top, left, maxHeight };
+}
+
+const windowWidth = () => window.innerWidth;
+
+/** Keeps an open fixed panel beside its anchor while the page scrolls or resizes. Null until it is measured.
+ * `rightEdge` stops it short of the window's edge; pass the same function on every render. */
+export function usePlaceInWindow(
+    open: boolean,
+    anchorRef: React.RefObject<HTMLElement | null>,
+    panelRef: React.RefObject<HTMLElement | null>,
+    align: PopoverAlign = "start",
+    rightEdge: (anchor: HTMLElement) => number = windowWidth,
+) {
+    const [place, setPlace] = useState<ReturnType<typeof placeInWindow> | null>(null);
+    useLayoutEffect(() => {
+        if (!open) return;
+        const measure = (event?: Event) => {
+            const anchor = anchorRef.current;
+            const panel = panelRef.current;
+            // A resize comes from the window, which is no node and which contains() refuses.
+            if (!anchor || !panel || (event?.target instanceof Node && panel.contains(event.target))) return;
+            setPlace(placeInWindow(anchor.getBoundingClientRect(), { width: panel.offsetWidth, height: panel.scrollHeight }, { width: rightEdge(anchor), height: window.innerHeight }, align));
+        };
+        measure();
+        window.addEventListener("resize", measure);
+        // A phone's keyboard moves the anchor without resizing the window.
+        window.visualViewport?.addEventListener("resize", measure);
+        window.addEventListener("scroll", measure, true);
+        return () => {
+            setPlace(null);
+            window.removeEventListener("resize", measure);
+            window.visualViewport?.removeEventListener("resize", measure);
+            window.removeEventListener("scroll", measure, true);
+        };
+    }, [open, anchorRef, panelRef, align, rightEdge]);
+    return place;
 }
