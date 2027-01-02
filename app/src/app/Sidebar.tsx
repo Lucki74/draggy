@@ -23,6 +23,7 @@ import type { ChatSession, Workspace } from "../types";
 import { awaitsApproval } from "../agent/allSteps";
 import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, viewOf, type TranscriptView } from "../chat/transcriptView";
 import type { SettingsTab } from "../settings/pages";
+import { topModal } from "../ui/overlays";
 import { composing, keyLabel } from "../ui/shortcuts";
 
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
@@ -343,12 +344,13 @@ export function Sidebar({
     setRenameDraft(session.title || "");
   };
 
-  // Alt (Option on macOS) with Up or Down opens the chat above or below. A field with text in it, a terminal and a
-  // dialog keep the keys.
+  // Alt (Option on macOS) with Up or Down opens the chat above or below. A field with text in it, a terminal, a
+  // dialog and the settings keep the keys.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      if (covered || topModal()) return;
       const target = e.target as Element;
       const text = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.value : target.closest("[contenteditable]")?.textContent;
       if (text || target.closest('.xterm, [role="dialog"], [role="menu"], [role="listbox"]')) return;
