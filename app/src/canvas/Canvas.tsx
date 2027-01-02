@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
 
@@ -116,6 +116,10 @@ export default function Canvas({
   const renameEnds = useRef<Promise<unknown> | null>(null);
   const deleted = useRef(false);
 
+  // The app around the file draws it again at any time. Only another file may be read anew, or typed text would be lost.
+  const tellMoved = useEffectEvent((to: string) => onMoved?.(to));
+  const couldNotOpen = useEffectEvent((error: string | undefined) => backendError(error) || t("canvasCouldNotOpen"));
+
   // Opening, and following the file when something else changes it.
   useEffect(() => {
     // A PDF is not read: the app's CSP allows no frame to show it in, so the pane offers the system viewer.
@@ -131,7 +135,7 @@ export default function Canvas({
           if (!current) return;
 
           if (!result?.success) {
-            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
+            setProblem(couldNotOpen(result?.error));
             return;
           }
 
@@ -146,7 +150,7 @@ export default function Canvas({
           }
 
           if (typeof result.text !== "string") {
-            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
+            setProblem(couldNotOpen(result?.error));
             return;
           }
 
@@ -161,7 +165,7 @@ export default function Canvas({
 
       if (meaning === "moved") {
         movedTo.current = change.path;
-        onMoved?.(change.path);
+        tellMoved(change.path);
       }
       if (meaning !== "changed") return;
 
@@ -174,7 +178,7 @@ export default function Canvas({
       current = false;
       stop?.();
     };
-  }, [api, workspaceId, path, t, onMoved]);
+  }, [api, workspaceId, path]);
 
   const save = async () => {
     if (!api || !state || saving || deleting || moving) return;
