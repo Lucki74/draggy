@@ -13,6 +13,7 @@ import AuxModelRow from "./AuxModelRow";
 import SamplingPresets from "./SamplingPresets";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
+import { IncompleteModelRow } from "./IncompleteModelRow";
 import { useImageEngine } from "../images/useImageEngine";
 import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { isEmbeddingModel, isImageModel, selectableModels } from "../modelKinds";
@@ -167,6 +168,10 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             onRemove={() => void removeImageModel(entry.id)}
             t={t}
           />
+        ))}
+
+        {manager.incomplete.map((entry) => (
+          <IncompleteModelRow key={entry.name} entry={entry} onRemove={() => void manager.remove(entry.name)} t={t} />
         ))}
       </Group>
 

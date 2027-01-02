@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_models::download::{
     Body, DownloadError, DownloadRequest, Downloaded, Downloader, Env, HttpClient, Phase, Progress,
-    Reply, TransportError, temp_path,
+    Reply, ReqwestBody, ReqwestClient, SystemEnv, TransportError, temp_path,
 };
 use draggy_models::huggingface::{HuggingFace, extract_available_sizes, type_of_task};
 use draggy_models::mmproj::Projectors;
@@ -23,6 +23,7 @@ use draggy_models::model_cache::{
 use draggy_models::model_storage::{CapabilityCache, delete_gguf_model, list_gguf_models};
 use draggy_testkit::{cases, files, posix_path};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // ---- helpers --------------------------------------------------------------------------------------------------------
 
@@ -792,7 +793,12 @@ fn a_server_that_ignores_range_sends_the_whole_file_and_the_partial_is_dropped()
 #[test]
 fn a_range_the_server_refuses_starts_the_file_over() {
     let data = payload(10_000);
-    let setup = setup(vec![Scripted::ok(416, vec![], vec![]), full_reply(&data)]);
+    // The partial is longer than the file, so its last byte is refused as well.
+    let setup = setup(vec![
+        Scripted::ok(416, vec![], vec![]),
+        Scripted::ok(416, vec![], vec![]),
+        full_reply(&data),
+    ]);
     fs::write(
         temp_path(&setup.dir.path().join("model.gguf")),
         vec![1u8; 10_050],
@@ -804,7 +810,7 @@ fn a_range_the_server_refuses_starts_the_file_over() {
     assert!(done.is_ok());
     let requests = setup.hub.requests();
     assert!(
-        requests[1].1.is_empty(),
+        requests[2].1.is_empty(),
         "the retry after 416 asks for the whole file"
     );
     assert_eq!(
@@ -1003,10 +1009,325 @@ fn a_cancel_while_the_connection_is_still_opening_leaves_nothing_behind() {
 
     assert!(matches!(outcome, Err(DownloadError::Cancelled)));
     assert!(!temp_path(&dir.join("model.gguf")).exists());
-    assert!(
-        !dir.join("model.gguf").exists(),
-        "a download replacing a model removes it on cancel"
+    assert_eq!(
+        fs::read(dir.join("model.gguf")).unwrap_or_default(),
+        b"installed",
+        "the copy that worked before the download stays"
     );
+}
+
+// ---- a model of several files ---------------------------------------------------------------------------------------
+
+const PARTS: [&str; 3] = [
+    "big-00001-of-00003.gguf",
+    "big-00002-of-00003.gguf",
+    "big-00003-of-00003.gguf",
+];
+
+fn part(dir: &Path, name: &str) -> DownloadRequest {
+    let url = format!("https://huggingface.co/acme/Big-GGUF/resolve/main/{name}");
+    let mut req = DownloadRequest::new(url, dir, name);
+    req.hold = true;
+    req.retries = 0;
+    req
+}
+
+fn part_names() -> Vec<String> {
+    PARTS.map(str::to_owned).to_vec()
+}
+
+/// A file server on this machine: it answers ranges and `If-Range`, refuses a range past the end without naming the
+/// size as the Hugging Face CDN does, and can hang up partway through one file.
+struct FileServer {
+    port: u16,
+    state: Arc<Mutex<ServedFiles>>,
+}
+
+#[derive(Default)]
+struct ServedFiles {
+    files: BTreeMap<String, Vec<u8>>,
+    /// The file it hangs up on, and after how many bytes.
+    drops: Option<(String, usize)>,
+    /// Body bytes sent for each file.
+    sent: BTreeMap<String, usize>,
+}
+
+impl FileServer {
+    async fn start(files: &[(&str, Vec<u8>)]) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|err| panic!("bind: {err}"));
+        let port = listener.local_addr().map_or(0, |address| address.port());
+        let state = Arc::new(Mutex::new(ServedFiles {
+            files: files
+                .iter()
+                .map(|(name, body)| ((*name).to_owned(), body.clone()))
+                .collect(),
+            ..ServedFiles::default()
+        }));
+        let served = Arc::clone(&state);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    match socket.read(&mut byte).await {
+                        Ok(1) => head.push(byte[0]),
+                        _ => break,
+                    }
+                }
+                let answer = locked(&served).answer(&String::from_utf8_lossy(&head));
+                let _ = socket.write_all(&answer).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        Self { port, state }
+    }
+
+    fn take_sent(&self) -> BTreeMap<String, usize> {
+        std::mem::take(&mut locked(&self.state).sent)
+    }
+}
+
+impl ServedFiles {
+    fn answer(&mut self, head: &str) -> Vec<u8> {
+        let field = |name: &str| {
+            head.lines()
+                .filter_map(|line| line.split_once(": "))
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.to_owned())
+        };
+        let path = head.split(' ').nth(1).unwrap_or_default();
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        let Some(body) = self.files.get(&name) else {
+            return b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                .to_vec();
+        };
+        let total = body.len();
+        let etag = format!("\"{}-{total}\"", body.first().copied().unwrap_or(0));
+        let same = field("if-range").is_none_or(|tag| tag == etag);
+        let start = field("range").filter(|_| same).and_then(|range| {
+            range
+                .strip_prefix("bytes=")?
+                .strip_suffix('-')?
+                .parse()
+                .ok()
+        });
+        let (status, from) = match start {
+            Some(from) if from >= total => {
+                return format!("HTTP/1.1 416 Range Not Satisfiable\r\netag: {etag}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").into_bytes();
+            }
+            Some(from) => ("206 Partial Content", from),
+            None => ("200 OK", 0),
+        };
+        let end = match &self.drops {
+            Some((dropped, after)) if *dropped == name => total.min(from + after),
+            _ => total,
+        };
+        *self.sent.entry(name).or_default() += end - from;
+        let mut answer = format!(
+            "HTTP/1.1 {status}\r\netag: {etag}\r\ncontent-length: {}\r\ncontent-range: bytes {from}-{}/{total}\r\nconnection: close\r\n\r\n",
+            total - from,
+            total - 1
+        )
+        .into_bytes();
+        answer.extend_from_slice(&body[from..end]);
+        answer
+    }
+}
+
+/// The app's own client, with the hub's address led to the local server.
+struct LocalHub {
+    client: ReqwestClient,
+    port: u16,
+}
+
+impl LocalHub {
+    fn of(server: &FileServer) -> Self {
+        Self {
+            client: ReqwestClient::new().unwrap_or_else(|err| panic!("client: {err}")),
+            port: server.port,
+        }
+    }
+}
+
+impl HttpClient for LocalHub {
+    type Body = ReqwestBody;
+
+    async fn get(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        stall: Option<Duration>,
+    ) -> Result<Reply<ReqwestBody>, TransportError> {
+        let local = url.replace(
+            "https://huggingface.co",
+            &format!("http://127.0.0.1:{}", self.port),
+        );
+        self.client.get(&local, headers, stall).await
+    }
+}
+
+/// Fetches the parts in turn as the app does and installs them together, stopping at the first failure.
+async fn fetch_model(
+    downloader: &Downloader<LocalHub, SystemEnv>,
+    dir: &Path,
+) -> Result<(), DownloadError> {
+    for name in PARTS {
+        downloader.download(part(dir, name), no_events).await?;
+    }
+    downloader.install(dir, &part_names()).map(|_| ())
+}
+
+fn part_bodies(first: u8) -> Vec<(&'static str, Vec<u8>)> {
+    PARTS
+        .into_iter()
+        .zip(first..)
+        .map(|(name, byte)| (name, vec![byte; 50_000]))
+        .collect()
+}
+
+fn installed_bodies(dir: &Path) -> Vec<Vec<u8>> {
+    PARTS
+        .iter()
+        .map(|name| fs::read(dir.join(name)).unwrap_or_default())
+        .collect()
+}
+
+fn bodies_of(parts: &[(&str, Vec<u8>)]) -> Vec<Vec<u8>> {
+    parts.iter().map(|(_, body)| body.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_model_that_fails_in_its_last_part_goes_on_from_there() {
+    let parts = part_bodies(1);
+    let server = FileServer::start(&parts).await;
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    let downloader = Downloader::new(LocalHub::of(&server), SystemEnv);
+    locked(&server.state).drops = Some((PARTS[2].to_owned(), 30_000));
+
+    let failed = fetch_model(&downloader, dir.path()).await;
+    assert!(
+        matches!(failed, Err(DownloadError::Network(_))),
+        "{failed:?}"
+    );
+    assert!(
+        list(dir.path()).is_empty(),
+        "two of three parts is no model"
+    );
+    server.take_sent();
+    locked(&server.state).drops = None;
+
+    let done = fetch_model(&downloader, dir.path()).await;
+    assert!(done.is_ok(), "{done:?}");
+    let sent = server.take_sent();
+    assert_eq!(
+        PARTS.map(|name| sent[name]),
+        [1, 1, 20_000],
+        "a complete part costs one byte, the last one its rest"
+    );
+    assert_eq!(installed_bodies(dir.path()), bodies_of(&parts));
+    assert_eq!(names_of(dir.path()), PARTS, "no partial or tag is left");
+}
+
+#[tokio::test]
+async fn replacing_an_installed_model_keeps_it_until_every_new_part_is_there() {
+    let new = part_bodies(11);
+    let old = part_bodies(1);
+    let server = FileServer::start(&new).await;
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    for (name, body) in &old {
+        fs::write(dir.path().join(name), body).unwrap_or_default();
+    }
+    let downloader = Downloader::new(LocalHub::of(&server), SystemEnv);
+    locked(&server.state).drops = Some((PARTS[1].to_owned(), 10));
+
+    assert!(fetch_model(&downloader, dir.path()).await.is_err());
+    assert_eq!(installed_bodies(dir.path()), bodies_of(&old));
+
+    for name in PARTS {
+        downloader.cancel(dir.path(), name, false);
+    }
+    assert_eq!(installed_bodies(dir.path()), bodies_of(&old));
+    assert_eq!(names_of(dir.path()), PARTS, "a cancel clears what it got");
+
+    locked(&server.state).drops = None;
+    let done = fetch_model(&downloader, dir.path()).await;
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(installed_bodies(dir.path()), bodies_of(&new));
+}
+
+#[tokio::test]
+async fn a_complete_part_that_changed_upstream_is_fetched_again() {
+    let old = part_bodies(1);
+    let server = FileServer::start(&old).await;
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    let downloader = Downloader::new(LocalHub::of(&server), SystemEnv);
+    let first = downloader
+        .download(part(dir.path(), PARTS[0]), no_events)
+        .await;
+    assert!(first.is_ok(), "{first:?}");
+
+    // The same size, so only its tag gives the new upload away.
+    let new = part_bodies(11);
+    locked(&server.state).files.extend(
+        new.iter()
+            .map(|(name, body)| ((*name).to_owned(), body.clone())),
+    );
+    let done = fetch_model(&downloader, dir.path()).await;
+    assert!(done.is_ok(), "{done:?}");
+    assert_eq!(installed_bodies(dir.path()), bodies_of(&new));
+}
+
+/// Every write to /dev/full fails the way a full disk does.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_full_disk_is_named_and_the_finished_parts_stay() {
+    let parts = part_bodies(1);
+    let server = FileServer::start(&parts).await;
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    let downloader = Downloader::new(LocalHub::of(&server), SystemEnv);
+    let full = temp_path(&dir.path().join(PARTS[2]));
+    std::os::unix::fs::symlink("/dev/full", &full).unwrap_or_default();
+
+    let failed = fetch_model(&downloader, dir.path()).await;
+    let message = failed.err().map(|err| err.to_string()).unwrap_or_default();
+    assert!(
+        message.to_lowercase().contains("no space left"),
+        "{message}"
+    );
+    fs::remove_file(&full).unwrap_or_default();
+    server.take_sent();
+
+    let done = fetch_model(&downloader, dir.path()).await;
+    assert!(done.is_ok(), "{done:?}");
+    let sent = server.take_sent();
+    assert_eq!(PARTS.map(|name| sent[name]), [1, 1, 50_000]);
+}
+
+#[test]
+fn installing_renames_nothing_while_a_part_is_missing() {
+    let setup = setup(vec![]);
+    let dir = setup.dir.path();
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    for name in &PARTS[..2] {
+        fs::write(temp_path(&dir.join(name)), b"held").unwrap_or_default();
+    }
+    let before = names_of(dir);
+    let outcome = downloader.install(dir, &part_names());
+    assert!(
+        matches!(&outcome, Err(DownloadError::PartMissing(name)) if name == PARTS[2]),
+        "{outcome:?}"
+    );
+    assert_eq!(names_of(dir), before);
+
+    fs::write(temp_path(&dir.join(PARTS[2])), b"held").unwrap_or_default();
+    assert!(downloader.install(dir, &part_names()).is_ok());
+    assert!(
+        downloader.install(dir, &part_names()).is_ok(),
+        "asking again is harmless"
+    );
+    assert_eq!(names_of(dir), PARTS);
 }
 
 #[test]
@@ -1140,6 +1461,7 @@ fn split_parts_list_as_one_model_with_their_combined_size() {
     let mut names: Vec<&str> = models.iter().map(|m| m.filename.as_str()).collect();
     names.sort_unstable();
     assert_eq!(names, vec![parts[0], "small.gguf"]);
+    assert!(models.iter().all(|model| !model.parts_missing));
     assert_eq!(
         models
             .iter()
@@ -1162,6 +1484,18 @@ fn a_later_part_whose_first_part_is_gone_is_still_listed_so_it_can_be_deleted() 
             .collect::<Vec<_>>(),
         vec!["big-Q4_K_M-00002-of-00003.gguf"]
     );
+}
+
+#[test]
+fn a_split_model_without_all_its_parts_is_marked() {
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    write_gguf(&dir.path().join("big-Q4_K_M-00001-of-00003.gguf"));
+    write_gguf(&dir.path().join("big-Q4_K_M-00003-of-00003.gguf"));
+    write_gguf(&dir.path().join("late-Q4_K_M-00002-of-00002.gguf"));
+
+    let models = list(dir.path());
+    assert_eq!(models.len(), 2);
+    assert!(models.iter().all(|model| model.parts_missing));
 }
 
 #[test]

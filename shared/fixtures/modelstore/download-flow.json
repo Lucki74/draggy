@@ -471,7 +471,70 @@
           },
           {
             "url": "https://huggingface.co/acme/Model-GGUF/resolve/main/model.gguf",
-            "range": null
+            "range": "bytes=4-"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a partial that already holds the whole file is not fetched again",
+      "input": {
+        "seed": [
+          {
+            "name": "model.gguf.download",
+            "content": "0123456789"
+          }
+        ],
+        "replies": [
+          {
+            "status": 416,
+            "headers": {},
+            "body": []
+          },
+          {
+            "status": 206,
+            "headers": {
+              "content-length": "1",
+              "content-range": "bytes 9-9/10"
+            },
+            "body": [
+              {
+                "data": "9"
+              }
+            ]
+          }
+        ],
+        "ops": [
+          {
+            "op": "download",
+            "args": {
+              "url": "https://huggingface.co/acme/Model-GGUF/resolve/main/model.gguf",
+              "retryDelayMs": 1
+            }
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          {
+            "success": true,
+            "filename": "model.gguf"
+          }
+        ],
+        "files": [
+          {
+            "name": "model.gguf",
+            "content": "0123456789"
+          }
+        ],
+        "requests": [
+          {
+            "url": "https://huggingface.co/acme/Model-GGUF/resolve/main/model.gguf",
+            "range": "bytes=10-"
+          },
+          {
+            "url": "https://huggingface.co/acme/Model-GGUF/resolve/main/model.gguf",
+            "range": "bytes=9-"
           }
         ]
       }
@@ -1368,7 +1431,7 @@
       }
     },
     {
-      "name": "a cancel while the connection is still opening removes the partial and the model it replaces",
+      "name": "a cancel while the connection is still opening removes the partial and keeps the installed model",
       "input": {
         "seed": [
           {
@@ -1417,7 +1480,12 @@
             "cancelled": true
           }
         ],
-        "files": [],
+        "files": [
+          {
+            "name": "model.gguf",
+            "content": "installed"
+          }
+        ],
         "requests": [
           {
             "url": "https://huggingface.co/acme/Model-GGUF/resolve/main/model.gguf",

@@ -11,6 +11,7 @@ const t = (key: string) => translations.en[key] || key;
 function managerPulling(pull: PullState | null): ModelManager {
   return {
     installed: [],
+    incomplete: [],
     loaded: [],
     refresh: vi.fn(),
     pulls: pull ? [pull] : [],

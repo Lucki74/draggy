@@ -317,6 +317,9 @@ pub struct DownloadRequest {
     pub stall: Duration,
     pub retries: u32,
     pub retry_delay: Duration,
+    /// Leaves the finished file under its partial name until [`Downloader::install`], so a model of several files
+    /// appears only once all of them are there, and an installed copy works until then.
+    pub hold: bool,
     /// The id the screen gave this download, written on the start and finish logs so the two can be matched.
     pub cid: Option<String>,
 }
@@ -336,6 +339,7 @@ impl DownloadRequest {
             stall: STALL_LIMIT,
             retries: RETRIES,
             retry_delay: RETRY_DELAY,
+            hold: false,
             cid: None,
         }
     }
@@ -383,6 +387,8 @@ pub enum DownloadError {
     Short { completed: u64, total: u64 },
     #[error("The file is larger than the server said")]
     TooLarge,
+    #[error("A part of the model is missing: {0}")]
+    PartMissing(String),
     #[error("Download cancelled")]
     Cancelled,
     #[error("{0}")]
@@ -543,6 +549,14 @@ fn keep_validator(temp: &Path, tag: Option<&str>) {
         }
     }
     remove_quietly(&path);
+}
+
+/// Moves a complete partial to its final name. The rename replaces an installed copy in one step, so there is never a
+/// moment without one.
+fn take_final_name(temp: &Path, dest: &Path) -> io::Result<()> {
+    fs::rename(temp, dest)?;
+    remove_quietly(&validator_path(temp));
+    Ok(())
 }
 
 /// Removes a partial and the validator kept beside it.
@@ -851,7 +865,16 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                 .await
             {
                 Ok(done) => {
-                    return self.finish(entry, safe, dest, temp, done, timing, on_progress);
+                    return self.finish(
+                        entry,
+                        safe,
+                        dest,
+                        temp,
+                        req.hold,
+                        done,
+                        timing,
+                        on_progress,
+                    );
                 }
                 Err(err) => {
                     if entry.cancel.is_cancelled() {
@@ -887,15 +910,18 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
         }
     }
 
-    /// Asks for the file from `req.url`, following redirects. A server that refuses the partial's range starts over.
+    /// Asks for the file from `req.url`, following redirects. None when the partial already holds the whole file. A server
+    /// that refuses the partial's range for another reason starts over.
     async fn open(
         &self,
         req: &DownloadRequest,
         temp: &Path,
         cancel: &Cancel,
         resume_from: &mut u64,
-    ) -> Result<Reply<C::Body>, DownloadError> {
+    ) -> Result<Option<Reply<C::Body>>, DownloadError> {
         let mut url = req.url.clone();
+        // Asks for the partial's last byte again: the answer names the file's full size, which a refusal may not.
+        let mut probing = false;
         let mut redirects_left = i64::from(req.max_redirects);
         loop {
             if redirects_left < 0 {
@@ -905,7 +931,8 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             let stored = stored_validator(temp).filter(|_| *resume_from > 0);
             let mut headers = Vec::new();
             if *resume_from > 0 {
-                headers.push(("Range".to_owned(), format!("bytes={resume_from}-")));
+                let from = *resume_from - u64::from(probing);
+                headers.push(("Range".to_owned(), format!("bytes={from}-")));
             }
             // A file that changed upstream then comes back whole (200) instead of as the rest of another file.
             if let Some(tag) = &stored {
@@ -946,13 +973,30 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                     .as_deref()
                     .zip(strong_etag(reply.header("etag")))
                     .is_some_and(|(kept, sent)| kept != sent);
+            // Nothing comes after the partial, so it is either the whole file or not this file.
+            if reply.status == 416 && *resume_from > 0 && !probing {
+                probing = true;
+                url = req.url.clone();
+                redirects_left = i64::from(req.max_redirects);
+                continue;
+            }
+            if probing
+                && reply.status == 206
+                && !changed
+                && content_range_total(reply.header("content-range")) == Some(*resume_from)
+            {
+                return Ok(None);
+            }
             // The partial is not one this server can continue: start the file over.
-            if (reply.status == 416 || changed) && *resume_from > 0 {
+            if (reply.status == 416 || changed || (probing && reply.status == 206))
+                && *resume_from > 0
+            {
                 if changed {
                     warn!(target: "engine.models", host = %host_of(&url), "file changed upstream, starting over");
                 }
                 remove_partial(temp)?;
                 *resume_from = 0;
+                probing = false;
                 url = req.url.clone();
                 redirects_left = i64::from(req.max_redirects);
                 continue;
@@ -962,7 +1006,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                 error!(target: "engine.models", status = reply.status, host = %host_of(&url), "download refused by server");
                 return Err(DownloadError::Status(reply.status));
             }
-            return Ok(reply);
+            return Ok(Some(reply));
         }
     }
 
@@ -976,7 +1020,13 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
         resume_from: &mut u64,
         on_progress: &mut P,
     ) -> Result<Transferred, DownloadError> {
-        let reply = self.open(req, temp, cancel, resume_from).await?;
+        let Some(reply) = self.open(req, temp, cancel, resume_from).await? else {
+            info!(target: "engine.models", file = safe, bytes = *resume_from, "file already complete");
+            return Ok(Transferred {
+                completed: *resume_from,
+                total: *resume_from,
+            });
+        };
         let resumed = reply.status == 206 && *resume_from > 0;
         let offset = if resumed { *resume_from } else { 0 };
         let length = content_length(reply.header("content-length"));
@@ -1065,6 +1115,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
         safe: &str,
         dest: &Path,
         temp: &Path,
+        hold: bool,
         done: Transferred,
         timing: Timing<'_>,
         on_progress: &mut P,
@@ -1082,11 +1133,10 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
                 active.remove(dest);
             }
         }
-        if dest.exists() {
-            fs::remove_file(dest)?;
+        // A held file keeps its validator, which is how a later try knows it is still the same file.
+        if !hold {
+            take_final_name(temp, dest)?;
         }
-        fs::rename(temp, dest)?;
-        remove_quietly(&validator_path(temp));
         info!(target: "engine.models", file = safe, "no published checksum");
         let duration = self.env.now_ms().saturating_sub(timing.started);
         let gained = done.completed.saturating_sub(timing.resumed_from);
@@ -1114,13 +1164,41 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             remaining_seconds: Some(0),
         });
         Ok(Downloaded {
-            path: dest.to_path_buf(),
+            path: if hold { temp } else { dest }.to_path_buf(),
             filename: safe.to_owned(),
         })
     }
 
-    /// Stops the download of this file if one runs, and removes what it left behind. An installed model is only
-    /// removed when a download was replacing it, never on a stray cancel.
+    /// Gives the held files of one model their final names, once all of them are there. Nothing is renamed while one is
+    /// missing. When none is held and all are installed, another caller was first, and that is fine too.
+    pub fn install(
+        &self,
+        models_dir: &Path,
+        filenames: &[String],
+    ) -> Result<Vec<PathBuf>, DownloadError> {
+        let files: Vec<PathBuf> = filenames
+            .iter()
+            .map(|name| models_dir.join(safe_gguf_name(name, false)))
+            .collect();
+        let missing = files.iter().find(|dest| !temp_path(dest).exists());
+        if let Some(missing) = missing {
+            let installed = files
+                .iter()
+                .all(|dest| dest.exists() && !temp_path(dest).exists());
+            if installed {
+                return Ok(files);
+            }
+            return Err(DownloadError::PartMissing(basename_of(missing)));
+        }
+        for dest in &files {
+            take_final_name(&temp_path(dest), dest)?;
+        }
+        info!(target: "engine.models", files = files.len(), "held files installed");
+        Ok(files)
+    }
+
+    /// Stops the download of this file if one runs, and removes the partial. An installed copy stays: it worked before
+    /// this download began.
     pub fn cancel(&self, models_dir: &Path, filename: &str, keep_extension: bool) {
         let safe = safe_gguf_name(filename, keep_extension);
         let dest = models_dir.join(&safe);
@@ -1134,15 +1212,7 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
             found
         };
         info!(target: "engine.models", file = %safe, active = active.is_some(), "download cancel requested");
-        let validator = validator_path(&temp);
-        let files = if active.is_some() {
-            vec![temp, validator, dest]
-        } else {
-            vec![temp, validator]
-        };
-        for file in files {
-            remove_quietly(&file);
-        }
+        remove_partial_quietly(&temp);
     }
 }
 

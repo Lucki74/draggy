@@ -3590,13 +3590,17 @@ declare global {
           /** From the chat template: tools and completion for all, thinking where the template has it. */
           capabilities?: string[];
         }[]>;
+        /** Split models with some of their files missing, which `listModels` leaves out. */
+        listIncompleteModels: () => ReturnType<NonNullable<NonNullable<Window["draggy"]>["gguf"]>["listModels"]>;
         deleteModel: (filename: string) => Promise<boolean>;
-        downloadModel: (options: { url: string; filename: string; cid?: string }) => Promise<{
+        /** `hold` keeps the finished file aside until `installModel` puts all of a model's files in place. */
+        downloadModel: (options: { url: string; filename: string; hold?: boolean; cid?: string }) => Promise<{
           success: boolean;
           path?: string;
           filename?: string;
           cancelled?: boolean;
         }>;
+        installModel: (filenames: string[]) => Promise<{ success: boolean }>;
         cancelDownload: (filename: string) => Promise<{ success: boolean }>;
         onProgress: (callback: (progress: {
           phase: "preparing" | "downloading" | "done";

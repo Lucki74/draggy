@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteModel, describeLoadedModels, listInstalledModels, pullModel, unloadModel } from "../llama";
+import { deleteModel, describeLoadedModels, listIncompleteModels, listInstalledModels, pullModel, unloadModel } from "../llama";
 import type { InstalledModel, PullPhase } from "../llama";
 import { pullImageModel } from "../images/pullImageModel";
 import { createSpeedMeter } from "../downloadSpeed";
@@ -32,6 +32,8 @@ export const isActivePull = (pull: PullState) => pull.phase !== "failed";
 
 export interface ModelManager {
   installed: InstalledModel[];
+  /** Split models with some of their files missing: they cannot run, only be removed. */
+  incomplete: InstalledModel[];
   /** Names of models currently resident in VRAM. */
   loaded: string[];
   refresh: () => void;
@@ -69,6 +71,7 @@ interface PullJob {
  * keeps going while the user moves between pages. The list is read again whenever `page` changes. */
 export function useModelManager(page?: string): ModelManager {
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
+  const [incomplete, setIncomplete] = useState<InstalledModel[]>([]);
   const [loaded, setLoaded] = useState<string[]>([]);
   const [version, setVersion] = useState(0);
   const [pulls, setPulls] = useState<PullState[]>([]);
@@ -90,6 +93,9 @@ export function useModelManager(page?: string): ModelManager {
         logSwallow("settings", error, "installed models list failed: shows empty");
         if (!cancelled) setInstalled([]);
       });
+    void listIncompleteModels().then((models) => {
+      if (!cancelled) setIncomplete(models);
+    });
     return () => {
       cancelled = true;
     };
@@ -276,5 +282,5 @@ export function useModelManager(page?: string): ModelManager {
     [refresh],
   );
 
-  return { installed, loaded, refresh, pulls, startPull, cancelPull, remove, unload, error, vram, ram, unifiedMemory };
+  return { installed, incomplete, loaded, refresh, pulls, startPull, cancelPull, remove, unload, error, vram, ram, unifiedMemory };
 }
