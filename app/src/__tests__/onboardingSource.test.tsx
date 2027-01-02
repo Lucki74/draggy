@@ -88,13 +88,21 @@ describe("where the AI runs", () => {
   });
 
   it("names a server it found and drops the line about files leaving the machine", async () => {
-    machine({ servers: [{ type: "ollama", name: "Ollama", port: 11434, baseUrl: "http://127.0.0.1:11434/v1", guessed: false }] });
+    machine({ servers: [{ type: "ollama", name: "Ollama", port: 11434, baseUrl: "http://127.0.0.1:11434/v1", guessed: false, needsKey: false }] });
     render(<Harness />);
     await toSource();
 
     const found = en("onbSourceFound").replace("{name}", "");
     expect(await screen.findAllByText((_, node) => node?.tagName === "SPAN" && /Ollama/.test(node.textContent ?? "") && (node.textContent ?? "").includes(found.trim()))).not.toHaveLength(0);
     expect(screen.queryByText(en("onbSourceProviderData"))).toBeNull();
+  });
+
+  it("tells two servers without a name apart by their ports", async () => {
+    machine({ servers: [8000, 9000].map((port) => ({ type: "openai-compatible", name: "OpenAI-compatible server", port, baseUrl: `http://127.0.0.1:${port}/v1`, guessed: true, needsKey: false })) });
+    render(<Harness />);
+    await toSource();
+    expect(await screen.findByText(/port 8000/)).toBeTruthy();
+    expect(screen.getByText(/port 9000/)).toBeTruthy();
   });
 
   it("says who receives the data when no local server answers", async () => {

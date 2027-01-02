@@ -16,6 +16,8 @@ export interface ExtraOffer {
   label: string;
   sizeBytes: number;
   installed: boolean;
+  /** Why this computer can't use it, which takes the place of the offer. */
+  unavailable?: string;
 }
 
 export type ExtraKind = "voice" | "library" | "image";
@@ -63,11 +65,11 @@ export default function Preferences({
       <Row
         key={kind}
         label={label}
-        description={offer.installed ? t("onbExtraInstalled") : fill(t(hintKey), { model: offer.label, size: gb(offer.sizeBytes) })}
+        description={offer.unavailable ?? (offer.installed ? t("onbExtraInstalled") : fill(t(hintKey), { model: offer.label, size: gb(offer.sizeBytes) }))}
       >
         <Checkbox
-          checked={offer.installed || chosen[kind]}
-          disabled={offer.installed}
+          checked={!offer.unavailable && (offer.installed || chosen[kind])}
+          disabled={offer.installed || Boolean(offer.unavailable)}
           onChange={(on) => onExtra(kind, on)}
           label={label}
         />
@@ -143,9 +145,9 @@ export default function Preferences({
             onChange={(showMetrics) => onUpdateSettings({ showMetrics, metricsChosen: true })}
           />
         </Row>
-        <Row label={t("thinking")}>
+        <Row label={t("effort")}>
           <Segmented
-            label={t("thinking")}
+            label={t("effort")}
             value={settings.defaultEffort}
             options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
             onChange={(defaultEffort) =>

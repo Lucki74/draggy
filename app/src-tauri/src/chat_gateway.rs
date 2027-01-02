@@ -2,6 +2,7 @@
 //! behind a bearer token made at launch. The answers come from
 //! `draggy_providers::gateway`. A reply streams from a blocking task, and a reader that leaves stops the engine.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
@@ -18,7 +19,9 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use draggy_api::server::{HOST, generate_key, same_key};
 
-use draggy_providers::gateway::{Gateway, GatewayRequest, ReplySink, Sleeper};
+use draggy_providers::gateway::{
+    Gateway, GatewayRequest, ReplySink, Sleeper, parse_ref, requested_model,
+};
 use draggy_providers::http::TransportError;
 use draggy_providers::registry::Registry;
 use serde::Serialize;
@@ -168,8 +171,13 @@ pub fn start(listener: Listener, engine_port: EnginePort, serve: Serve) -> ChatG
 
 /// Tells the renderer where the gateway is and the token it must present. Only the main window may call it.
 #[tauri::command]
-pub fn gateway_info(gateway: tauri::State<'_, ChatGateway>) -> GatewayInfo {
-    gateway.info().clone()
+pub fn gateway_info(
+    webview: tauri::Webview,
+    page: Option<String>,
+    gateway: tauri::State<'_, ChatGateway>,
+) -> Result<GatewayInfo, String> {
+    crate::ipc::check_page(webview.app_handle(), webview.label(), page.as_deref())?;
+    Ok(gateway.info().clone())
 }
 
 /// The HTTP side: checks the bearer token, reads the body and streams the gateway's answer back.
@@ -393,7 +401,7 @@ pub fn production_serve(app: AppHandle) -> Serve {
                 code: None,
             });
         };
-        let registry = Registry::new(
+        let mut registry = Registry::new(
             AppKv {
                 storage: state.storage.handle(),
                 diag: Some(Arc::clone(&state.diag)),
@@ -424,8 +432,19 @@ pub fn production_serve(app: AppHandle) -> Serve {
             allowed_origin: &allowed,
             engine_port: &engine,
             clock: &clock,
+            learned: RefCell::default(),
         };
-        gateway.serve(request, sink)
+        let served = gateway.serve(request, sink);
+        let learned = gateway.learned.into_inner();
+        if !learned.is_empty() {
+            registry.learn(learned, clock());
+            // What the model can do has changed, so the open screens ask again.
+            let model = requested_model(&request.body);
+            if let Some((instance_id, _)) = parse_ref(&model) {
+                crate::ipc::providers::models_changed(&app, instance_id);
+            }
+        }
+        served
     })
 }
 

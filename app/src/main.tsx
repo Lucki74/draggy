@@ -8,20 +8,29 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "katex/dist/katex.min.css";
 import "./index.css";
 import App from "./App.tsx";
+import { ErrorBoundary } from "./ErrorBoundary";
 import BrowserBar from "./BrowserBar.tsx";
 import { translations } from "./translations";
 import { SETTINGS_KEY } from "./storage";
 import { safeJsonParse } from "./utils";
-import { applyAccent } from "./app/accent";
-import { applyTheme, colorTheme } from "./app/themes";
+import { paintAppearance } from "./app/themePacks";
 import { ReadySignal } from "./app/ReadySignal";
+import { followPageZoom } from "./app/windowChrome";
+import { ReloadGuard } from "./reload/ReloadGuard";
 import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
+import { keepFocus } from "./platform/keepFocus";
 import { sendModifierClicksOut } from "./platform/externalLinks";
+import { stayInApp } from "./platform/stayInApp";
+import { undoByKey } from "./platform/undoKeys";
+import { installZoom } from "./platform/zoom";
 
 installGlobalHandlers();
+stayInApp();
 sendModifierClicksOut();
+undoByKey();
+keepFocus();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */
@@ -37,9 +46,7 @@ function savedSettings(): Partial<AppSettings> {
 }
 
 const settings = savedSettings();
-const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-const startDark = applyTheme(settings.theme ?? "system", prefersDark);
-applyAccent(settings.accent, startDark, colorTheme(settings.theme)?.raised);
+paintAppearance(settings.theme ?? "system", settings.accent);
 
 function browserBarT(language: string) {
   return (key: string) => translations[language]?.[key] || translations.en[key] || key;
@@ -50,7 +57,11 @@ if (isBrowserBar) {
   document.body.classList.add("browser-bar");
 }
 
-if (!isBrowserBar) watchModelLoads();
+if (!isBrowserBar) {
+  watchModelLoads();
+  followPageZoom();
+  installZoom();
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -63,7 +74,10 @@ createRoot(document.getElementById("root")!).render(
     ) : (
       <MotionConfig reducedMotion="user">
         <ReadySignal />
-        <App />
+        <ReloadGuard />
+        <ErrorBoundary scope="window">
+          <App />
+        </ErrorBoundary>
       </MotionConfig>
     )}
   </StrictMode>,

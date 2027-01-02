@@ -1,5 +1,5 @@
 //! Handlers for the research channels, on draggy.db through `draggy_research`. Runs saved by older builds in
-//! library.db are copied over once, read-only; library.db itself is never written.
+//! library.db are copied over once. After that, only runs deleted here are removed from library.db.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -11,33 +11,33 @@ use draggy_agent_tools::research::{ResearchGroup, SharedSession};
 use draggy_research::ResearchError;
 use draggy_research::machine::NoteInput;
 use draggy_research::normalize::read_plan;
-use draggy_research::ports::SystemClock;
 use draggy_research::receipts::WireMessageRef;
 use draggy_research::session::{FinishOutcome, PageRead, ResearchSession};
 use draggy_research::store::{OwnedSqliteResearchStore, SqliteResearchStore};
 use draggy_research::types::SourceKind;
-use draggy_storage::{NoteSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave, Storage};
+use draggy_storage::{
+    LIBRARY_COPIED_KEY, NoteSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave, Storage,
+};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::storage::{blocking, js_string};
+use super::storage::{blocking, js_string, sweep_research};
 use super::{IpcError, Registry};
 use crate::AppState;
+use crate::run_clock::RunClock;
 
 const LIST_LIMIT: usize = 100;
 const SEARCH_LIMIT: usize = 20;
 /// Tracing target for the research library. Logs carry counts and outcomes, never run text or queries.
 const SCOPE: &str = "research.library";
-/// Set in draggy.db's kv once the runs of library.db were copied, so the copy runs once.
-const MIGRATED_KEY: &str = "research_library_migrated_v1";
 /// Pushed to the window after every change to a live run.
 const RUN_UPDATED: &str = "research:run-updated";
 
-pub(crate) type LiveSession = ResearchSession<OwnedSqliteResearchStore, SystemClock>;
+pub(crate) type LiveSession = ResearchSession<OwnedSqliteResearchStore, RunClock>;
 /// One live run, held by these channels and by the turn whose research group works on it. Empty once the run was
 /// let go; empty or settled counts as not live.
-pub(crate) type LiveSlot = SharedSession<OwnedSqliteResearchStore, SystemClock>;
+pub(crate) type LiveSlot = SharedSession<OwnedSqliteResearchStore, RunClock>;
 
 fn holds_run(slot: &LiveSlot) -> bool {
     slot.lock()
@@ -84,7 +84,7 @@ impl Sessions {
         }
         let session = ResearchSession::resume(
             SqliteResearchStore::new(Arc::clone(storage)),
-            SystemClock,
+            RunClock,
             run_id,
         )?;
         let shared = Arc::new(Mutex::new(Some(session)));
@@ -149,7 +149,7 @@ pub(crate) fn resumed(
         .get_or_resume(storage, run_id)
         .inspect_err(|error| tracing::warn!(target: SCOPE, %error, "research run not resumed"))
         .ok()?;
-    let group = ResearchGroup::new(SqliteResearchStore::new(Arc::clone(storage)), SystemClock)
+    let group = ResearchGroup::new(SqliteResearchStore::new(Arc::clone(storage)), RunClock)
         .with_session(Arc::clone(&slot));
     match group.resume_prompt() {
         Some(prompt) => Some((slot, prompt)),
@@ -189,7 +189,7 @@ fn now_ms() -> i64 {
 pub(crate) fn ensure_migrated(storage: &Storage, data_dir: &Path) -> Result<usize, String> {
     let text = |error: rusqlite::Error| error.to_string();
     if storage
-        .get_value(MIGRATED_KEY)
+        .get_value(LIBRARY_COPIED_KEY)
         .map_err(|error| error.to_string())?
         .is_some()
     {
@@ -216,7 +216,7 @@ pub(crate) fn ensure_migrated(storage: &Storage, data_dir: &Path) -> Result<usiz
         }
     }
     storage
-        .set_value(MIGRATED_KEY, &now_ms().to_string())
+        .set_value(LIBRARY_COPIED_KEY, &now_ms().to_string())
         .map_err(|error| error.to_string())?;
     tracing::info!(target: SCOPE, copied, "library.db research copied");
     Ok(copied)
@@ -333,9 +333,15 @@ pub(crate) fn prune_at_start(app: &AppHandle) {
             let pruned = storage
                 .apply_research_retention(days, now_ms())
                 .map_err(|error| error.to_string());
+            // For the runs just pruned, and for a sweep the app was closed in.
+            if let Err(error) = storage.drop_deleted_library_research(&dir) {
+                tracing::warn!(target: SCOPE, error = %error, "deleted runs stay in library.db until the next sweep");
+            }
             (copied, pruned)
         })
         .await;
+        super::project_files::drop_left_over(&app).await;
+        super::library::drop_left_over(&app).await;
         let (copied, pruned) = match outcome {
             Ok(done) => done,
             Err(error) => (Err(error.to_string()), Ok(0)),
@@ -718,13 +724,15 @@ async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     SESSIONS.remove(&id);
-    with_library(&app, move |storage| {
+    let answer = with_library(&app, move |storage| {
         storage
             .remove_research_run(&id)
             .map_err(|error| error.to_string())?;
         Ok(json!({ "success": true }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn search_runs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -817,7 +825,7 @@ fn session_call(
         }
         let session = ResearchSession::start(
             SqliteResearchStore::new(Arc::clone(storage)),
-            SystemClock,
+            RunClock,
             &id,
             plan,
             opt_text(options.get("workspaceId")),

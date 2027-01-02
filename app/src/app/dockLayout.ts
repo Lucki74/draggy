@@ -1,6 +1,6 @@
 /** One tab per open file is `file:<path>`; the bare "file" is the single-file tab older layouts saved.
- * One tab per shell is `terminal:<session id>`. */
-export type PaneId = "plan" | "file" | `file:${string}` | "files" | "diff" | "browser" | `terminal:${string}`;
+ * One tab per shell is `terminal:<session id>`; "start" lists what can be opened. */
+export type PaneId = "start" | "plan" | "file" | `file:${string}` | "files" | "diff" | "browser" | `terminal:${string}`;
 
 export function terminalPane(sessionId: string): PaneId {
   return `terminal:${sessionId}`;
@@ -33,6 +33,10 @@ export interface DockLayout {
   split?: PaneId | null;
   /** Tabs shown over the whole chat area; each tab keeps its own state. */
   maximized?: PaneId[];
+  /** Panes the app opened by itself in this chat, which other chats do not show. */
+  ownPanes?: PaneId[];
+  /** Put away with its tabs kept: pages and shells go on, and opening any pane shows it again. The setting decides it. */
+  hidden?: boolean;
 }
 
 const MIN_DOCK_WIDTH = 260;
@@ -65,19 +69,34 @@ export function openPane(
   options?: { file?: string | null; diffFile?: string | null; split?: boolean },
 ): DockLayout {
   const exists = layout.panes.includes(pane);
-  const nextPanes = exists ? layout.panes : [...layout.panes, pane];
+  let nextPanes = exists ? layout.panes : [...layout.panes, pane];
+  // The start page has done its work once something opens, so a new tab takes its place.
+  if (pane !== "start" && layout.panes.includes("start")) {
+    nextPanes = layout.panes.map((one) => (one === "start" && !exists ? pane : one)).filter((one) => one !== "start");
+  }
   const file = options?.file !== undefined ? options.file : layout.file;
   const diffFile = options?.diffFile !== undefined ? options.diffFile : layout.diffFile;
-  if (options?.split && layout.active && layout.active !== pane) {
-    return { ...layout, panes: nextPanes, split: pane, file, diffFile };
+  if (options?.split && layout.active && layout.active !== pane && layout.active !== "start") {
+    return { ...layout, panes: nextPanes, split: pane, file, diffFile, hidden: false };
   }
   return {
     ...layout,
     panes: nextPanes,
     active: pane,
-    split: layout.split === pane ? null : layout.split,
+    split: layout.split === pane || layout.split === "start" ? null : layout.split,
     file,
     diffFile,
+    hidden: false,
+  };
+}
+
+/** Brings an open tab forward and leaves the others, a start page included, where they are. */
+export function selectPane(layout: DockLayout, pane: PaneId): DockLayout {
+  return {
+    ...layout,
+    active: pane,
+    split: layout.split === pane ? null : layout.split,
+    file: filePathOf(pane) ?? layout.file,
   };
 }
 
@@ -124,9 +143,11 @@ export function closePane(layout: DockLayout, pane: PaneId): DockLayout {
     ...layout,
     panes: nextPanes,
     active: nextActive,
-    split: nextSplit,
+    // The split tab can be the one that moves up, and one tab is never in both halves.
+    split: nextSplit === nextActive ? null : nextSplit,
     file: nextFile,
     diffFile: nextDiffFile,
+    ownPanes: layout.ownPanes?.filter((one) => one !== pane),
   };
 }
 
@@ -168,11 +189,9 @@ export function setDockWidth(layout: DockLayout, width: number): DockLayout {
   return clamped === layout.width ? layout : { ...layout, width: clamped };
 }
 
-
-
-/** Returns true when the dock contains at least one open pane. */
+/** Returns true when the dock has an open pane and is not hidden. */
 export function isDockOpen(layout: DockLayout): boolean {
-  return layout.panes.length > 0 && layout.active !== null;
+  return layout.panes.length > 0 && layout.active !== null && !layout.hidden;
 }
 
 /** True when this tab fills the chat area. */

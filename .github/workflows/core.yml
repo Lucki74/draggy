@@ -11,6 +11,8 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "app/scripts/ffmpeg-pin.json"
+      - "app/scripts/ffmpeg-pin-linux.json"
       - "rust-toolchain.toml"
       - "app/src-tauri/Cargo.toml"
       - "app/src-tauri/Cargo.lock"
@@ -23,6 +25,8 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "app/scripts/ffmpeg-pin.json"
+      - "app/scripts/ffmpeg-pin-linux.json"
       - "rust-toolchain.toml"
       - "app/src-tauri/Cargo.toml"
       - "app/src-tauri/Cargo.lock"
@@ -45,6 +49,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Nothing here reads debug info, and leaving it out keeps the build small enough for the Actions cache.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   test:
@@ -69,14 +75,52 @@ jobs:
       # The runners ship rustup; the workspace needs a toolchain with edition 2024.
       - run: rustup toolchain install
 
+      # Only main saves, since a cache saved by a pull request serves no other branch and evicts one that does.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
+
       - run: cargo fmt --all --check
 
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # Linux runners come with a Docker daemon, so the Docker sandbox tests must run there rather than skip.
-      - run: cargo test --workspace --locked
+      # The media tests drive the ffmpeg the app ships. No macOS build of it is published, so they skip there.
+      - name: Fetch the pinned ffmpeg and ffprobe
+        if: runner.os != 'macOS'
+        shell: bash
+        working-directory: app
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pin=$(jq -r '.source, .archiveSha256' scripts/ffmpeg-pin.json)
+          else
+            pin=$(jq -r '.x64.ffmpeg | .url, .sha256' scripts/ffmpeg-pin-linux.json)
+          fi
+          # jq ends its lines with CRLF on Windows.
+          { read -r url; read -r sha; } <<< "${pin//$'\r'/}"
+          mkdir -p vendor/ffmpeg
+          curl -fsSL --retry 3 -o vendor/ffmpeg.archive "$url"
+          echo "$sha  vendor/ffmpeg.archive" | sha256sum -c -
+          case "$url" in
+            # The tar that comes with Windows reads zip files, and the runner has no unzip.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' ;;
+            *) tar -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' ;;
+          esac
+
+      # A tool the runner should have makes its tests fail when it is missing, not skip. Only Linux runners come with
+      # a Docker daemon.
+      - run: cargo nextest run --workspace --locked --no-fail-fast
         env:
           DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
+          DRAGGY_REQUIRE_FFMPEG: ${{ runner.os != 'macOS' && '1' || '' }}
+          DRAGGY_REQUIRE_GIT: "1"
+
+      # nextest does not run doctests.
+      - run: cargo test --workspace --locked --doc
 
   deny:
     name: Licences and advisories

@@ -24,6 +24,7 @@ fn request(model: &str, messages: Vec<WireMessage>) -> ChatRequest {
         tools: None,
         think: None,
         thinking_level: None,
+        thinking_budget: None,
         grammar: None,
     }
 }
@@ -67,7 +68,8 @@ fn a_request_is_shaped_as_the_renderer_sends_it() {
             "model": "qwen.gguf",
             "stream": true,
             "stream_options": {"include_usage": true},
-            "options": {"num_ctx": 8192, "num_predict": -1, "temperature": 0.2},
+            "options": {"num_ctx": 8192, "num_predict": -1},
+            "temperature": 0.2,
             "messages": [
                 {"role": "user", "content": [
                     {"type": "text", "text": "Look"},
@@ -309,6 +311,11 @@ fn a_repair_asks_for_the_schema_without_streaming() {
     let sent = &gateway.bodies()[0];
     assert_eq!(sent["stream"], false);
     assert_eq!(sent["response_format"]["json_schema"]["name"], "tool_call");
+    assert_eq!(
+        sent["chat_template_kwargs"],
+        json!({"enable_thinking": false})
+    );
+    assert_eq!(sent["thinking_budget_tokens"], 0);
     assert_eq!(
         sent["messages"],
         json!([{"role": "user", "content": "fix it"}])

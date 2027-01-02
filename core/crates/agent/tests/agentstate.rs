@@ -21,6 +21,7 @@ use draggy_agent::context_breakdown::{
     context_details, describe_context_window, format_token_count, max_limit_for, measure_breakdown,
     parse_token_count, tokens_of,
 };
+use draggy_agent::fold::{Fold, NoReply, run_compaction};
 use draggy_agent::hook_runner::{HookNotice, hook_notice_text};
 use draggy_agent::hooks::HookEvent;
 use draggy_agent::json::canonical;
@@ -37,8 +38,8 @@ use draggy_agent::skills::{
     skill_invocation,
 };
 use draggy_agent::task_manager::{
-    Attachment, ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn,
-    TurnOutcome, TurnPatch, TurnResult,
+    ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn, TurnOutcome,
+    TurnPatch, TurnResult,
 };
 use draggy_agent::tool_channel::{
     ToolDefinition, choose_channel, looks_like_call, read_arguments, read_repair, repair_prompt,
@@ -155,6 +156,7 @@ fn project_mode_case(input: &Value) -> Value {
                     PermissionMode::Plan => "plan",
                     PermissionMode::Ask => "ask",
                     PermissionMode::AcceptEdits => "acceptEdits",
+                    PermissionMode::Smart => "smart",
                     PermissionMode::Turbo => "turbo",
                     PermissionMode::Auto => "auto",
                 })
@@ -254,8 +256,50 @@ fn compaction(input: &Value) -> Value {
             SummaryReply::OnlyThoughts => json!({"refused": "onlyThoughts"}),
             SummaryReply::Failed => json!({"refused": "failed"}),
         },
+        "runCompaction" => fold_case(input),
         other => panic!("no compaction op {other}"),
     }
+}
+
+/// Runs a fold against scripted replies, as `foldCase` in the TypeScript runner does.
+fn fold_case(input: &Value) -> Value {
+    let mut replies: std::collections::VecDeque<Value> =
+        input["replies"].as_array().expect("replies").clone().into();
+    let mut requests = Vec::new();
+    let messages = messages_of(&input["messages"]);
+    let existing = optional_state(&input["existing"]);
+    let fold = Fold {
+        window_tokens: input["windowTokens"].as_i64(),
+        messages: &messages,
+        plan: plan_of(&input["plan"]),
+        existing: existing.as_ref(),
+        now: 0.0,
+    };
+    let state = run_compaction(&fold, &mut |asked, max_tokens| {
+        let asked: Vec<char> = asked[1].content.chars().collect();
+        let starts: String = asked.iter().take(40).collect();
+        let ends: String = asked[asked.len().saturating_sub(40)..].iter().collect();
+        requests.push(json!({
+            "maxTokens": max_tokens, "chars": asked.len(), "starts": starts, "ends": ends,
+        }));
+        let reply = replies.pop_front().expect("a scripted reply");
+        if reply["stops"] == true {
+            return Err(NoReply::Stopped);
+        }
+        if reply["breaks"] == true {
+            return Err(NoReply::Failed("fetch failed".to_string()));
+        }
+        let message = json!({"content": reply["content"], "reasoning_content": reply["reasoning"]});
+        let body = json!({"choices": [{"message": message}]}).to_string();
+        Ok(read_summary_reply(reply["status"].is_null(), &body))
+    });
+    json!({
+        "notes": state.map(|state| json!({
+            "throughIndex": state.through_index, "summary": state.summary,
+        })),
+        "requests": requests,
+        "unused": replies.len(),
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -507,6 +551,14 @@ fn project_session(session: &ChatSession, detail: bool) -> Value {
                 if let Some(ending) = &message.ending {
                     projected["ending"] = json!(ending);
                 }
+                let unfinished: Vec<_> = steps
+                    .iter()
+                    .filter(|step| step.unfinished == Some(true))
+                    .map(|step| json!(step.id))
+                    .collect();
+                if !unfinished.is_empty() {
+                    projected["unfinished"] = json!(unfinished);
+                }
                 if let Some(context) = &message.start_context {
                     projected["startContext"] = json!(context);
                 }
@@ -724,6 +776,9 @@ fn patch_of(op: &Value) -> TurnPatch {
             steps: typed(&op["steps"], "steps"),
         },
         "steps" => TurnPatch::Steps(typed(&op["steps"], "steps")),
+        "toolResult" => {
+            TurnPatch::ToolResult(op["result"].as_str().unwrap_or_default().to_string())
+        }
         "outOfContext" => TurnPatch::OutOfContext {
             value: op["value"].as_bool().unwrap_or(false),
             info: optional(&op["info"]),
@@ -888,18 +943,18 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             "stop" => manager.stop(chat, now, &mut ids),
             "stopAll" => manager.stop_all(),
             "forget" => manager.forget(chat, now, &mut ids),
-            "enqueue" => {
-                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
-                let content = op["content"].as_str().unwrap_or("");
-                manager.enqueue(chat, content, attachments, "title", now, &mut ids);
-            }
+            "enqueue" => manager.enqueue(chat, outgoing(op), now, &mut ids),
             "editQueued" => {
                 let id = queued_id(&manager, chat, op);
-                manager.edit_queued(chat, &id, op["content"].as_str().unwrap_or(""));
+                let send = outgoing(op);
+                manager.edit_queued(chat, &id, &send.content, send.typed_text, send.agent);
             }
             "removeQueued" => {
                 let id = queued_id(&manager, chat, op);
                 manager.remove_queued(chat, &id);
+            }
+            "restoreQueued" => {
+                manager.restore_queued(chat, optional(&op["items"]).unwrap_or_default())
             }
             "moveQueued" => {
                 let id = queued_id(&manager, chat, op);
@@ -1007,8 +1062,8 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
 
 fn agent_loop(input: &Value) -> Value {
     use draggy_agent::agent_loop::{
-        WireMessage, describe_edit, describe_plan, estimate_chars, is_remote, parse_plan,
-        provider_of, same_plan, scope_to_target, to_wire_message,
+        SettledPlan, WireMessage, describe_edit, describe_plan, estimate_chars, is_remote,
+        parse_plan, provider_of, same_plan, scope_to_target, settle_plan, to_wire_message,
     };
 
     if let Some(message) = input.get("message") {
@@ -1038,6 +1093,17 @@ fn agent_loop(input: &Value) -> Value {
         )),
         "describePlan" => json!(describe_plan(&parse_plan(text("text")))),
         "describeEdit" => json!(describe_edit(&parse_plan(text("text")))),
+        "settlePlan" => {
+            let plan = |field: &str| input[field].as_str().map(parse_plan);
+            match settle_plan(
+                text("steps"),
+                plan("seen").as_deref(),
+                plan("live").as_deref(),
+            ) {
+                SettledPlan::Refused(refusal) => json!({ "refusal": refusal }),
+                SettledPlan::Taken { steps, note } => json!({ "steps": steps, "note": note }),
+            }
+        }
         "isRemote" => json!(is_remote(text("model"))),
         "providerOf" => json!(provider_of(text("model"))),
         "scopeToTarget" => {

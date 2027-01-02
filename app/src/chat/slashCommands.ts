@@ -1,5 +1,6 @@
 import { skillCommandMatches } from "../skills/skills";
-import type { InstalledSkill } from "../types";
+import type { InstalledSkill, SavedPrompt } from "../types";
+import { usablePrompts } from "./savedPrompts";
 import { usableCustomCommands, type CustomCommand } from "./customCommands";
 
 /** The slash commands. `label` is a translation key, so the menu reads in the user's language while
@@ -29,6 +30,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { id: "compact-limit", label: "compactLimitCommand", takesArgument: true },
   { id: "image", label: "generateImageCommand", takesArgument: true },
   { id: "settings", label: "settings" },
+  { id: "prompts", label: "slashPrompts" },
   { id: "permissions", label: "permissionMode", only: "code" },
   { id: "memory", label: "memoryPage", only: "code" },
   { id: "init", label: "initProject", only: "code" },
@@ -136,7 +138,7 @@ export function skillCommands(skills: InstalledSkill[]): SlashCommand[] {
 
 export function matchSlashCommands(
   input: string,
-  options: { surface?: "chat" | "code"; skills?: InstalledSkill[]; custom?: CustomCommand[]; caret?: number } = {},
+  options: { surface?: "chat" | "code"; skills?: InstalledSkill[]; custom?: CustomCommand[]; prompts?: SavedPrompt[]; caret?: number } = {},
 ): SlashCommand[] {
   const token = slashTokenAt(input, options.caret ?? input.length);
   if (!token) return [];
@@ -163,7 +165,13 @@ export function matchSlashCommands(
       ...(command.kind === "agent" ? { badge: "agent" } : {}),
     }));
 
-  return [...builtIn, ...skills, ...custom];
+  const taken = takenCommandIds(options.skills);
+  for (const command of options.custom ?? []) taken.add(command.id);
+  const prompts = usablePrompts(options.prompts ?? [], taken)
+    .filter((prompt) => prompt.name.startsWith(query))
+    .map((prompt) => ({ id: prompt.name, label: "", description: prompt.body.split("\n")[0], badge: "prompt" }));
+
+  return [...builtIn, ...skills, ...custom, ...prompts];
 }
 
 /** A command typed with a value, like "/compact-limit 20k", read after the space closed the menu.
@@ -179,6 +187,13 @@ export function parseSlashArgument(
   if (!command?.takesArgument) return null;
 
   return { id, argument: match[2].trim() };
+}
+
+/** The built-in command a line consists of, like "/model". One that needs a value, or text after the name, makes it a message. */
+export function bareCommand(line: string, surface: "chat" | "code"): string | null {
+  const id = /^\/([a-z-]+)$/i.exec(line)?.[1].toLowerCase();
+  const command = SLASH_COMMANDS.find((one) => one.id === id && (!one.only || one.only === surface));
+  return command && !command.takesArgument ? command.id : null;
 }
 
 /** Keeps a highlighted row inside the list as the list shrinks under it. */

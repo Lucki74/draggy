@@ -98,10 +98,11 @@ fn the_install_is_elevated_by_full_path_and_an_old_wsl_is_updated() {
     assert!(install.contains("WindowStyle = 'Hidden'"), "{install}");
 }
 
+const HOOKS: &str = include_str!("../../../../../../app/src-tauri/nsis/hooks.nsi");
+
 /// The app's button and the installer run one step: the same `wsl.exe`, arguments, elevation and marker.
 #[test]
 fn the_installer_runs_the_same_wsl_step() {
-    let hooks = include_str!("../../../../../../app/src-tauri/nsis/hooks.nsi");
     for line in [
             // The gate that keeps updates and silent installs from ever asking for elevation.
             r#"${If} $UpdateMode <> 1"#.to_owned(),
@@ -119,7 +120,7 @@ fn the_installer_runs_the_same_wsl_step() {
             // Every install, updates and silent ones too, leaves the marker once WSL can run the sandbox.
             r#"!insertmacro DRAGGY_RESUME_SANDBOX "$PROGRAMFILES64\WSL" "$APPDATA\Draggy""#.to_owned(),
         ] {
-            assert!(hooks.contains(&line), "hooks.nsi lacks {line}");
+            assert!(HOOKS.contains(&line), "hooks.nsi lacks {line}");
         }
 }
 
@@ -712,6 +713,90 @@ async fn a_failed_download_or_import_is_not_resumed_at_the_next_start() {
     assert!(!setup.resume_pending(), "a failed import");
 }
 
+/// Carries out the resume step every update runs, line by line from `hooks.nsi`, on the machine's folders.
+#[cfg(unix)]
+fn update_draggy(machine: &fake::Machine) {
+    let (_, step) = HOOKS
+        .split_once("!macro DRAGGY_RESUME_SANDBOX WSL_DIR DATA_DIR")
+        .expect("the resume step");
+    let (step, _) = step.split_once("!macroend").expect("its end");
+    let mut applies = true;
+    for line in step.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let path = line.split('"').nth(1).map(|path| {
+            let path = path
+                .replace(r"${DATA_DIR}\sandbox\wsl", "data")
+                .replace("${WSL_DIR}", "wsl");
+            machine.path(&path.replace('\\', "/"))
+        });
+        match (line.split_whitespace().next(), path) {
+            (Some("${If}" | "${AndIf}"), Some(path)) => applies &= path.exists(),
+            (Some("${AndIfNot}"), Some(path)) => applies &= !path.exists(),
+            (Some("FileOpen"), Some(path)) if applies => std::fs::write(path, "").expect("writes"),
+            (Some("CreateDirectory" | "FileOpen" | "FileClose" | "${EndIf}"), _) => {}
+            _ => panic!("the stand-in does not know {line}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_removed_sandbox_is_not_downloaded_again_after_an_update() {
+    let machine = fake::Machine::new();
+    let has = images_wslc(&machine);
+    update_draggy(&machine);
+    let setup = tiered(&machine);
+    assert!(setup.resume_pending(), "never declined");
+    setup.install(fetch_tier).await.expect("imports");
+
+    setup.remove().await.expect("removes");
+    update_draggy(&machine);
+    assert!(!setup.resume_pending(), "removed");
+
+    setup.install(fetch_tier).await.expect("imports");
+    std::fs::write(&has, "").expect("writes");
+    update_draggy(&machine);
+    assert!(setup.resume_pending(), "set up by hand since");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_removal_that_cannot_be_noted_still_ends_the_waiting_setup() {
+    let machine = fake::Machine::new();
+    images_wslc(&machine);
+    let setup = tiered(&machine);
+    setup.install(fetch_tier).await.expect("imports");
+    update_draggy(&machine);
+    // A folder in the note's place fails the write, as a full disk does.
+    std::fs::create_dir(machine.path("data").join(TURNED_DOWN)).expect("mkdir");
+    setup.remove().await.expect_err("the note is not written");
+    assert!(!setup.resume_pending(), "the next start downloads nothing");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_stopped_download_keeps_the_next_update_from_resuming() {
+    let machine = fake::Machine::new();
+    let has = images_wslc(&machine);
+    let setup = tiered(&machine);
+    let stopped = |_: Download, _: PathBuf| async { Err(SetupError::Cancelled) };
+    let offline = |_: Download, _: PathBuf| async { Err("offline".into()) };
+
+    setup.install(stopped).await.expect_err("stops");
+    update_draggy(&machine);
+    assert!(!setup.resume_pending(), "stopped");
+
+    setup.install(offline).await.expect_err("no download");
+    update_draggy(&machine);
+    assert!(setup.resume_pending(), "failed by itself");
+
+    setup.install(fetch_tier).await.expect("imports");
+    let switched = setup.install_tier(SandboxTier::Minimal, stopped).await;
+    switched.expect_err("stops");
+    std::fs::write(&has, "").expect("writes");
+    update_draggy(&machine);
+    assert!(setup.resume_pending(), "only a switch was stopped");
+}
+
 /// Two requests at once, as after a page reload during the import: one download and one import serve both.
 #[cfg(unix)]
 #[tokio::test]
@@ -881,6 +966,89 @@ async fn an_install_that_fails_while_windows_reports_no_internet_keeps_its_own_f
             .to_string()
             .starts_with("WSL's installer failed: Le service ne répond pas."),
         "{error}"
+    );
+}
+
+/// A machine with WSL containers whose data folder no sandbox setup ever touched.
+#[cfg(unix)]
+fn never_set_up(wslc: &str) -> fake::Machine {
+    let machine = fake::Machine::new();
+    std::fs::remove_dir(machine.path("data")).expect("empty");
+    machine.program("wsl/wslc.exe", wslc);
+    machine
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn wsl_is_not_asked_before_a_setup_begins() {
+    let machine = never_set_up("exit 0");
+    let setup = machine.setup();
+    let bytes = setup.download().expect("pinned").size;
+    assert_eq!(setup.status().await, Status::Missing { bytes });
+    assert_eq!(setup.last().await, Status::Missing { bytes });
+    setup.sweep_runs().await;
+    assert_eq!(machine.calls(), "", "any call boots WSL's VM");
+    assert!(!machine.path("data").exists(), "a look leaves no trace");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_image_found_when_the_user_looks_is_known_at_the_next_start() {
+    let machine = never_set_up("exit 0");
+    let setup = machine.setup();
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    setup.ask();
+    assert_eq!(setup.status().await, Status::Ready);
+    setup.ask();
+    assert_eq!(setup.status().await, Status::Ready);
+    assert_eq!(machine.calls().lines().count(), 1, "{}", machine.calls());
+    assert_eq!(machine.setup().status().await, Status::Ready);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_look_that_finds_no_image_changes_nothing_for_the_next_start() {
+    let machine = never_set_up(&french_wslc("true"));
+    let setup = machine.setup();
+    setup.ask();
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    let calls = machine.calls();
+    assert!(calls.contains(" image inspect "), "{calls}");
+    assert!(matches!(
+        machine.setup().status().await,
+        Status::Missing { .. }
+    ));
+    assert_eq!(machine.calls(), calls, "the next start asked WSL");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_first_setup_works_without_a_look_before_it() {
+    let machine = never_set_up(
+        r#"case "$1 $2" in "image inspect") [ -f "$0.done" ] || exit 1;; import*) : > "$0.done";; esac; exit 0"#,
+    );
+    let setup = machine.setup().with_download(download_of("image"));
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    let fetch = |_: Download, dest: PathBuf| async move { Ok(std::fs::write(dest, "image")?) };
+    setup.install(fetch).await.expect("imports");
+    assert_eq!(setup.status().await, Status::Ready);
+    let next = machine.setup().with_download(download_of("image"));
+    assert_eq!(next.status().await, Status::Ready);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_setup_that_cannot_work_here_is_explained_at_the_next_start() {
+    let machine = never_set_up("echo 'Error code: HCS_E_SERVICE_NOT_AVAILABLE' >&2; exit 1");
+    let setup = machine.setup();
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    let fetch = |_: Download, _: PathBuf| async { panic!("nothing to download for") };
+    assert!(setup.install(fetch).await.is_err());
+    assert_eq!(
+        machine.setup().status().await,
+        Status::Unavailable {
+            reason: Unavailable::NoVirtualization
+        }
     );
 }
 

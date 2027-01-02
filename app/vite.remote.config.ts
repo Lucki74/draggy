@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import type { PluginOption } from "vite";
+import { pageScript } from "./scripts/pageScriptPlugin.ts";
 
 /** Everything is one module the PC sends over the encrypted link, so styles go in with the code. */
 function oneFile(fileName: string): PluginOption {
@@ -40,12 +41,14 @@ const source = path.resolve("src");
 
 export default defineConfig({
   publicDir: false,
-  plugins: [onlyWoff2(), react(), oneFile("remote-ui.js.gz")],
+  plugins: [onlyWoff2(), react(), pageScript(), oneFile("remote-ui.js.gz")],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: [
       // A phone opens links itself, where the app asks the system browser.
       { find: /^.*\/platform\/externalLinks$/, replacement: path.join(source, "remote/ui/links.ts") },
+      // Speech runs on the PC and its voice worker cannot live inside one module.
+      { find: /^.*\/SpeechActions$/, replacement: path.join(source, "remote/ui/noSpeech.ts") },
     ],
   },
   define: { "process.env.NODE_ENV": JSON.stringify("production") },

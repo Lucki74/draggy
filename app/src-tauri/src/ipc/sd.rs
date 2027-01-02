@@ -4,11 +4,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
-use draggy_engine::binary_manager::TarExtractor;
 use draggy_engine::sd_runner;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -18,12 +17,13 @@ use crate::AppState;
 use crate::engines::image_models::families::{self, Family, ModelFile};
 use crate::engines::image_models::{self, CatalogueEntry, InstallError, InstallProgress};
 use crate::engines::sd::{self as sdlogic, Init, Placement};
-use crate::engines::sd_install::{self, Setup};
+use crate::engines::sd_install::{self, Setup, ZipExtractor};
 use crate::engines::sysinfo;
-use crate::engines::{Engines, RUNNER, host_platform, locked, now_ms, to_fixed1};
+use crate::engines::{Engines, host_platform, locked, now_ms, to_fixed1};
+use crate::images::cloud::jobs::Jobs;
 use crate::models::hub;
 use draggy_models::download::{
-    DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
+    Cancel, DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
 };
 use draggy_models::huggingface::Download as Resolved;
 
@@ -39,9 +39,45 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sd:stop" => sd_stop);
 }
 
-/// Staged file names of each repository download in flight, keyed by the reference the renderer sent.
-static RUNNING: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// A repository download in flight: what the renderer calls it, the staged names it fetches, and what stops it.
+struct Running {
+    reference: String,
+    model_id: String,
+    staged: Vec<String>,
+    cancel: Cancel,
+}
+
+/// The downloads in flight by number, as the same reference can be asked for twice.
+type Downloads = HashMap<u64, Running>;
+
+static RUNNING: LazyLock<Mutex<Downloads>> = LazyLock::new(Mutex::default);
+
+/// Cancels the downloads of a reference or model id. False when there are none.
+fn cancel_running(running: &Downloads, id: &str) -> bool {
+    let mut found = false;
+    for download in running.values() {
+        if download.reference == id || download.model_id == id {
+            download.cancel.cancel();
+            found = true;
+        }
+    }
+    found
+}
+
+/// The staged names that no running download fetches.
+fn unwanted<'a>(names: &'a [String], running: &Downloads) -> Vec<&'a String> {
+    let wanted = |name: &String| running.values().any(|other| other.staged.contains(name));
+    names.iter().filter(|name| !wanted(name)).collect()
+}
+
+/// Removes what cancelled downloads left of these staged names. A running download may go on with the same file.
+fn clear_partials(engines: &Engines, names: &[String], running: &Downloads) {
+    if let Some(downloader) = engines.models_dl.as_ref() {
+        for name in unwanted(names, running) {
+            downloader.cancel(&image_dir(engines), name, true);
+        }
+    }
+}
 
 /// The model and picture size the Settings picked. Lives until the app quits.
 #[derive(Clone, Default)]
@@ -125,6 +161,10 @@ async fn fetch_file(
 /// Downloads a model from a Hugging Face reference. A model Draggy knows also gets the pinned files it needs.
 async fn download_repo(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let reference = text(&args, 0);
+    // Checked before gigabytes are fetched for an engine that cannot start here.
+    if let Some(version) = sd_install::newer_macos_needed() {
+        return Ok(json!({ "success": false, "error": sd_install::needs_macos(version) }));
+    }
     let engines = app.state::<AppState>().engines.clone();
     let refused =
         || json!({ "success": false, "error": "That model cannot be downloaded as one file" });
@@ -164,18 +204,29 @@ async fn download_repo(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
             )
             .collect(),
     };
-    RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(reference.clone(), staged);
+    let model_id = match known {
+        Some(entry) => entry.id.to_owned(),
+        None => format!("file:{}", resolved.filename),
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let cancel = Cancel::new();
+    let running = Running {
+        reference: reference.clone(),
+        model_id: model_id.clone(),
+        staged: staged.clone(),
+        cancel: cancel.clone(),
+    };
+    locked(&RUNNING).insert(number, running);
     let outcome = run_download(
-        &app, &engines, &dir, &reference, known, family, &resolved, &parts,
+        &app, &engines, &dir, &reference, &model_id, known, family, &resolved, &parts, &cancel,
     )
     .await;
-    RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&reference);
+    let mut running = locked(&RUNNING);
+    running.remove(&number);
+    if cancel.is_cancelled() {
+        clear_partials(&engines, &staged, &running);
+    }
     Ok(outcome)
 }
 
@@ -185,17 +236,15 @@ async fn run_download(
     engines: &Engines,
     dir: &Path,
     reference: &str,
+    model_id: &str,
     known: Option<&'static CatalogueEntry>,
     family: Option<&'static Family>,
     resolved: &Resolved,
     parts: &[ModelFile],
+    cancel: &Cancel,
 ) -> Value {
     let Some(downloader) = engines.models_dl.as_ref() else {
         return json!({ "success": false, "error": "network unavailable" });
-    };
-    let model_id = match known {
-        Some(entry) => entry.id.to_owned(),
-        None => format!("file:{}", resolved.filename),
     };
     let total: u64 = match known {
         Some(entry) => entry.files.iter().map(|f| f.size).sum(),
@@ -208,39 +257,36 @@ async fn run_download(
                 downloader,
                 dir,
                 reference,
-                &model_id,
+                model_id,
                 entry.files,
                 0,
                 total,
+                cancel,
             )
             .await?;
         } else {
-            fs::create_dir_all(dir).map_err(io_failure)?;
-            let have_main = resolved.size > 0
-                && fs::metadata(dir.join(&resolved.filename))
-                    .map(|m| m.len())
-                    .unwrap_or(0)
-                    == resolved.size;
-            if !have_main {
-                let mut request =
-                    DownloadRequest::new(resolved.url.clone(), dir, &resolved.filename);
-                request.keep_extension = true;
-                fetch_file(app, downloader, request, reference, &model_id, 0, total)
-                    .await
-                    .map_err(download_failure)?;
-            }
+            let names = std::iter::once((resolved.filename.as_str(), resolved.size))
+                .chain(parts.iter().map(|part| (part.filename, part.size)));
+            image_models::refuse_other_files(dir, names).map_err(install_failure)?;
+            // Before the file, so the parts it will need are known while it is still arriving.
             image_models::record_family(dir, &resolved.filename, family.map(|f| f.id))
                 .map_err(io_failure)?;
+            image_models::install_unpinned(dir, resolved, cancel, |request| {
+                fetch_file(app, downloader, request, reference, model_id, 0, total)
+            })
+            .await
+            .map_err(install_failure)?;
             if !parts.is_empty() {
                 install(
                     app,
                     downloader,
                     dir,
                     reference,
-                    &model_id,
+                    model_id,
                     parts,
                     resolved.size,
                     total,
+                    cancel,
                 )
                 .await?;
             }
@@ -250,7 +296,7 @@ async fn run_download(
     .await;
     match outcome {
         Ok(()) => {
-            progress_event(app, &model_id, reference, "model-done", total, total, None);
+            progress_event(app, model_id, reference, "model-done", total, total, None);
             json!({ "success": true })
         }
         Err(value) => value,
@@ -268,6 +314,7 @@ async fn install(
     files: &[ModelFile],
     origin: u64,
     total: u64,
+    cancel: &Cancel,
 ) -> Result<(), Value> {
     // Bytes finished before the file in flight, shared with the fetch that reports that file.
     let done = Arc::new(AtomicU64::new(origin));
@@ -278,6 +325,7 @@ async fn install(
     let result = image_models::install_files(
         files,
         dir,
+        cancel,
         |request| {
             let base = fetch_done.load(Ordering::SeqCst);
             fetch_file(app, downloader, request, reference, model_id, base, total)
@@ -292,18 +340,20 @@ async fn install(
                 total,
                 None,
             ),
+            "model-wait" => progress_event(
+                &verify_app,
+                &verify_id,
+                &verify_ref,
+                "model-download",
+                origin + progress.completed,
+                total,
+                None,
+            ),
             _ => done.store(origin + progress.completed, Ordering::SeqCst),
         },
     )
     .await;
     result.map_err(install_failure)
-}
-
-fn download_failure(error: DownloadError) -> Value {
-    match error {
-        DownloadError::Cancelled => json!({ "success": false, "cancelled": true }),
-        other => json!({ "success": false, "error": other.to_string() }),
-    }
 }
 
 fn io_failure(error: std::io::Error) -> Value {
@@ -318,25 +368,23 @@ fn install_failure(error: InstallError) -> Value {
             "code": "E_MODEL_HASH",
             "error": format!("{filename} did not match its pinned hash"),
         }),
+        InstallError::InTheWay { filename } => json!({
+            "success": false,
+            "error": format!("The image model folder already has another file called {filename}. Move or delete it, then download the model again."),
+        }),
         InstallError::Download(message) | InstallError::Io(message) => {
             json!({ "success": false, "error": message })
         }
     }
 }
 
-/// Stops the transfers of a reference, a catalogue id or a `file:` id. Staged files are left for a retry.
+/// Stops the downloads of a reference, a catalogue id or a `file:` id. Without one, removes what an earlier one left.
 async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
-    let dir = image_dir(&engines);
-    let running = RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&id)
-        .cloned();
-    let names: Vec<String> = match running {
-        Some(names) => names,
-        None => match image_models::catalogue_entry(&id) {
+    let running = locked(&RUNNING);
+    if !cancel_running(&running, &id) {
+        let names: Vec<String> = match image_models::catalogue_entry(&id) {
             Some(entry) => entry
                 .files
                 .iter()
@@ -347,17 +395,13 @@ async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
                 .and_then(|name| Path::new(name).file_name())
                 .map(|n| vec![n.to_string_lossy().into_owned()])
                 .unwrap_or_default(),
-        },
-    };
-    if let Some(downloader) = engines.models_dl.as_ref() {
-        for name in &names {
-            downloader.cancel(&dir, name, true);
-        }
+        };
+        clear_partials(&engines, &names, &running);
     }
     Ok(json!({ "success": true }))
 }
 
-/// Deletes a catalogue model's files, or one `file:` model, and forgets the family recorded for it.
+/// Deletes a model of the catalogue or a `file:` one, with the shared parts nothing else needs.
 async fn delete_model(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
@@ -365,23 +409,15 @@ async fn delete_model(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     if engines.sd.loaded_model().as_deref() == Some(id.as_str()) {
         engines.sd.stop().await;
     }
-    let names: Vec<String> = if let Some(entry) = image_models::catalogue_entry(&id) {
-        entry.files.iter().map(|f| f.filename.to_owned()).collect()
-    } else if let Some(name) = id
-        .strip_prefix("file:")
-        .and_then(|name| Path::new(name).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-    {
-        image_models::record_family(&dir, &name, None)
-            .map_err(|e| IpcError::Failed(e.to_string()))?;
-        vec![name]
-    } else {
-        return Ok(json!({ "success": false, "error": "Unknown image model" }));
-    };
-    for name in names {
-        let _ = fs::remove_file(dir.join(name));
+    let in_flight: Vec<String> = locked(&RUNNING)
+        .values()
+        .flat_map(|running| running.staged.clone())
+        .collect();
+    match image_models::delete_image_model(&dir, &id, &in_flight) {
+        Ok(true) => Ok(json!({ "success": true })),
+        Ok(false) => Ok(json!({ "success": false, "error": "Unknown image model" })),
+        Err(error) => Ok(io_failure(error)),
     }
-    Ok(json!({ "success": true }))
 }
 
 /// A failed result in the renderer's shape.
@@ -416,16 +452,23 @@ async fn sd_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError>
     let model = sdlogic::chosen_model(&models, &config.model);
     // A cloud model needs no engine on this machine; the key is checked when a picture is asked for.
     let ready = config.cloud.is_some() || (installed.is_some() && !model.is_empty());
+    let needs_macos = sd_install::newer_macos_needed();
+    let runners = match needs_macos {
+        Some(_) => Vec::new(),
+        None => sd_runner::runners_for(host.os, host.arch, nvidia, false),
+    };
     Ok(json!({
         "success": true,
         "release": sd_runner::release_for(host.os),
         "installed": installed.is_some(),
         "runner": installed.as_ref().map(|found| found.runner.clone()),
-        "runners": sd_runner::runners_for(host.os, host.arch, nvidia, false),
+        "runners": runners,
+        "needsMacos": needs_macos,
         "defaultRunner": sd_runner::default_runner(host.os, host.arch, vram, nvidia, false),
         "model": model,
         "models": models,
         "ready": ready,
+        "cloud": config.cloud.is_some(),
         "server": engines.sd.status(),
     }))
 }
@@ -472,13 +515,12 @@ async fn sd_setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ipc
         }));
     };
     let (_, vram) = engines.specs().await;
-    let extractor = TarExtractor::for_platform(&RUNNER, &host_platform());
     let progress = |mut value: Value| {
         value["status"] = json!("engine-download");
         emit(&app, "sd:progress", value);
     };
     let result =
-        sd_install::ensure_engine(&engines.user_data, net, &extractor, vram, &progress).await;
+        sd_install::ensure_engine(&engines.user_data, net, &ZipExtractor, vram, &progress).await;
     match &result {
         Setup::Ready { runner, .. } => {
             state
@@ -769,6 +811,19 @@ pub(crate) async fn sd_generate(app: AppHandle, args: Vec<Value>) -> Result<Valu
     Ok(saved)
 }
 
+/// The cloud pictures being drawn, for `sd:cancel`.
+static CLOUD_JOBS: LazyLock<Jobs> = LazyLock::new(Jobs::default);
+
+/// The reply for a failed cloud job. A provider that no longer makes pictures names the saved model as gone.
+fn cloud_failure(failed: Value, model: &str) -> Value {
+    if failed["code"] != "unknown-provider" {
+        return failed;
+    }
+    let mut reply = failure("E_MODEL_GONE", "unknown-provider");
+    reply["params"] = json!({ "model": model });
+    reply
+}
+
 /// The cloud model the Settings picked: provider id and model id.
 #[derive(Clone, Default)]
 struct CloudChoice {
@@ -787,32 +842,28 @@ async fn cloud_job(
     progress: &impl Fn(Value),
 ) -> Value {
     let prompt = parsed.input["prompt"].as_str().unwrap_or("").to_owned();
-    let size = |name: &str, fallback: i64| {
-        parsed.input[name]
-            .as_i64()
-            .unwrap_or(fallback)
-            .clamp(64, 2048)
-    };
-    let (default_w, default_h) = resolution.unwrap_or((1024, 1024));
-    let (width, height) = (size("width", default_w), size("height", default_h));
+    let (width, height) = cloud_size(&parsed.input, resolution);
     progress(json!({ "status": "generating" }));
-    let bytes = match super::images::render(
-        app,
-        &cloud.provider,
-        &cloud.model,
-        &prompt,
-        width as u32,
-        height as u32,
-    )
-    .await
-    {
-        Ok(bytes) => bytes,
-        Err(code) => {
-            progress(json!({ "status": "error", "error": code }));
-            return failure("E_CLOUD", code);
+    let drawing = super::images::render(app, &cloud.provider, &cloud.model, &prompt, width, height);
+    let bytes = match CLOUD_JOBS.run(&parsed.request_id, drawing).await {
+        Some(Ok(bytes)) => bytes,
+        None => {
+            progress(json!({ "status": "cancelled" }));
+            return failure("E_CANCELLED", "Cancelled");
+        }
+        Some(Err(failed)) => {
+            let failure = cloud_failure(failed, &cloud.model);
+            let why = failure.get("kind").or(failure.get("code"));
+            app.state::<AppState>().diag.warn(
+                "sd",
+                "cloud picture failed",
+                Some(json!({ "why": why })),
+            );
+            progress(json!({ "status": "error", "error": failure["error"] }));
+            return failure;
         }
     };
-    let meta = json!({ "width": width, "height": height, "model": cloud.model });
+    let meta = cloud_meta(&cloud.model, &parsed.init, &bytes);
     let saved = save_picture(
         app,
         engines,
@@ -826,6 +877,46 @@ async fn cloud_job(
         progress(json!({ "status": "done" }));
     }
     saved
+}
+
+/// The size to ask a provider for: the request's own, else the one from Settings. A batch asks for the size of the
+/// picture it varies, and one over the limit keeps its shape.
+fn cloud_size(input: &Value, resolution: Option<(i64, i64)>) -> (u32, u32) {
+    let (width, height) = resolution.unwrap_or((1024, 1024));
+    let asked = |name: &str, fallback: i64| input[name].as_f64().unwrap_or(fallback as f64);
+    let (width, height) = (asked("width", width), asked("height", height));
+    let shrink = (2048.0 / width.max(height)).min(1.0);
+    let side = |length: f64| (length * shrink).round().clamp(64.0, 2048.0) as u32;
+    (side(width), side(height))
+}
+
+/// What a cloud picture's reply says about it. Providers may draw another size than they were asked for, take no
+/// seed from Draggy, and are sent the text alone.
+fn cloud_meta(model: &str, init: &Init, bytes: &[u8]) -> Value {
+    let mut meta = json!({ "model": model, "referenceDropped": *init != Init::None });
+    if let Some((width, height)) = crate::images::size::size_of(bytes) {
+        meta["width"] = json!(width);
+        meta["height"] = json!(height);
+    }
+    meta
+}
+
+/// `target` with the ending of the format the picture came in. A path that changes takes a free name: the request
+/// allowed replacing `target` alone.
+fn path_for_format(target: &str, ext: &str, exists: impl Fn(&str) -> bool) -> String {
+    let (stem, ending) = target.rsplit_once('.').unwrap_or((target, ""));
+    let ending = ending.to_ascii_lowercase();
+    if ending == ext || (ending == "jpeg" && ext == "jpg") {
+        return target.to_owned();
+    }
+    let first = format!("{stem}.{ext}");
+    if !exists(&first) {
+        return first;
+    }
+    (2..)
+        .map(|count| format!("{stem}-{count}.{ext}"))
+        .find(|path| !exists(path))
+        .unwrap_or(first)
 }
 
 /// Writes a finished picture to the project target or the created folder and merges `meta` into the reply.
@@ -844,15 +935,12 @@ fn save_picture(
         }
         reply
     };
+    // A cloud provider may send JPEG or WebP; the file keeps the format it came in.
+    let (mime, ext) = crate::images::cloud::format_of(bytes).unwrap_or(("image/png", "png"));
     if let Some((workspace, target)) = project_out {
-        let lower = target.to_ascii_lowercase();
-        let mime = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-            "image/jpeg"
-        } else if lower.ends_with(".webp") {
-            "image/webp"
-        } else {
-            "image/png"
-        };
+        let target = path_for_format(&target, ext, |path| {
+            super::files::project_target(&workspace, path).is_ok_and(|file| file.exists())
+        });
         let data_url = format!(
             "data:{mime};base64,{}",
             base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -897,8 +985,6 @@ fn save_picture(
         return failure("E_FAILED", error.to_string());
     }
     let stamp = sdlogic::stamp_of(now_ms() / 1000);
-    // A cloud provider may send JPEG or WebP; the file keeps the format it came in.
-    let ext = crate::images::cloud::format_of(bytes).map_or("png", |(_, ext)| ext);
     let name = image_models::requests::output_name(prompt, &stamp, |candidate| {
         out_dir.join(candidate).with_extension(ext).exists()
     });
@@ -922,7 +1008,8 @@ fn save_picture(
 pub(crate) async fn sd_cancel(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
-    Ok(json!({ "success": engines.sd.cancel(&id).await }))
+    let stopped = CLOUD_JOBS.cancel(&id) || engines.sd.cancel(&id).await;
+    Ok(json!({ "success": stopped }))
 }
 
 /// Stops the image server and frees its memory.
@@ -1004,5 +1091,111 @@ mod loaded_chat_tests {
         let gb = loaded_chat_gb(true, Some(&file));
         std::fs::remove_dir_all(&dir).unwrap();
         assert!((gb - 1.0 / 1024.0).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_without_pictures_names_the_saved_model() {
+        let failed = |code: &str| json!({ "success": false, "code": code });
+        let gone = cloud_failure(failed("unknown-provider"), "black-forest-labs/FLUX.2-pro");
+        assert_eq!(gone["code"], "E_MODEL_GONE");
+        assert_eq!(gone["params"]["model"], "black-forest-labs/FLUX.2-pro");
+        assert_eq!(cloud_failure(failed("E_CLOUD"), "m"), failed("E_CLOUD"));
+    }
+}
+
+#[cfg(test)]
+mod running_tests {
+    use super::*;
+
+    fn running(reference: &str, model_id: &str, staged: &[&str]) -> Running {
+        Running {
+            reference: reference.to_owned(),
+            model_id: model_id.to_owned(),
+            staged: staged.iter().map(|name| (*name).to_owned()).collect(),
+            cancel: Cancel::new(),
+        }
+    }
+
+    #[test]
+    fn a_cancel_reaches_every_download_of_its_model_and_no_other() {
+        let downloads = Downloads::from([
+            (0, running("x/flux", "file:flux.gguf", &[])),
+            (1, running("x/flux", "file:flux.gguf", &[])),
+            (2, running("x/chroma", "file:chroma.gguf", &[])),
+        ]);
+        let cancelled = || [0, 1, 2].map(|number| downloads[&number].cancel.is_cancelled());
+        assert!(!cancel_running(&downloads, "x/other"));
+        assert_eq!(cancelled(), [false; 3]);
+        assert!(cancel_running(&downloads, "x/flux"));
+        assert_eq!(cancelled(), [true, true, false]);
+        assert!(cancel_running(&downloads, "file:chroma.gguf"));
+        assert_eq!(cancelled(), [true; 3]);
+    }
+
+    #[test]
+    fn a_part_that_another_download_fetches_is_not_cleared() {
+        let names = ["flux.gguf", "vae.unverified"].map(str::to_owned);
+        let other = running("x/chroma", "file:chroma.gguf", &["vae.unverified"]);
+        assert_eq!(
+            unwanted(&names, &Downloads::from([(0, other)])),
+            ["flux.gguf"]
+        );
+        assert_eq!(unwanted(&names, &Downloads::new()).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod cloud_tests {
+    use super::*;
+    use crate::images::cloud::decode_b64;
+
+    #[test]
+    fn a_provider_is_asked_for_the_size_the_request_names() {
+        let input = |extra: Value| {
+            let mut raw = json!({ "requestId": "r1", "prompt": "a fox" });
+            let raw = raw.as_object_mut().expect("object");
+            raw.extend(extra.as_object().expect("object").clone());
+            let raw = Value::Object(raw.clone());
+            sdlogic::parse_request(&raw).expect("request").input
+        };
+        let wide = input(json!({ "width": 1536, "height": 864 }));
+        assert_eq!(cloud_size(&wide, Some((512, 512))), (1536, 864));
+        let large = input(json!({ "width": 4096, "height": 2304 }));
+        assert_eq!(cloud_size(&large, None), (2048, 1152), "it keeps its shape");
+        assert_eq!(cloud_size(&input(json!({})), Some((512, 768))), (512, 768));
+        assert_eq!(cloud_size(&input(json!({})), None), (1024, 1024));
+    }
+
+    #[test]
+    fn a_picture_is_saved_under_the_ending_of_its_format() {
+        let path = |target: &str, ext: &str| {
+            path_for_format(target, ext, |path| matches!(path, "a/b.jpg" | "a/b-2.jpg"))
+        };
+        assert_eq!(path("a/fox.png", "webp"), "a/fox.webp");
+        assert_eq!(path("a.b/fox.v2.png", "jpg"), "a.b/fox.v2.jpg");
+        assert_eq!(path("a/b.png", "jpg"), "a/b-3.jpg", "another file is kept");
+        // The request named these itself, so whether they may be replaced was checked before.
+        for (target, ext) in [("a/b.JPG", "jpg"), ("a/b.jpeg", "jpg"), ("a/b.png", "png")] {
+            assert_eq!(path(target, ext), target);
+        }
+    }
+
+    #[test]
+    fn a_cloud_picture_tells_its_real_size_and_that_the_reference_was_not_used() {
+        let png = decode_b64("iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxL").expect("base64");
+        let reference = Init::Created("fox.png".to_owned());
+        assert_eq!(
+            cloud_meta("m", &reference, &png),
+            json!({ "model": "m", "referenceDropped": true, "width": 48, "height": 32 })
+        );
+        assert_eq!(
+            cloud_meta("m", &Init::None, b"?"),
+            json!({ "model": "m", "referenceDropped": false })
+        );
     }
 }

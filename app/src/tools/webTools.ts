@@ -38,8 +38,11 @@ function domainOf(url: string): string {
   }
 }
 
+/** One key for a search in any script, so case and punctuation make no new search. `+` and `#` stay, as C++ and C# are
+ * not C. A query of signs alone keeps them, or every such query would share the empty key. */
 function normaliseQuery(query: string): string {
-  return query.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const words = query.toLowerCase().replace(/[^\p{L}\p{N}\p{M}+#]+/gu, " ").trim();
+  return words || query.trim();
 }
 
 /** Source tag, year, authors and DOI lines for papers, wiki and code results. */

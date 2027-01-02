@@ -25,6 +25,7 @@ export interface RunViewNote {
 export interface ResearchRunView {
   id: string;
   depth: Depth;
+  /** Moved forward by the time the run was closed or the computer slept, so the time since then is time spent. */
   startedAt: number;
   endedAt?: number;
   wallMs: number;

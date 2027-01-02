@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -179,7 +179,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -452,7 +452,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -585,7 +585,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 2658,
+            "promptTokens": 3035,
             "responseTokens": 42
           }
         ]
@@ -605,7 +605,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -760,7 +760,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -995,7 +995,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "slow": true
         },
         "tools": [
@@ -1666,7 +1666,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -1871,7 +1871,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "passes": [
           {
@@ -1991,7 +1991,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 2669,
+            "promptTokens": 3046,
             "responseTokens": 42
           }
         ]
@@ -2040,7 +2040,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -2271,7 +2271,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -2497,6 +2497,607 @@
               "edit_file",
               "memory"
             ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a call that is still being written names its tool from the first piece",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Find the price, read main.ts and write notes.txt."
+          }
+        ],
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "The search_web tool.",
+            "usage": "{...} -> text",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "query"
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): 3 results"
+            ]
+          },
+          {
+            "name": "read_file",
+            "description": "The read_file tool.",
+            "usage": "{...} -> text",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "path"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "annotations": {
+              "readOnly": true
+            },
+            "outputs": [
+              "TOOL RESULT (read_file): let a = 1;"
+            ]
+          },
+          {
+            "name": "write_file",
+            "description": "The write_file tool.",
+            "usage": "{...} -> text",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "path"
+              },
+              "content": {
+                "type": "string",
+                "description": "content"
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ]
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "search_web",
+                "arguments": {
+                  "query": "butter price"
+                }
+              }
+            ],
+            "argumentPieces": [
+              "{\"query\": \"butter",
+              " price\"}"
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "read_file",
+                "arguments": {
+                  "path": "src/main.ts"
+                }
+              }
+            ],
+            "argumentPieces": [
+              "{\"path\": \"src/",
+              "main.ts\"}"
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_2",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ],
+            "argumentPieces": [
+              "{\"path\": \"notes.txt\"",
+              ", \"content\": \"hel",
+              "lo\"}"
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ],
+        "recordLive": true
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_file",
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Find the price, read main.ts and write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_file",
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Find the price, read main.ts and write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "butter price"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): 3 results",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_file",
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Find the price, read main.ts and write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "butter price"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): 3 results",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "read_file",
+                    "arguments": {
+                      "path": "src/main.ts"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_file): let a = 1;",
+                "toolCallId": "call_1",
+                "toolName": "read_file"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web",
+              "read_file",
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Find the price, read main.ts and write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "butter price"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): 3 results",
+                "toolCallId": "call_0",
+                "toolName": "search_web"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "read_file",
+                    "arguments": {
+                      "path": "src/main.ts"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (read_file): let a = 1;",
+                "toolCallId": "call_1",
+                "toolName": "read_file"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_2",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_2",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\n\nDone.",
+          "textContent": "Done.",
+          "loops": 4,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1,
+            "read_file": 1,
+            "write_file": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "butter price"
+              }
+            },
+            {
+              "name": "read_file",
+              "args": {
+                "path": "src/main.ts"
+              }
+            },
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "search_web",
+              "entries": [
+                {
+                  "key": "query",
+                  "value": "butter",
+                  "kind": "string",
+                  "open": true
+                }
+              ],
+              "complete": false
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "search_web",
+              "entries": [
+                {
+                  "key": "query",
+                  "value": "butter price",
+                  "kind": "string",
+                  "open": false
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "tool_call"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "butter price"
+            }
+          },
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "read_file",
+              "entries": [
+                {
+                  "key": "path",
+                  "value": "src/",
+                  "kind": "string",
+                  "open": true
+                }
+              ],
+              "complete": false
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "read_file",
+              "entries": [
+                {
+                  "key": "path",
+                  "value": "src/main.ts",
+                  "kind": "string",
+                  "open": false
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "tool_call"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "read_file",
+            "args": {
+              "path": "src/main.ts"
+            }
+          },
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "write_file",
+              "entries": [
+                {
+                  "key": "path",
+                  "value": "notes.txt",
+                  "kind": "string",
+                  "open": false
+                }
+              ],
+              "complete": false
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "write_file",
+              "entries": [
+                {
+                  "key": "path",
+                  "value": "notes.txt",
+                  "kind": "string",
+                  "open": false
+                },
+                {
+                  "key": "content",
+                  "value": "hel",
+                  "kind": "string",
+                  "open": true
+                }
+              ],
+              "complete": false
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "liveCall",
+            "shows": {
+              "tool": "write_file",
+              "entries": [
+                {
+                  "key": "path",
+                  "value": "notes.txt",
+                  "kind": "string",
+                  "open": false
+                },
+                {
+                  "key": "content",
+                  "value": "hello",
+                  "kind": "string",
+                  "open": false
+                }
+              ],
+              "complete": true
+            }
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking",
+              "tool_call"
+            ]
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "tool_call"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 160
           }
         ]
       }

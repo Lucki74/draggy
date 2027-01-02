@@ -12,7 +12,7 @@ Cada llamada a una herramienta pasa por una misma comprobación antes de ejecuta
 
 - **Solo planificar** lee el proyecto y propone cambios. No cambia nada y no ejecuta comandos.
 - **Preguntar antes** pregunta antes de cada cambio en tus archivos y de cada comando que no sea de solo lectura.
-- **Aceptar cambios**, el valor por defecto en proyectos nuevos, edita archivos sin preguntar. Pregunta antes de borrar y antes de los comandos que no son de solo lectura.
+- **Inteligente**, el valor por defecto en proyectos nuevos, edita archivos sin preguntar. Pregunta antes de borrar y antes de los comandos que no son de solo lectura. Con su modelo de riesgo descargado, los de bajo riesgo se ejecutan sin preguntar.
 - **Turbo** edita, borra y mueve archivos dentro de la carpeta del proyecto y ejecuta comandos en un entorno aislado, sin preguntar. Pregunta antes de salir de la carpeta.
 - **YOLO** edita, borra y ejecuta comandos en todo el equipo, sin preguntar y sin entorno aislado.
 

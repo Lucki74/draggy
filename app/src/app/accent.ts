@@ -25,8 +25,11 @@ function readable(color: Rgb, page: Rgb, target: Rgb): Rgb {
   return out;
 }
 
-export function accentColor(id: string | undefined) {
-  return (ACCENTS.find((one) => one.id === id) ?? ACCENTS[0]).color;
+/** An accent id's colour. A theme pack may pass its own `#rrggbb` instead of an id. */
+export function accentColor(id: string | undefined): string {
+  const known = ACCENTS.find((one) => one.id === id);
+  if (known) return known.color;
+  return id && /^#[0-9a-f]{6}$/i.test(id) ? id : ACCENTS[0].color;
 }
 
 /** Every accent variable for one accent in one theme. Soft, ink and hover come from the colour.

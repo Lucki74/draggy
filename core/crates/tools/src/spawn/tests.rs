@@ -241,6 +241,31 @@ async fn kill_tree_sigkills_a_group_that_ignores_sigterm_at_once() {
     );
 }
 
+/// A shell that starts children without a pause is almost always inside a fork when the kill comes.
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_tree_leaves_no_child_forked_during_the_kill() {
+    for round in 0..60 {
+        let script = "echo ready; while :; do sleep 20 & done";
+        let mut child = spawn_hidden("sh", &["-c", script], |_| {}).expect("sh starts");
+        let pid = child.id().expect("pid is known before the wait");
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let mut ready = [0u8; 6];
+        stdout.read_exact(&mut ready).await.expect("sh is ready");
+        tokio::time::sleep(Duration::from_micros(round * 50)).await;
+        kill_tree(pid, false).await;
+        // Every child holds the pipe, so it reaches its end only when none of them is left.
+        let mut rest = Vec::new();
+        let ended =
+            tokio::time::timeout(Duration::from_secs(5), stdout.read_to_end(&mut rest)).await;
+        if ended.is_err() {
+            let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        }
+        assert!(ended.is_ok(), "a child outlived the kill in round {round}");
+        child.wait().await.expect("the shell is reaped");
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn kill_tree_after_the_exit_sends_nothing() {
@@ -270,4 +295,130 @@ async fn kill_tree_after_the_exit_sends_nothing() {
         drained.is_err(),
         "a kill after the exit must leave the group running"
     );
+}
+
+/// A shell that ends at once and leaves `sleep` behind in its group, holding the output pipe.
+#[cfg(unix)]
+const LEAVES_A_PROGRAM: &str = "sleep 8 & echo $!";
+
+fn run_options(timeout: Duration, cancel: CancelToken) -> SpawnOptions {
+    SpawnOptions {
+        cwd: None,
+        env: None,
+        timeout,
+        cancel,
+        merge_output: true,
+        capture: CaptureLimits::unbounded(),
+    }
+}
+
+/// Whether the program whose pid a command printed ends within a second.
+#[cfg(unix)]
+async fn ended_soon(printed: &str) -> bool {
+    let pid = printed.trim().parse().expect("the shell prints a pid");
+    for _ in 0..50 {
+        if !pid_alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_time_limit_ends_a_program_the_command_left_behind() {
+    let started = Instant::now();
+    let options = run_options(Duration::from_secs(1), CancelToken::new());
+    let output = run("sh", &["-c", LEAVES_A_PROGRAM], options)
+        .await
+        .expect("sh runs");
+    assert!(output.timed_out);
+    assert!(started.elapsed() < Duration::from_secs(5), "{output:?}");
+    assert!(ended_soon(&output.stdout.head).await);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stop_ends_a_program_the_command_left_behind() {
+    let started = Instant::now();
+    let cancel = CancelToken::new();
+    let options = run_options(Duration::from_secs(60), cancel.clone());
+    let stop = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        cancel.cancel();
+    };
+    let args = ["-c", LEAVES_A_PROGRAM];
+    let (output, ()) = tokio::join!(run("sh", &args, options), stop);
+    let output = output.expect("sh runs");
+    assert!(output.cancelled);
+    assert!(started.elapsed() < Duration::from_secs(5), "{output:?}");
+    assert!(ended_soon(&output.stdout.head).await);
+}
+
+/// `setsid` takes the program out of the command's group, so a stop may not touch it, and may not wait for it either.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_stop_does_not_wait_for_a_program_that_left_the_group() {
+    let started = Instant::now();
+    let options = run_options(Duration::from_secs(1), CancelToken::new());
+    let output = run("sh", &["-c", "setsid sleep 8 & echo $!"], options)
+        .await
+        .expect("sh runs");
+    assert!(output.timed_out);
+    assert!(started.elapsed() < Duration::from_secs(6), "{output:?}");
+}
+
+/// The number of an ended command stays taken until it is collected, so a stop can't reach another program's group.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_ended_command_keeps_its_number_until_it_is_collected() {
+    let mut child = spawn_hidden("sh", &["-c", "exit 3"], |_| {}).expect("sh starts");
+    let pid = child.id().expect("pid is known before the wait");
+    ended(&mut child).await;
+    let stat = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
+    assert!(stat.exists() && !pid_alive(pid));
+    let status = child.wait().await.expect("the child is collected");
+    assert_eq!(status.code(), Some(3));
+    assert!(!stat.exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_leaves_a_program_running_comes_back_and_hands_it_over() {
+    let started = Instant::now();
+    let options = run_options(Duration::from_secs(60), CancelToken::new());
+    let command = "(sleep 2; echo later; sleep 30) & echo $!";
+    let run = run_or_leave("sh", &["-c", command], options).await;
+    let Ok(Run::Left(output, mut left)) = run else {
+        panic!("the program was not handed over");
+    };
+    assert!(started.elapsed() < Duration::from_secs(2), "{output:?}");
+    assert_eq!(left.next().await.as_deref(), Some("later\n"));
+    drop(left);
+    assert!(ended_soon(&output.stdout.head).await);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_leaves_nothing_just_ends() {
+    let options = run_options(Duration::from_secs(20), CancelToken::new());
+    let run = run_or_leave("sh", &["-c", "sleep 0.1 & echo hi; exit 4"], options).await;
+    let Ok(Run::Ended(output)) = run else {
+        panic!("nothing was left running");
+    };
+    assert_eq!(
+        (output.stdout.head.as_str(), output.exit_code),
+        ("hi\n", Some(4))
+    );
+}
+
+/// Without an adopter nothing holds the number of an ended command, so what it started is waited for.
+#[cfg(windows)]
+#[tokio::test]
+async fn without_an_adopter_a_command_leaves_nothing_over() {
+    let options = run_options(Duration::from_secs(60), CancelToken::new());
+    let command = "start /b ping -n 4 127.0.0.1";
+    let run = run_or_leave("cmd", &["/c", command], options).await;
+    assert!(matches!(run, Ok(Run::Ended(output)) if !output.timed_out));
 }

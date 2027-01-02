@@ -46,7 +46,7 @@ export interface BudgetStatus {
   period: BudgetPeriod | null;
   spentMicros: number;
   limitMicros: number;
-  /** spent / limit of the limit that decided the state; 0 when nothing is limited. */
+  /** spent / limit of the limit that decided the state, 1 for a limit of 0; 0 when nothing is limited. */
   ratio: number;
 }
 
@@ -70,9 +70,10 @@ export function checkBudget(
   for (const { scope, limits, provider } of candidates) {
     for (const period of ["daily", "monthly"] as const) {
       const limit = period === "daily" ? limits.dailyMicros : limits.monthlyMicros;
-      if (typeof limit !== "number" || limit <= 0) continue;
+      if (typeof limit !== "number" || limit < 0) continue;
       const spent = spendSince(rows, periodStart(now, period), provider);
-      const ratio = spent / limit;
+      // A limit of 0 allows nothing, so it is reached before anything is spent.
+      const ratio = limit === 0 ? 1 : spent / limit;
       if (ratio > worst.ratio || worst.scope === null) {
         const state: BudgetState = ratio >= 1 ? "blocked" : ratio >= BUDGET_WARN_RATIO ? "warn" : "ok";
         worst = { state, scope, period, spentMicros: spent, limitMicros: limit, ratio };

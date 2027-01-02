@@ -83,8 +83,7 @@ export default function UsageChart({
   const top = Math.ceil(peak / step) * step;
   const y = (v: number) => BASE - (v / top) * (BASE - TOP_PAD);
   // Whole-dollar steps drop the cents, as "$2" reads faster than "$2.00" on an axis.
-  const axis = (v: number) =>
-    metric === "tokens" ? (v === 0 ? "0" : tokens(v)) : step >= 1e6 || v === 0 ? look.money(v).replace(/[.,]0+(?=\D*$)/, "") : look.money(v);
+  const axis = (v: number) => (metric === "tokens" ? (v === 0 ? "0" : tokens(v)) : look.money(v, false, step >= 1e6 || v === 0));
   const plot = width - LABEL_W;
   const slot = plot / Math.max(1, stats.buckets.length);
   const barWidth = Math.max(2, Math.min(28, slot * 0.66));

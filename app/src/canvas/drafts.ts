@@ -19,6 +19,39 @@ export function isDirty(state: CanvasState): boolean {
   return state.draft !== state.saved;
 }
 
+const BYTE_ORDER_MARK = "\ufeff";
+
+/** A file's text as a text field holds it: every line ends in LF, and the byte order mark is left out. */
+export function fieldText(text: string): string {
+  const shown = text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
+  return shown.replace(/\r\n?/g, "\n");
+}
+
+/** The file's text after typing changed its field to `typed`. Only the changed part is new, so every other line keeps
+ * its own end, and new lines end as most lines of the file do. */
+export function typedInto(text: string, typed: string): string {
+  const before = fieldText(text);
+  if (before === text) return typed;
+
+  const shorter = Math.min(before.length, typed.length);
+  let start = 0;
+  while (start < shorter && before[start] === typed[start]) start += 1;
+  let end = 0;
+  while (end < shorter - start && before[before.length - 1 - end] === typed[typed.length - 1 - end]) end += 1;
+
+  const crlf = text.split("\r\n").length - 1;
+  const lineEnd = crlf * 2 > text.split("\n").length - 1 ? "\r\n" : "\n";
+  const added = typed.slice(start, typed.length - end).replace(/\n/g, lineEnd);
+  return text.slice(0, placeInFile(text, start)) + added + text.slice(placeInFile(text, before.length - end));
+}
+
+/** Where the character at `place` of a file's field is in the file. */
+function placeInFile(text: string, place: number): number {
+  let at = text.startsWith(BYTE_ORDER_MARK) ? 1 : 0;
+  for (let left = place; left > 0; left -= 1) at += text.startsWith("\r\n", at) ? 2 : 1;
+  return at;
+}
+
 /** Something rewrote the file: usually the model, sometimes another program. With nothing unsaved
  * the editor simply follows; with unsaved changes the new text waits for the user to choose. */
 export function onDiskChange(state: CanvasState, text: string): CanvasState {

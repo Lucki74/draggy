@@ -1,9 +1,11 @@
 //! The gateway every model request goes through. A provider's model is routed to its adapter, its request is sent
 //! to that instance's own address, and its answer comes back in llama-server's shape. A runtime-backed account has
-//! no address, so its answer comes from the account runtime. The built-in engine is passed through untouched.
+//! no address, so its answer comes from the account runtime. The built-in engine is passed through, less the pictures it refuses.
 //! Answers are written to a `ReplySink` as they are made, so a stream reaches the renderer chunk by chunk and a
 //! reader that goes away stops the upstream request.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
@@ -11,19 +13,21 @@ use tracing::{debug, warn};
 use url::Url;
 
 use crate::adapters::anthropic;
-use crate::adapters::common::Stream;
+use crate::adapters::common::{Stream, think_of};
 use crate::adapters::gemini;
 use crate::adapters::ollama;
 use crate::adapters::openai;
 use crate::errors::{from_network, from_response_text, is_retryable};
+use crate::facts::{Learned, Lesson, ModelFacts, blames_thinking, levels_named};
 use crate::http::{
-    ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, read_text,
+    ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, Whole, read_text,
 };
 use crate::js::truthy;
 use crate::registry::{InstanceConnection, Keystore, KvStore, Registry};
 use crate::sse::{Delta, SseWriter, completion};
 use crate::types::{
-    ChatRequest, Completion, FinishReason, ProviderError, ProviderState, StreamEvent, Usage,
+    ChatRequest, Completion, ErrorKind, FinishReason, ProviderError, ProviderState, StreamEvent,
+    Usage,
 };
 
 pub const ENGINE_PATH: &str = "/v1/chat/completions";
@@ -270,6 +274,7 @@ struct SseAnswer<'a, C: FnMut() -> u64> {
     writer: SseWriter<C>,
     sink: &'a mut dyn ReplySink,
     reader_gone: bool,
+    reasoned: bool,
 }
 
 impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
@@ -278,6 +283,7 @@ impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
             writer: SseWriter::new(clock),
             sink,
             reader_gone: false,
+            reasoned: false,
         }
     }
 
@@ -334,6 +340,7 @@ impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
 
 impl<C: FnMut() -> u64> AccountSink for SseAnswer<'_, C> {
     fn delta(&mut self, delta: Delta) {
+        self.reasoned |= delta.reasoning.is_some();
         self.writer.delta(delta);
         self.flush();
     }
@@ -429,6 +436,140 @@ pub struct Gateway<'a, K: KvStore, S: Keystore, H: HttpClient> {
     pub allowed_origin: &'a dyn Fn(&str) -> bool,
     pub engine_port: &'a dyn Fn() -> u16,
     pub clock: &'a dyn Fn() -> u64,
+    /// What the answers taught, for the caller to store once a request is over.
+    pub learned: RefCell<Vec<Learned>>,
+}
+
+/// What a provider is asked, and how that becomes a request, so a refused part can be left out and asked again.
+struct Upstream<'a> {
+    chat: ChatRequest,
+    build: &'a dyn Fn(&ChatRequest) -> HttpRequest,
+    base_url: &'a str,
+    model: &'a str,
+    /// What is known of the model already, so the same is not learned again from every answer.
+    facts: ModelFacts,
+    /// OpenAI's chat endpoint, where newer models take tools only with thinking off.
+    may_need_off_for_tools: bool,
+    /// A server the user runs. A cloud can refuse tools over one bad schema, and a reply without them would hide that.
+    own_server: bool,
+    /// The user picked a level to think at, so it is never switched off for them.
+    picked: bool,
+    /// How often a request that failed is sent again. None at all also means no second wording of it.
+    retries: u64,
+}
+
+/// What a request says about thinking: the level, the switch alone, or else the wish to see it, which only some
+/// adapters put in words. None when it says nothing.
+fn wish_of(chat: &ChatRequest) -> Option<String> {
+    let switch = |on: bool| format!("switch {}", if on { "on" } else { "off" });
+    chat.thinking_level
+        .clone()
+        .or_else(|| think_of(chat).map(switch))
+        .or_else(|| (!chat.hide_thoughts).then(|| "see".to_owned()))
+}
+
+/// The request without its wish. Without a level the thoughts are still shown, unless they were what was refused or
+/// thinking was not wanted.
+fn without_wish(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        hide_thoughts: think_of(chat) != Some(true),
+        think: None,
+        thinking_level: None,
+        chat_template_kwargs: None,
+        ..chat.clone()
+    }
+}
+
+fn without_tools(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        tools: Vec::new(),
+        ..chat.clone()
+    }
+}
+
+fn switched_off(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        think: Some(false),
+        thinking_level: Some("off".to_owned()),
+        ..chat.clone()
+    }
+}
+
+/// The level a request carries, in the provider's own word for it.
+fn level_sent(request: &HttpRequest) -> Option<String> {
+    let body: Value = serde_json::from_str(request.body.as_deref()?).ok()?;
+    [
+        "/reasoning_effort",
+        "/reasoning/effort",
+        "/output_config/effort",
+        "/generationConfig/thinkingConfig/thinkingLevel",
+        "/think",
+    ]
+    .iter()
+    .find_map(|path| body.pointer(path)?.as_str().map(str::to_owned))
+}
+
+/// The levels a refusal names instead of the one sent, or none when it names no list.
+fn levels_in(refusal: &ProviderError, sent: Option<&str>) -> Vec<String> {
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    sent.map_or_else(Vec::new, |sent| levels_named(words, sent))
+}
+
+/// Whether the model refuses tools together with thinking, and not one of the two alone.
+fn blames_the_pair(chat: &ChatRequest, refusal: &ProviderError, sent: Option<&str>) -> bool {
+    let words = refusal
+        .provider_message
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    !chat.tools.is_empty()
+        && sent != Some("none")
+        && matches!(refusal.status, Some(400 | 422))
+        // One that lists the levels a model takes is about the level, whatever else it names.
+        && levels_in(refusal, sent).is_empty()
+        && ["reasoning", "tool"].iter().all(|word| words.contains(word))
+}
+
+/// The request without its wish about thinking, where the refusal can be about that. What it teaches is kept only when
+/// the refusal says so: any other error can be gone by the second try.
+fn without_refused_wish(
+    chat: &ChatRequest,
+    refusal: &ProviderError,
+    sent: Option<&str>,
+) -> Option<(ChatRequest, Vec<Lesson>)> {
+    let wish = wish_of(chat).filter(|_| may_refuse_a_field(refusal))?;
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    let mut lessons = Vec::new();
+    if blames_thinking(words, sent) {
+        lessons.push(Lesson::RefusesThinking(wish));
+    }
+    let levels = levels_in(refusal, sent);
+    if !levels.is_empty() {
+        lessons.push(Lesson::TakesLevels(levels));
+    }
+    Some((without_wish(chat), lessons))
+}
+
+fn blames_the_level(refusal: &ProviderError) -> bool {
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    ["reasoning", "none"]
+        .iter()
+        .any(|word| words.to_lowercase().contains(word))
+}
+
+/// Whether a refusal can be about a field the server does not take, and not about the conversation or the account.
+fn may_refuse_a_field(failure: &ProviderError) -> bool {
+    matches!(failure.status, Some(400 | 422))
+        && !matches!(
+            failure.kind,
+            ErrorKind::ContextTooLong
+                | ErrorKind::ToolsUnsupported
+                | ErrorKind::InvalidKey
+                | ErrorKind::Refused
+                | ErrorKind::NoCredit
+                | ErrorKind::RegionUnavailable
+                | ErrorKind::RateLimited
+        )
 }
 
 impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
@@ -532,15 +673,31 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         if let Some(cid) = cid {
             headers.insert("x-request-id".to_owned(), cid.to_owned());
         }
-        let (head, mut body) = self.http.open(&HttpRequest {
+        let mut asked = HttpRequest {
             method: Method::Post,
             url,
             headers,
-            body: Some(request.body.clone()),
+            body: pictures::webp_as_png(&request.body).or_else(|| Some(request.body.clone())),
             timeout_ms: None,
             // The built-in engine runs under Draggy's watch, and a large model may need hours for a long prompt.
             silence_ms: None,
-        })?;
+        };
+        let (mut head, mut body) = self.http.open(&asked)?;
+        // A chat sends its old pictures every time, so one the engine cannot read would end it for good.
+        if !head.ok() {
+            let error = read_text(body.as_mut())?;
+            let readable = error
+                .contains(pictures::REFUSAL)
+                .then(|| pictures::without_unreadable(asked.body.as_deref()?))
+                .flatten();
+            if readable.is_some() {
+                warn!(target: "providers.gateway", "engine refused a picture, asked again without it");
+                asked.body = readable;
+                (head, body) = self.http.open(&asked)?;
+            } else {
+                body = Box::new(Whole::from(error));
+            }
+        }
         let mut out: BTreeMap<String, String> = head
             .headers
             .iter()
@@ -615,9 +772,12 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 error_reply(404, &format!("No adapter for {model}."), cors),
             );
         }
-        let Ok(body) = serde_json::from_str::<Value>(text) else {
+        let Ok(mut body) = serde_json::from_str::<Value>(text) else {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
+        if let Some(entry) = &connection.entry {
+            picture_limits::fit(&mut body, text.len(), &entry.id, model_id);
+        }
         let label = connection.instance.label.clone();
         if let Some(runtime) = account {
             return self.route_account(runtime, &body, &connection, model_id, cors, &label, sink);
@@ -633,13 +793,16 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
         let connection_view = connection.adapter();
-        let mut request = match adapter {
-            Adapter::OpenAi => openai::build_request(&chat, &connection_view, model_id),
-            Adapter::Ollama => ollama::build_request(&chat, &connection_view, model_id),
-            Adapter::Anthropic => anthropic::build_request(&chat, &connection_view, model_id),
-            Adapter::Gemini => gemini::build_request(&chat, &connection_view, model_id),
+        let build = |chat: &ChatRequest| HttpRequest {
+            silence_ms: Some(silence_limit(&connection)),
+            ..match adapter {
+                Adapter::OpenAi => openai::build_request(chat, &connection_view, model_id),
+                Adapter::Ollama => ollama::build_request(chat, &connection_view, model_id),
+                Adapter::Anthropic => anthropic::build_request(chat, &connection_view, model_id),
+                Adapter::Gemini => gemini::build_request(chat, &connection_view, model_id),
+            }
         };
-        request.silence_ms = Some(silence_limit(&connection));
+        let request = build(&chat);
         let allowed = self
             .registry
             .enabled_base_urls()
@@ -650,10 +813,129 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         }
         debug!(target: "providers.gateway", provider = %connection.instance.id, protocol = %protocol, stream = truthy(body.get("stream")), "routing to provider");
         let instance_id = connection.instance.id.clone();
-        if truthy(body.get("stream")) {
-            return self.stream_answer(adapter, &instance_id, &request, cid, cors, &label, sink);
+        let facts = self.registry.facts_of(&connection.base_url, model_id);
+        let now = (self.clock)();
+        let picked = think_of(&chat) == Some(true);
+        let mut chat = ChatRequest {
+            levels_named: facts.levels(now).unwrap_or_default(),
+            ..chat
+        };
+        if !picked && !chat.tools.is_empty() && facts.tools_stop_thinking(now) {
+            chat = switched_off(&chat);
         }
-        self.answer_once(adapter, &instance_id, &request, cid, cors, &label, sink);
+        let refused = wish_of(&chat).is_some_and(|wish| facts.refuses_thinking(&wish, now));
+        let upstream = Upstream {
+            chat: if refused { without_wish(&chat) } else { chat },
+            build: &build,
+            base_url: &connection.base_url,
+            model: model_id,
+            may_need_off_for_tools: connection
+                .entry
+                .as_ref()
+                .and_then(|entry| entry.quirks.as_ref()?.get("reasoningEffort"))
+                .is_some_and(|quirk| truthy(Some(quirk))),
+            own_server: connection
+                .entry
+                .as_ref()
+                .is_none_or(|entry| entry.kind == "local" || entry.id == "custom"),
+            picked,
+            facts,
+            // A small request nobody waits for is not worth a second try, least of all at a limit.
+            retries: if truthy(body.get("draggy_once")) {
+                0
+            } else {
+                MAX_RETRIES
+            },
+        };
+        if truthy(body.get("stream")) {
+            return self.stream_answer(adapter, &instance_id, &upstream, cid, cors, &label, sink);
+        }
+        self.answer_once(adapter, &instance_id, &upstream, cid, cors, &label, sink);
+    }
+
+    /// The answer to a request. A server that refuses a wish about thinking, or tools, is asked once more without it,
+    /// and only an answer to that blames it. A picked level is not given up for the tools: the user hears of it instead.
+    fn fetch(
+        &self,
+        upstream: &Upstream<'_>,
+        cid: Option<&str>,
+        mut on_retry: impl FnMut(u64, f64) -> bool,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
+        let mut chat = Cow::Borrowed(&upstream.chat);
+        let mut request = (upstream.build)(&chat);
+        let mut lessons = Vec::new();
+        let mut asked = Vec::new();
+        let mut refused_tools = None;
+        loop {
+            let refusal =
+                match self.fetch_with_retries(&request, upstream.retries, cid, &mut on_retry) {
+                    Ok(answer) => {
+                        self.learn(upstream, lessons);
+                        return Ok(answer);
+                    }
+                    Err(Stopped::Failed(refusal)) => refusal,
+                    gone => return gone,
+                };
+            if upstream.retries == 0 {
+                return Err(Stopped::Failed(refusal));
+            }
+            // Switching thinking off for the tools did not help, so that is not what was wrong.
+            lessons.retain(|lesson| *lesson != Lesson::ToolsStopThinking);
+            let sent = level_sent(&request);
+            let leaner = if upstream.may_need_off_for_tools
+                && blames_the_pair(&chat, &refusal, sent.as_deref())
+            {
+                if upstream.picked {
+                    return Err(Stopped::Failed(ProviderError {
+                        kind: ErrorKind::ToolsOrThinking,
+                        ..refusal
+                    }));
+                }
+                Some((switched_off(&chat), vec![Lesson::ToolsStopThinking]))
+            } else if upstream.own_server
+                && refusal.kind == ErrorKind::ToolsUnsupported
+                && !chat.tools.is_empty()
+            {
+                Some((without_tools(&chat), vec![Lesson::RefusesTools]))
+            } else {
+                without_refused_wish(&chat, &refusal, sent.as_deref())
+            };
+            asked.push(request.body);
+            let retry = leaner
+                .map(|(next, taught)| ((upstream.build)(&next), next, taught))
+                .filter(|(retry, ..)| !asked.contains(&retry.body));
+            let Some((retry, next, taught)) = retry else {
+                // Off was our idea, so a refusal of it would tell the user nothing about their request.
+                let told = refused_tools.filter(|_| blames_the_level(&refusal));
+                return Err(Stopped::Failed(told.unwrap_or(refusal)));
+            };
+            warn!(target: "providers.gateway", model = %upstream.model, status = refusal.status, lessons = ?taught, "refused, asking once more without that part");
+            if taught.contains(&Lesson::ToolsStopThinking) {
+                refused_tools = Some(refusal);
+            }
+            lessons.extend(taught);
+            chat = Cow::Owned(next);
+            request = retry;
+        }
+    }
+
+    fn learn_from_thoughts(&self, upstream: &Upstream<'_>) {
+        let unasked = upstream.chat.thinking_level.is_none() && think_of(&upstream.chat).is_none();
+        if unasked && !upstream.facts.thinks_unasked {
+            self.learn(upstream, vec![Lesson::ThinksUnasked]);
+        } else if !upstream.facts.thinks {
+            self.learn(upstream, vec![Lesson::Thinks]);
+        }
+    }
+
+    fn learn(&self, upstream: &Upstream<'_>, lessons: Vec<Lesson>) {
+        self.learned
+            .borrow_mut()
+            .extend(lessons.into_iter().map(|lesson| Learned {
+                base_url: upstream.base_url.to_owned(),
+                model: upstream.model.to_owned(),
+                lesson,
+            }));
     }
 
     /// One upstream request with the retry rule; `on_retry` sees each wait before it starts. Returns the answer's
@@ -661,6 +943,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
     fn fetch_with_retries(
         &self,
         request: &HttpRequest,
+        retries: u64,
         cid: Option<&str>,
         mut on_retry: impl FnMut(u64, f64) -> bool,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
@@ -695,7 +978,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 Some(seconds) => seconds * 1000.0,
                 None => 1000.0 * 2f64.powi(i32::try_from(attempt).unwrap_or(i32::MAX)),
             };
-            if attempt >= MAX_RETRIES || !is_retryable(&failure) || wait_ms > MAX_WAIT_MS {
+            if attempt >= retries || !is_retryable(&failure) || wait_ms > MAX_WAIT_MS {
                 return Err(Stopped::Failed(failure));
             }
             // A reader gone before the retry, or during its wait, gets no second request, as the reference's aborted signal.
@@ -711,7 +994,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        request: &HttpRequest,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
@@ -720,7 +1003,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         sink.head(200, &stream_headers(cors));
         let clock = self.clock;
         let mut out = SseAnswer::new(clock, sink);
-        let fetched = self.fetch_with_retries(request, cid, |attempt, wait_ms| {
+        let fetched = self.fetch(upstream, cid, |attempt, wait_ms| {
             out.retry(attempt, wait_ms);
             !out.reader_gone()
         });
@@ -736,8 +1019,11 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 return;
             }
         };
-        let mut stream = adapter_stream(adapter, instance_id);
+        let mut stream = adapter_stream(adapter, instance_id, upstream.model);
         let failure = pump(&mut *body, &mut *stream, &mut out);
+        if out.reasoned {
+            self.learn_from_thoughts(upstream);
+        }
         if let Some(failure) = failure {
             out.error(&failure, label);
         }
@@ -749,13 +1035,13 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        request: &HttpRequest,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
         sink: &mut dyn ReplySink,
     ) {
-        let fetched = self.fetch_with_retries(request, cid, |_, _| true);
+        let fetched = self.fetch(upstream, cid, |_, _| true);
         let (_, mut body) = match fetched {
             Ok(opened) => opened,
             Err(Stopped::Failed(failure)) => {
@@ -788,13 +1074,16 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             }
         };
         let answer = match adapter {
-            Adapter::OpenAi => openai::translate_json(&json),
+            Adapter::OpenAi => openai::translate_json(&json, Some(instance_id), upstream.model),
             Adapter::Ollama => Ok(ollama::translate_json(&json)),
             Adapter::Anthropic => anthropic::translate_json(&json, Some(instance_id)),
             Adapter::Gemini => gemini::translate_json(&json, Some(instance_id)),
         };
         match answer {
             Ok(answer) => {
+                if !answer.reasoning.is_empty() {
+                    self.learn_from_thoughts(upstream);
+                }
                 let mut out = completion_value(&answer);
                 if let Some(state) = answer.provider_state {
                     out["provider_state"] = json!(state);
@@ -933,9 +1222,9 @@ fn write_event<C: FnMut() -> u64>(
     None
 }
 
-fn adapter_stream(adapter: Adapter, instance_id: &str) -> Box<dyn StreamDriver> {
+fn adapter_stream(adapter: Adapter, instance_id: &str, model_id: &str) -> Box<dyn StreamDriver> {
     match adapter {
-        Adapter::OpenAi => Box::new(Driver(openai::stream())),
+        Adapter::OpenAi => Box::new(Driver(openai::stream(Some(instance_id), model_id))),
         Adapter::Ollama => Box::new(Driver(ollama::stream())),
         Adapter::Anthropic => Box::new(Driver(anthropic::stream(Some(instance_id)))),
         Adapter::Gemini => Box::new(Driver(gemini::stream(Some(instance_id)))),
@@ -1003,5 +1292,7 @@ fn completion_value(answer: &Completion) -> Value {
     )
 }
 
+mod picture_limits;
+mod pictures;
 #[cfg(test)]
 mod tests;

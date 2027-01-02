@@ -136,6 +136,7 @@ pub fn dynamic_tools(tools: &Value) -> Vec<Value> {
 }
 
 /// The pill's level. A reasoning model always reasons, so thinking off asks for the least, as the OpenAI adapter does.
+/// On Auto only the summary is asked for: Codex shows no thinking otherwise.
 pub fn effort_of(body: &Value) -> Value {
     let template = body
         .get("chat_template_kwargs")
@@ -146,7 +147,7 @@ pub fn effort_of(body: &Value) -> Value {
         .or(template)
         .and_then(Value::as_bool);
     match think {
-        None => json!({}),
+        None => json!({ "summary": "auto" }),
         Some(true) => {
             let level = body
                 .get("thinking_level")

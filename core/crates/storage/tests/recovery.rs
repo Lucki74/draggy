@@ -326,6 +326,7 @@ fn filled(dir: &Path) -> Storage {
             &[draggy_storage::StoredQueueItem {
                 id: "q1".to_owned(),
                 content: "send later".to_owned(),
+                attachments: None,
                 typed_text: None,
                 agent: None,
             }],
@@ -627,6 +628,36 @@ fn one_unreadable_page_costs_only_the_rows_on_it() {
     for key in ["metrics_backfilled", "research_library_migrated_v1"] {
         assert!(store.get_value(key).expect("read").is_some(), "{key}");
     }
+}
+
+#[test]
+fn research_that_only_partly_came_back_is_copied_from_the_library_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let before = {
+        let store = filled(dir.path());
+        for n in 0..200 {
+            store
+                .save_research_run(&draggy_storage::RunSave {
+                    id: format!("more-{n}"),
+                    question: "why ".repeat(50),
+                    depth: "deep".into(),
+                    status: "done".into(),
+                    plan_json: "{}".into(),
+                    hosts_json: "[]".into(),
+                    ..Default::default()
+                })
+                .expect("save");
+        }
+        store.list_research_runs(None, 999).expect("list").len()
+    };
+    make_one_page_unreadable(dir.path(), "research_runs");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    let after = store.list_research_runs(None, 999).expect("list").len();
+    assert!(after > 0 && after < before, "{before} {after}");
+    let flag = store.get_value("research_library_migrated_v1");
+    assert_eq!(flag.expect("read"), None);
 }
 
 #[test]

@@ -21,6 +21,7 @@ describe("a split model in the installed list", () => {
     const remove = vi.fn(async () => true);
     const manager: ModelManager = {
       installed: [{ name: SPLIT, size: 15_000_000_000, parameterSize: "48L", family: "qwen3", capabilities: ["tools"], contextLength: 131072 }],
+      incomplete: [],
       loaded: [],
       refresh: vi.fn(),
       pulls: [],
@@ -55,12 +56,38 @@ describe("a split model in the installed list", () => {
     expect(remove).toHaveBeenCalledWith(SPLIT);
   });
 
+  it("shows a model with missing files apart, with nothing to do but remove it", () => {
+    const remove = vi.fn(async () => true);
+    const manager: ModelManager = {
+      installed: [],
+      incomplete: [{ name: SPLIT, size: 15_000_000_000, parameterSize: "48L", family: "qwen3", capabilities: ["tools"] }],
+      loaded: [],
+      refresh: vi.fn(),
+      pulls: [],
+      startPull: vi.fn(async () => true),
+      cancelPull: vi.fn(),
+      remove,
+      unload: vi.fn(async () => undefined),
+      error: "",
+      vram: 0,
+      unifiedMemory: false,
+    };
+    render(<ModelsPage manager={manager} settings={defaultSettings} chatModel="" onUpdate={vi.fn()} t={t} />);
+
+    const row = document.querySelector<HTMLElement>('[data-setting="Qwen3-Coder-Next"]')!;
+    expect(row.textContent).toContain(translations.en.modelPartsMissing);
+    fireEvent.click(within(row).getByRole("button", { name: /Remove/ }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove" }));
+    expect(remove).toHaveBeenCalledWith(SPLIT);
+  });
+
   it("numbers duplicate installed models with identical base name and parameter count", () => {
     const manager: ModelManager = {
       installed: [
         { name: "gemma-4-E4B-it-Q4_0.gguf", size: 4_000_000_000, parameterSize: "42L", family: "gemma4", capabilities: ["tools"] },
         { name: "gemma-4-E4B-it-Q8_0.gguf", size: 8_000_000_000, parameterSize: "42L", family: "gemma4", capabilities: ["tools"] },
       ],
+      incomplete: [],
       loaded: [],
       refresh: vi.fn(),
       pulls: [],

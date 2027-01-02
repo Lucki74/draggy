@@ -27,11 +27,11 @@ Draggy has no account and sends no telemetry. The requests it makes, such as upd
 | Signing in with ChatGPT or Claude | OpenAI or Anthropic, through that provider's tool or protocol |
 | Claude Code, when a Claude sign-in starts | Anthropic's API, one start-up request |
 | Usage of a signed-in Claude or ChatGPT plan | Anthropic or OpenAI, through that provider's tool, when the plan is shown |
-| Model icons in Statistics | Hugging Face, the avatar of a local model's organization when no family icon fits, kept on disk per organization |
+| Model icons in Usage and costs | Hugging Face, the avatar of a local model's organization when no family icon fits, kept on disk per organization |
 | The list of providers | draggy.org, at most once a day, once a cloud provider is turned on |
 | The agent browser on macOS and Linux | Google (storage.googleapis.com), the Chrome for Testing download, after you agree |
 | Using GitHub tools | api.github.com for pull requests, issues and CI |
-| Smart approvals | Hugging Face for the risk model and GitHub for ONNX Runtime, after you agree |
+| The Smart mode | Hugging Face for the risk model and GitHub for ONNX Runtime, after you agree |
 | No limits | GitHub (uv and llama.cpp), PyPI and Hugging Face, when you build a model on your computer |
 | Commands in Docker | Docker Hub, the Debian image, after you agree |
 | Remote access | relay.draggy.org, or the relay you set, while remote access is on and you are pairing or have a paired device. It passes encrypted messages it cannot read |
@@ -46,7 +46,7 @@ The table lists the requests Draggy makes. Ad-block lists stay on until you swit
 | macOS | `~/Library/Application Support/Draggy` |
 | Linux | `$XDG_DATA_HOME/Draggy`, or `~/.local/share/Draggy` when that is not set |
 
-Inside: `draggy.db` for conversations and settings, `library.db` for the document index, `secrets.bin` for encrypted provider keys and extension credentials (with the key in `secrets.key` on macOS and in the system keyring on Linux), the sign-in folders for ChatGPT and Claude, and folders for created files, chat folders (`chats`), code runs, speech models and installed servers.
+Inside: `draggy.db` for conversations and settings, `library.db` for the document index, `secrets.bin` for encrypted provider keys and extension credentials (with the key in `secrets.key` on macOS and in the system keyring on Linux), the sign-in folders for ChatGPT and Claude, and folders for created files, chat folders (`chats`), copies of the files in Chat projects (`project-files`), code runs, speech models and installed servers.
 
 Data from Electron-era builds moves into this folder on first launch, including the older `localai` folder. Copy the folder to back it up or move machines, with Draggy closed. Delete it to reset. Credentials in `secrets.bin` are tied to this machine and this user, so type those in again elsewhere.
 

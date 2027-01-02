@@ -13,10 +13,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures_util::future::join_all;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::watch;
 
-use crate::http::{HttpClient, HttpRequest, Method};
+use crate::http::{HttpClient, HttpError, HttpRequest, Method};
 use health::{Answer, HealthTable};
 
 pub use parse::{
@@ -36,6 +36,8 @@ pub const CACHE_LIMIT: usize = 80;
 pub const COOLDOWNS_MS: [u64; 3] = [30_000, 120_000, 600_000];
 /// How many engines one wave asks at once.
 pub const FAN_OUT: usize = 3;
+/// How long the rest of a wave may still take once one engine has found results.
+pub const GRACE_MS: u64 = 1_000;
 /// The `k` of Reciprocal Rank Fusion: a result at rank `r` (from 1) in one engine's list scores `1 / (k + r)`.
 pub const RRF_K: f64 = 60.0;
 pub const DESKTOP_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -294,6 +296,9 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// One engine's parsed page, or why there is none.
+type Reply = Result<Vec<SearchResult>, ProviderError>;
+
 /// Whether a search asks the engines itself or waits for an identical one already running.
 enum Flight {
     Lead(watch::Sender<Option<Outcome>>),
@@ -463,16 +468,17 @@ impl<H: HttpClient, C: Clock> Search<H, C> {
             let (wave, later) = rest.split_at(size.min(rest.len()));
             rest = later;
             tried.extend_from_slice(wave);
-            let answers = join_all(wave.iter().map(|provider| self.ask(*provider, term))).await;
+            let answers = self.ask_wave(wave, term).await;
             let any_hits = answers
                 .iter()
-                .any(|answer| matches!(answer, Ok(rows) if !rows.is_empty()));
+                .any(|answer| matches!(answer, Some(Ok(rows)) if !rows.is_empty()));
             let mut lists = Vec::new();
             let mut answered = Vec::new();
             let now_ms = self.clock.now_ms();
             {
                 let mut health = self.health.write().unwrap_or_else(PoisonError::into_inner);
                 for (provider, answer) in wave.iter().copied().zip(answers) {
+                    let Some(answer) = answer else { continue };
                     match answer {
                         Ok(rows) if !rows.is_empty() => {
                             any_answered = true;
@@ -493,6 +499,9 @@ impl<H: HttpClient, C: Clock> Search<H, C> {
                             any_blocked = true;
                             let cooldown_ms = health.record(provider, Answer::Blocked, now_ms);
                             tracing::warn!(target: "net.search", provider = provider.id(), reason, cooldown_ms, "provider blocked");
+                        }
+                        Err(ProviderError::Http(HttpError::Timeout)) => {
+                            health.record(provider, Answer::TimedOut, now_ms);
                         }
                         Err(_) => {
                             health.record(provider, Answer::Failed, now_ms);
@@ -531,14 +540,55 @@ impl<H: HttpClient, C: Clock> Search<H, C> {
         outcome
     }
 
+    /// Asks a wave at once, replies in wave order. After the first results the others get `GRACE_MS`, then are dropped:
+    /// one that had that long to answer counts as timed out, one whose turn came later gets None.
+    async fn ask_wave(&self, wave: &[Provider], term: &str) -> Vec<Option<Reply>> {
+        let turns: Vec<u64> = wave
+            .iter()
+            .map(|provider| self.reserve_turn(*provider))
+            .collect();
+        let mut replies: Vec<Option<Reply>> = wave.iter().map(|_| None).collect();
+        let mut asking: FuturesUnordered<_> = wave
+            .iter()
+            .zip(&turns)
+            .enumerate()
+            .map(|(place, (provider, turn_ms))| async move {
+                (place, self.ask(*provider, term, *turn_ms).await)
+            })
+            .collect();
+        // Lazy, so the grace starts at its first poll: after the first results, with an engine still out.
+        let grace = async { self.clock.sleep(GRACE_MS).await };
+        tokio::pin!(grace);
+        let mut found = false;
+        loop {
+            tokio::select! {
+                biased;
+                next = asking.next() => {
+                    let Some((place, reply)) = next else { break };
+                    found |= matches!(&reply, Ok(rows) if !rows.is_empty());
+                    replies[place] = Some(reply);
+                }
+                () = &mut grace, if found => break,
+            }
+        }
+        drop(asking);
+        let now_ms = self.clock.now_ms();
+        for ((provider, turn_ms), reply) in wave.iter().zip(turns).zip(&mut replies) {
+            let waited_ms = now_ms.saturating_sub(turn_ms);
+            if reply.is_none() && waited_ms >= GRACE_MS {
+                tracing::warn!(target: "net.search", provider = provider.id(), duration_ms = waited_ms, "provider too slow, dropped");
+                *reply = Some(Err(HttpError::Timeout.into()));
+            }
+        }
+        replies
+    }
+
     /// One engine, once: waits for its turn, fetches, parses and logs how it went.
-    async fn ask(
-        &self,
-        provider: Provider,
-        term: &str,
-    ) -> Result<Vec<SearchResult>, ProviderError> {
+    async fn ask(&self, provider: Provider, term: &str, turn_ms: u64) -> Reply {
         let started = self.clock.now_ms();
-        self.pace(provider).await;
+        if turn_ms > started {
+            self.clock.sleep(turn_ms - started).await;
+        }
         let answer = self.fetch(provider, term).await;
         let duration_ms = self.clock.now_ms().saturating_sub(started);
         match &answer {
@@ -557,27 +607,17 @@ impl<H: HttpClient, C: Clock> Search<H, C> {
         answer
     }
 
-    /// Reserves the engine's next slot, then waits for it, so overlapping searches queue a jittered gap apart. The
-    /// lock is released before the wait.
-    async fn pace(&self, provider: Provider) {
+    /// Reserves the engine's next slot and returns when it is, so overlapping searches queue a jittered gap apart.
+    fn reserve_turn(&self, provider: Provider) -> u64 {
         let now = self.clock.now_ms();
-        let slot = {
-            let mut next = locked(&self.pacing);
-            let slot = next.get(&provider).copied().unwrap_or_default().max(now);
-            let gap = PROVIDER_GAP_MS + self.clock.jitter_ms(PACING_JITTER_MS);
-            next.insert(provider, slot + gap);
-            slot
-        };
-        if slot > now {
-            self.clock.sleep(slot - now).await;
-        }
+        let mut next = locked(&self.pacing);
+        let slot = next.get(&provider).copied().unwrap_or_default().max(now);
+        let gap = PROVIDER_GAP_MS + self.clock.jitter_ms(PACING_JITTER_MS);
+        next.insert(provider, slot + gap);
+        slot
     }
 
-    async fn fetch(
-        &self,
-        provider: Provider,
-        term: &str,
-    ) -> Result<Vec<SearchResult>, ProviderError> {
+    async fn fetch(&self, provider: Provider, term: &str) -> Reply {
         let response = self.http.send(build_request(provider, term)).await?;
         // Scraped links resolve against the address that answered, which a redirect may have moved.
         parse_response(

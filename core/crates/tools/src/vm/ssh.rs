@@ -2,14 +2,22 @@
 //! `~/.draggy/work`. Before each run the files changed here go there; after it the files the run changed come back
 //! here, so the checkpoint store sees them as any other edit and Undo and Rewind work. A file edited here while a run
 //! changed it there keeps the edit here, and the remote copy is saved aside and named in the run's output.
+//! What changed is told by comparing the whole folder there with what was agreed, never by a file's time alone, and a
+//! file is removed here only once everything else of a finished run is safely here.
 //!
 //! The network setting does not apply: the remote host has whatever network it has.
 
+mod listing;
+mod local;
+mod sync;
+
 use std::collections::{BTreeSet, HashMap};
+use std::hash::BuildHasher;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -22,6 +30,9 @@ use super::{
     ExecOutput, ExecRequest, GUEST_PROJECT, Sandbox, SandboxError, VmConfig, guest_request,
 };
 use crate::spawn::{self, CancelToken, CaptureLimits, Stream};
+use listing::{Kind, Listing, Name};
+use local::{Local, digest, path_in, scan};
+use sync::{Agreed, Brought, Copies, Fetched, Home, asides, named};
 
 pub type SshPool = Pool<Guarded<SshSandbox>>;
 
@@ -31,8 +42,14 @@ const ANSWER: Duration = Duration::from_secs(30);
 const COPY: Duration = Duration::from_secs(30 * 60);
 /// The folder on the remote host, relative to its home, that holds every project's copy.
 const REMOTE_ROOT: &str = ".draggy/work";
-/// Never copied: git stays on this computer, where the git guard watches it.
-const SKIPPED: &str = ".git";
+/// One listing of every file there, which takes a while in a large tree.
+const LIST: Duration = Duration::from_secs(5 * 60);
+/// Longer than any file system rounds its times.
+const SETTLE: Duration = Duration::from_secs(4);
+/// What a script prints before its own output.
+const BEGIN: &str = "//begin";
+/// What follows an archive, with tar's status.
+const END: &[u8] = b"\n//end ";
 
 static NEXT_RUN: AtomicU32 = AtomicU32::new(0);
 
@@ -67,19 +84,44 @@ impl AsRef<VmConfig> for SshConfig {
     }
 }
 
-/// A file as it was when the two copies last agreed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    len: u64,
-    modified: Option<SystemTime>,
-}
+/// How the host says that the folder this session made is gone, before a run starts.
+const LOST: &str = "Draggy's copy of the project is gone";
+/// The status ssh ends with when the connection fails.
+const NO_CONNECTION: i32 = 255;
+/// Files and bytes of names and of content that one call brings back, so none outgrows a command line or the memory.
+const BATCH: (usize, usize, u64) = (1000, 100_000, 64 * 1024 * 1024);
+/// How the lines about files with a copy saved aside begin.
+const EDITED: &str = "Kept the edit made here to";
+const BLOCKED: &str = "A link, a folder or a file is here in the way of";
+/// Above this, a host that counts time in seconds waits until what was sent is surely older than the listing.
+const WORTH_A_WAIT: u64 = 1024 * 1024;
 
 pub struct SshSandbox {
     config: SshConfig,
-    /// The project's folder on the remote host, relative to its home.
-    work: String,
-    /// The files both copies hold, by path relative to the project with `/` between parts.
-    synced: Mutex<HashMap<String, Stamp>>,
+    /// This session's folder under `REMOTE_ROOT`: the project's key and a part no other session has.
+    folder: String,
+    /// The file in that folder that tells it is this session's.
+    mark: String,
+    home: Home,
+    copies: Mutex<Copies>,
+    running: AtomicU32,
+    /// Whether the person's ssh config says how long this host may stay silent.
+    own_keepalive: bool,
+}
+
+/// Counts a command as running until dropped.
+struct Running<'a>(&'a AtomicU32);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// What a pull told and whether all the run changed is here now.
+struct Pulled {
+    notes: Vec<String>,
+    whole: bool,
 }
 
 impl Sandbox for SshSandbox {
@@ -92,24 +134,35 @@ impl Sandbox for SshSandbox {
                 config.host
             )));
         }
-        let work = format!("{REMOTE_ROOT}/{}", project_key(&config.vm.project));
+        let key = project_key(&config.vm.project);
+        let own = format!(
+            "{:016x}",
+            std::collections::hash_map::RandomState::new().hash_one(&key)
+        );
         let sandbox = Self {
+            own_keepalive: has_keepalive(&config).await,
+            folder: format!("{key}-{own}"),
+            mark: format!(".draggy-sandbox-{own}"),
+            home: Home {
+                project: config.vm.project.clone(),
+                conflicts: config.conflicts.join(&key).join(&own),
+                hook: config.on_sync.clone(),
+            },
             config,
-            work,
-            synced: Mutex::new(HashMap::new()),
+            copies: Mutex::new(Copies::default()),
+            running: AtomicU32::new(0),
         };
-        // A fresh copy each start, so files a crashed session left there never come back.
-        let fresh = format!("rm -rf {0} && mkdir -p {0}", sh_quote(&sandbox.work));
         sandbox
-            .remote(&fresh, ANSWER)
+            .script(&fresh_script(&key, &sandbox.folder, &sandbox.mark), COPY)
             .await
             .map_err(SandboxError::Boot)?;
-        let mut synced = sandbox.synced.lock().await;
-        sandbox
-            .push(&mut synced)
-            .await
-            .map_err(SandboxError::Boot)?;
-        drop(synced);
+        let mut copies = sandbox.copies.lock().await;
+        let pushed = sandbox.push(&mut copies).await;
+        drop(copies);
+        if let Err(error) = pushed {
+            let _ = sandbox.remove_copy(ANSWER).await;
+            return Err(error);
+        }
         Ok(sandbox)
     }
 
@@ -129,18 +182,21 @@ impl Sandbox for SshSandbox {
             spawn::current_pid(),
             NEXT_RUN.fetch_add(1, Ordering::Relaxed)
         );
-        let mark = format!("{}.mark-{run}", self.work);
-        {
-            let mut synced = self.synced.lock().await;
-            self.push(&mut synced).await.map_err(SandboxError::Boot)?;
-            self.remote(&format!("touch {}", sh_quote(&mark)), ANSWER)
-                .await
-                .map_err(SandboxError::Boot)?;
-        }
-        let mut script = format!("cd {} && ", sh_quote(&format!("{}{cwd}", self.work)));
+        let mut notes = {
+            let mut copies = self.copies.lock().await;
+            self.push(&mut copies).await?
+        };
+        let work = format!("{REMOTE_ROOT}/{}", self.folder);
+        let mark = sh_quote(&format!("{work}/{}", self.mark));
+        // The mark is touched so that a start of another session sees this folder is in use.
+        let mut script = format!(
+            "test -f {mark} || echo {}; test -f {mark} && touch {mark} && cd {} && ",
+            sh_quote(LOST),
+            sh_quote(&format!("{work}{cwd}"))
+        );
         for (key, value) in &guest.env {
             if valid_name(key) {
-                script.push_str(&format!("export {key}={}; ", sh_quote(value)));
+                script.push_str(&format!("export {key}={} && ", sh_quote(value)));
             }
         }
         script.push_str(&format!(
@@ -148,6 +204,8 @@ impl Sandbox for SshSandbox {
             sh_quote(&run),
             sh_quote(RUN)
         ));
+        self.running.fetch_add(1, Ordering::Relaxed);
+        let running = Running(&self.running);
         let args = self.ssh_args(&script);
         let mut child = spawn::spawn_hidden_with_input(&self.config.ssh, &args, |_| {})
             .map_err(SandboxError::Agent)?;
@@ -184,42 +242,63 @@ impl Sandbox for SshSandbox {
                 () = cancel.cancelled() => {
                     let _ = child.kill().await;
                     let kill = format!("/bin/sh -c {} kill {}", sh_quote(KILL), sh_quote(&run));
-                    let _ = self.remote(&kill, ANSWER).await;
+                    let _ = run_within(&self.config.ssh, &self.ssh_args(&kill), ANSWER).await;
                     cancelled = true;
                     break;
                 }
             }
         }
-        let exit = if cancelled {
+        let status = if cancelled {
             None
         } else {
             let status = child.wait().await.map_err(SandboxError::Agent)?;
-            Some(exit_from(status.code()))
+            Some(status.code())
         };
-        // What the run changed comes back even when it was stopped, as it would stay in a local folder.
-        let notes = {
-            let mut synced = self.synced.lock().await;
-            self.pull(&mut synced, &mark).await
-        };
-        let _ = self
-            .remote(&format!("rm -f {}", sh_quote(&mark)), ANSWER)
-            .await;
-        match notes {
-            Ok(notes) => {
-                for note in notes {
-                    sink.forward(Stream::Stderr, &format!("{note}\n"));
-                }
+        drop(running);
+        let exit = status.map(exit_from);
+        if !sink.started && !cancelled {
+            if sink.before_start().contains(LOST) {
+                return Err(SandboxError::Gone(LOST.to_owned()));
             }
-            Err(error) => sink.forward(
-                Stream::Stderr,
-                &format!("[Draggy could not bring the changed files back: {error}]\n"),
-            ),
+            // Nothing ran, and another wait for a host that does not answer helps nobody.
+            if status == Some(Some(NO_CONNECTION)) {
+                return Ok(sink.finish(exit));
+            }
+        }
+        // What the run changed comes back even when it was stopped, as it would stay in a local folder.
+        let finished = sink.started && matches!(status, Some(Some(code)) if code != NO_CONNECTION);
+        let pulled = {
+            let mut copies = self.copies.lock().await;
+            self.pull(&mut copies, finished).await
+        };
+        match pulled {
+            Ok(pulled) => notes.extend(pulled.notes),
+            Err(error) => notes.push(format!(
+                "[Draggy could not bring the changed files back: {error}. The next command tries again.]"
+            )),
+        }
+        for note in notes {
+            sink.forward(Stream::Stderr, &format!("{note}\n"));
         }
         Ok(sink.finish(exit))
     }
 
-    /// The remote copy stays, so the next start of the same project is a fresh copy anyway.
-    async fn stop(self) {}
+    /// Brings back what was written since the last command, then removes the copy there. A copy that still holds
+    /// something of its own stays, and a later start sweeps it.
+    async fn stop(self) {
+        let mut copies = self.copies.lock().await;
+        match self.pull(&mut copies, false).await {
+            Ok(pulled) if pulled.whole => {
+                let _ = self.remove_copy(COPY).await;
+            }
+            Ok(_) => {
+                tracing::warn!(target: "tools.vm", "ssh copy kept, not every file came back");
+            }
+            Err(error) => {
+                tracing::warn!(target: "tools.vm", %error, "ssh copy kept, the host did not answer");
+            }
+        }
+    }
 }
 
 impl SshSandbox {
@@ -227,9 +306,44 @@ impl SshSandbox {
         ssh_args(&self.config.host, script)
     }
 
-    /// Runs `script` on the host and returns its stdout, or why it failed.
-    async fn remote(&self, script: &str, limit: Duration) -> Result<Vec<u8>, String> {
-        let output = run_within(&self.config.ssh, &self.ssh_args(script), limit).await?;
+    /// Runs `body` on the host in `/bin/sh`, whatever the login shell, and returns its stdout. It goes over stdin,
+    /// where its length and the bytes of its names do not matter.
+    async fn script(&self, body: &[u8], limit: Duration) -> Result<Vec<u8>, String> {
+        // Read to the closing brace before anything runs, so a script cut short does nothing.
+        let mut input = format!("{{\necho {BEGIN}\n").into_bytes();
+        input.extend_from_slice(body);
+        input.extend_from_slice(b"\n} </dev/null\n");
+        let output = self.send("/bin/sh", input, limit).await?;
+        // A login file may print a greeting first.
+        let begin = format!("{BEGIN}\n");
+        let at = output
+            .windows(begin.len())
+            .position(|window| window == begin.as_bytes())
+            .ok_or("the host's shell did not start")?;
+        Ok(output[at + begin.len()..].to_vec())
+    }
+
+    /// Runs `script` in the host's login shell with `input` and returns its stdout, or why it failed.
+    async fn send(&self, script: &str, input: Vec<u8>, limit: Duration) -> Result<Vec<u8>, String> {
+        // The listing of a large tree and the files are mostly text, so they go compressed.
+        let mut args = self.ssh_args(script);
+        args.insert(0, "-C".into());
+        // Three missed answers end the call. An option here would overrule the person's own setting for a slow host.
+        if !self.own_keepalive {
+            args.splice(0..0, ["-o".into(), "ServerAliveInterval=10".into()]);
+        }
+        let mut child = spawn::spawn_hidden_with_input(&self.config.ssh, &args, |_| {})
+            .map_err(|error| error.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            tokio::spawn(async move {
+                let _ = stdin.write_all(&input).await;
+                let _ = stdin.shutdown().await;
+            });
+        }
+        let output = tokio::time::timeout(limit, child.wait_with_output())
+            .await
+            .map_err(|_| format!("the host did not answer in {} s", limit.as_secs()))?
+            .map_err(|error| error.to_string())?;
         if output.status.success() {
             Ok(output.stdout)
         } else {
@@ -237,62 +351,144 @@ impl SshSandbox {
         }
     }
 
-    /// Sends the files that changed here since the copies last agreed and removes there the ones removed here.
-    async fn push(&self, synced: &mut HashMap<String, Stamp>) -> Result<(), String> {
-        let project = self.config.vm.project.clone();
-        let local = tokio::task::spawn_blocking(move || scan(&project))
+    async fn remove_copy(&self, limit: Duration) -> Result<(), String> {
+        let folder = &self.folder;
+        let script = format!(
+            "cd '{REMOTE_ROOT}' && [ -f '{folder}/{}' ] && rm -rf '{folder}' '{folder}.clock'",
+            self.mark
+        );
+        self.script(script.as_bytes(), limit).await.map(|_| ())
+    }
+
+    async fn list(&self) -> Result<Listing, String> {
+        let script = listing::script(REMOTE_ROOT, &self.folder, &self.mark);
+        let output = self.script(script.as_bytes(), LIST).await?;
+        listing::parse(&output, &self.mark).ok_or_else(|| {
+            "the host did not list the project's files, which takes its find, xargs and stat"
+                .to_owned()
+        })
+    }
+
+    /// Sends the files that changed here since the copies last agreed and removes there the ones removed here. Returns
+    /// a line for each file that needs one.
+    async fn push(&self, copies: &mut Copies) -> Result<Vec<String>, SandboxError> {
+        let project = self.home.project.clone();
+        let local = blocking(move || scan(&project))
             .await
-            .map_err(|error| error.to_string())?;
-        let changed: Vec<&String> = local
+            .and_then(|local| local.map_err(|error| error.to_string()))
+            .map_err(SandboxError::Boot)?;
+        let mut plan = Plan::new(copies, &local);
+        if plan.is_empty() {
+            return Ok(Vec::new());
+        }
+        let before = self.list_ours().await?;
+        let mut notes = plan.settle(copies, &before);
+        let clash = plan.changed_there(copies, &before);
+        let mut kept = Vec::new();
+        for batch in batches(&clash, |name| {
+            before.file(name).map_or(0, |there| there.len)
+        }) {
+            let staged = self.fetch(batch).await.map_err(SandboxError::Boot)?;
+            for name in batch {
+                let aside = self
+                    .home
+                    .keep_theirs(copies, &staged.fetched(&before), name);
+                let aside = aside.map_err(|why| {
+                    SandboxError::Boot(format!(
+                        "{} was changed here and on the host, and the host's copy could not be saved: {why}",
+                        named(std::slice::from_ref(name))
+                    ))
+                })?;
+                kept.extend(aside.map(|aside| (name.clone(), aside)));
+            }
+        }
+        notes.extend(asides(EDITED, &kept));
+        self.carry_out(&plan).await.map_err(SandboxError::Boot)?;
+        let bytes: u64 = plan.send.iter().map(|name| local.files[name].len).sum();
+        if before.coarse() && bytes > WORTH_A_WAIT {
+            tokio::time::sleep(SETTLE).await;
+        }
+        let after = self.list_ours().await?;
+        let shared = self.running.load(Ordering::Relaxed) > 0;
+        let unsure: Vec<Name> = plan
+            .send
             .iter()
-            .filter(|(path, stamp)| synced.get(*path) != Some(stamp))
-            .map(|(path, _)| path)
+            .filter(|name| {
+                shared
+                    || after
+                        .file(name)
+                        .is_some_and(|there| after.too_fresh(&there))
+            })
+            .cloned()
             .collect();
-        let removed: Vec<&String> = synced
-            .keys()
-            .filter(|path| !local.contains_key(*path))
-            .collect();
-        if !removed.is_empty() {
-            let list: Vec<String> = removed.iter().map(|path| sh_quote(path)).collect();
-            let script = format!("cd {} && rm -f -- {}", sh_quote(&self.work), list.join(" "));
-            self.remote(&script, ANSWER).await?;
+        let project = self.home.project.clone();
+        let contents = blocking(move || {
+            let content = |name: Name| Some((digest(&path_in(&project, &name)?)?, name));
+            unsure
+                .into_iter()
+                .filter_map(content)
+                .map(|(content, name)| (name, content))
+                .collect()
+        })
+        .await
+        .map_err(SandboxError::Boot)?;
+        plan.agree(copies, &local, &after, &contents);
+        Ok(notes)
+    }
+
+    /// The listing of this session's folder, or that it is gone.
+    async fn list_ours(&self) -> Result<Listing, SandboxError> {
+        let listing = self.list().await.map_err(SandboxError::Boot)?;
+        if listing.ours {
+            Ok(listing)
+        } else {
+            Err(SandboxError::Gone(LOST.to_owned()))
         }
-        if !changed.is_empty() {
-            let bytes = self.pack(&changed).await?;
-            let script = format!("cd {} && tar -xmf -", sh_quote(&self.work));
-            let mut child =
-                spawn::spawn_hidden_with_input(&self.config.ssh, &self.ssh_args(&script), |_| {})
-                    .map_err(|error| error.to_string())?;
-            if let Some(mut stdin) = child.stdin.take() {
-                tokio::spawn(async move {
-                    let _ = stdin.write_all(&bytes).await;
-                    let _ = stdin.shutdown().await;
-                });
-            }
-            let output = tokio::time::timeout(COPY, child.wait_with_output())
-                .await
-                .map_err(|_| "the copy to the host did not end in time".to_owned())?
-                .map_err(|error| error.to_string())?;
-            if !output.status.success() {
-                return Err(failure(&output.stderr));
+    }
+
+    /// Removes, makes and sends what `plan` names.
+    async fn carry_out(&self, plan: &Plan) -> Result<(), String> {
+        let work = format!("{REMOTE_ROOT}/{}", self.folder);
+        let ours = format!("cd '{work}' && test -f '{}'", self.mark);
+        let mut script = format!("{ours} || exit 1\n").into_bytes();
+        let empty = script.len();
+        for (command, names) in [
+            ("rm -f --", &plan.remove),
+            ("rmdir --", &plan.remove_folders),
+            ("mkdir -p --", &plan.make_folders),
+        ] {
+            for some in batches(names, |_| 0) {
+                script.extend_from_slice(command.as_bytes());
+                script.extend_from_slice(&quoted(some));
+                // What stays, as a folder that still holds something does, shows in the next listing.
+                script.extend_from_slice(b" 2>/dev/null || :\n");
             }
         }
-        *synced = local;
+        if script.len() > empty {
+            self.script(&script, COPY).await?;
+        }
+        if !plan.send.is_empty() {
+            let bytes = self.pack(&plan.send).await?;
+            self.send(&format!("{ours} && tar -xmf -"), bytes, COPY)
+                .await?;
+        }
         Ok(())
     }
 
-    /// A tar archive of `paths`, made by the local tar.
-    async fn pack(&self, paths: &[&String]) -> Result<Vec<u8>, String> {
+    /// A tar archive of `names`, made by the local tar.
+    async fn pack(&self, names: &[Name]) -> Result<Vec<u8>, String> {
         let scratch = Scratch::new("pack").map_err(|error| error.to_string())?;
         let list = scratch.0.join("list");
         let archive = scratch.0.join("files.tar");
-        let mut names = Vec::new();
-        for path in paths {
-            names.extend_from_slice(path.as_bytes());
-            names.push(0);
+        let mut text = Vec::new();
+        for name in names {
+            // Never read as an option of tar's.
+            text.extend_from_slice(b"./");
+            text.extend_from_slice(name);
+            text.push(0);
         }
-        std::fs::write(&list, names).map_err(|error| error.to_string())?;
-        let args = tar_create_args(&archive, &self.config.vm.project, &list);
+        std::fs::write(&list, text).map_err(|error| error.to_string())?;
+        let args = tar_create_args(&archive, &self.home.project, &list);
         let output = run_within(&self.config.tar, &args, COPY).await?;
         if !output.status.success() {
             return Err(failure(&output.stderr));
@@ -300,171 +496,324 @@ impl SshSandbox {
         std::fs::read(&archive).map_err(|error| error.to_string())
     }
 
-    /// Brings back what changed there since `mark` and removes here what the run removed there. Returns a line for
-    /// each file that kept the edit made here.
-    async fn pull(
-        &self,
-        synced: &mut HashMap<String, Stamp>,
-        mark: &str,
-    ) -> Result<Vec<String>, String> {
-        let changed = format!(
-            "cd {} && find . -path ./{SKIPPED} -prune -o -type f -newer {} -print0 | tar -cf - --null -T -",
-            sh_quote(&self.work),
-            sh_quote(&format!("../{}", mark.rsplit('/').next().unwrap_or(mark))),
-        );
-        let archive = self.remote(&changed, COPY).await?;
-        let listing = format!(
-            "cd {} && find . -path ./{SKIPPED} -prune -o -type f -print0",
-            sh_quote(&self.work)
-        );
-        let there: BTreeSet<String> = self
-            .remote(&listing, ANSWER)
-            .await?
-            .split(|&byte| byte == 0)
-            .filter(|name| !name.is_empty())
-            .map(|name| relative(&String::from_utf8_lossy(name)))
-            .collect();
+    /// Brings `names` from the host into a scratch folder. The names go to tar as arguments, since BusyBox's reads no
+    /// list, and the line after the archive proves that it came whole.
+    async fn fetch(&self, names: &[Name]) -> Result<Staged, String> {
+        let mut script =
+            format!("cd '{REMOTE_ROOT}/{}' || exit 1\ntar -cf -", self.folder).into_bytes();
+        script.extend_from_slice(&quoted(names));
+        script.extend_from_slice(b"\nprintf '\\n//end %s\\n' \"$?\"");
+        let output = self.script(&script, COPY).await?;
+        let end = output
+            .windows(END.len())
+            .rposition(|window| window == END)
+            .ok_or("the connection ended before every file had come")?;
+        // 1 and 2 also mean that a file changed or could not be read, and each file is looked at below.
+        if !matches!(&output[end + END.len()..], b"0\n" | b"1\n" | b"2\n") {
+            return Err("tar on the host failed".into());
+        }
         let scratch = Scratch::new("pull").map_err(|error| error.to_string())?;
-        let file = scratch.0.join("files.tar");
+        let archive = scratch.0.join("files.tar");
         let staging = scratch.0.join("files");
         std::fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
-        std::fs::write(&file, &archive).map_err(|error| error.to_string())?;
-        let output = run_within(&self.config.tar, &tar_extract_args(&file, &staging), COPY).await?;
-        if !output.status.success() {
-            return Err(failure(&output.stderr));
-        }
-        let project = self.config.vm.project.clone();
-        let conflicts = self.config.conflicts.clone();
-        let hook = self.config.on_sync.clone();
-        let mut state = std::mem::take(synced);
-        let result = tokio::task::spawn_blocking(move || {
-            let notes = apply(
-                &project,
-                &staging,
-                &there,
-                &conflicts,
-                &mut state,
-                hook.as_ref(),
-            );
-            (notes, state)
+        std::fs::write(&archive, &output[..end]).map_err(|error| error.to_string())?;
+        let unpacked = run_within(
+            &self.config.tar,
+            &tar_extract_args(&archive, &staging),
+            COPY,
+        )
+        .await?;
+        Ok(Staged {
+            _scratch: scratch,
+            staging,
+            clean: unpacked.status.success(),
         })
-        .await
-        .map_err(|error| error.to_string())?;
-        *synced = result.1;
-        drop(scratch);
-        Ok(result.0)
     }
-}
 
-/// Moves each file of `staging` into `project` unless it changed here since the copies agreed, then removes here the
-/// files the host no longer has and that did not change here.
-fn apply(
-    project: &Path,
-    staging: &Path,
-    there: &BTreeSet<String>,
-    conflicts: &Path,
-    synced: &mut HashMap<String, Stamp>,
-    hook: Option<&SyncHook>,
-) -> Vec<String> {
-    // Only read when someone records it.
-    let read = |path: &Path| hook.and_then(|_| std::fs::read(path).ok());
-    let record = |file: &Path, before: Option<Vec<u8>>, after: Option<Vec<u8>>| {
-        if let Some(hook) = hook
-            && before != after
-        {
-            (hook.0)(project, file, before.as_deref(), after.as_deref());
+    /// Brings back every file that is new there or differs, then removes here what a finished run removed there.
+    async fn pull(&self, copies: &mut Copies, finished: bool) -> Result<Pulled, String> {
+        if !self.home.project.is_dir() {
+            return Err("the project's folder is not here any more".into());
         }
-    };
-    let mut notes = Vec::new();
-    for (path, _) in scan(staging) {
-        let target = project.join(&path);
-        let now = stamp(&target);
-        let agreed = synced.get(&path).copied();
-        if now.is_some() && now != agreed {
-            let aside = conflicts.join(&path);
-            let saved = aside
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::copy(staging.join(&path), &aside));
-            if saved.is_ok() {
-                notes.push(format!(
-                    "[Kept the edit made here to {path}; the run's copy is at {}]",
-                    aside.display()
-                ));
-            }
-            continue;
-        }
-        let before = read(&target);
-        let moved = target
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::copy(staging.join(&path), &target));
-        if moved.is_ok()
-            && let Some(stamp) = stamp(&target)
-        {
-            synced.insert(path, stamp);
-            record(&target, before, read(&target));
-        }
-    }
-    let gone: Vec<String> = synced
-        .keys()
-        .filter(|path| !there.contains(*path))
-        .cloned()
-        .collect();
-    for path in gone {
-        let target = project.join(&path);
-        if stamp(&target) != synced.get(&path).copied() {
-            continue;
-        }
-        let before = read(&target);
-        if std::fs::remove_file(&target).is_ok() {
-            synced.remove(&path);
-            record(&target, before, None);
-        }
-    }
-    notes
-}
-
-/// Every file of `root` but those under `.git`, by path with `/` between parts. Links are skipped.
-fn scan(root: &Path) -> HashMap<String, Stamp> {
-    let mut files = HashMap::new();
-    let mut folders = vec![PathBuf::new()];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(root.join(&folder)) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            let name = entry.file_name();
-            let relative = folder.join(&name);
-            if kind.is_dir() {
-                if folder.as_os_str().is_empty() && name == SKIPPED {
-                    continue;
+        let listing = Arc::new(self.list().await?);
+        let own_before = copies.own_files();
+        let wanted = copies.wanted(&self.home.project, &listing);
+        let mut brought = Brought::default();
+        let mut broken = None;
+        for batch in batches(&wanted, |name| {
+            listing.file(name).map_or(0, |there| there.len)
+        }) {
+            let staged = match self.fetch(batch).await {
+                Ok(staged) => staged,
+                Err(error) => {
+                    broken = Some(error);
+                    break;
                 }
-                folders.push(relative);
-            } else if kind.is_file()
-                && let (Some(text), Some(stamp)) = (relative.to_str(), stamp(&entry.path()))
-            {
-                files.insert(text.replace('\\', "/"), stamp);
-            }
+            };
+            let (home, listing, names) = (self.home.clone(), Arc::clone(&listing), batch.to_vec());
+            let mut state = std::mem::take(copies);
+            (*copies, brought) = blocking(move || {
+                home.bring(&mut state, &staged.fetched(&listing), &names, &mut brought);
+                (state, brought)
+            })
+            .await?;
+        }
+        if broken.is_none() && !brought.failed.is_empty() {
+            // One that is gone again by now, as a server's scratch file, was not lost.
+            let now = self.list().await?;
+            brought.failed.retain(|(name, _)| now.file(name).is_some());
+        }
+        let whole = broken.is_none() && brought.failed.is_empty() && listing.ours;
+        let doubt = if !listing.ours {
+            Some("The project's folder on the host was emptied or replaced")
+        } else if !whole {
+            Some("Not every changed file could be brought back")
+        } else if !finished {
+            Some("The command did not end on its own")
+        } else if !listing.whole {
+            Some("Not every folder on the host could be read")
+        } else {
+            None
+        };
+        let mut notes = asides(EDITED, &brought.edited);
+        if let Some((_, why)) = brought.failed.first() {
+            let names: Vec<Name> = brought
+                .failed
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
+            notes.push(format!(
+                "[Changed on the host but could not be written here ({why}): {}]",
+                named(&names)
+            ));
+        }
+        if let Some(error) = broken {
+            notes.push(format!(
+                "[Draggy could not bring every changed file back: {error}. The next command tries again.]"
+            ));
+        }
+        let home = self.home.clone();
+        let mut state = std::mem::take(copies);
+        (*copies, notes) = blocking(move || {
+            home.remove(&mut state, &listing, doubt, own_before, &mut notes);
+            let blocked = home.place_blocked(&mut state, brought.blocked);
+            notes.extend(asides(BLOCKED, &blocked));
+            home.make_folders(&mut state, &listing);
+            (state, notes)
+        })
+        .await?;
+        Ok(Pulled { notes, whole })
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Makes `folder` with its mark, and removes copies of this project that nothing has touched for a week, as a crash
+/// or an earlier version leaves them. An older one could still belong to a session on another computer.
+fn fresh_script(key: &str, folder: &str, mark: &str) -> Vec<u8> {
+    format!(
+        "mkdir -p '{REMOTE_ROOT}' && cd '{REMOTE_ROOT}' && mkdir '{folder}' && : > '{folder}/{mark}' || exit 1\n\
+         for old in {key} {key}-*; do\n\
+         [ -d \"$old\" ] && [ -n \"$(find \"$old\" -prune -mtime +7 2>/dev/null)\" ] || continue\n\
+         [ -n \"$(find \"$old\" -mtime -8 2>/dev/null | head -n 1)\" ] || rm -rf \"$old\" \"$old.clock\"\n\
+         done\n\
+         :"
+    )
+    .into_bytes()
+}
+
+/// What one push does on the host.
+struct Plan {
+    send: Vec<Name>,
+    remove: Vec<Name>,
+    make_folders: Vec<Name>,
+    remove_folders: Vec<Name>,
+}
+
+impl Plan {
+    fn new(copies: &Copies, local: &Local) -> Self {
+        let send = local
+            .files
+            .iter()
+            .filter(|(name, stamp)| {
+                copies.files.get(*name).and_then(|agreed| agreed.here) != Some(**stamp)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        let remove = copies
+            .files
+            .keys()
+            .filter(|name| !local.files.contains_key(*name) && !local.unknown(name))
+            .cloned()
+            .collect();
+        let make_folders = local
+            .folders
+            .iter()
+            .filter(|(name, empty)| **empty && !copies.folders.contains(*name))
+            .map(|(name, _)| name.clone())
+            .collect();
+        // The innermost first.
+        let remove_folders = copies
+            .folders
+            .iter()
+            .rev()
+            .filter(|name| !local.folders.contains_key(*name) && !local.unknown(name))
+            .cloned()
+            .collect();
+        Self {
+            send,
+            remove,
+            make_folders,
+            remove_folders,
         }
     }
-    files
+
+    fn is_empty(&self) -> bool {
+        self.send.is_empty()
+            && self.remove.is_empty()
+            && self.make_folders.is_empty()
+            && self.remove_folders.is_empty()
+    }
+
+    /// Leaves out what is gone there already and what something there leaves no room for. Returns a line for the latter.
+    fn settle(&mut self, copies: &mut Copies, before: &Listing) -> Vec<String> {
+        let mut unsent = Vec::new();
+        self.send.retain(|name| {
+            let blocked = before.in_the_way(name, Kind::File);
+            if blocked && copies.unsent.insert(name.clone()) {
+                unsent.push(name.clone());
+            }
+            !blocked
+        });
+        self.make_folders
+            .retain(|name| !before.in_the_way(name, Kind::Folder));
+        self.remove_folders.retain(|name| {
+            before.entries.contains_key(name) && !before.in_the_way(name, Kind::Folder)
+        });
+        // Removed here but changed there: it comes back with the next pull, as a new file.
+        self.remove.retain(|name| {
+            let agreed = copies.files.get(name).map(|agreed| agreed.there);
+            let same = agreed.is_some() && before.file(name) == agreed;
+            if !same {
+                copies.files.remove(name);
+            }
+            same
+        });
+        if unsent.is_empty() {
+            Vec::new()
+        } else {
+            vec![format!(
+                "[Not sent, as a link, a folder or a file is in the way on the host: {}]",
+                named(&unsent)
+            )]
+        }
+    }
+
+    /// The files to send that something there changed too, or may have.
+    fn changed_there(&self, copies: &Copies, before: &Listing) -> Vec<Name> {
+        let changed = |name: &&Name| {
+            before.file(name).is_some_and(|there| {
+                copies
+                    .files
+                    .get(*name)
+                    .is_none_or(|agreed| agreed.unsure.is_some() || agreed.there != there)
+            })
+        };
+        self.send.iter().filter(changed).cloned().collect()
+    }
+
+    /// Notes what both copies hold now. `contents` has the files that a later write there may leave looking the same.
+    fn agree(
+        &self,
+        copies: &mut Copies,
+        local: &Local,
+        after: &Listing,
+        contents: &HashMap<Name, [u8; 32]>,
+    ) {
+        for name in &self.remove {
+            copies.files.remove(name);
+        }
+        for name in &self.send {
+            match (local.files.get(name), after.file(name)) {
+                (Some(here), Some(there)) => {
+                    let agreed = Agreed {
+                        here: Some(*here),
+                        there,
+                        unsure: contents.get(name).copied(),
+                    };
+                    copies.files.insert(name.clone(), agreed);
+                }
+                _ => {
+                    copies.files.remove(name);
+                }
+            }
+        }
+        copies.folders = after.folders();
+        copies
+            .folders
+            .retain(|name| local.folders.contains_key(name));
+    }
 }
 
-fn stamp(path: &Path) -> Option<Stamp> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    meta.is_file().then(|| Stamp {
-        len: meta.len(),
-        modified: meta.modified().ok(),
-    })
+/// `names` in groups that one call can carry, where `size` gives the bytes of content one brings.
+fn batches(names: &[Name], size: impl Fn(&Name) -> u64) -> Vec<&[Name]> {
+    let mut groups = Vec::new();
+    let (mut start, mut text, mut bytes) = (0, 0, 0);
+    for (at, name) in names.iter().enumerate() {
+        let len = size(name);
+        let full = at - start == BATCH.0 || text + name.len() > BATCH.1 || bytes + len > BATCH.2;
+        if full && at > start {
+            groups.push(&names[start..at]);
+            (start, text, bytes) = (at, 0, 0);
+        }
+        text += name.len();
+        bytes += len;
+    }
+    if start < names.len() {
+        groups.push(&names[start..]);
+    }
+    groups
 }
 
-/// `./a/b` as `a/b`.
-fn relative(name: &str) -> String {
-    name.strip_prefix("./").unwrap_or(name).to_owned()
+/// Files from the host, unpacked beside the project until each is taken over.
+struct Staged {
+    _scratch: Scratch,
+    staging: PathBuf,
+    clean: bool,
+}
+
+impl Staged {
+    fn fetched<'a>(&'a self, listing: &'a Listing) -> Fetched<'a> {
+        Fetched {
+            staging: &self.staging,
+            clean: self.clean,
+            listing,
+            twins: listing.twins(),
+        }
+    }
+}
+
+/// ` './name'` for each of `names`, whatever their bytes.
+fn quoted(names: &[Name]) -> Vec<u8> {
+    let mut text = Vec::new();
+    for name in names {
+        text.extend_from_slice(b" './");
+        for &byte in name {
+            if byte == b'\'' {
+                text.extend_from_slice(b"'\\''");
+            } else {
+                text.push(byte);
+            }
+        }
+        text.push(b'\'');
+    }
+    text
 }
 
 /// A scratch folder in the temp folder, removed when dropped.
@@ -492,6 +841,18 @@ impl Drop for Scratch {
 fn project_key(project: &Path) -> String {
     let digest = Sha256::digest(project.to_string_lossy().as_bytes());
     hex::encode(&digest[..8])
+}
+
+/// Whether `ssh -G`, which connects to nothing, tells a `ServerAliveInterval` for the host.
+async fn has_keepalive(config: &SshConfig) -> bool {
+    let args = ["-G".to_owned(), config.host.clone()];
+    let told = run_within(&config.ssh, &args, ANSWER).await;
+    told.is_ok_and(|output| {
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.strip_prefix("serveraliveinterval "))
+            .any(|seconds| seconds != "0")
+    })
 }
 
 fn ssh_args(host: &str, script: &str) -> Vec<String> {
@@ -629,121 +990,6 @@ mod tests {
         let one = project_key(Path::new("/a/one"));
         assert_eq!(one.len(), 16);
         assert_ne!(one, project_key(Path::new("/a/two")));
-    }
-
-    #[test]
-    fn the_scan_skips_git_and_names_files_with_slashes() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        std::fs::create_dir_all(dir.path().join(".git")).expect("git");
-        std::fs::write(dir.path().join(".git").join("HEAD"), "x").expect("head");
-        std::fs::create_dir_all(dir.path().join("src").join("deep")).expect("src");
-        std::fs::write(dir.path().join("src").join("deep").join("a.rs"), "a").expect("a");
-        let files = scan(dir.path());
-        assert_eq!(files.keys().collect::<Vec<_>>(), ["src/deep/a.rs"]);
-    }
-
-    fn agreed(project: &Path, names: &[&str]) -> HashMap<String, Stamp> {
-        names
-            .iter()
-            .map(|name| {
-                (
-                    (*name).to_owned(),
-                    stamp(&project.join(name)).expect("file"),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_change_there_comes_back_and_an_edit_here_wins_a_conflict() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let (project, staging, aside) = (
-            dir.path().join("p"),
-            dir.path().join("s"),
-            dir.path().join("c"),
-        );
-        for folder in [&project, &staging] {
-            std::fs::create_dir_all(folder).expect("folder");
-        }
-        std::fs::write(project.join("run.txt"), "old").expect("write");
-        std::fs::write(project.join("mine.txt"), "old").expect("write");
-        std::fs::write(project.join("gone.txt"), "old").expect("write");
-        let mut synced = agreed(&project, &["run.txt", "mine.txt", "gone.txt"]);
-        std::fs::write(project.join("mine.txt"), "edited here").expect("edit");
-        std::fs::write(staging.join("run.txt"), "from the run").expect("write");
-        std::fs::write(staging.join("mine.txt"), "from the run").expect("write");
-        std::fs::write(staging.join("new.txt"), "made there").expect("write");
-        let there: BTreeSet<String> = ["run.txt", "mine.txt", "new.txt"]
-            .map(String::from)
-            .into_iter()
-            .collect();
-        type Seen = Vec<(String, Option<Vec<u8>>, Option<Vec<u8>>)>;
-        let seen: std::sync::Arc<std::sync::Mutex<Seen>> = std::sync::Arc::default();
-        let log = std::sync::Arc::clone(&seen);
-        let hook = SyncHook(std::sync::Arc::new(
-            move |_: &Path, file: &Path, before: Option<&[u8]>, after: Option<&[u8]>| {
-                let name = file
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                log.lock().expect("log").push((
-                    name,
-                    before.map(<[u8]>::to_vec),
-                    after.map(<[u8]>::to_vec),
-                ));
-            },
-        ));
-        let notes = apply(&project, &staging, &there, &aside, &mut synced, Some(&hook));
-        let mut seen = seen.lock().expect("seen").clone();
-        seen.sort();
-        assert_eq!(
-            seen,
-            vec![
-                ("gone.txt".to_owned(), Some(b"old".to_vec()), None),
-                ("new.txt".to_owned(), None, Some(b"made there".to_vec())),
-                (
-                    "run.txt".to_owned(),
-                    Some(b"old".to_vec()),
-                    Some(b"from the run".to_vec())
-                ),
-            ],
-            "each change that came back is recorded, the kept edit is not"
-        );
-        let read = |name: &str| std::fs::read_to_string(project.join(name)).expect("read");
-        assert_eq!(read("run.txt"), "from the run");
-        assert_eq!(read("new.txt"), "made there");
-        assert_eq!(read("mine.txt"), "edited here");
-        assert_eq!(
-            std::fs::read_to_string(aside.join("mine.txt")).expect("aside"),
-            "from the run"
-        );
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("mine.txt"));
-        assert!(
-            !project.join("gone.txt").exists(),
-            "removed there, unchanged here"
-        );
-    }
-
-    #[test]
-    fn a_file_removed_there_but_edited_here_stays() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let project = dir.path().join("p");
-        let staging = dir.path().join("s");
-        std::fs::create_dir_all(&project).expect("p");
-        std::fs::create_dir_all(&staging).expect("s");
-        std::fs::write(project.join("keep.txt"), "old").expect("write");
-        let mut synced = agreed(&project, &["keep.txt"]);
-        std::fs::write(project.join("keep.txt"), "edited here, longer").expect("edit");
-        apply(
-            &project,
-            &staging,
-            &BTreeSet::new(),
-            dir.path(),
-            &mut synced,
-            None,
-        );
-        assert!(project.join("keep.txt").exists());
     }
 
     #[test]

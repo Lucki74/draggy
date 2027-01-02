@@ -1,7 +1,7 @@
 //! Where the pane sits and which of its tabs is on screen. Pure, so the rules Electron's
 //! `browserPane.cjs` followed can be tested without a window.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// The most tabs the pane keeps open.
 pub const MAX_TABS: usize = 8;
@@ -169,6 +169,14 @@ impl<T> Tabs<T> {
     }
 }
 
+/// What opening, selecting or closing a tab answers: the tabs as they are now, which the model reads to go on.
+pub async fn tabs_after(done: Result<(), Value>, rows: impl Future<Output = Vec<Value>>) -> Value {
+    match done {
+        Ok(()) => json!({ "ok": true, "tabs": rows.await }),
+        Err(failed) => failed,
+    }
+}
+
 /// Who a pane tab belongs to. The user's tab strip lists only theirs, and the agent works only in its own.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TabOwner {
@@ -247,8 +255,6 @@ impl<T> OwnedTabs<T> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     const LIMIT: (f64, f64) = (1200.0, 800.0);
@@ -456,5 +462,20 @@ mod tests {
         tabs.open("a").unwrap();
         assert!(!tabs.select(1));
         assert_eq!(tabs.front(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_changed_tab_answers_with_the_tabs_as_they_are_now() {
+        let rows = vec![
+            json!({ "index": 0, "active": false, "title": "A", "url": "https://a.test/" }),
+            json!({ "index": 1, "active": true, "title": "B", "url": "https://b.test/" }),
+        ];
+        assert_eq!(
+            tabs_after(Ok(()), std::future::ready(rows.clone())).await,
+            json!({ "ok": true, "tabs": rows })
+        );
+        let failed = json!({ "ok": false, "error": { "code": "invalid_tab" } });
+        let nothing_asked = std::future::pending();
+        assert_eq!(tabs_after(Err(failed.clone()), nothing_asked).await, failed);
     }
 }

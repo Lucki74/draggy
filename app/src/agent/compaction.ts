@@ -2,7 +2,8 @@ import { beginLlamaWork } from "../llama";
 import { ggufModelName } from "../ai/engineAdapter";
 import { isBinary, safeJsonParse } from "../utils";
 import type { Attachment, CompactionState, Message } from "../types";
-import { chatEndpoint } from "../ai/providers";
+import { chatEndpoint, isRemote } from "../ai/providers";
+import { stripThought } from "../toolParsing";
 import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
 import { FALLBACK_CHARS_PER_TOKEN, shrinkText } from "./contextFit";
 
@@ -391,7 +392,7 @@ export async function runCompaction(
         // A window the provider does not state can still refuse the piece, so a smaller one is tried.
         const size = renderTranscript(slice, room).length;
         if (size <= SMALLEST_PIECE_CHARS || halvings >= PIECE_HALVINGS) break;
-        cap = size / 2;
+        cap = Math.floor(size / 2);
         halvings++;
         continue;
       }
@@ -430,17 +431,13 @@ export type SummaryReply = { notes: string } | { refused: "failed" | "onlyThough
 export function readSummaryReply(ok: boolean, body: string): SummaryReply {
   if (!ok) return { refused: "failed" };
   const message = safeJsonParse<{
-    choices?: [{ message?: { content?: string; reasoning_content?: string } }];
+    choices?: [{ message?: { content?: string; reasoning?: string; reasoning_content?: string } }];
   }>(body)?.choices?.[0]?.message;
   const content = message?.content?.trim() ?? "";
-  const notes = content
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<think>[\s\S]*$/gi, "")
-    // Some templates open the reasoning in the prompt, so only its end shows.
-    .replace(/^[\s\S]*<\/think>/gi, "")
-    .trim();
+  const thoughtApart = Boolean((message?.reasoning_content || message?.reasoning)?.trim());
+  const notes = thoughtApart ? content : stripThought(content).trim();
   if (notes) return { notes };
-  return { refused: content || message?.reasoning_content?.trim() ? "onlyThoughts" : "failed" };
+  return { refused: content || thoughtApart ? "onlyThoughts" : "failed" };
 }
 
 async function askForNotes(request: CompactionRequest, messages: SummaryMessage[], replyTokens: number): Promise<SummaryReply> {
@@ -450,9 +447,10 @@ async function askForNotes(request: CompactionRequest, messages: SummaryMessage[
     body: JSON.stringify({
       model: ggufModelName(request.model),
       stream: false,
-      temperature: 0.2,
       max_tokens: replyTokens,
       messages,
+      // Some providers' models refuse any temperature but their own.
+      ...(isRemote(request.model) ? {} : { temperature: 0.2, thinking_budget_tokens: 0 }),
       chat_template_kwargs: { enable_thinking: false },
       think: false,
     }),

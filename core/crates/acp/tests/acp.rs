@@ -444,6 +444,27 @@ fn cancel_during_a_reply_ends_the_prompt_as_cancelled() {
     assert_eq!(editor.finish(), Some(0));
 }
 
+/// The limit is for the model and its tools. Someone who comes back to a question later still gets the reply.
+#[test]
+fn an_open_question_does_not_count_towards_the_time_limit() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call("write_file", json!({"path": "out.txt", "content": "x\n"})),
+        Reply::text("Done."),
+    ]);
+    let mut editor = Editor::with_env(&provider, dir.path(), &["--timeout", "2"], &[]);
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.prompt(&session, "Write out.txt");
+    let ask = editor.until(is_request("session/request_permission"));
+    std::thread::sleep(Duration::from_millis(2500));
+    editor.answer(&ask, select("allow_once"));
+    let done = editor.response(prompt);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(dir.path().join("out.txt").exists());
+    assert_eq!(editor.finish(), Some(0));
+}
+
 #[test]
 fn cancel_while_a_permission_request_waits_ends_the_prompt_unanswered() {
     let dir = project();
@@ -2225,7 +2246,8 @@ fn stdio_mcp_server_stand_in() {
             Some("tools/list") => json!({"tools": [{
                 "name": "lookup",
                 "description": "Looks a word up.",
-                "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}, "path": {"type": "string"}}},
+                "inputSchema": {"type": "object", "properties": {"word": {"type": "string"}, "path": {"type": "string"},
+                    "times": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}},
                 "annotations": {"readOnlyHint": true},
             }]}),
             Some("tools/call") => {
@@ -2234,8 +2256,9 @@ fn stdio_mcp_server_stand_in() {
                     std::env::var("MCP_EXPLICIT").unwrap_or_else(|_| "<unset>".to_owned());
                 json!({"content": [{"type": "text",
                 "text": format!(
-                    "looked up {} key={key} explicit={explicit}",
-                    message["params"]["arguments"]["word"].as_str().unwrap_or_default()
+                    "looked up {} key={key} explicit={explicit} times={}",
+                    message["params"]["arguments"]["word"].as_str().unwrap_or_default(),
+                    message["params"]["arguments"]["times"]
                 )}]})
             }
             _ => json!({}),
@@ -2274,7 +2297,7 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
     let provider = MockProvider::start(vec![
         Reply::tool_call(
             "github__lookup",
-            json!({"word": "acp", "path": "notes.txt"}),
+            json!({"word": "acp", "path": "notes.txt", "times": "3"}),
         ),
         Reply::text("Done."),
     ]);
@@ -2321,6 +2344,7 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
     assert!(text.contains("looked up acp"), "{text}");
     assert!(text.contains("key=<unset>"), "{text}");
     assert!(text.contains("explicit=editor-passed"), "{text}");
+    assert!(text.contains("times=3"), "{text}");
     let offered = &provider.requests()[0]["tools"];
     let lookup = offered
         .as_array()
@@ -2329,6 +2353,10 @@ fn stdio_mcp_server_tools_ask_permission_and_stop_on_shutdown() {
         .find(|tool| tool["function"]["name"] == "github__lookup")
         .unwrap_or_else(|| panic!("no github__lookup in {offered}"));
     assert_eq!(lookup["function"]["description"], "Looks a word up.");
+    assert_eq!(
+        lookup["function"]["parameters"]["properties"]["times"]["type"],
+        "integer"
+    );
 
     assert_eq!(editor.finish(), Some(0));
     server
@@ -2458,7 +2486,8 @@ fn http_mcp_server_sends_custom_headers_and_closes_session_on_shutdown() {
     let session = editor.session_with(
         dir.path(),
         json!([
-            {"type": "http", "name": "docs", "url": format!("http://127.0.0.1:{port}/mcp"),
+            // Not /mcp: some security software rewrites the answers on that path.
+            {"type": "http", "name": "docs", "url": format!("http://127.0.0.1:{port}/docs"),
                 "headers": [{"name": "X-Auth", "value": secrets[0]}]},
             {"type": "http", "name": "broken", "url": format!("http://127.0.0.1:{closed_port}/mcp"),
                 "headers": [{"name": "X-Auth", "value": secrets[1]}]},
@@ -2973,5 +3002,301 @@ fn a_background_command_is_waited_for_read_and_stopped_as_a_task() {
         statuses.iter().all(|status| status == "completed"),
         "{statuses:?}"
     );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Sends a prompt, allows what it asks for, and returns the answer.
+fn ask(editor: &mut Editor, session: &str, text: &str) -> Value {
+    let id = editor.prompt(session, text);
+    allow_all(editor, id)
+}
+
+fn messages_of(request: &Value) -> String {
+    request["messages"].to_string()
+}
+
+/// A connection that broke leaves the edits it made, so the next prompt has to know them and what was asked.
+#[test]
+fn a_failed_turn_is_kept_with_what_it_did() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::tool_call(
+            "write_file",
+            json!({"path": "out.txt", "content": "half done\n"}),
+        ),
+        Reply::status(400, r#"{"error":{"message":"the backend went away"}}"#),
+        Reply::text("Finished."),
+        Reply::text("Loaded."),
+    ]);
+    let start = || Editor::with_env(&provider, dir.path(), &[], &[("APPDATA", appdata)]);
+    let mut editor = start();
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let failed = ask(&mut editor, &session, "Port the parser");
+    assert!(
+        failed["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("the backend went away")),
+        "{failed}"
+    );
+    let done = ask(&mut editor, &session, "continue");
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let told = messages_of(&provider.requests()[2]);
+    assert!(
+        told.contains("Port the parser") && told.contains("out.txt"),
+        "{told}"
+    );
+    assert!(
+        !told.contains("the backend went away"),
+        "the error went to the model as its own words: {told}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    let loaded = ask(&mut editor, &session, "And now?");
+    assert_eq!(loaded["result"]["stopReason"], "end_turn", "{loaded}");
+    let told = messages_of(&provider.requests()[3]);
+    assert!(told.contains("Port the parser"), "{told}");
+    assert_eq!(editor.finish(), Some(0));
+}
+
+const TOO_LONG: &str =
+    r#"{"error":{"message":"prompt is too long: 210000 tokens > 200000 maximum"}}"#;
+
+/// A session the provider calls too long is folded into notes before its next prompt, so that one goes through.
+#[test]
+fn a_session_refused_as_too_long_goes_on_from_notes() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::text("First answer."),
+        Reply::status(400, TOO_LONG),
+        Reply::text("NOTES: the parser is in parse.rs"),
+        Reply::text("Third answer."),
+        Reply::text("Fourth answer."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    ask(&mut editor, &session, "First question");
+    let refused = ask(&mut editor, &session, "Second question");
+    assert!(refused["error"].is_object(), "{refused}");
+    let third = ask(&mut editor, &session, "Third question");
+    assert_eq!(third["result"]["stopReason"], "end_turn", "{third}");
+    ask(&mut editor, &session, "Fourth question");
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 5, "one request asks for the notes, once");
+    let folded = messages_of(&requests[2]);
+    assert!(
+        folded.contains("First question") && folded.contains("Second question"),
+        "{folded}"
+    );
+    for (request, asked) in [
+        (&requests[3], "Third question"),
+        (&requests[4], "Fourth question"),
+    ] {
+        let told = messages_of(request);
+        assert!(
+            told.contains("NOTES: the parser is in parse.rs") && told.contains(asked),
+            "{told}"
+        );
+        assert!(!told.contains("First question"), "{told}");
+    }
+    assert!(
+        !editor.told().contains("NOTES"),
+        "the notes were shown as a reply"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// A long session at a paid provider folds its oldest turns before the window fills, as a chat in the app does.
+#[test]
+fn a_long_session_folds_its_oldest_turns_and_keeps_the_newest() {
+    let data = tempfile::tempdir().expect("temp dir");
+    let appdata = data.path().to_str().expect("utf-8");
+    let dir = project();
+    let mut script: Vec<Reply> = (1..=5)
+        .map(|turn| Reply::text(&format!("Answer {turn}.")))
+        .collect();
+    script.extend([
+        Reply::text("NOTES: turns one and two"),
+        Reply::text("Answer 6."),
+        Reply::text("Answer 7."),
+    ]);
+    let provider = MockProvider::start(script);
+    let start = || Editor::with_env(&provider, dir.path(), &[], &[("APPDATA", appdata)]);
+    let mut editor = start();
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let filler = "word ".repeat(9_000);
+    for turn in 1..=5 {
+        ask(&mut editor, &session, &format!("Question {turn} {filler}"));
+    }
+    let sixth = ask(&mut editor, &session, "Question 6");
+    assert_eq!(sixth["result"]["stopReason"], "end_turn", "{sixth}");
+    assert_eq!(editor.finish(), Some(0));
+
+    let mut editor = start();
+    editor.init(false);
+    editor.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": dir.path(), "mcpServers": []}),
+    );
+    assert_eq!(
+        editor.updates("user_message_chunk").len(),
+        6,
+        "the editor still shows the whole conversation"
+    );
+    ask(&mut editor, &session, "Question 7");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 8);
+    for request in &requests[6..] {
+        let told = messages_of(request);
+        assert!(told.contains("NOTES: turns one and two"), "{}", told.len());
+        assert!(!told.contains("Question 1 ") && told.contains("Question 5 "));
+    }
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// One prompt too long for the window must not take the session with it: no editor can take it out again.
+#[test]
+fn a_first_prompt_that_is_too_long_does_not_end_the_session() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::status(400, TOO_LONG),
+        Reply::text("NOTES: a long log was pasted"),
+        Reply::text("Hello."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let refused = ask(&mut editor, &session, &"log line ".repeat(20_000));
+    assert!(refused["error"].is_object(), "{refused}");
+    let next = ask(&mut editor, &session, "Hi");
+    assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
+    let told = messages_of(&provider.requests()[2]);
+    assert!(told.contains("NOTES: a long log was pasted") && told.len() < 100_000);
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// Stop works while the notes are being written, and the next prompt tries them again.
+#[test]
+fn cancel_while_the_notes_are_written_ends_the_prompt_as_cancelled() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::text("First answer."),
+        Reply::status(400, TOO_LONG),
+        Reply::hang_after("NOTES"),
+        Reply::text("NOTES: written at last"),
+        Reply::text("Fourth answer."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    ask(&mut editor, &session, "First question");
+    ask(&mut editor, &session, "Second question");
+    let third = editor.prompt(&session, "Third question");
+    let deadline = Instant::now() + WAIT;
+    while provider.requests().len() < 3 {
+        assert!(Instant::now() < deadline, "the notes were never asked for");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    editor.notify("session/cancel", json!({"sessionId": session}));
+    let stopped = editor.response(third);
+    assert_eq!(stopped["result"]["stopReason"], "cancelled", "{stopped}");
+    let fourth = ask(&mut editor, &session, "Fourth question");
+    assert_eq!(fourth["result"]["stopReason"], "end_turn", "{fourth}");
+    let told = messages_of(&provider.requests()[4]);
+    assert!(
+        told.contains("NOTES: written at last") && told.contains("Fourth question"),
+        "{told}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// A picture the provider will not take is not sent again with every later prompt, which it would refuse too.
+#[test]
+fn a_refused_picture_does_not_end_the_session() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::status(400, r#"{"error":{"message":"this model takes text only"}}"#),
+        Reply::text("Hello."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let prompt = editor.send(
+        "session/prompt",
+        json!({"sessionId": session, "prompt": [
+            {"type": "text", "text": "What is this?"},
+            {"type": "image", "mimeType": "image/png", "data": PIXEL},
+        ]}),
+    );
+    assert!(editor.response(prompt)["error"].is_object());
+    let next = ask(&mut editor, &session, "Hi");
+    assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
+    let requests = provider.requests();
+    assert!(messages_of(&requests[0]).contains(PIXEL));
+    let told = messages_of(&requests[1]);
+    assert!(
+        told.contains("What is this?") && !told.contains(PIXEL),
+        "{told}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// The same for words its filter stops: they stay out of the later prompts, which go through.
+#[test]
+fn a_prompt_the_provider_filters_does_not_end_the_session() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::status(
+            400,
+            r#"{"error":{"message":"stopped by our content filter"}}"#,
+        ),
+        Reply::text("Hello."),
+    ]);
+    let mut editor = Editor::start(&provider, dir.path());
+    editor.init(false);
+    let session = editor.session(dir.path());
+    let refused = ask(&mut editor, &session, "Something the filter stops");
+    assert!(refused["error"].is_object(), "{refused}");
+    let next = ask(&mut editor, &session, "Hi");
+    assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
+    let told = messages_of(&provider.requests()[1]);
+    assert!(
+        told.contains("refused this message") && !told.contains("the filter stops"),
+        "{told}"
+    );
+    assert_eq!(editor.finish(), Some(0));
+}
+
+/// A server that refuses the switch that turns thinking off is asked for the notes without it.
+#[test]
+fn notes_come_from_a_server_that_refuses_the_thinking_switch() {
+    let dir = project();
+    let provider = MockProvider::start(vec![
+        Reply::status(400, TOO_LONG),
+        Reply::status(400, r#"{"error":{"message":"unknown field"}}"#),
+        Reply::text("NOTES: written without the switch"),
+        Reply::text("Hello."),
+    ]);
+    let mut editor = Editor::with_env(&provider, dir.path(), &["-p", "vllm"], &[]);
+    editor.init(false);
+    let session = editor.session(dir.path());
+    ask(&mut editor, &session, "First question");
+    let next = ask(&mut editor, &session, "Hi");
+    assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
+    let requests = provider.requests();
+    assert_ne!(requests[1], requests[2], "it was asked the same way again");
+    assert_eq!(requests[1]["messages"], requests[2]["messages"]);
+    assert!(messages_of(&requests[3]).contains("NOTES: written without the switch"));
     assert_eq!(editor.finish(), Some(0));
 }

@@ -74,6 +74,24 @@ fn code_unit(digits: &str) -> u16 {
     value.trunc().rem_euclid(65536.0) as u16
 }
 
+/// The part with its elements named as if they had no prefix, when its first element has one: `<x:row>` reads `<row>`.
+pub(crate) fn without_root_prefix(xml: String) -> String {
+    static ROOT: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"<([A-Za-z_][\w.-]*):[A-Za-z_]").ok());
+    static FIRST: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"<[A-Za-z_]").ok());
+    let first = FIRST.as_ref().and_then(|regex| regex.find(&xml));
+    let prefix = first.and_then(|first| {
+        let root = ROOT.as_ref()?.captures_at(&xml, first.start())?;
+        (root.get(0)?.start() == first.start()).then(|| root[1].to_owned())
+    });
+    match prefix {
+        Some(prefix) => xml
+            .replace(&format!("<{prefix}:"), "<")
+            .replace(&format!("</{prefix}:"), "</"),
+        None => xml,
+    }
+}
+
 /// The text of every `text_tag` element in order, with `break_tag` standing for a line break.
 pub fn xml_to_text(xml: &str, text_tag: &str, break_tag: &str) -> Result<String, OfficeError> {
     let pattern = format!(

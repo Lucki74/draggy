@@ -4,6 +4,7 @@ import {
   addItem,
   currentItem,
   describeEdit,
+  followStep,
   isFinished,
   moveItem,
   parsePlan,
@@ -160,5 +161,24 @@ describe("telling the model it changed", () => {
 
   it("says plainly when the user threw the plan away", () => {
     expect(describeEdit([])).toMatch(/cleared/i);
+  });
+});
+
+describe("following a step through a plan written again", () => {
+  const plan = (steps: string) => parsePlan(steps.split(" ").join("\n"));
+
+  it.each([
+    ["the same words elsewhere", "a b c", "c a b", 1, 2],
+    ["new words in the same place", "a b c", "a x c", 1, 1],
+    ["new words and a step added further up", "a b c", "y a x c", 1, 2],
+    ["every step in new words", "a b c", "x y z", 1, 1],
+    ["the second of two alike", "a a b", "x a a b", 1, 2],
+    ["taken out", "a b c", "a c", 1, null],
+    ["taken out at the end", "a b c", "a b", 2, null],
+    ["taken out with new words beside it", "a b c", "a x", 1, null],
+    ["new words and a step added right beside it", "a b c", "a x y c", 1, null],
+    ["taken out while another took its place", "a b c d", "a d c", 1, null],
+  ])("%s", (_name, before, after, index, expected) => {
+    expect(followStep(plan(before), plan(after), index)).toBe(expected);
   });
 });

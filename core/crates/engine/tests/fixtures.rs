@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Mutex;
+use std::time::{Duration, UNIX_EPOCH};
 
 use draggy_engine::binary_manager::{
     Asset, GpuProfile, RUNNER_TABLE, RunnerOptions, RunnerSpec, build_number,
@@ -852,6 +853,10 @@ fn run_draft_stats(input: &Value) -> Value {
     if !input["initial"].is_null() {
         fs::write(&stats, input["initial"].to_string()).expect("initial stats");
     }
+    let at = |seconds: &Value| {
+        let seconds = seconds.as_u64().or(input["now"].as_u64());
+        UNIX_EPOCH + Duration::from_secs(seconds.unwrap_or(0))
+    };
     for step in input["ops"].as_array().map_or(&[][..], Vec::as_slice) {
         let model = PathBuf::from(text(&step["model"]));
         match step["op"].as_str().unwrap_or_default() {
@@ -863,11 +868,16 @@ fn run_draft_stats(input: &Value) -> Value {
                     accepted: int(&step["accepted"]) as u64,
                     generated: int(&step["generated"]) as u64,
                 },
+                at(&step["at"]),
             ),
             _ => record_refusal(dir.path(), &model),
         }
     }
-    let settings = draft_settings(Some(dir.path()), Path::new(&text(&input["model"])));
+    let settings = draft_settings(
+        Some(dir.path()),
+        Path::new(&text(&input["model"])),
+        at(&input["now"]),
+    );
     let stored = fs::read_to_string(&stats)
         .ok()
         .and_then(|saved| serde_json::from_str::<Value>(&saved).ok());

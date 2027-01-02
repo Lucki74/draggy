@@ -31,7 +31,7 @@ pub use config::{
 pub use lifecycle::PreviousRun;
 pub use ring::Ring;
 pub use sanitize::ErrorInfo;
-pub use scrub::{scrub_paths, scrub_secrets};
+pub use scrub::{is_secret_key, scrub_home_folders, scrub_paths, scrub_secrets};
 pub use stats::Stat;
 pub use thresholds::ipc_slow_ms;
 

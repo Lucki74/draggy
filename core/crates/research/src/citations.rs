@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use draggy_js::words::{word_count, word_parts};
 use serde::{Deserialize, Serialize};
 
 use crate::normalize::{STOP_WORDS, normalise_for_match, truncate_chars};
@@ -35,41 +36,47 @@ fn split_words(normalised: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Shorter quotes stand on many pages by chance, so they prove nothing.
+fn is_long_enough(quote: &str) -> bool {
+    word_count(&normalise_for_match(quote)) >= MIN_QUOTE_WORDS
+}
+
 /// True when the quote appears verbatim in the page as whole words after normalisation.
 pub fn quote_appears(quote: &str, page: &str) -> bool {
-    let needle = normalise_for_match(quote);
-    if split_words(&needle).len() < MIN_QUOTE_WORDS {
-        return false;
-    }
     // Space padding stops a short quote from matching inside a longer word.
-    format!(" {} ", normalise_for_match(page)).contains(&format!(" {needle} "))
+    let padded = |text| format!(" {} ", word_parts(&normalise_for_match(text)).join(" "));
+    is_long_enough(quote) && padded(page).contains(&padded(quote))
 }
 
 /// The longest contiguous run of quote words found in the page, as a share of the quote.
 pub fn best_match_ratio(quote: &str, page: &str) -> f64 {
     const MAX_QUOTE_CHARS: usize = 4_000;
     let normal_quote = normalise_for_match(truncate_chars(quote, MAX_QUOTE_CHARS));
-    let quote_words = split_words(&normal_quote);
+    let quote_words = word_parts(&normal_quote);
     if quote_words.is_empty() {
         return 0.0;
     }
     // Capped so a huge scraped page cannot make the quadratic scan run for seconds.
     let normal_page = normalise_for_match(truncate_chars(page, MAX_PAGE_CHARS));
-    let page_words = split_words(&normal_page);
-    let mut previous = vec![0u32; page_words.len() + 1];
-    let mut current = vec![0u32; page_words.len() + 1];
-    let mut best = 0u32;
-    for word in &quote_words {
-        current.fill(0);
-        for j in 1..=page_words.len() {
-            if *word == page_words[j - 1] {
-                current[j] = previous[j - 1] + 1;
-                best = best.max(current[j]);
-            }
-        }
-        std::mem::swap(&mut previous, &mut current);
+    let mut places: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (place, word) in quote_words.iter().enumerate() {
+        places.entry(word).or_default().push(place);
     }
-    f64::from(best) / quote_words.len() as f64
+    // For the page word at hand, each place it has in the quote with the length of the run that ends there.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut best = 0;
+    for word in word_parts(&normal_page) {
+        let mut before = std::mem::take(&mut runs).into_iter().peekable();
+        for &place in places.get(word).into_iter().flatten() {
+            while before.next_if(|(earlier, _)| earlier + 1 < place).is_some() {}
+            let run = before
+                .next_if(|(earlier, _)| earlier + 1 == place)
+                .map_or(1, |(_, length)| length + 1);
+            best = best.max(run);
+            runs.push((place, run));
+        }
+    }
+    best as f64 / quote_words.len() as f64
 }
 
 /// Verified when the quote appears verbatim, near when most of its words do, otherwise unverified.
@@ -77,7 +84,7 @@ pub fn judge_citation(quote: &str, page: &str, near_threshold: f64) -> CitationV
     if quote_appears(quote, page) {
         return CitationVerdict::Verified;
     }
-    if split_words(&normalise_for_match(quote)).len() < MIN_QUOTE_WORDS {
+    if !is_long_enough(quote) {
         return CitationVerdict::Unverified;
     }
     if best_match_ratio(quote, page) >= near_threshold {
@@ -148,12 +155,7 @@ pub struct ReportSentence {
 impl ReportSentence {
     /// A sentence that states something a source should back: long enough, and not a question or a list lead-in.
     pub fn is_factual(&self) -> bool {
-        let words = self
-            .text
-            .split_whitespace()
-            .filter(|word| word.chars().any(char::is_alphanumeric))
-            .count();
-        words >= MIN_FACT_WORDS && !self.text.ends_with(['?', ':'])
+        word_count(&self.text) >= MIN_FACT_WORDS && !self.text.ends_with(['?', ':', '？', '：'])
     }
 }
 
@@ -276,7 +278,8 @@ fn sentences_of(unit: &str, sentences: &mut Vec<ReportSentence>) {
                 while let Some(character) = characters.next() {
                     text.push(character);
                     let ends = matches!(character, '.' | '!' | '?')
-                        && characters.peek().is_none_or(|next| next.is_whitespace());
+                        && characters.peek().is_none_or(|next| next.is_whitespace())
+                        || matches!(character, '。' | '！' | '？');
                     if ends {
                         close_sentence(sentences, &mut text, &mut refs);
                     }

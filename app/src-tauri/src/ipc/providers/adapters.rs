@@ -9,38 +9,59 @@ use draggy_diagnostics::Diagnostics;
 use draggy_providers::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, Method, TransportError,
 };
-use draggy_providers::registry::{Keystore, KvStore};
-use draggy_storage::Storage;
+use draggy_providers::registry::{Keystore, KvStore, Unread};
+use draggy_storage::{Storage, StorageError};
+use draggy_web::proxy::Clients;
+use futures_util::stream::{self, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::json;
 use tauri::AppHandle;
 
-use crate::ipc::web::keys::with_store;
+use crate::ipc::aside::PROVIDERS;
+use crate::ipc::web::keys::{forget, save_under, with_store};
 
 const FIELD: &str = "apiKey";
+/// The most requests of one batch under way together.
+const AT_ONCE: usize = 8;
 
-/// The registry's records, kept under one kv key. Without an open database nothing is kept.
+/// The registry's records, kept under one kv key. Without an open database nothing is known about them.
 pub struct AppKv {
     pub storage: Option<Arc<Storage>>,
     pub diag: Option<Arc<Diagnostics>>,
 }
 
+impl AppKv {
+    fn warn(&self, message: &str, error: &StorageError) {
+        if let Some(diag) = &self.diag {
+            let data = json!({ "error": error.to_string() });
+            diag.warn("providers.kv", message, Some(data));
+        }
+    }
+}
+
 impl KvStore for AppKv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.storage.as_ref()?.get_value(key).ok().flatten()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        let storage = self.storage.as_ref().ok_or(Unread)?;
+        let read = if key == PROVIDERS.key {
+            PROVIDERS.read(storage)
+        } else {
+            storage.get_value(key)
+        };
+        read.map_err(|error| {
+            self.warn("provider records not read", &error);
+            Unread
+        })
     }
 
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         let Some(storage) = &self.storage else {
-            return;
+            return false;
         };
-        if let (Err(error), Some(diag)) = (storage.set_value(key, value), &self.diag) {
-            diag.warn(
-                "providers.kv",
-                "provider records not saved",
-                Some(json!({ "error": error.to_string() })),
-            );
+        let saved = storage.set_value(key, value);
+        if let Err(error) = &saved {
+            self.warn("provider records not saved", error);
         }
+        saved.is_ok()
     }
 }
 
@@ -50,8 +71,9 @@ pub struct AppKeys {
 }
 
 impl Keystore for AppKeys {
+    /// Also false while the saved keys cannot be read, so a new key never takes the place of one that was not seen.
     fn available(&self) -> bool {
-        with_store(&self.app, |_| ()).is_some()
+        with_store(&self.app, |store| store.read().is_ok()).unwrap_or(false)
     }
 
     fn get(&self, owner: &str) -> Option<String> {
@@ -62,14 +84,13 @@ impl Keystore for AppKeys {
 
     fn set(&mut self, owner: &str, key: Option<&str>) -> bool {
         // An empty value removes the field, which is how the keystore forgets a key.
-        with_store(&self.app, |store| {
+        save_under(&self.app, owner, |store| {
             store.set(owner, FIELD, key.unwrap_or("")).is_ok()
         })
-        .unwrap_or(false)
     }
 
-    fn remove(&mut self, owner: &str) {
-        let _ = with_store(&self.app, |store| store.delete(owner));
+    fn remove(&mut self, owner: &str) -> bool {
+        forget(&self.app, owner)
     }
 }
 
@@ -80,20 +101,27 @@ pub struct AppHttp;
 /// How long opening a connection may take, from the name lookup to the end of the TLS handshake.
 const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        draggy_web::tls::platform_roots(reqwest::Client::builder())
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CONNECT_LIMIT)
-            .build()
-            .unwrap_or_default()
-    })
+fn client(url: &str) -> &'static reqwest::Client {
+    static CLIENTS: OnceLock<Clients> = OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| {
+        Clients::new(|| {
+            draggy_web::tls::platform_roots(reqwest::Client::builder())
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(CONNECT_LIMIT)
+        })
+        .unwrap_or_default()
+    });
+    clients.for_url(url)
 }
 
 impl HttpClient for AppHttp {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         tauri::async_runtime::block_on(send_async(request.clone()))
+    }
+
+    fn send_all(&self, requests: Vec<HttpRequest>) -> Vec<Result<HttpResponse, TransportError>> {
+        let answers = stream::iter(requests).map(send_async).buffered(AT_ONCE);
+        tauri::async_runtime::block_on(answers.collect())
     }
 
     /// Returns once the head is in; the body is read chunk by chunk as it arrives.
@@ -211,7 +239,7 @@ async fn start_async(request: HttpRequest) -> Result<reqwest::Response, Transpor
         Method::Get => reqwest::Method::GET,
         Method::Post => reqwest::Method::POST,
     };
-    let mut builder = client()
+    let mut builder = client(&request.url)
         .request(method, &request.url)
         .headers(header_map(&request.headers)?);
     if let Some(body) = request.body {
@@ -275,6 +303,9 @@ fn refused(message: &str) -> TransportError {
 mod tests {
     use super::*;
 
+    use draggy_providers::catalog::Catalog;
+    use draggy_providers::registry::{AddArgs, LIST_UNREAD, Registry};
+
     #[test]
     fn accepts_plain_headers_and_refuses_bad_names() {
         let mut ok = BTreeMap::new();
@@ -299,21 +330,99 @@ mod tests {
     }
 
     #[test]
-    fn kv_round_trips_and_forgets_without_a_database() {
+    fn kv_round_trips_and_is_not_empty_without_a_database() {
         let dir = tempfile::tempdir().expect("tempdir");
         let storage = Storage::open(dir.path()).expect("open");
         let mut kv = AppKv {
             storage: Some(Arc::new(storage)),
             diag: None,
         };
-        kv.set("providers", "[]");
-        assert_eq!(kv.get("providers").as_deref(), Some("[]"));
+        assert_eq!(kv.get("providers"), Ok(None));
+        assert!(kv.set("providers", "{}"));
+        assert_eq!(kv.get("providers"), Ok(Some("{}".to_owned())));
 
-        let closed = AppKv {
+        let mut closed = AppKv {
             storage: None,
             diag: None,
         };
-        assert_eq!(closed.get("providers"), None);
+        assert_eq!(closed.get("providers"), Err(Unread));
+        assert!(!closed.set("providers", "{}"));
+    }
+
+    /// The registry on a real database, with a second connection that can make the saved list unreadable.
+    fn on_disk() -> (tempfile::TempDir, Arc<Storage>, rusqlite::Connection) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Arc::new(Storage::open(dir.path()).expect("open"));
+        let other = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("other");
+        (dir, db, other)
+    }
+
+    struct NoKeys;
+
+    impl Keystore for NoKeys {
+        fn available(&self) -> bool {
+            true
+        }
+        fn get(&self, _owner: &str) -> Option<String> {
+            None
+        }
+        fn set(&mut self, _owner: &str, _key: Option<&str>) -> bool {
+            true
+        }
+        fn remove(&mut self, _owner: &str) -> bool {
+            true
+        }
+    }
+
+    fn registry(db: &Arc<Storage>) -> Registry<AppKv, NoKeys> {
+        let kv = AppKv {
+            storage: Some(Arc::clone(db)),
+            diag: None,
+        };
+        Registry::new(kv, NoKeys, Catalog::bundled())
+    }
+
+    fn adding(provider_type: &str) -> AddArgs {
+        AddArgs {
+            provider_type: provider_type.to_owned(),
+            ..AddArgs::default()
+        }
+    }
+
+    #[test]
+    fn a_provider_list_that_could_not_be_read_once_keeps_its_providers() {
+        let (_dir, db, other) = on_disk();
+        registry(&db).add(adding("openai")).expect("added");
+        // As bytes the value cannot be read as text, while a save would still go through.
+        let keep_as = |kind: &str| {
+            let change = format!("UPDATE kv SET value = CAST(value AS {kind})");
+            other.execute_batch(&change).expect("changed");
+        };
+
+        keep_as("BLOB");
+        let refused = registry(&db).add(adding("ollama"));
+        assert_eq!(refused.expect_err("refused").0, LIST_UNREAD);
+        assert!(registry(&db).list().is_err());
+        keep_as("TEXT");
+
+        registry(&db).add(adding("ollama")).expect("added");
+        for id in ["openai", "ollama"] {
+            assert!(registry(&db).get(id).is_some(), "{id} is gone");
+        }
+    }
+
+    #[test]
+    fn a_damaged_provider_list_is_kept_and_a_new_one_is_started() {
+        let (dir, db, _other) = on_disk();
+        db.set_value(PROVIDERS.key, "{\"instances\":[{")
+            .expect("damaged");
+
+        registry(&db).add(adding("ollama")).expect("added");
+
+        let kept = PROVIDERS.kept(dir.path()).expect("kept");
+        let text = std::fs::read_to_string(kept).expect("file");
+        assert_eq!(text, "{\"instances\":[{");
+        assert_eq!(registry(&db).list().expect("read").len(), 1);
     }
 
     /// Reads the request head, then writes a chunked response's head and first chunk.
@@ -351,6 +460,44 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_goes_out_side_by_side_and_comes_back_in_order() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        // Answers nobody until all three have asked, so one request at a time would run out of time.
+        let server = std::thread::spawn(move || {
+            let mut waiting = Vec::new();
+            while waiting.len() < 3 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).expect("request");
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let path = head.split(' ').nth(1).expect("path").to_owned();
+                waiting.push((stream, path));
+            }
+            for (mut stream, path) in waiting.into_iter().rev() {
+                let length = path.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{path}"
+                )
+                .expect("write");
+            }
+        });
+        let requests = ["a", "b", "c"].map(|name| HttpRequest {
+            timeout_ms: Some(3000),
+            ..get(format!("http://{address}/{name}"))
+        });
+        let bodies: Vec<String> = AppHttp
+            .send_all(requests.to_vec())
+            .into_iter()
+            .map(|answer| answer.expect("answered").body)
+            .collect();
+        assert_eq!(bodies, ["/a", "/b", "/c"]);
+        server.join().expect("server");
+    }
+
+    #[test]
     fn streams_the_first_chunk_before_the_upstream_finishes() {
         use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -378,6 +525,24 @@ mod tests {
         );
         assert_eq!(body.next_chunk().expect("end"), None);
         server.join().expect("server");
+    }
+
+    #[test]
+    fn a_provider_on_this_computer_is_reached_without_the_proxy() {
+        // Nobody listens on port 1, so a request to this proxy fails.
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .arg("streams_the_first_chunk_before_the_upstream_finishes")
+            .env("HTTP_PROXY", "http://127.0.0.1:1")
+            .env("http_proxy", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .expect("the child runs");
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
     }
 
     /// Answers with a head, or not even that, and then stays silent, as a local engine does during a long prefill.

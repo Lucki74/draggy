@@ -5,7 +5,16 @@ import ExtensionsPanel from "../extensions/ExtensionsPanel";
 import SkillsTab from "../extensions/SkillsTab";
 import RemoteServers from "../extensions/RemoteServers";
 import McpPanel from "../settings/McpPanel";
+import { setUiLanguage } from "../i18n";
+import { BACKEND_ERRORS } from "../backendErrors";
 import { translations } from "../translations";
+import { ES } from "../extensions/descriptions.es";
+import { FR } from "../extensions/descriptions.fr";
+import { RU } from "../extensions/descriptions.ru";
+import servers from "../../../core/crates/mcp/data/catalogue.json";
+import type { McpCatalogueEntry } from "../types";
+
+const catalogue = servers as unknown as McpCatalogueEntry[];
 
 /** The extensions screen: a remote server is labelled before it is switched on, and switches are
  * global, the same for Chat and every project. */
@@ -51,6 +60,7 @@ function stubBridge(overrides: Record<string, unknown> = {}) {
 
 afterEach(() => {
   cleanup();
+  setUiLanguage("en");
   vi.unstubAllGlobals();
 });
 
@@ -156,6 +166,34 @@ describe("the skills list", () => {
     expect(screen.getByText("3 of 4 switched on")).toBeTruthy();
   });
 
+  it("switches back and says so when a switch could not be saved", async () => {
+    const { setEnabled } = stubSkills();
+    setEnabled.mockResolvedValueOnce({ success: false, error: "Draggy could not save the skill switch." } as never);
+    await show();
+    const [first] = screen.getAllByRole("switch");
+    const before = first.getAttribute("aria-checked");
+
+    await act(async () => first.click());
+
+    expect(first.getAttribute("aria-checked")).toBe(before);
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillNotSaved"));
+  });
+
+  it("says that the switches cannot be read, and shows them once they are", async () => {
+    stubSkills();
+    const list = vi.fn(async () => ({ success: true, skills: SHELF }));
+    list.mockResolvedValueOnce({ success: true, skills: SHELF, problem: "Draggy could not read which skills are on, so they stay off for now. Try again." } as never);
+    Object.assign(window.draggy!.skills, { list });
+    await show();
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillsUnread"));
+    expect(screen.queryAllByRole("switch")).toHaveLength(0);
+
+    await act(async () => screen.getByRole("button", { name: t("retry") }).click());
+
+    expect(screen.getAllByRole("switch")).toHaveLength(SHELF.length);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("does not show mode tag badges on skills", async () => {
     stubSkills();
     await show();
@@ -203,6 +241,97 @@ describe("the skills list", () => {
     expect(screen.getByText("Steps for dockerfile.")).toBeTruthy();
     expect(screen.getByText("checklist.md")).toBeTruthy();
     expect(setEnabled).not.toHaveBeenCalled();
+  });
+
+  /** One of the user's own skills, opened with the pencil. */
+  async function openForEditing(answer: unknown, saved: unknown = { success: true, id: "invoices" }) {
+    stubSkills();
+    const bridge = window.draggy!.skills;
+    const save = vi.fn(async () => saved);
+    Object.assign(bridge, { forEditing: vi.fn(async () => answer), save });
+    await show();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Edit skill: Invoices" })));
+    return { bridge, save };
+  }
+
+  const text = "---\nname: Our Invoices\ndescription: Ours.\nlicense: MIT\n---\n\n" + "x".repeat(30_000);
+  const whole = { success: true, skill: { description: "Ours.", body: "x".repeat(30_000), text } };
+
+  it("edits the whole skill and hands back the file it opened", async () => {
+    const { bridge, save } = await openForEditing(whole);
+    expect(bridge.forEditing).toHaveBeenCalledWith("invoices");
+
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Our invoices." } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+
+    expect(save).toHaveBeenCalledWith({
+      name: "invoices",
+      description: "Our invoices.",
+      body: "x".repeat(30_000),
+      opened: text,
+    });
+  });
+
+  it("keeps the typed text on screen when the file changed meanwhile", async () => {
+    const error = Object.keys(BACKEND_ERRORS).find((sentence) => BACKEND_ERRORS[sentence] === "backendSkillChanged");
+    await openForEditing(whole, { success: false, error });
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Our invoices." } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillChanged"));
+    expect(screen.getByDisplayValue("Our invoices.")).toBeTruthy();
+  });
+
+  it("says why a skill cannot be opened", async () => {
+    await openForEditing({ success: false, error: "That skill could not be read." });
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillUnreadable"));
+    expect(screen.queryByTestId("skill-editor")).toBeNull();
+  });
+
+  it("notes that skills past 40 are passed by name only, and only when more than 40 are switched on", async () => {
+    const makeSkills = (count: number) =>
+      Array.from({ length: count }, (_, index) => {
+        const id = `skill-${String(index).padStart(2, "0")}`;
+        return {
+          id,
+          name: id,
+          description: "Does something.",
+          path: `C:\\skills\\${id}`,
+          source: "user" as const,
+          enabled: true,
+        };
+      });
+
+    const stubMany = (count: number) => {
+      vi.stubGlobal("window", {
+        draggy: {
+          skills: {
+            list: async () => ({ success: true, skills: makeSkills(count) }),
+            read: async () => ({ success: false }),
+            setEnabled: vi.fn(async () => ({ success: true })),
+            openFolder: async () => "",
+          },
+        },
+      });
+    };
+
+    const note = () => screen.queryByText(t("skillsOverCap").replace("{cap}", "40"));
+
+    stubMany(40);
+    await show();
+    expect(note()).toBeNull();
+
+    cleanup();
+    stubMany(41);
+    await show();
+    expect(note()).toBeTruthy();
+
+    await act(async () => fireEvent.click(screen.getByRole("switch", { name: "skill-00" })));
+    expect(note()).toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole("switch", { name: "skill-00" })));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search skills" }), { target: { value: "skill-00" } });
+    expect(note()).toBeTruthy();
   });
 });
 
@@ -342,6 +471,63 @@ describe("a server row", () => {
 
     expect(screen.getByText("Off", { selector: "span.tabular-nums" })).toBeTruthy();
   });
+
+  it("lets a server that is no longer offered be deleted", async () => {
+    const calls = stubBridge({
+      catalogue: async () => ({ success: true, servers: [{ ...github, retired: true }] }),
+    });
+
+    await act(async () => {
+      render(<McpPanel t={t} />);
+    });
+    expect(screen.getByText(/^No longer offered\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for GitHub" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+    });
+    expect(calls.find((call) => call.method === "forget")?.args).toEqual(["github", false]);
+  });
+
+  it("offers no deletion for a server that is still in the list", async () => {
+    stubBridge({ catalogue: async () => ({ success: true, servers: [github] }) });
+
+    await act(async () => {
+      render(<McpPanel t={t} />);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for GitHub" }));
+    expect(await screen.findByRole("menuitem", { name: "Package docs" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  });
+});
+
+describe("the text under a field", () => {
+  const hinted = catalogue.flatMap((entry) =>
+    entry.env.filter((field) => field.hint).map((field) => ({ entry, field, key: `mcp:${entry.id}.${field.key}` })),
+  );
+
+  it("exists in every language", () => {
+    expect(hinted.length).toBeGreaterThan(0);
+    for (const { key } of hinted) {
+      for (const table of [ES, FR, RU]) expect(table[key], key).toBeTruthy();
+    }
+  });
+
+  it.each(["en", "fr", "es", "ru"])("is shown in the user's language: %s", async (language) => {
+    const { entry, field, key } = hinted[0];
+    const words = (name: string) => translations[language][name] || name;
+    stubBridge({ catalogue: async () => ({ success: true, servers: [{ ...entry, docs: "" }] }) });
+    await act(async () => {
+      render(<McpPanel t={words} />);
+    });
+    fireEvent.click(screen.getByRole("switch", { name: entry.name }));
+
+    const hint = { en: field.hint, fr: FR[key], es: ES[key], ru: RU[key] }[language];
+    const input = screen.getByLabelText(field.label);
+    expect(document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent).toBe(hint);
+  });
 });
 
 describe("adding an npm server from the registry", () => {
@@ -380,6 +566,38 @@ describe("adding an npm server from the registry", () => {
       package: "@someone/weather-mcp",
       name: "Weather",
     });
+  });
+
+  const add = async (entry: object, config: object) => {
+    const calls = stubBridge({
+      config: async () => ({ success: true, config }),
+      search: async () => ({ success: true, entries: [entry] }),
+    });
+    render(<McpPanel t={t} />);
+    await act(async () => {});
+    fireEvent.change(screen.getByPlaceholderText("Search extensions"), { target: { value: "weather" } });
+    await act(async () => screen.getByRole("button", { name: "Search the registry" }).click());
+    await act(async () => screen.getByRole("button", { name: "Add" }).click());
+    return calls.find((call) => call.method === "save")?.args;
+  };
+  const KEY = { key: "WEATHER_KEY", label: "Key", required: true, secret: true };
+
+  it("saves which key a registry server needs, so that its row has a field for it", async () => {
+    const [id, saved] = (await add({ ...registryEntry, env: [KEY] }, {})) ?? [];
+    expect(id).toBe("weather");
+    expect(saved).toMatchObject({ args: [], envDeclarations: [KEY] });
+  });
+
+  it("teaches a server that is there already its fields, and leaves the rest of it alone", async () => {
+    const mine = {
+      enabled: true, name: "My weather", package: registryEntry.package, env: { WEATHER_KEY: "secret" }, arguments: {},
+      envDeclarations: [{ key: "MODE", label: "Mode" }],
+    };
+    const [id, saved] = (await add({ ...registryEntry, id: "com-someone-weather", env: [KEY] }, { "my-weather": mine })) ?? [];
+    expect(id).toBe("my-weather");
+    expect(saved).toMatchObject({ enabled: true, name: "My weather", env: mine.env, envDeclarations: [KEY, { key: "MODE", label: "Mode" }] });
+    // It has lost its arguments, and an empty list would say that there never were any.
+    expect((saved as { args?: string[] }).args).toBeUndefined();
   });
 
   it("surfaces a save failure instead of ignoring it", async () => {
@@ -424,12 +642,12 @@ describe("adding an npm server from the registry", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Actions for .*Weather/ })));
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
 
-    expect(calls).not.toContainEqual({ method: "forget", args: ["weather"] });
+    expect(calls).not.toContainEqual({ method: "forget", args: ["weather", false] });
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/Delete.*Weather.*\?/)).toBeTruthy();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Delete" })));
 
-    expect(calls).toContainEqual({ method: "forget", args: ["weather"] });
+    expect(calls).toContainEqual({ method: "forget", args: ["weather", false] });
   });
 
   it("does not offer a toggle to enable or disable interfaces", async () => {
@@ -459,6 +677,21 @@ describe("adding an npm server from the registry", () => {
 
     expect(screen.queryByText("Interfaces")).toBeNull();
     expect(screen.queryByText("Let this server answer with a small interface instead of text.")).toBeNull();
+  });
+
+  it("says in the user's language what a server is missing", async () => {
+    const env = [{ key: "KEY", label: "API key", secret: true, required: true }];
+    const server = (id: string) => ({ id, name: id, description: "", package: id, args: [], env });
+    stubBridge({
+      catalogue: async () => ({ success: true, servers: [server("failed"), server("waiting")] }),
+      config: async () => ({ config: { waiting: { enabled: true, env: {}, arguments: {} } } }),
+      running: async () => ({ success: true, servers: [{ id: "failed", status: "error", error: "Not configured yet: API key.", tools: [] }] }),
+    });
+    setUiLanguage("fr");
+    await act(async () => {
+      render(<McpPanel t={(key) => translations.fr[key]} />);
+    });
+    expect(screen.getAllByText("Pas encore configuré : API key.")).toHaveLength(2);
   });
 
   it("hides stale not configured error once the required secret is typed in", async () => {

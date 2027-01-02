@@ -3,7 +3,7 @@ import { useNow } from "../clock";
 import { Icon } from "../ui";
 import SiteBadge from "./SiteBadge";
 import { StepLine, linkClass } from "./StepLine";
-import { useViewOverride } from "./transcriptView";
+import { useRow } from "./transcriptView";
 import { fillComposer } from "./mentions";
 import { hostnameOf } from "../utils";
 import { swallowed } from "../logger";
@@ -210,17 +210,16 @@ function usePushedRun(run: ResearchRunView | undefined, open: boolean): Research
 /** A research run as one rail row: how far it got on the line, coverage under it, its questions and sources inside. */
 export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const run = usePushedRun(step.researchRun, !step.isComplete);
-  const [clicked, setClicked] = useViewOverride();
   const live = Boolean(run) && !step.isComplete && run!.endedAt === undefined;
 
   const now = useNow(live);
+  // The timeline under the card shows each step, so the question list opens only on a click.
+  const row = useRow("quiet");
 
   if (!run) return null;
   const elapsed = (run.endedAt ?? now) - run.startedAt;
   const read = run.sources.filter((source) => source.status === "read").length;
   const failed = run.sources.filter(isBad).length;
-  // The timeline under the card shows each step, so the question list opens only on a click.
-  const open = clicked ?? false;
   const notes = run.notes.filter((note) => note.verified !== false).length;
   const parts = [t(DEPTH_KEY[run.depth])];
   if (live) parts.push(`${clock(elapsed)} / ${clock(run.wallMs)}`);
@@ -234,11 +233,12 @@ export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string
   return (
     <div role="group" aria-label={t("researchRunTitle")}>
       <StepLine
+        row={row}
         verb={t(live ? "researchRunLive" : "researchRunDone")}
         target={parts.join(" · ")}
+        repeatTarget
         active={live}
-        open={open}
-        onToggle={() => setClicked(!open)}
+        whole
         hoverCaret
         actions={
           live && run.gathering ? (
@@ -250,7 +250,7 @@ export function ResearchRunCard({ step, t }: { step: SearchStep; t: (key: string
         details={<RunTree run={run} t={t} />}
         t={t}
       />
-      {!open && <Coverage run={run} />}
+      {row.depth === "line" && <Coverage run={run} />}
     </div>
   );
 }

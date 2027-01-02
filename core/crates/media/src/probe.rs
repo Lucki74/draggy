@@ -1,10 +1,11 @@
+use std::ffi::OsStr;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::run::output;
+use crate::run::{INPUT_LIMITS, output};
 use crate::{FfmpegPaths, MAX_DURATION_S, MediaError};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -23,7 +24,8 @@ pub struct VideoMeta {
 }
 
 pub async fn probe(paths: &FfmpegPaths, file: &Path) -> Result<VideoMeta, MediaError> {
-    let args = [
+    let mut args: Vec<&OsStr> = INPUT_LIMITS.map(OsStr::new).to_vec();
+    args.extend([
         "-v".as_ref(),
         "error".as_ref(),
         "-print_format".as_ref(),
@@ -31,7 +33,7 @@ pub async fn probe(paths: &FfmpegPaths, file: &Path) -> Result<VideoMeta, MediaE
         "-show_streams".as_ref(),
         "-show_format".as_ref(),
         file.as_os_str(),
-    ];
+    ]);
     let bytes = output(&paths.ffprobe, &args, PROBE_TIMEOUT).await?;
     let json: Value =
         serde_json::from_slice(&bytes).map_err(|error| MediaError::Probe(error.to_string()))?;

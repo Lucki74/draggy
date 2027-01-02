@@ -160,7 +160,7 @@ describe("the local API setting", () => {
     current = ON;
     await show();
 
-    const choice = screen.getByRole("button", { name: t("apiServerMode") });
+    const choice = screen.getByRole("combobox", { name: t("apiServerMode") });
     expect(choice.textContent).toContain(t("apiServerModeAgent"));
 
     fireEvent.click(choice);
@@ -169,7 +169,7 @@ describe("the local API setting", () => {
     });
 
     expect(configure).toHaveBeenCalledWith({ mode: "model" });
-    expect(screen.getByRole("button", { name: t("apiServerMode") }).textContent).toContain(t("apiServerModeModel"));
+    expect(screen.getByRole("combobox", { name: t("apiServerMode") }).textContent).toContain(t("apiServerModeModel"));
   });
 
   it("saves a server number on Enter and clamps it", async () => {
@@ -289,5 +289,60 @@ describe("the local API setting", () => {
       fireEvent.blur(input);
     });
     expect(configure).toHaveBeenCalledWith({ sampling: { temperature: null } });
+  });
+
+  it("says why a change was not saved, until the next one", async () => {
+    vi.useFakeTimers();
+    try {
+      current = { ...ON, running: false, error: "Port 11500 is already in use." };
+      await show();
+      configure.mockResolvedValueOnce({ ...current, saveError: "Draggy could not save the API server's settings." });
+      const mode = () => screen.getAllByRole("switch")[0];
+
+      await act(async () => {
+        fireEvent.click(mode());
+      });
+      expect(screen.getByRole("alert").textContent).toBe(t("backendApiNotSaved"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(status.mock.calls.length).toBeGreaterThan(1);
+      expect(screen.getByRole("alert").textContent).toBe(t("backendApiNotSaved"));
+
+      await act(async () => {
+        fireEvent.click(mode());
+      });
+      expect(screen.queryByRole("alert")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says that the settings cannot be read, and looks again by itself", async () => {
+    vi.useFakeTimers();
+    try {
+      current = { ...OFF, settingsError: "Draggy could not read the API server's settings. Try again." };
+      await show();
+      expect(screen.getByRole("alert").textContent).toBe(t("backendApiUnread"));
+
+      current = ON;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.getByText(ON.baseUrl)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says where damaged settings are kept", async () => {
+    const setAside = async () => ({ providers: [], mcp: [], settings: [], projects: [], apiServer: ["/data/api-server.json.unreadable-1"] });
+    Object.assign((window as unknown as { draggy: object }).draggy, { db: { setAside } });
+
+    await show();
+
+    expect(screen.getByText(/api-server\.json\.unreadable-1/)).toBeTruthy();
   });
 });

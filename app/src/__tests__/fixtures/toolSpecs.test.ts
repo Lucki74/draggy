@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
+import missing from "../../../../shared/fixtures/tools/missing-arguments.json";
 import { BUILTIN_TOOLS } from "../../tools/builtin";
 import { IMAGE_TOOLS } from "../../tools/image";
 import { MEMORY_TOOLS } from "../../tools/memory";
@@ -9,7 +10,7 @@ import { registerFileTools } from "../../tools/files";
 import { registerGitTools } from "../../tools/git";
 import { registerGithubTools } from "../../tools/github";
 import { PLAN_TOOLS } from "../../tools/plan";
-import { allTools, annotationsFor, registerTools } from "../../tools/registry";
+import { allTools, annotationsFor, missingArguments, registerTools } from "../../tools/registry";
 import { registerResearchTools } from "../../tools/research";
 import { registerTaskTools } from "../../tools/tasks";
 import { SKILL_TOOLS } from "../../tools/skills";
@@ -23,6 +24,7 @@ interface SharedSpec {
   type: "function";
   function: { name: string; description: string; parameters: unknown };
   annotations: Record<string, boolean>;
+  mayBeEmpty?: string[];
 }
 
 const GROUPS = [
@@ -95,7 +97,15 @@ describe("shared/tools group specs", () => {
           executes: Boolean(flags.executes),
           ...(flags.outsideSandbox ? { outsideSandbox: true } : {}),
         },
+        ...(spec.mayBeEmpty ? { mayBeEmpty: spec.mayBeEmpty } : {}),
       });
     },
   );
+});
+
+describe("missing arguments shared with the Rust tools", () => {
+  it.each(missing.cases.map((entry) => [entry.name, entry] as const))("%s", (_name, { input, expected }) => {
+    const spec = allTools().find((tool) => tool.name === input.tool);
+    expect(spec && missingArguments(spec, input.args)).toEqual(expected.missing);
+  });
 });

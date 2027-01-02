@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { setUiLanguage } from "../i18n";
 import ReactMarkdown from "react-markdown";
 import {
   DOCUMENT_REMARK_PLUGINS,
@@ -8,6 +11,8 @@ import {
   REHYPE_PLUGINS,
   REMARK_PLUGINS,
 } from "../chat/markdown";
+
+const css = readFileSync(join(__dirname, "..", "index.css"), "utf8");
 
 /** Exercises markdown rendering: GitHub alert callouts, document remark plugins, and sanitization. */
 
@@ -31,6 +36,17 @@ describe("Markdown alert callouts", () => {
     expect(screen.getByText("Warning")).toBeTruthy();
     expect(screen.getByText("Install from official sources only.")).toBeTruthy();
     expect(screen.queryByText(/\[!WARNING\]/)).toBeNull();
+  });
+
+  it("writes a callout's title in the language of the interface", () => {
+    setUiLanguage("fr");
+    render(
+      <ReactMarkdown remarkPlugins={DOCUMENT_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+        {"> [!WARNING]\n> Pas de panique."}
+      </ReactMarkdown>,
+    );
+    setUiLanguage("en");
+    expect(screen.getByText("Avertissement")).toBeTruthy();
   });
 
   it("renders NOTE, TIP, IMPORTANT, and CAUTION callouts", () => {
@@ -115,6 +131,27 @@ describe("Code in a reply", () => {
     expect(pills).toHaveLength(2);
     for (const pill of pills) expect(pill.className).toContain("bg-surface-raised");
     expect(screen.queryByText("Copy")).toBeNull();
+  });
+
+  it.each([
+    ["html", "html"],
+    ["HTML", "html"],
+    ["svg", "svg"],
+    ["xml", "xml"],
+    ["ts", "typescript"],
+  ])("names a %s fence %s and colours it", async (written, label) => {
+    const root = show(`\`\`\`${written}\n<b title="x">y</b>\n\`\`\``);
+    expect(blocks(root).map((block) => block.dataset.code)).toEqual([label]);
+    expect(within(root).getByText(label)).toBeTruthy();
+    await waitFor(() => expect(root.querySelectorAll("code span").length).toBeGreaterThan(2));
+  });
+
+  it("starts the first line of a block where the others start, since the padding of inline code stays out of it", () => {
+    const [, inline] = /^(\.markdown-body :not\(pre\) > code.*) \{$/m.exec(css) ?? [];
+    expect(inline).toBeTruthy();
+    const root = show("Run `npm ci`:\n\n```html\n<div>\n</div>\n```\n\n```\nplain\n```");
+    root.classList.add("markdown-body");
+    expect([...root.querySelectorAll(inline)].map((code) => code.textContent)).toEqual(["npm ci"]);
   });
 
   it("shows a fence still being written as a code block", () => {

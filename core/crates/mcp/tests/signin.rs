@@ -13,7 +13,7 @@ use draggy_mcp::net::{Http, NetError, Request, Response};
 use draggy_mcp::ports::{BoxFuture, Clock, MemoryVault, Ports, Provisioner, Vault};
 use draggy_mcp::provision::InstallCommand;
 use draggy_mcp::signin::{
-    Browser, Callback, Redirect, SignInRequest, refresh_tokens, sign_in, vault_key,
+    Browser, Callback, Redirect, SignInRequest, forget_sign_in, refresh_tokens, sign_in, vault_key,
 };
 use serde_json::{Value, json};
 use support::{FakeHttp, block_on, json_reply, reply};
@@ -153,16 +153,35 @@ impl Clock for FixedClock {
     }
 }
 
-fn ports(vault: &Arc<MemoryVault>) -> Ports {
-    let vault: Arc<dyn Vault> = vault.clone();
+fn ports<V: Vault + 'static>(vault: &Arc<V>) -> Ports {
     Ports {
-        vault,
+        vault: vault.clone(),
+        sign_outs: Arc::default(),
         provisioner: Arc::new(NoPackages),
         clock: Arc::new(FixedClock),
     }
 }
 
-fn stored(vault: &MemoryVault, id: &str) -> Value {
+/// A vault that holds what it is given but can save nothing.
+#[derive(Default)]
+struct FullDisk(MemoryVault);
+
+impl Vault for FullDisk {
+    fn get(&self, key: &str) -> Option<Value> {
+        self.0.get(key)
+    }
+
+    fn set(&self, key: &str, value: Value) -> bool {
+        self.0.set(key, value);
+        false
+    }
+
+    fn remove(&self, _key: &str) -> bool {
+        false
+    }
+}
+
+fn stored(vault: &dyn Vault, id: &str) -> Value {
     vault.get(&vault_key(id)).unwrap_or(Value::Null)
 }
 
@@ -202,7 +221,7 @@ fn a_sign_in_stores_the_tokens_and_logs_that_it_succeeded() {
     ));
 
     assert_eq!(outcome, Ok(()));
-    let record = stored(&vault, "docs");
+    let record = stored(vault.as_ref(), "docs");
     assert_eq!(record["access_token"], "at-1");
     assert_eq!(record["refresh_token"], "rt-1");
     assert_eq!(record["client_id"], "client-1");
@@ -256,7 +275,7 @@ fn a_redirect_with_another_state_is_refused_and_nothing_is_stored() {
         outcome,
         Err("That sign-in did not match this request.".to_owned())
     );
-    assert_eq!(stored(&vault, "docs"), Value::Null);
+    assert_eq!(stored(vault.as_ref(), "docs"), Value::Null);
     assert_eq!(redirect.closes(), 1);
     // No token request was made, only discovery and registration.
     assert!(
@@ -330,7 +349,7 @@ fn a_client_registered_for_the_same_redirect_is_reused_and_not_registered_again(
             .iter()
             .all(|request| request.url != "https://auth.example/auth/register")
     );
-    assert_eq!(stored(&vault, "docs")["client_id"], "client-0");
+    assert_eq!(stored(vault.as_ref(), "docs")["client_id"], "client-0");
 }
 
 #[test]
@@ -360,13 +379,49 @@ fn a_refresh_stores_the_new_token_and_keeps_the_old_refresh_token() {
     ));
 
     assert!(renewed);
-    let record = stored(&vault, "docs");
+    let record = stored(vault.as_ref(), "docs");
     assert_eq!(record["access_token"], "new");
     assert_eq!(record["refresh_token"], "rt-old");
     assert_eq!(record["client_secret"], "");
     // A 60 second lifetime less the minute of margin leaves no time at all.
     assert_eq!(record["expiresAt"], json!(1_000.0));
     assert!(lines.find("refreshed sign-in").is_some());
+}
+
+#[test]
+fn a_renewed_token_that_cannot_be_saved_is_used_and_logged_as_a_warning() {
+    let vault = Arc::new(FullDisk::default());
+    vault.set(
+        &vault_key("docs"),
+        json!({"access_token": "old", "refresh_token": "rt-old", "client_id": "client-1"}),
+    );
+    let http = FakeHttp::routes(
+        discovery(false)
+            .into_iter()
+            .chain([(
+                "https://auth.example/auth/token".to_owned(),
+                json_reply(&json!({"access_token": "new", "refresh_token": "rt-new"})),
+            )])
+            .collect(),
+    );
+    let lines = Lines::default();
+
+    let renewed = block_on(refresh_tokens(
+        &http,
+        &ports(&vault),
+        &lines,
+        "docs",
+        SERVER_URL,
+    ));
+
+    assert!(renewed);
+    assert_eq!(stored(vault.as_ref(), "docs")["refresh_token"], "rt-new");
+    let line = lines.find("refreshed sign-in").expect("a line");
+    assert_eq!(line["level"], "warn");
+    assert_eq!(
+        line["data"],
+        json!({"server": "docs", "transport": "http", "saved": false})
+    );
 }
 
 #[test]
@@ -394,7 +449,7 @@ fn a_refused_refresh_is_a_warning_and_the_old_record_stays() {
     ));
 
     assert!(!renewed);
-    assert_eq!(stored(&vault, "docs"), old);
+    assert_eq!(stored(vault.as_ref(), "docs"), old);
     let warning = lines
         .find("could not refresh sign-in")
         .unwrap_or_else(|| panic!("no warning in {:?}", lines.lines));
@@ -470,7 +525,7 @@ fn a_401_is_answered_by_one_refresh_and_the_call_is_sent_again_with_the_new_toke
             .headers
             .contains(&("Authorization".to_owned(), "Bearer new".to_owned()))
     );
-    assert_eq!(stored(&vault, "docs")["refresh_token"], "rt-2");
+    assert_eq!(stored(vault.as_ref(), "docs")["refresh_token"], "rt-2");
 }
 
 #[test]
@@ -535,8 +590,54 @@ fn a_sign_in_the_user_refuses_reports_the_refusal_and_closes_the_listener() {
     ));
 
     assert_eq!(outcome, Err("Sign-in was refused.".to_owned()));
-    assert_eq!(stored(&vault, "docs"), Value::Null);
+    assert_eq!(stored(vault.as_ref(), "docs"), Value::Null);
     assert_eq!(redirect.closes(), 1);
+}
+
+/// A browser whose user signs out while the sign-in page is open.
+struct SignsOut<'a>(&'a Ports);
+
+impl Browser for SignsOut<'_> {
+    fn open(&self, _url: &str) -> BoxFuture<'_, Result<(), String>> {
+        forget_sign_in(self.0, "docs");
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[test]
+fn a_sign_in_that_a_sign_out_overtook_saves_nothing_and_the_next_one_does() {
+    let vault = Arc::new(MemoryVault::default());
+    vault.set(
+        &vault_key("docs"),
+        json!({"access_token": "old", "client_id": "client-1", "redirect_uri": REDIRECT}),
+    );
+    let ports = ports(&vault);
+    let mut routes = discovery(true);
+    routes.push((
+        "https://auth.example/auth/register".to_owned(),
+        json_reply(&json!({"client_id": "client-2"})),
+    ));
+    routes.push((
+        "https://auth.example/auth/token".to_owned(),
+        json_reply(&json!({"access_token": "new"})),
+    ));
+    let http = FakeHttp::routes(routes);
+    let attempt = |browser: &dyn Browser| {
+        let redirect = FakeRedirect::answering("state-1");
+        let lines = Lines::default();
+        let request = sign_in_request("state-1");
+        block_on(sign_in(&http, &ports, &lines, &redirect, browser, request))
+    };
+
+    let overtaken = attempt(&SignsOut(&ports));
+    assert_eq!(
+        overtaken,
+        Err("The server was signed out before this was finished.".to_owned())
+    );
+    assert_eq!(stored(vault.as_ref(), "docs"), Value::Null);
+
+    assert_eq!(attempt(&FakeBrowser::default()), Ok(()));
+    assert_eq!(stored(vault.as_ref(), "docs")["access_token"], "new");
 }
 
 /// A client that only hands out the one meant for a sign-in.

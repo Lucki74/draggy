@@ -876,11 +876,23 @@ function withDrive(parts: string[]): string[] {
   return /^[a-z]$/.test(parts[at] ?? "") ? [`${parts[at]}:`, ...parts.slice(at + 1)] : parts;
 }
 
+/** The parts of a path on a share as "/server/share", also from its long form "\\\\?\\UNC\\server\\share". */
+const withShare = (parts: string[]) => (parts[2] === "unc" && Array.from(parts[1]).length === 1 ? ["", ...parts.slice(3)] : parts);
+
+/** A path without the first of two slashes, which a share has and a path in a command may have lost. */
+const oneSlash = (path: string) => (path.startsWith("//") ? path.slice(1) : path);
+
+/** The parts of a path a command names, written the way the rule's path is. */
+function partsLike(ruled: string, named: string): string[] {
+  const parts = partsOf(oneSlash(named));
+  if (ruled.startsWith("//")) return withShare(parts);
+  return onWindows(ruled) ? withDrive(parts) : parts;
+}
+
 /** Whether a path a command names is the rule's path or lies in it. A wildcard counts when it could stand for it. */
 export function namesPath(rule: string, named: string): boolean {
   const ruled = normalisePath(rule);
-  const asked = onWindows(ruled) ? withDrive(partsOf(named)) : partsOf(named);
-  return !!ruled && takesIn(ruled.split("/"), asked, (word, name) => standsFor(word, name, onWindows(ruled)));
+  return !!ruled && takesIn(oneSlash(ruled).split("/"), partsLike(ruled, named), (word, name) => standsFor(word, name, onWindows(ruled)));
 }
 
 /** Whether a folder a command takes away holds the rule's path. A "**" in a rule could be in any folder, so only what
@@ -888,10 +900,9 @@ export function namesPath(rule: string, named: string): boolean {
 export function holdsPath(rule: string, folder: string): boolean {
   const whole = normalisePath(rule);
   if (!whole) return false;
-  const parts = whole.split("/");
+  const parts = oneSlash(whole).split("/");
   const ruled = parts.includes("**") ? parts.slice(0, parts.indexOf("**")) : parts;
-  const written = partsOf(folder === "/" ? "" : folder);
-  const asked = onWindows(whole) ? withDrive(written) : written;
+  const asked = partsLike(whole, folder === "/" ? "" : folder);
   const same = (words: string[], start: number) => words.every((word, at) => standsFor(word, ruled[start + at], onWindows(whole)));
   const from = (start: number, words: string[]) => words.length > 0 && words.length <= ruled.length - start && same(words, start);
   if (from(0, asked)) return true;
@@ -927,6 +938,11 @@ export function withoutKeptText(command: string): string {
 /** Flags of "git log", "git diff" and "git show" that leave out what the files hold, and ones that change nothing. */
 const GIT_LISTS = /^--(stat|shortstat|numstat|name-only|name-status|quiet)$/;
 const GIT_PLAIN = /^(-\d+|-n|--(oneline|graph|all|decorate|cached|staged|no-merges|merges|first-parent|reverse|no-pager|abbrev-commit|follow)|--(max-count|since|until|after|before|author|grep|pretty|format|date)=.*)$/;
+
+/** Whether a command searches whole folders with a program that is asked about anyway, so only Smart mode needs to know. */
+export function searchesFolders(command: string): boolean {
+  return /(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[a-z]*grep\b[\s\S]*\s-(?:[a-z\d]*r|d\s*rec|-(?:rec|der|di[a-z]*[=\s]\s*rec))|git\b[\s\S]*\sgrep\b)/i.test(joinLines(command).replace(/["'\\^`]/g, ""));
+}
 
 /** Whether a command prints files its words do not name, as a search or a comparison does. */
 export function readsUnnamed(command: string): boolean {

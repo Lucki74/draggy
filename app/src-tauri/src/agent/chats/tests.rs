@@ -28,12 +28,12 @@ use super::super::{BrowserHooks, BuildParts, RunContext, events::KeptEvents};
 use super::*;
 use crate::ipc::files::{ChatFiles, Quiet, chat_dir, rooted};
 use crate::ipc::research::{LiveSlot, ResumedRun, Sessions};
+use crate::run_clock::RunClock;
 use crate::storage::checkpoints::{RecycleBin, Store};
 use draggy_agent::hook_runner::{HookRunner, HookSet};
 use draggy_agent::hooks::{HookEntry, HookEvent};
 use draggy_agent_tools::research::ResearchGroup;
 use draggy_research::normalize::read_plan;
-use draggy_research::ports::SystemClock;
 use draggy_research::session::ResearchSession;
 use draggy_research::store::SqliteResearchStore;
 use draggy_research::types::RunStatus;
@@ -42,6 +42,8 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Turns that start real hooks wait out the hooks' 60 s timeout, since a loaded Windows runner has taken over ten
 /// seconds to start a shell.
 const HOOK_WAIT: Duration = Duration::from_secs(60);
+/// For a test that makes hundreds of databases: on a busy disk a single write has taken 18 seconds.
+const DISK_WAIT: Duration = Duration::from_secs(60);
 const CHAT: &str = "chat-1";
 
 struct NoBrowser;
@@ -258,7 +260,7 @@ impl Launch for TestLaunch {
             if let Some(research) = research {
                 let slot = resumed.map_or(research.slot, ResumedRun::claim);
                 let group =
-                    ResearchGroup::new(SqliteResearchStore::new(research.storage), SystemClock)
+                    ResearchGroup::new(SqliteResearchStore::new(research.storage), RunClock)
                         .with_session(slot);
                 parts.tools = Box::new(registry(Some(run), &root).with_group(group));
             }
@@ -1137,6 +1139,8 @@ fn a_queue_survives_a_reopen() {
         chat_id: CHAT.to_owned(),
         content: "Later".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     let reopened = Harness::open(
@@ -1281,7 +1285,7 @@ fn a_note_sent_mid_turn_is_read_at_the_next_pass() {
         text_reply("Using 9090."),
     ]);
     harness.send("Pick a port");
-    harness.running();
+    harness.streaming();
     harness.until("the reply exists", |harness| {
         harness
             .stored()
@@ -1303,6 +1307,45 @@ fn a_note_sent_mid_turn_is_read_at_the_next_pass() {
         "{steps:?}"
     );
     assert!(harness.turns.snapshot().steers.is_empty());
+}
+
+#[test]
+fn a_plan_the_user_edits_mid_turn_is_not_written_over() {
+    let go = Arc::new(AtomicBool::new(false));
+    let steps = |port: &str| json!({ "steps": format!("[>] Change the port to {port}") });
+    let harness = Harness::new(vec![
+        call_reply("c1", "update_plan", &steps("8080")),
+        Answer::After(
+            Arc::clone(&go),
+            Box::new(call_reply("c2", "update_plan", &steps("8080"))),
+        ),
+        text_reply("Using 9090."),
+    ]);
+    harness.send("Pick a port");
+    let plan = |harness: &Harness| {
+        let state = harness.turns.lock();
+        let plan = state.manager.session(CHAT)?.plan.clone()?;
+        Some(plan[0]["text"].as_str()?.to_owned())
+    };
+    // The model is writing its second plan now.
+    harness.until("the second request is sent", |harness| {
+        harness.gateway.bodies().len() == 2
+    });
+    assert_eq!(plan(&harness).as_deref(), Some("Change the port to 8080"));
+    let edit = json!([{ "id": "step-1", "text": "Change the port to 9090", "status": "todo" }]);
+    let patch = ChatMetaPatch {
+        plan: Some(Some(edit)),
+        ..ChatMetaPatch::default()
+    };
+    assert!(harness.turns.patch_meta(CHAT, &patch).expect("patched"));
+    go.store(true, Ordering::SeqCst);
+    harness.ended(1);
+
+    assert_eq!(plan(&harness).as_deref(), Some("Change the port to 9090"));
+    let sent = harness.gateway.bodies().pop().expect("the last request");
+    let heard = sent["messages"].to_string();
+    assert!(heard.contains("The user edited the plan"), "{heard}");
+    assert!(heard.contains("[ ] Change the port to 9090"), "{heard}");
 }
 
 #[test]
@@ -1501,6 +1544,8 @@ fn a_column_context_ends_with_its_turn_before_the_queue_moves_on() {
         chat_id: CHAT.to_owned(),
         content: "And this".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     go.store(true, Ordering::SeqCst);
@@ -1668,7 +1713,7 @@ fn a_window_that_missed_a_part_hears_the_whole_reply_while_the_turn_waits() {
         Box::new(text_reply("Done.")),
     )]);
     harness.send("Hello");
-    harness.running();
+    harness.streaming();
     let run_id = harness.turns.lock().live.keys().next().cloned();
     let run_id = run_id.expect("a run");
     let reply = |content: &str| EventBody::Patch {
@@ -1735,6 +1780,7 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
                     model: MODEL.to_owned(),
                     budgets: None,
                     overridden: false,
+                    temporary: false,
                 },
                 None,
                 Arc::new(budget::TestMoney::default()),
@@ -1971,6 +2017,8 @@ fn a_quit_as_a_turn_ends_keeps_the_queued_message_exactly_once() {
         chat_id: CHAT.to_owned(),
         content: "Later".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
     // The window holds the chat as it was before the queued message was taken in, and its quit flush writes it.
@@ -2168,7 +2216,8 @@ fn every_stored_shape_either_keeps_every_field_through_a_send_or_is_refused_unto
             let Ok(chat) = serde_json::from_value::<draggy_storage::Chat>(value) else {
                 continue;
             };
-            let harness = Harness::new(vec![text_reply("Answer.")]);
+            let mut harness = Harness::new(vec![text_reply("Answer.")]);
+            harness.wait = DISK_WAIT;
             let Some(id) = chat.id.clone() else {
                 continue;
             };
@@ -2492,9 +2541,11 @@ fn queues_imported_after_the_owner_started_are_held_and_kept() {
     harness.run(TaskCommand::Stop {
         chat_id: CHAT.to_owned(),
     });
+    let file = json!({"name": "a.txt", "type": "text/plain", "content": "kept"});
     let item = StoredQueueItem {
         id: "q1".to_owned(),
         content: "From the web runtime".to_owned(),
+        attachments: Some(vec![file.clone()]),
         typed_text: None,
         agent: None,
     };
@@ -2509,13 +2560,18 @@ fn queues_imported_after_the_owner_started_are_held_and_kept() {
         chat_id: CHAT.to_owned(),
         content: "Typed here".to_owned(),
         attachments: None,
+        typed_text: None,
+        agent: None,
         title: String::new(),
     });
-    let stored: Vec<String> = harness.storage.load_queues().expect("queues")[CHAT]
+    let queues = harness.storage.load_queues().expect("queues");
+    let stored: Vec<&str> = queues[CHAT]
         .iter()
-        .map(|item| item.content.clone())
+        .map(|item| item.content.as_str())
         .collect();
     assert_eq!(stored, ["From the web runtime", "Typed here"]);
+    // The queue was written again with the second message, so its files went through the task manager.
+    assert_eq!(queues[CHAT][0].attachments, Some(vec![file]));
     harness.turns.flush();
     go.store(true, Ordering::SeqCst);
     harness.settled();
@@ -2680,7 +2736,7 @@ fn a_note_is_taken_back_by_its_words() {
         Box::new(text_reply("Done.")),
     )]);
     harness.send("Hello");
-    harness.running();
+    harness.streaming();
     for note in ["first", "second"] {
         harness.run(TaskCommand::Steer {
             chat_id: CHAT.to_owned(),
@@ -2909,7 +2965,7 @@ fn gathering_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
         .expect("plan");
     let mut session = ResearchSession::start(
         SqliteResearchStore::new(Arc::clone(storage)),
-        SystemClock,
+        RunClock,
         id,
         plan,
         None,
@@ -2922,14 +2978,10 @@ fn gathering_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
 
 /// How the run stands in its ledger, as the next launch reads it.
 fn ledger_status(storage: &Arc<Storage>, id: &str) -> RunStatus {
-    ResearchSession::resume(
-        SqliteResearchStore::new(Arc::clone(storage)),
-        SystemClock,
-        id,
-    )
-    .expect("ledger")
-    .run()
-    .status
+    ResearchSession::resume(SqliteResearchStore::new(Arc::clone(storage)), RunClock, id)
+        .expect("ledger")
+        .run()
+        .status
 }
 
 fn slot_is_empty(slot: &LiveSlot) -> bool {
@@ -3306,4 +3358,31 @@ fn a_resumed_turn_shows_the_research_card_first_and_its_stop_acts_on_the_run() {
     assert_eq!(saved[0].kind, "research_run", "{saved:?}");
     let shown = saved[0].extra["researchRun"]["gathering"].clone();
     assert_eq!(shown, json!(false), "the card shows the Stop took");
+}
+
+#[test]
+fn temporary_chat_never_writes_to_storage() {
+    let harness = Harness::new(vec![]);
+    let mut temp = ChatSession {
+        id: CHAT.to_owned(),
+        title: "Temporary".to_owned(),
+        workspace_id: None,
+        messages: vec![],
+        updated_at: 0.0,
+        is_generating: false,
+        is_out_of_context: false,
+        compaction: None,
+        plan: None,
+        out_of_context_info: None,
+        extra: Default::default(),
+    };
+    temp.extra.insert("temporary".to_owned(), json!(true));
+    assert!(is_temporary(&temp));
+    assert!(harness.turns.store(&temp, None, None).is_ok());
+    assert!(harness.storage.load_chat(CHAT).expect("read").is_none());
+    assert!(harness.storage.load_queues().expect("queues").is_empty());
+
+    let mut normal = temp;
+    normal.extra.insert("temporary".to_owned(), json!(false));
+    assert!(!is_temporary(&normal));
 }

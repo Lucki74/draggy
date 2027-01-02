@@ -1,9 +1,10 @@
 import type { ChatSession, McpServerConfig, PermissionMode, Recipe, RecipeServer } from "../types";
 import type { Routine } from "./store";
+import { shownQuestion } from "../chat/shownQuestion";
 
-/** The mode a recipe may carry. Turbo and Auto are never written into a file someone else will run. */
+/** The mode a recipe may carry. A mode that acts on its own is never written into a file someone else will run. */
 export function recipeMode(mode: PermissionMode): NonNullable<Recipe["permissionMode"]> {
-  return mode === "plan" || mode === "ask" ? mode : "acceptEdits";
+  return mode === "plan" ? mode : "ask";
 }
 
 /** A routine as a recipe: the one it came from when there is one, else its prompt and mode. */
@@ -15,7 +16,8 @@ export function recipeFromRoutine(routine: Routine): Recipe {
 /** A chat as a recipe: its first request becomes the prompt, in the mode the chat's project runs in. */
 export function recipeFromChat(session: ChatSession, mode: PermissionMode): Recipe | null {
   const first = session.messages.find((message) => message.role === "user");
-  const prompt = (first?.typedText ?? first?.content ?? "").trim();
+  const question = first && shownQuestion(first);
+  const prompt = (question?.typedText ?? question?.content ?? "").trim();
   if (!prompt) return null;
   return { draggyRecipe: 1, name: session.title.trim() || "Recipe", prompt, permissionMode: recipeMode(mode) };
 }

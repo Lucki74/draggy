@@ -48,7 +48,7 @@ pub struct GatewayModelClient {
     pub serve: Serve,
     pub port: EnginePort,
     pub cancel: CancelSignal,
-    /// Sampling settings sent in `options` beside the window, such as `temperature`.
+    /// Sampling settings added to the request body, such as `temperature`.
     pub sampling: Map<String, Value>,
     pub errors: ErrorText,
 }
@@ -99,6 +99,9 @@ impl ModelClient for GatewayModelClient {
         });
         if !is_remote(&request.model) {
             body["cache_prompt"] = json!(true);
+            // The limit above has no room for a model that reasons first.
+            body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+            body["thinking_budget_tokens"] = json!(0);
         }
         let mut reply = self.send(body.to_string())?;
         if reply.status(&self.cancel)? != 200 {
@@ -320,7 +323,6 @@ pub fn chat_body(request: &ChatRequest, sampling: &Map<String, Value>) -> Value 
     let mut options = Map::new();
     options.insert("num_ctx".to_owned(), json!(request.num_ctx));
     options.insert("num_predict".to_owned(), json!(-1));
-    options.extend(sampling.clone());
     let mut body = json!({
         "model": engine_model_name(&request.model),
         "stream": true,
@@ -328,6 +330,10 @@ pub fn chat_body(request: &ChatRequest, sampling: &Map<String, Value>) -> Value 
         "options": options,
         "messages": request.messages.iter().map(llama_message).collect::<Vec<_>>(),
     });
+    // llama-server reads sampling at the top level and ignores `options`.
+    for (key, value) in sampling {
+        body[key.as_str()] = value.clone();
+    }
     if !remote {
         body["cache_prompt"] = json!(true);
         body["return_progress"] = json!(true);
@@ -338,6 +344,9 @@ pub fn chat_body(request: &ChatRequest, sampling: &Map<String, Value>) -> Value 
         if remote && let Some(level) = &request.thinking_level {
             body["thinking_level"] = json!(level);
         }
+    }
+    if let Some(budget) = request.thinking_budget {
+        body["thinking_budget_tokens"] = json!(budget);
     }
     if let Some(tools) = &request.tools {
         body["tools"] = json!(tools);

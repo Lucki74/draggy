@@ -22,7 +22,6 @@ export const COMMAND_FOLDER = ".draggy/commands";
 export const AGENT_FOLDER = ".draggy/agents";
 /** Anything larger is not a prompt anyone meant to send. */
 export const MAX_CUSTOM_FILE_BYTES = 64 * 1024;
-export const MAX_CUSTOM_ARGS_BYTES = 8 * 1024;
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -102,7 +101,6 @@ export function expandCustomCommand(input: string, commands: CustomCommand[]): s
   if (!command) return input;
 
   const args = (match[2] ?? "").trim();
-  if (new TextEncoder().encode(args).length > MAX_CUSTOM_ARGS_BYTES) return input;
   const rendered = renderCustomBody(command.body, args);
   if (command.kind === "agent") {
     return `Work as the agent "${command.id}" for this request. Its instructions follow.\n\n${rendered}`;

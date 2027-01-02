@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import Sidebar, { type SidebarProps } from "../app/Sidebar";
 import { arrangeSessions } from "../app/sessionView";
 import { translations } from "../translations";
+import { escapeIsFree, registerOverlay } from "../ui/overlays";
 import type { ChatSession, Workspace } from "../types";
 
 /** The session list works from the keyboard, and deleting asks first. */
@@ -64,6 +65,53 @@ describe("the session list", () => {
     fireEvent.keyDown(row("Second"), { key: "End" });
     expect(document.activeElement).toBe(row("Third"));
     expect(row("Third").tabIndex).toBe(0);
+  });
+
+  it("opens the chat above or below with Alt and an arrow, unless a field with text has the keys", () => {
+    const onSelectChat = vi.fn();
+    show({ currentChatId: "s2", onSelectChat });
+
+    fireEvent.keyDown(row("Second"), { key: "ArrowUp", altKey: true });
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(onSelectChat.mock.calls).toEqual([["s1"], ["s3"]]);
+
+    const field = document.body.appendChild(document.createElement("textarea"));
+    field.value = "a draft";
+    fireEvent.keyDown(field, { key: "ArrowUp", altKey: true });
+    expect(onSelectChat).toHaveBeenCalledTimes(2);
+    field.remove();
+  });
+
+  it("goes on through the chats from a message box with text in it, and not from a list that is open there", () => {
+    const onSelectChat = vi.fn();
+    show({ currentChatId: "s2", onSelectChat });
+    const box = document.body.appendChild(document.createElement("textarea"));
+    box.dataset.chatBox = "";
+    box.value = "a draft";
+    expect(fireEvent.keyDown(box, { key: "ArrowDown", altKey: true })).toBe(false);
+    expect(onSelectChat.mock.calls).toEqual([["s3"]]);
+
+    box.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+    fireEvent.keyDown(box, { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(box, { key: "ArrowDown", altKey: true, isComposing: true });
+    expect(onSelectChat).toHaveBeenCalledTimes(1);
+    box.remove();
+  });
+
+  it("leaves Alt and an arrow alone in the settings and under a dialog", () => {
+    const onSelectChat = vi.fn();
+    show({ covered: true, currentChatId: "s2", onSelectChat });
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    cleanup();
+
+    show({ currentChatId: "s2", onSelectChat });
+    const close = registerOverlay(() => null, () => document.body);
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(onSelectChat).not.toHaveBeenCalled();
+
+    close();
+    fireEvent.keyDown(document.body, { key: "ArrowDown", altKey: true });
+    expect(onSelectChat.mock.calls).toEqual([["s3"]]);
   });
 
   it("names the status marks", () => {
@@ -175,6 +223,7 @@ describe("the sidebar's edge", () => {
     expect(widthAfter("ArrowRight")).toBe(360);
     expect(widthAfter("Home")).toBe(220);
     expect(localStorage.getItem("draggy_sidebar_width")).toBe("220");
+    expect(document.documentElement.style.getPropertyValue("--sidebar-width")).toBe("220px");
     localStorage.removeItem("draggy_sidebar_width");
   });
 });
@@ -292,5 +341,87 @@ describe("the code view menu", () => {
     expect(screen.getByRole("menuitem", { name: /Group by/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: /Sort by/ }));
     expect(screen.getByRole("menuitemradio", { name: "Title" })).toBeTruthy();
+  });
+
+  const item = (name: RegExp) => screen.getByRole("menuitem", { name });
+  const focused = () => document.activeElement?.textContent;
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  const openMenu = () => {
+    localStorage.removeItem("draggy_session_view");
+    show({ mode: "code" });
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+  };
+
+  it("goes into the side menu with Enter, onto the current choice", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    // Enter on a button arrives as a click that counts no presses.
+    fireEvent.click(item(/Sort by/), { detail: 0 });
+    expect(focused()).toBe("Last activity");
+    press("ArrowDown");
+    expect(focused()).toBe("Title");
+    fireEvent.click(document.activeElement!, { detail: 0 });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "View options" }));
+
+    fireEvent.click(document.activeElement!);
+    act(() => item(/Sort by/).focus());
+    fireEvent.click(item(/Sort by/), { detail: 0 });
+    expect(focused()).toBe("Title");
+  });
+
+  it("leaves the focus on the row for a mouse", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    fireEvent.click(item(/Sort by/), { detail: 1 });
+    expect(document.activeElement).toBe(item(/Sort by/));
+  });
+
+  it("goes in with ArrowRight and back with ArrowLeft, also after the mouse showed the other one", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    fireEvent.mouseEnter(item(/Group by/));
+    press("ArrowRight");
+    expect(focused()).toBe("Last activity");
+    press("ArrowRight");
+    expect(focused()).toBe("Last activity");
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(item(/Sort by/));
+    press("ArrowUp");
+    expect(document.activeElement).toBe(item(/Group by/));
+  });
+
+  it("swaps the two arrows in a right-to-left layout", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    // Set on both menus, since jsdom does not hand it down from the page.
+    for (const menu of screen.getAllByRole("menu")) menu.style.direction = "rtl";
+    press("ArrowRight");
+    expect(document.activeElement).toBe(item(/Sort by/));
+    press("ArrowLeft");
+    expect(focused()).toBe("Last activity");
+    press("ArrowRight");
+    expect(document.activeElement).toBe(item(/Sort by/));
+  });
+
+  it("goes back one step for each Escape, and never stops a running answer", () => {
+    const stop = vi.fn();
+    const onKey = (event: KeyboardEvent) => void (event.key === "Escape" && escapeIsFree(event) && stop());
+    document.addEventListener("keydown", onKey);
+    try {
+      openMenu();
+      act(() => item(/Sort by/).focus());
+      press("ArrowRight");
+      press("Escape");
+      expect(document.activeElement).toBe(item(/Sort by/));
+      press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View options" }));
+      expect(stop).not.toHaveBeenCalled();
+      press("Escape");
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", onKey);
+    }
   });
 });

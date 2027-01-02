@@ -149,6 +149,33 @@ fn files_are_read_written_and_edited_inside_the_folder_only() {
     assert!(registry.last_failed());
 }
 
+#[test]
+fn text_can_be_deleted_and_a_file_can_be_empty() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("a.ts"), "one\ndebugger;\ntwo\n").expect("a file");
+    let runtime = runtime();
+    let mut registry =
+        ToolRegistry::new().with_group(FilesGroup::new(workspace(dir.path(), &runtime)));
+    let mut turn = Turn::default();
+
+    let edited = turn.call(
+        &mut registry,
+        "edit_file",
+        json!({"path": "a.ts", "find": "debugger;\n", "replace": ""}),
+    );
+    assert!(edited.contains("Replaced 1 occurrence"), "{edited}");
+    let text = |name: &str| std::fs::read_to_string(dir.path().join(name)).expect("a file");
+    assert_eq!(text("a.ts"), "one\ntwo\n");
+
+    let made = turn.call(
+        &mut registry,
+        "write_file",
+        json!({"path": "pkg/__init__.py", "content": ""}),
+    );
+    assert!(made.contains("Created"), "{made}");
+    assert_eq!(text("pkg/__init__.py"), "");
+}
+
 /// Files as an editor holds them, in memory.
 #[derive(Clone, Default)]
 struct FakeEditor(Arc<Mutex<HashMap<PathBuf, String>>>);

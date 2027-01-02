@@ -3,11 +3,14 @@ import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Toggle } from "../settings/Controls";
+import { addServer } from "../settings/addServer";
+import { removeAnyway } from "../settings/removeAnyway";
 import { useConfirm } from "../settings/useConfirm";
 import { fill } from "../onboarding/text";
 import { ExtensionList, ExtensionRow } from "./ExtensionRow";
 import type { McpServerConfig } from "../types";
 import { backendError } from "../backendErrors";
+import { useUnfinished } from "../reload/unfinished";
 
 interface RemoteServersProps {
   /** Every saved server, of which the ones with a url are shown here. */
@@ -41,7 +44,9 @@ export default function RemoteServers({
   const [url, setUrl] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [signInProblem, setSignInProblem] = useState<string | null>(null);
+  const [rowProblem, setRowProblem] = useState<string | null>(null);
+
+  useUnfinished("text", adding && Boolean(name.trim() || url.trim()));
 
   const { ask, dialog } = useConfirm(t);
 
@@ -60,7 +65,7 @@ export default function RemoteServers({
     if (!api || !url.trim()) return;
 
     const id = idFrom(name, url);
-    const saved = await api.save(id, {
+    const saved = await addServer(api, id, {
       enabled: false,
       env: {},
       arguments: {},
@@ -68,8 +73,8 @@ export default function RemoteServers({
       name: name.trim() || id,
     });
 
-    if (!saved?.success) {
-      setProblem(backendError(saved?.error) || null);
+    if (!saved.success) {
+      setProblem(backendError(saved.error) || null);
       return;
     }
 
@@ -77,11 +82,15 @@ export default function RemoteServers({
     onChanged();
   };
 
-  const act = async (id: string, work: () => Promise<unknown>) => {
+  /** Runs one change and says why it failed, after `failed` when that is given. */
+  const act = async (id: string, work: () => Promise<{ success: boolean; error?: string } | undefined>, failed = "") => {
     setBusy(id);
-    setSignInProblem(null);
+    setRowProblem(null);
     try {
-      await work();
+      const answer = await work();
+      if (answer && !answer.success) {
+        setRowProblem([failed, backendError(answer.error)].filter(Boolean).join(" ") || t("backendMcpNotSaved"));
+      }
       onChanged();
     } finally {
       setBusy(null);
@@ -89,11 +98,13 @@ export default function RemoteServers({
   };
 
   const signIn = (id: string, label: string) =>
+    act(id, async () => api?.signIn(id), fill(t("mcpSignInFailed"), { name: label }));
+
+  const remove = (id: string, label: string, anyway = false): Promise<void> =>
     act(id, async () => {
-      const answer = await api?.signIn(id);
-      if (answer && !answer.success) {
-        setSignInProblem([fill(t("mcpSignInFailed"), { name: label }), backendError(answer.error)].filter(Boolean).join(" "));
-      }
+      const answer = await api?.forget(id, anyway);
+      if (answer?.keyStays) ask(removeAnyway(t, label, answer.error, () => void remove(id, label, true)));
+      return answer;
     });
 
   if (!api) return null;
@@ -120,6 +131,9 @@ export default function RemoteServers({
                 name={label}
                 status={{ kind: on ? "ok" : "idle", text: t(on ? "mcpEnabled" : "mcpDisabled") }}
                 meta={entry.url}
+                note={
+                  entry.signInUnsaved && <p className="mt-1.5 text-[0.75rem] leading-4 text-warn">{t("mcpSignInUnsaved")}</p>
+                }
                 control={
                   <Toggle
                     checked={on}
@@ -142,7 +156,7 @@ export default function RemoteServers({
                         title: fill(t("deleteServerTitle"), { name: label }),
                         body: t("deleteServerBody"),
                         confirmLabel: t("delete"),
-                        onConfirm: () => void act(id, () => api.forget(id)),
+                        onConfirm: () => void remove(id, label),
                       }),
                   },
                 ]}
@@ -153,9 +167,9 @@ export default function RemoteServers({
         </ExtensionList>
       )}
 
-      {signInProblem && (
+      {rowProblem && (
         <p role="alert" className="px-1 text-[0.75rem] text-danger">
-          {signInProblem}
+          {rowProblem}
         </p>
       )}
 

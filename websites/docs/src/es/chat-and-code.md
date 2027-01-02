@@ -10,7 +10,7 @@ Lo que ajustas en un lado no llega al otro. Code trabaja dentro de una sola carp
 
 |  | Chat | Código |
 | --- | --- | --- |
-| Conversaciones | Historial de chat | Sesiones, una lista por proyecto |
+| Conversaciones | Historial de chat, en [proyectos](doc:chat-projects) si quieres | Sesiones, una lista por proyecto |
 | Archivos | Lo que escribió para ti | La carpeta del proyecto |
 | Modelo | El suyo | El suyo, o el mismo que Chat |
 | Herramientas | Web, navegador, documentos | Archivos, comandos, código, git, planes |
@@ -46,7 +46,7 @@ Un turno no tiene límite de llamadas a herramientas. Sigue hasta que el modelo 
 
 El modelo puede pasar una tarea independiente, como una búsqueda amplia, a un subagente. Un subagente empieza con un contexto vacío y solo las herramientas que el modelo le da. No puede editar archivos ni ejecutar comandos salvo que el modelo lo permita, y nunca en modo plan. Devuelve un resumen, no sus pasos. Cada uno aparece como tarjeta en la respuesta. **Detener el subagente** en la tarjeta detiene solo ese subagente, y la respuesta sigue sin él. **Abrir la conversación** en la tarjeta muestra lo que hace el subagente. Mientras se ejecuta puedes escribirle un mensaje allí, y lo lee después de su paso actual. Cuando termina, su conversación es solo de lectura.
 
-`Ajustes → Code → Preferencias → Subagentes` los desactiva y fija cuántos se ejecutan a la vez y cuántos puede iniciar una respuesta, sin límite por defecto. El que puede editar archivos se ejecuta solo. Con un modelo en este equipo se ejecutan de uno en uno.
+`Ajustes → Código → Subagentes` los desactiva y fija cuántos se ejecutan a la vez y cuántos puede iniciar una respuesta, sin límite por defecto. El que puede editar archivos se ejecuta solo. Con un modelo en este equipo se ejecutan de uno en uno.
 
 Debajo, **Modelos de los subagentes** tiene tres filas, **Débil**, **Medio** y **Fuerte**, cada una con un modelo de un proveedor. El modelo elige una fila para cada subagente: una débil para una consulta sencilla, una fuerte para un razonamiento difícil. Una fila que dejas en **Igual que el modelo activo** usa el modelo del chat. Draggy ejecuta uno de sus propios modelos a la vez, así que solo aparecen modelos de los proveedores.
 
@@ -65,6 +65,12 @@ Un archivo cambiado fuera del chat desde entonces aparece como **Editado fuera d
 Guardar la edición de un mensaje que enviaste también vuelve a ese mensaje: se deshacen los cambios en archivos hechos después de él y luego se envía el mensaje editado. Si hay cambios que deshacer, primero se abre la misma vista previa y no cambia nada hasta que la confirmes. La redacción anterior y todo lo que sigue quedan tras las flechas de versión del mensaje. Editar está desactivado mientras se escribe una respuesta.
 
 **Bifurcar el chat desde aquí** copia en cambio el chat hasta un mensaje en un chat nuevo. Los cambios hechos en el chat original no se pueden deshacer desde la copia.
+
+## Dibujos y escenas 3D {#drawings}
+
+Pide un gráfico, una tarjeta, un diseño de página o una escena 3D, y el modelo puede dibujarlo directamente en el chat. Un dibujo funciona separado del resto de Draggy y no carga nada de la web.
+
+En Linux y macOS funcionan los botones y las partes móviles de un dibujo. En Windows están desactivados por ahora: allí una escena 3D se queda quieta y puedes girarla a mano.
 
 ## Exportar conversaciones
 

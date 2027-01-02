@@ -131,6 +131,7 @@ describe("stopped and interrupted replies", () => {
   it.each([
     ["outputLimit", "replyOutputLimit"],
     ["contextFull", "replyContextFull"],
+    ["repeating", "replyRepeating"],
   ] as const)("says that a reply was cut by %s and continues it", (ending, key) => {
     const props = renderTurn(baseMessage({ cut: true, ending }));
 

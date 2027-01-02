@@ -2,6 +2,9 @@
 //! vault come in through traits, so tests answer with fakes and nothing opens a socket. The loopback listener itself is
 //! the host's to provide; its five-minute deadline and refusal text belong to it.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 use serde_json::{Map, Value, json};
 
 use crate::http::loggable;
@@ -53,6 +56,55 @@ pub fn vault_key(id: &str) -> String {
     format!("oauth:{id}")
 }
 
+/// Counts the sign-outs of each server. A sign-in or a renewal that began before one saves nothing after it.
+#[derive(Debug, Default)]
+pub struct SignOuts {
+    counts: Mutex<HashMap<String, u64>>,
+}
+
+impl SignOuts {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, u64>> {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn of(&self, id: &str) -> u64 {
+        self.lock().get(id).copied().unwrap_or_default()
+    }
+}
+
+/// Forgets a server's sign-in, and one that is still under way with it. False when the sign-in is still stored.
+pub fn forget_sign_in(ports: &Ports, id: &str) -> bool {
+    // Counted first: whatever is saved before this is removed below, and nothing older is saved after it.
+    *ports.sign_outs.lock().entry(id.to_owned()).or_default() += 1;
+    ports.vault.remove(&vault_key(id))
+}
+
+/// Keeps and logs a sign-in that began when the server had been signed out `sign_outs` times. One that could not be
+/// saved still works until the app quits, so it is only a warning.
+fn store(
+    ports: &Ports,
+    log: &dyn Log,
+    id: &str,
+    sign_outs: u64,
+    record: Map<String, Value>,
+    done: &str,
+) -> Result<(), String> {
+    // Held until the record is written, so that a sign-out comes either before this look or after the write.
+    let counts = ports.sign_outs.lock();
+    if counts.get(id).copied().unwrap_or_default() != sign_outs {
+        return Err("The server was signed out before this was finished.".to_owned());
+    }
+    let saved = ports.vault.set(&vault_key(id), Value::Object(record));
+    drop(counts);
+    log.line(
+        if saved { Level::Info } else { Level::Warn },
+        &scope_for(id),
+        done,
+        json!({"server": id, "transport": "http", "saved": saved}),
+    );
+    Ok(())
+}
+
 /// The access token a remote server is called with, if one is held.
 pub fn access_token(vault: &dyn Vault, id: &str) -> Option<String> {
     tokens_for(vault, id).and_then(|record| text_field(&record, "access_token"))
@@ -80,6 +132,7 @@ async fn attempt_sign_in<H: Http>(
     browser: &dyn Browser,
     request: SignInRequest<'_>,
 ) -> Result<(), String> {
+    let sign_outs = ports.sign_outs.of(request.id);
     let redirect_uri = redirect.listen().await?;
     let guarded = http.for_sign_in(request.url).await?;
     let http = guarded.as_ref().unwrap_or(http);
@@ -175,17 +228,7 @@ async fn attempt_sign_in<H: Http>(
     );
     record.insert("redirect_uri".to_owned(), json!(redirect_uri));
     record.insert("expiresAt".to_owned(), expires);
-    ports
-        .vault
-        .set(&vault_key(request.id), Value::Object(record));
-
-    log.line(
-        Level::Info,
-        &scope_for(request.id),
-        "signed in",
-        json!({"server": request.id, "transport": "http"}),
-    );
-    Ok(())
+    store(ports, log, request.id, sign_outs, record, "signed in")
 }
 
 /// Renews a remote server's token from its refresh token and stores the answer. True when a new token is now held.
@@ -197,6 +240,7 @@ pub async fn refresh_tokens<H: Http>(
     id: &str,
     url: &str,
 ) -> bool {
+    let sign_outs = ports.sign_outs.of(id);
     let Some(stored) = tokens_for(ports.vault.as_ref(), id) else {
         return false;
     };
@@ -204,17 +248,10 @@ pub async fn refresh_tokens<H: Http>(
         return false;
     };
 
-    match renew(http, url, &stored, &refresh_token, ports.clock.now_ms()).await {
-        Ok(record) => {
-            ports.vault.set(&vault_key(id), Value::Object(record));
-            log.line(
-                Level::Info,
-                &scope_for(id),
-                "refreshed sign-in",
-                json!({"server": id, "transport": "http"}),
-            );
-            true
-        }
+    let renewed = renew(http, url, &stored, &refresh_token, ports.clock.now_ms()).await;
+    let done = "refreshed sign-in";
+    match renewed.and_then(|record| store(ports, log, id, sign_outs, record, done)) {
+        Ok(()) => true,
         Err(reason) => {
             log.line(
                 Level::Warn,

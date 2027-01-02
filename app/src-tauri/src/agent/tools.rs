@@ -8,9 +8,10 @@ use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
 use draggy_agent::prompts::PromptTool;
 use draggy_agent::resume::{SearchStep, StepQuestion};
 use draggy_agent::task_manager::CancelSignal;
-use draggy_agent::tool_channel::ToolDefinition;
+use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
+use draggy_agent_tools::mcp_schema::short_form;
 use draggy_agent_tools::memory::{MemoryGroup, SaveMemory, StorageChatSearch, StorageMemoryStore};
 use draggy_agent_tools::plan::PlanGroup;
 use draggy_agent_tools::repomap::RepoMapGroup;
@@ -21,7 +22,6 @@ use draggy_agent_tools::web::{KeylessSearch, WebGroup};
 use draggy_agent_tools::{
     TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
-use draggy_research::ports::SystemClock;
 use draggy_research::store::{OwnedSqliteResearchStore, SqliteResearchStore};
 use draggy_research::types::{Depth, ResearchPlan};
 use draggy_tools::fs_guard::Guard;
@@ -36,8 +36,9 @@ use super::{RunContext, media};
 use crate::AppState;
 use crate::ipc::files::ChatFiles;
 use crate::ipc::research::LiveSlot;
+use crate::run_clock::RunClock;
 
-type AppResearch = ResearchGroup<OwnedSqliteResearchStore, SystemClock>;
+type AppResearch = ResearchGroup<OwnedSqliteResearchStore, RunClock>;
 
 /// What decides a turn's tools and where they work.
 #[derive(Debug, Clone, Default)]
@@ -154,11 +155,14 @@ fn registry_for(
         }
         if setup.web {
             let mut research =
-                ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), SystemClock)
+                ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), RunClock)
                     .with_workspace(setup.workspace_id.clone())
                     .with_chat(run.chat_id.clone())
                     .with_model_start(setup.research_model_start != Some(false))
-                    .with_approver(Arc::new(AppResearchApprover(run.clone())))
+                    .with_approver(Arc::new(AppResearchApprover {
+                        run: run.clone(),
+                        max_depth: setup.research_max_depth,
+                    }))
                     .with_prior_search(storage);
             if let Some(depth) = setup.research_max_depth {
                 research = research.with_max_depth(depth);
@@ -295,7 +299,6 @@ fn registry_for(
         run,
         command_root.as_deref(),
         setup.commands,
-        setup.project_root.is_some(),
         &setup.workspace_id,
     )
     .with_text(text)
@@ -357,7 +360,7 @@ pub fn listed(registry: &ToolRegistry) -> (Vec<ToolDefinition>, Vec<PromptTool>)
         .map(|spec| PromptTool {
             name: spec.name().to_owned(),
             group: registry.group(spec.name()).unwrap_or_default().to_owned(),
-            usage: spec.definition.function.description.clone(),
+            usage: usage(registry, spec),
             required: spec
                 .required_args()
                 .into_iter()
@@ -366,6 +369,20 @@ pub fn listed(registry: &ToolRegistry) -> (Vec<ToolDefinition>, Vec<PromptTool>)
         })
         .collect();
     (registry.definitions(), prompt_tools)
+}
+
+/// What a text-mode prompt says of a tool. No list shows a connected tool's arguments there, so they come first.
+fn usage(registry: &ToolRegistry, spec: &ToolSpec) -> String {
+    let FunctionDefinition {
+        description,
+        parameters,
+        ..
+    } = &spec.definition.function;
+    if registry.group(spec.name()) == Some("external") {
+        format!("{} → {description}", short_form(parameters))
+    } else {
+        description.clone()
+    }
 }
 
 /// `run_subagent`, offered from the shared spec. The loop runs it with the turn's subagent host, never through here.
@@ -438,7 +455,11 @@ pub(crate) fn files_group(
 }
 
 /// Puts a drafted research plan to the user, who may edit it or cancel the run.
-pub struct AppResearchApprover(pub RunContext);
+pub struct AppResearchApprover {
+    pub run: RunContext,
+    /// The deepest research the settings allow, so the card offers nothing above it.
+    pub max_depth: Option<Depth>,
+}
 
 /// Plain-text summary of a research plan, matching `planText` in `app/src/tools/research.ts`.
 fn research_plan_text(plan: &ResearchPlan) -> String {
@@ -459,7 +480,7 @@ fn research_plan_text(plan: &ResearchPlan) -> String {
 
 impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
     fn approve(&self, plan: &ResearchPlan) -> Option<ResearchPlan> {
-        let run = &self.0;
+        let run = &self.run;
         let id = format!("{}-plan-{}", run.run_id, plan_number());
         run.prompts
             .research_plan(&run.run_id, &id, &run.cancel, || {
@@ -476,7 +497,7 @@ impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
         ctx: &mut ToolContext<'_>,
         text: &dyn TextLookup,
     ) -> Option<ResearchPlan> {
-        let run = &self.0;
+        let run = &self.run;
         let id = ctx.new_id();
         let mut question_extra = serde_json::Map::new();
         question_extra.insert("id".to_owned(), json!(id));
@@ -484,6 +505,9 @@ impl draggy_agent_tools::research::ResearchApprover for AppResearchApprover {
         question_extra.insert("multiple".to_owned(), json!(false));
         let mut step_extra = serde_json::Map::new();
         step_extra.insert("researchPlan".to_owned(), json!(plan));
+        if let Some(depth) = self.max_depth {
+            step_extra.insert("researchMaxDepth".to_owned(), json!(depth));
+        }
         ctx.steps.push(SearchStep {
             id: Some(id.clone()),
             kind: "research_plan".to_owned(),
@@ -745,6 +769,52 @@ impl ToolGroup for AskUserGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One tool of a connected server.
+    struct Connected(Vec<ToolSpec>);
+
+    impl ToolGroup for Connected {
+        fn group(&self) -> &'static str {
+            "external"
+        }
+
+        fn specs(&self) -> &[ToolSpec] {
+            &self.0
+        }
+
+        fn run(
+            &mut self,
+            _name: &str,
+            _args: &Value,
+            _ctx: &mut ToolContext<'_>,
+            _text: &dyn TextLookup,
+        ) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn a_text_prompt_shows_the_arguments_of_a_connected_tool() {
+        let definition = json!({
+            "type": "function",
+            "function": {
+                "name": "docs__search",
+                "description": "Searches.",
+                "parameters": { "type": "object", "properties": { "limit": { "type": "integer" } }, "required": [] },
+            },
+        });
+        let spec = ToolSpec {
+            definition: serde_json::from_value(definition).unwrap(),
+            annotations: Default::default(),
+            may_be_empty: Vec::new(),
+        };
+        let registry = ToolRegistry::new().with_group(Connected(vec![spec]));
+        let (_, prompt_tools) = listed(&registry);
+        assert_eq!(
+            prompt_tools[0].usage,
+            r#"{"limit": integer (optional)} → Searches."#
+        );
+    }
 
     #[test]
     fn options_lose_their_bullets_and_stop_at_eight() {

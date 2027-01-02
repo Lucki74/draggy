@@ -3,25 +3,117 @@
 use serde_json::Value;
 
 use crate::js::{trim, utf16_len};
+use crate::net::MAX_ANSWER_BYTES;
 
 /// Holds back the tail of a chunk until the newline that completes it arrives.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct LineBuffer {
     pending: String,
+    /// Bytes of the longest line kept.
+    most: usize,
+    /// Set while the line being read is too long: its two ends. The rest is dropped as it comes.
+    skipping: Option<Overlong>,
+    overlong: Option<Overlong>,
+}
+
+/// The two ends of a line too long to keep, which is where a message has its id.
+#[derive(Debug)]
+pub struct Overlong {
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Overlong {
+    /// Bytes kept of each end.
+    const KEPT: usize = 256;
+
+    fn of(line: &str) -> Self {
+        let line = line.as_bytes();
+        let mut ends = Self {
+            head: line[..line.len().min(Self::KEPT)].to_vec(),
+            tail: Vec::new(),
+        };
+        ends.add(line);
+        ends
+    }
+
+    fn add(&mut self, text: &[u8]) {
+        self.tail
+            .extend_from_slice(&text[text.len().saturating_sub(Self::KEPT)..]);
+        let cut = self.tail.len().saturating_sub(Self::KEPT);
+        self.tail.drain(..cut);
+    }
+
+    /// The message's own id. Each end is read as an object by itself, which fails when the id found there is nested.
+    pub fn id(&self) -> Option<Value> {
+        let id_of = |object: String| {
+            let object: Value = serde_json::from_str(&object).ok()?;
+            object.get("id").cloned()
+        };
+        let (head, tail) = (
+            String::from_utf8_lossy(&self.head),
+            String::from_utf8_lossy(&self.tail),
+        );
+        let first = head.find("\"id\"").and_then(|at| {
+            let end = at + head[at..].find(',')?;
+            id_of(format!("{}}}", &head[..end]))
+        });
+        first.or_else(|| {
+            let at = tail.rfind("\"id\"")?;
+            id_of(format!("{{{}", &tail[at..]))
+        })
+    }
+}
+
+impl Default for LineBuffer {
+    fn default() -> Self {
+        Self::holding(MAX_ANSWER_BYTES)
+    }
 }
 
 impl LineBuffer {
+    /// A buffer for lines of at most `most` bytes.
+    pub fn holding(most: usize) -> Self {
+        Self {
+            pending: String::new(),
+            most,
+            skipping: None,
+            overlong: None,
+        }
+    }
+
     /// The lines a chunk completes, without their newlines. A line split across chunks comes out whole, once.
     pub fn push(&mut self, chunk: &str) -> Vec<String> {
+        let mut complete = Vec::new();
+        let mut rest = chunk;
         // What is pending never holds a newline, so only the chunk is searched. Searching both on every chunk is quadratic for a long line.
-        let Some((completing, tail)) = chunk.rsplit_once('\n') else {
-            self.pending.push_str(chunk);
-            return Vec::new();
-        };
+        while let Some((end, after)) = rest.split_once('\n') {
+            self.hold(end);
+            let line = std::mem::take(&mut self.pending);
+            match self.skipping.take() {
+                Some(ends) => self.overlong = Some(ends),
+                None => complete.push(line),
+            }
+            rest = after;
+        }
+        self.hold(rest);
+        complete
+    }
 
-        let mut complete = std::mem::replace(&mut self.pending, tail.to_owned());
-        complete.push_str(completing);
-        complete.split('\n').map(str::to_owned).collect()
+    /// What is left of a line that was too long, once it has ended. It is not among the lines `push` returns.
+    pub fn take_overlong(&mut self) -> Option<Overlong> {
+        self.overlong.take()
+    }
+
+    fn hold(&mut self, text: &str) {
+        if let Some(ends) = &mut self.skipping {
+            ends.add(text.as_bytes());
+            return;
+        }
+        self.pending.push_str(text);
+        if self.pending.len() > self.most {
+            self.skipping = Some(Overlong::of(&std::mem::take(&mut self.pending)));
+        }
     }
 }
 
@@ -62,6 +154,56 @@ mod tests {
             buffer.push("lt\":2}\n"),
             vec!["{\"id\":1,\"result\":2}".to_owned()]
         );
+    }
+
+    #[test]
+    fn a_line_over_the_limit_is_dropped_and_the_next_one_is_read() {
+        let mut buffer = LineBuffer::holding(4);
+        assert_eq!(buffer.push("four\n"), ["four"]);
+        assert!(buffer.take_overlong().is_none());
+
+        assert!(buffer.push("fo").is_empty());
+        assert!(buffer.push("urs").is_empty());
+        assert!(buffer.push("and more").is_empty());
+        assert_eq!(buffer.push("rest\nnext\nla"), ["next"]);
+        assert!(buffer.take_overlong().is_some());
+        assert!(buffer.take_overlong().is_none(), "told once for each line");
+        assert_eq!(buffer.push("st\n"), ["last"]);
+    }
+
+    #[test]
+    fn an_overlong_line_still_says_which_request_it_answers() {
+        let filler = "\u{e9}".repeat(600);
+        let id_of = |line: String| {
+            let mut buffer = LineBuffer::holding(500);
+            // Pieces of an odd size, so that both ends come in more than one.
+            let mut rest = line.as_str();
+            while !rest.is_empty() {
+                let mut cut = rest.len().min(37);
+                while !rest.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                let (piece, after) = rest.split_at(cut);
+                buffer.push(piece);
+                rest = after;
+            }
+            buffer.push("\n");
+            buffer.take_overlong().expect("too long").id()
+        };
+        let text = format!(r#"{{"content":[{{"text":"{filler}","id":9}}]}}"#);
+        let first = format!(r#"{{"jsonrpc":"2.0","id":7,"result":{text}}}"#);
+        assert_eq!(id_of(first), Some(7.into()));
+        let last = format!(r#"{{"result":{text},"jsonrpc":"2.0","id":7}}"#);
+        assert_eq!(id_of(last), Some(7.into()));
+        let middle = format!(r#"{{"result":{text},"id":7,"jsonrpc":"2.0"}}"#);
+        assert_eq!(id_of(middle), Some(7.into()));
+
+        // An id inside the result is not the message's own.
+        let nested = format!(r#"{{"result":{{"id":9,"text":"{filler}","more":{{"id":9}}}}}}"#);
+        assert_eq!(id_of(nested), None);
+        let quoted = format!(r#"{{"result":{{"text":"{filler} \"id\":9}}"}}}}"#);
+        assert_eq!(id_of(quoted), None);
+        assert_eq!(id_of(filler.clone()), None);
     }
 
     /// Every line of `text` that ends in a newline, found without any chunking.

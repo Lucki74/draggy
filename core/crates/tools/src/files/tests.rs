@@ -7,10 +7,17 @@ struct MemoryStore {
     blobs: RefCell<std::collections::BTreeMap<String, Vec<u8>>>,
     rows: RefCell<std::collections::BTreeMap<i64, NewCheckpoint>>,
     next: RefCell<i64>,
+    /// The largest copy there is still room for, when set.
+    room: Cell<Option<usize>>,
+    /// No room for another row.
+    full_rows: Cell<bool>,
 }
 
 impl CheckpointStore for MemoryStore {
     fn keep(&self, bytes: &[u8]) -> Result<String, StoreError> {
+        if self.room.get().is_some_and(|room| bytes.len() > room) {
+            return Err(StoreError("No space left on device".to_owned()));
+        }
         let hash = content_hash(bytes);
         self.blobs
             .borrow_mut()
@@ -24,6 +31,9 @@ impl CheckpointStore for MemoryStore {
     }
 
     fn add(&self, entry: &NewCheckpoint) -> Result<i64, StoreError> {
+        if self.full_rows.get() {
+            return Err(StoreError("database or disk is full".to_owned()));
+        }
         let mut next = self.next.borrow_mut();
         *next += 1;
         self.rows.borrow_mut().insert(*next, entry.clone());
@@ -117,6 +127,103 @@ fn an_edit_leaves_a_file_that_is_not_utf8_untouched() {
         original
     );
     assert!(ops.store.rows.borrow().is_empty());
+}
+
+/// Writes over a file that holds `original` and returns the answer with what is on disk after it.
+fn written_over(
+    original: &[u8],
+    contents: &str,
+    chat: Option<&str>,
+) -> (Result<Written, FileError>, Vec<u8>) {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let file = fx.root.join("legacy.txt");
+    fs::write(&file, original).expect("the file");
+    let answer = ops.write("w1", "legacy.txt", contents, chat);
+    assert_eq!(ops.store.rows.borrow().len(), usize::from(answer.is_ok()));
+    (answer, fs::read(&file).expect("read"))
+}
+
+#[test]
+fn a_write_leaves_a_file_that_is_not_utf8_untouched() {
+    let utf16 = |text: &str, bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        text.encode_utf16().flat_map(bytes).collect()
+    };
+    let files = [
+        b"Gr\xf6\xdfe = 5 \x80\r\n".to_vec(),
+        utf16("\u{feff}x = 1\r\n", u16::to_le_bytes),
+        utf16("\u{feff}x = 1\r\n", u16::to_be_bytes),
+        utf16("x = 1\r\n", u16::to_le_bytes),
+        utf16("\u{feff}\u{4f60}\u{597d}", u16::to_le_bytes),
+        [vec![b'a'; 9_000], b"\xe9".to_vec()].concat(),
+    ];
+    for original in files {
+        for chat in [None, Some("chat-1")] {
+            let (answer, after) = written_over(&original, "x = 2\n", chat);
+            let refused = answer.expect_err("refused").to_string();
+            assert!(refused.contains("not UTF-8"), "{refused}");
+            assert_eq!(after, original);
+        }
+    }
+}
+
+#[test]
+fn a_model_cannot_write_back_text_that_was_read_with_losses() {
+    let lossy = "caf\u{fffd}\n";
+    let (answer, after) = written_over("caf\u{e9}\n".as_bytes(), lossy, Some("chat-1"));
+    assert!(answer.is_err());
+    assert_eq!(after, "caf\u{e9}\n".as_bytes());
+
+    // The person's own typing, and a file that has the character already, are no loss.
+    for (original, chat) in [("caf\u{e9}\n", None), ("a \u{fffd}\n", Some("chat-1"))] {
+        let (answer, after) = written_over(original.as_bytes(), lossy, chat);
+        assert!(answer.is_ok());
+        assert_eq!(after, lossy.as_bytes());
+    }
+}
+
+#[test]
+fn a_write_keeps_the_byte_order_mark_a_file_has() {
+    let marked = "\u{feff}x = 2\n".as_bytes();
+    for contents in ["x = 2\n", "\u{feff}x = 2\n"] {
+        let (answer, after) = written_over("\u{feff}x = 1\n".as_bytes(), contents, None);
+        assert_eq!(answer.expect("written").bytes, marked.len() as u64);
+        assert_eq!(after, marked);
+    }
+    let (_, plain) = written_over(b"x = 1\n", "x = 2\n", None);
+    assert_eq!(plain, b"x = 2\n");
+}
+
+#[test]
+fn an_image_can_be_written_over_a_file_that_is_not_text() {
+    let url = "data:image/png;base64,iVBORw0K";
+    let (answer, after) = written_over(b"\x89PNG\x00\xff", url, None);
+    assert!(answer.is_ok());
+    assert_eq!(after, b"\x89PNG\r\n");
+}
+
+#[test]
+fn a_read_says_whether_the_text_is_the_file_s_own() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let svg =
+        |encoding: &str| format!("<?xml encoding=\"{encoding}\"?><svg><text>\u{e9}</text></svg>");
+    let latin1: Vec<u8> = svg("ISO-8859-1").chars().map(|c| c as u8).collect();
+    let utf16: Vec<u8> = svg("UTF-16")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for (name, bytes, whole) in [
+        ("plain.txt", "\u{e9}".as_bytes().to_vec(), true),
+        ("latin1.txt", b"\xe9".to_vec(), false),
+        ("plain.svg", svg("UTF-8").into_bytes(), true),
+        ("latin1.svg", latin1, false),
+        ("utf16.svg", utf16, false),
+        ("logo.png", b"\x89PNG\x00\xff".to_vec(), true),
+    ] {
+        fs::write(fx.root.join(name), bytes).expect("the file");
+        assert_eq!(ops.read("w1", name).expect("read").utf8, whole, "{name}");
+    }
 }
 
 #[test]
@@ -601,8 +708,296 @@ fn edits_refuse_missing_and_repeated_text() {
 }
 
 #[test]
+fn an_edit_that_fits_very_many_lines_is_found_at_once() {
+    const LINES: i64 = 700_000;
+    let text = "a \n".repeat(LINES as usize);
+    let edited = apply_edit(&text, "a\n", "b\n", LINES).expect("every line");
+    assert!(edited.next == "b\n".repeat(LINES as usize));
+    let error = apply_edit(&text, "a\n", "b\n", 0).expect_err("too many");
+    assert!(error.to_string().contains("appears 700000 times"));
+}
+
+#[test]
 fn a_name_is_the_last_piece_of_the_path() {
     assert_eq!(name_of("/work/project/src/App.tsx"), "App.tsx");
     assert_eq!(name_of("C:\\work\\notes.md"), "notes.md");
     assert_eq!(name_of("/"), "/");
+}
+
+#[test]
+fn nothing_is_changed_when_the_old_text_cannot_be_kept() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    ops.store.room.set(Some(2));
+
+    let failed = [
+        ops.write("w1", "notes.md", "new", None).map(drop),
+        ops.write("w1", "docs/new.md", "new", None).map(drop),
+        ops.edit("w1", "notes.md", "second", "third", 0, None)
+            .map(drop),
+        ops.remove("w1", "notes.md", None).map(drop),
+    ];
+    for error in failed.map(|done| done.expect_err("stops").to_string()) {
+        assert!(error.contains("copy that Undo needs"), "{error}");
+        assert!(error.contains("No space left"), "{error}");
+    }
+    // The new text still fits here, the old one does not.
+    ops.store.room.set(Some(3));
+    assert!(ops.write("w1", "notes.md", "new", None).is_err());
+
+    assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
+    assert!(!fx.root.join("docs").exists());
+    assert!(ops.store.rows.borrow().is_empty());
+}
+
+#[test]
+fn a_kept_copy_that_was_cut_off_is_written_again() {
+    let dir = tempfile::tempdir().expect("temp");
+    let target = dir.path().join("ab/abcd");
+    keep_blob(&target, b"the old text").expect("kept");
+    fs::write(&target, b"the old").expect("cut off");
+    keep_blob(&target, b"the old text").expect("kept again");
+    assert_eq!(fs::read(&target).expect("reads"), b"the old text");
+}
+
+#[test]
+fn a_copy_that_cannot_be_kept_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().expect("temp");
+    let target = dir.path().join("abcd");
+    fs::create_dir_all(target.join("in the way")).expect("a folder");
+    assert!(keep_blob(&target, b"text").is_err());
+    assert_eq!(fs::read_dir(dir.path()).expect("lists").count(), 1);
+}
+
+#[test]
+fn the_same_copy_can_be_kept_by_many_at_once() {
+    let dir = tempfile::tempdir().expect("temp");
+    let text = "text ".repeat(20_000);
+    for round in 0..20 {
+        let target = dir.path().join(format!("{round}/copy"));
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            // From the moment it has its name, the copy is whole.
+            scope.spawn(|| {
+                let from = std::time::Instant::now();
+                while !target.exists() && from.elapsed().as_secs() < 20 {}
+                assert!(fs::read(&target).expect("reads") == text.as_bytes());
+            });
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    keep_blob(&target, text.as_bytes()).expect("kept");
+                    assert!(fs::read(&target).expect("reads") == text.as_bytes());
+                });
+            }
+        });
+        let folder = target.parent().expect("a folder");
+        assert_eq!(fs::read_dir(folder).expect("lists").count(), 1);
+    }
+}
+
+#[test]
+fn a_change_that_cannot_be_recorded_is_taken_back() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    ops.store.full_rows.set(true);
+
+    assert!(ops.write("w1", "notes.md", "new", None).is_err());
+    assert!(ops.write("w1", "new.md", "new", None).is_err());
+    let edited = ops.edit("w1", "notes.md", "second", "third", 0, None);
+    assert!(
+        edited
+            .expect_err("stops")
+            .to_string()
+            .contains("left the file as it was")
+    );
+    assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
+    assert!(!fx.root.join("new.md").exists());
+}
+
+/// An older build recorded a deletion without a copy when it could not keep one.
+#[test]
+fn undoing_a_deletion_without_a_copy_leaves_a_newer_file_alone() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let id = ops
+        .store
+        .add(&NewCheckpoint {
+            workspace_id: "w1".to_owned(),
+            chat_id: None,
+            path: fx.root.join("notes.md"),
+            action: Action::Delete,
+            detail: None,
+            before_hash: None,
+            after_hash: None,
+        })
+        .expect("row");
+
+    let states = ops.status(&[id]).expect("status");
+    assert!(states[0].blocked.is_some());
+    assert!(ops.revert(id).is_err());
+    assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
+}
+
+#[test]
+fn a_file_left_over_from_a_crash_is_not_written_into() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let left: Vec<PathBuf> = (0..500)
+        .map(|n| {
+            let pid = crate::spawn::current_pid();
+            fx.root.join(format!(".notes.md.draggy-{pid}-{n}.tmp"))
+        })
+        .collect();
+    for path in &left {
+        fs::write(path, "left over").expect("left over");
+    }
+
+    ops.write("w1", "notes.md", "new", None).expect("write");
+    assert_eq!(read_back(&fx.root, "notes.md"), "new");
+    for path in &left {
+        assert_eq!(fs::read_to_string(path).expect("still there"), "left over");
+    }
+}
+
+#[cfg(unix)]
+mod on_unix {
+    use super::*;
+    use std::io::{Read, Seek};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).expect("meta").mode() & 0o777
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode");
+    }
+
+    fn names_in(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root)
+            .expect("lists")
+            .map(|entry| entry.expect("entry").file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Whoever has the file open keeps the whole old text, so there is no moment with half a file on the disk.
+    #[test]
+    fn a_change_and_its_undo_never_write_over_the_open_file() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let open = || fs::File::open(fx.root.join("notes.md")).expect("opens");
+        let all = |mut file: fs::File| {
+            let mut text = String::new();
+            file.rewind().expect("rewinds");
+            file.read_to_string(&mut text).expect("reads");
+            text
+        };
+
+        let before = open();
+        let edited = ops
+            .edit("w1", "notes.md", "second", "third", 0, None)
+            .expect("edit");
+        assert_eq!(all(before), "first line\nsecond line\n");
+
+        let changed = open();
+        ops.revert(edited.checkpoint_id).expect("undo");
+        assert_eq!(all(changed), "first line\nthird line\n");
+        assert_eq!(names_in(&fx.root), ["notes.md", "src"]);
+    }
+
+    #[test]
+    fn a_link_stays_a_link_and_both_names_of_a_file_stay_one_file() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        symlink(fx.root.join("notes.md"), fx.root.join("link.md")).expect("link");
+        ops.edit("w1", "link.md", "second", "third", 0, None)
+            .expect("edit");
+        assert!(fx.root.join("link.md").is_symlink());
+        assert_eq!(read_back(&fx.root, "notes.md"), "first line\nthird line\n");
+
+        fs::hard_link(fx.root.join("notes.md"), fx.root.join("other.md")).expect("second name");
+        for text in ["longer than all of it was before\n", "short"] {
+            ops.write("w1", "notes.md", text, None).expect("write");
+            assert_eq!(read_back(&fx.root, "other.md"), text);
+        }
+        assert_eq!(
+            names_in(&fx.root),
+            ["link.md", "notes.md", "other.md", "src"]
+        );
+    }
+
+    #[test]
+    fn a_change_and_its_undo_keep_the_permissions() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let path = fx.root.join("notes.md");
+        for wanted in [0o600, 0o755] {
+            set_mode(&path, wanted);
+            let edited = ops
+                .edit("w1", "notes.md", "second", "third", 0, None)
+                .expect("edit");
+            assert_eq!(mode(&path), wanted);
+            ops.revert(edited.checkpoint_id).expect("undo");
+            assert_eq!(mode(&path), wanted);
+        }
+    }
+
+    #[test]
+    fn a_read_only_file_is_refused_and_a_closed_folder_is_no_obstacle() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let path = fx.root.join("notes.md");
+        set_mode(&path, 0o444);
+        if fs::OpenOptions::new().write(true).open(&path).is_ok() {
+            return; // The administrator may write anywhere.
+        }
+        assert!(ops.write("w1", "notes.md", "new", None).is_err());
+        assert_eq!(read_back(&fx.root, "notes.md"), "first line\nsecond line\n");
+
+        set_mode(&path, 0o644);
+        set_mode(&fx.root, 0o555);
+        let written = ops.write("w1", "notes.md", "new", None);
+        set_mode(&fx.root, 0o755);
+        written.expect("write");
+        assert_eq!(read_back(&fx.root, "notes.md"), "new");
+    }
+
+    #[test]
+    fn a_socket_is_neither_written_nor_deleted() {
+        let fx = fixture();
+        let ops = ops(&fx.root);
+        let _socket =
+            std::os::unix::net::UnixListener::bind(fx.root.join("app.sock")).expect("binds");
+        assert!(ops.write("w1", "app.sock", "new", None).is_err());
+        assert!(ops.remove("w1", "app.sock", None).is_err());
+        assert!(fx.root.join("app.sock").exists());
+    }
+
+    #[test]
+    fn a_pipe_is_refused_and_not_waited_for() {
+        let fx = fixture();
+        let names = ["pipe", "pipe.png"];
+        for name in names {
+            nix::unistd::mkfifo(&fx.root.join(name), nix::sys::stat::Mode::S_IRWXU)
+                .expect("a pipe");
+        }
+        let root = fx.root.clone();
+        let (done, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ops = ops(&root);
+            for name in names {
+                let _ = done.send(ops.read("w1", name).map(drop));
+                let _ = done.send(ops.read_lines("w1", name, 1, None).map(drop));
+                let _ = done.send(ops.edit("w1", name, "a", "b", 0, None).map(drop));
+            }
+        });
+        for _ in 0..names.len() * 3 {
+            let answer = answers.recv_timeout(std::time::Duration::from_secs(20));
+            let error = answer.expect("no wait").expect_err("refused");
+            assert_eq!(error.to_string(), "That is not a regular file.");
+        }
+    }
 }

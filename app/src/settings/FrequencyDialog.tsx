@@ -67,8 +67,9 @@ export function FrequencyDialog({
 
   let next: string | null = null;
   if (frequency) {
-    const slot = nextRun(frequencyCron(frequency), since ?? now);
-    if (slot !== null) next = slot <= now ? t("routineNextRunSoon") : t("routineNextRun").replace("{when}", whenText(slot, locale));
+    // A routine counts from its last change, so saving never catches up a slot that has passed.
+    const slot = nextRun(frequencyCron(frequency), Math.max(since ?? 0, now));
+    if (slot !== null) next = t("routineNextRun").replace("{when}", whenText(slot, locale));
   }
   const day = whole(choice.day, 1, 31);
   const problem =

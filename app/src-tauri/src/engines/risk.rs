@@ -1,4 +1,4 @@
-//! Smart approvals' risk model: installs LANCET Nano and ONNX Runtime from pinned, hashed downloads into the user
+//! Smart mode's risk model: installs LANCET Nano and ONNX Runtime from pinned, hashed downloads into the user
 //! data folder, loads them on first use, unloads them when idle and rates one command at a time.
 
 use std::fs;
@@ -130,6 +130,16 @@ fn find_library(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Moves the runtime library out of the unpacked archive to its place. It is moved and not copied, because a copy that
+/// stops halfway would pass for an installed library.
+fn place_library(unpacked: &Path, name: &str, library: &Path) -> Result<(), String> {
+    let found = find_library(unpacked, name).ok_or("The ONNX Runtime archive has no library")?;
+    if let Some(parent) = library.parent() {
+        fs::create_dir_all(parent).map_err(text)?;
+    }
+    fs::rename(&found, library).map_err(text)
+}
+
 /// Downloads whatever is missing. Progress goes out as `{ done, total }` in bytes over the whole install.
 pub async fn install<D: Downloader, X: Extractor>(
     user_data: &Path,
@@ -178,10 +188,7 @@ pub async fn install<D: Downloader, X: Extractor>(
         let wanted = Path::new(runtime.library)
             .file_name()
             .ok_or("The runtime pin names no file")?;
-        let found = find_library(&unpacked, &wanted.to_string_lossy())
-            .ok_or("The ONNX Runtime archive has no library")?;
-        fs::create_dir_all(&layout.runtime).map_err(text)?;
-        fs::copy(&found, layout.library()).map_err(text)?;
+        place_library(&unpacked, &wanted.to_string_lossy(), &layout.library())?;
     }
     let _ = fs::remove_dir_all(&layout.staging);
     progress(json!({ "done": total, "total": total }));
@@ -362,6 +369,43 @@ mod tests {
         let result = runtime.block_on(model.rate(dir.path(), "ls".into(), None));
         assert_eq!(result, Err(RaterError::Missing));
         assert!(!Layout::new(dir.path()).installed());
+    }
+
+    #[test]
+    fn the_library_reaches_its_place_in_one_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        let unpacked = layout.staging.join("runtime");
+        let lib = unpacked.join("onnxruntime-x").join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("onnxruntime.dll"), b"whole").unwrap();
+        place_library(&unpacked, "onnxruntime.dll", &layout.library()).unwrap();
+        assert_eq!(fs::read(layout.library()).unwrap(), b"whole");
+        assert!(
+            !lib.join("onnxruntime.dll").exists(),
+            "a copy could stop halfway and pass for installed"
+        );
+    }
+
+    #[test]
+    fn a_model_removed_during_a_turn_rates_nothing_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        fs::create_dir_all(&layout.model).unwrap();
+        fs::create_dir_all(&layout.runtime).unwrap();
+        for file in &pins::MODEL_FILES {
+            let made = fs::File::create(layout.model.join(file.name)).unwrap();
+            made.set_len(file.size).unwrap();
+        }
+        fs::write(layout.library(), b"x").unwrap();
+        let model = RiskModel::default();
+        let held = model.shared(dir.path()).expect("an installed model");
+
+        fs::remove_dir_all(dir.path().join("risk")).unwrap();
+        model.reset();
+        let outcome = draggy_agent::smart::smart_check("npm test", Some("bash"), held.0.as_ref());
+        assert!(!outcome.allow);
+        assert!(model.shared(dir.path()).is_none());
     }
 
     #[test]

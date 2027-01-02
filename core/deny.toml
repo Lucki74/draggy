@@ -20,6 +20,7 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant moved into zbus 6; Tauri's notification, opener and single instance plugins still use zbus 5" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names moved into zbus 6; same Tauri plugins" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive moved into zbus 6; same Tauri plugins" },
+    { id = "RUSTSEC-2026-0724", reason = "fixed in zbus 6.9 only; the same Tauri plugins still use zbus 5, on the user's own session bus" },
 ]
 
 [licenses]

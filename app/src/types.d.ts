@@ -1,3 +1,4 @@
+import type { CloudImageList } from "./images/cloudImageOptions";
 import type { ProviderState } from "./ai/providers";
 import type { PriceTable } from "./stats/cost";
 import type { AgentTurn } from "./chat/agentPolicy";
@@ -171,13 +172,26 @@ export interface BrowserFailure {
   hint: string;
 }
 
-/** The agent asking, in the Browser pane's bar, to act on a site or to do something that cannot be undone. */
+/** The agent asking to act on a site or to do something that cannot be undone. */
 export interface BrowserConsentAsk {
   id: string;
-  kind: "site" | "action";
+  /** The chat whose model asks. */
+  chatId?: string;
   host: string;
-  detail: string;
+  reason: BrowserConsentReason;
 }
+
+/** What the step looks like it does. `name` is the start of what the page calls the button. */
+export type BrowserConsentReason = { kind: "risky"; name: string } | { kind: "form" | "enter" | "frame" | "unnamed" | "space" };
+
+/** Who runs an acting step: the chat a question about it names, and an id that a stop of the turn can name. */
+export interface BrowserCaller {
+  chatId?: string;
+  stepId: string;
+}
+
+/** A new question, or the id of one that was answered, ran out of time or was cut off. */
+export type BrowserConsentEvent = BrowserConsentAsk | { id: string; settled: true };
 
 export type BrowserResult<T = object> = ({ ok: true } & T) | { ok: false; error: BrowserFailure };
 
@@ -300,6 +314,8 @@ export interface CommandResult {
   truncated?: boolean;
   durationMs?: number;
   shell?: string;
+  /** What appeared in its folder meanwhile, of the kinds a person looks at. */
+  files?: CommandFiles;
   /** Why the command ran in another shell than the one asked for. */
   notice?: string;
   /** The sandbox: what the guest did to git in the project so far. */
@@ -308,12 +324,27 @@ export interface CommandResult {
   sandbox?: SandboxStatus;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
+  /** With `detached`: the command itself ended, and what runs on is a program it started. */
+  left?: boolean;
   background?: boolean;
   taskId?: string;
   task?: BackgroundTask;
   /** The folder the command ended in, when that is outside the project and was not followed. */
   outside?: string;
   notice?: string;
+}
+
+/** A file a person would look at that appeared in the command's folder while the command ran. */
+export interface CommandFile {
+  path: string;
+  /** The folder `files.read` and Open look in: a project, or `chat:` and the chat's ID for its own folder. */
+  workspaceId: string;
+}
+
+export interface CommandFiles {
+  files: CommandFile[];
+  /** There were more than the list holds. */
+  more?: boolean;
 }
 
 export type BackgroundTaskStatus = "running" | "exited" | "failed" | "stopped";
@@ -350,7 +381,8 @@ export interface TaskInboxItem {
 
 export type TaskEvent =
   | { type: "started"; chatId: string; task: BackgroundTask }
-  | { type: "output"; chatId: string; uid: string; chunk: string }
+  /** `total` counts the task's output up to the end of this chunk, in characters. */
+  | { type: "output"; chatId: string; uid: string; chunk: string; total: number }
   | { type: "ended"; chatId: string; task: BackgroundTask; wake: boolean };
 
 export interface RunnerProbe {
@@ -574,6 +606,17 @@ export interface SubagentStepState {
   reply?: string;
 }
 
+/** A write or an edit as the model asked for it, before it is made. */
+export interface AskedChange {
+  /** Where the file is: a subagent may work in a copy of the project of its own. */
+  workspaceId: string;
+  /** For an edit: the text it replaces. A write has none and replaces the whole file. */
+  find?: string;
+  text: string;
+  /** For an edit: in how many places `find` must stand. */
+  times?: number;
+}
+
 export interface SearchStep {
   id: string;
   type:
@@ -640,7 +683,11 @@ export interface SearchStep {
     complete: boolean;
   };
   thoughtTime?: number;
+  /** On a "thinking" step with no content: the reasoning tokens a provider counted without sending their text. */
+  hiddenTokens?: number;
   isComplete?: boolean;
+  /** The user stopped the turn while this call ran or waited, so what it did is not known to be done. */
+  unfinished?: boolean;
   /** For a step that opened or read a web page, the address. The group title names the site. */
   url?: string;
   /** For a skill step whose instructions loaded, the skill's id, which keeps it loaded afterwards. */
@@ -665,6 +712,8 @@ export interface SearchStep {
   stderr?: string;
   /** On a "command" step: the id the main process knows the run by, which lets it be sent to the background. */
   runId?: string;
+  /** On a "command" step: the files that appeared while it ran. */
+  commandFiles?: CommandFiles;
   /** On a "command" step: the background task it became or started as. */
   taskId?: string;
   /** On an "edit_file" step: what to hand a revert, and what changed. */
@@ -683,7 +732,7 @@ export interface SearchStep {
     reason: string;
     /** "command" for a shell command, shown as the command itself. */
     kind?: "command";
-    /** For a command: what "always allow" would remember. Empty when it cannot be remembered. */
+    /** For a command: what "always allow" would remember. Empty, for any tool, when no answer can be remembered. */
     allows?: string[];
     /** Why a command would run on this computer: no sandbox is ready, so the card offers no Always. */
     sandbox?: "notSetUp" | "failed" | "unavailable" | "mac";
@@ -692,8 +741,12 @@ export interface SearchStep {
     rerouted?: boolean;
     /** The turn left YOLO, whose commands run on this computer. */
     outside?: boolean;
-    /** Smart approvals: what the risk check found in the command, shown on the card. */
+    /** Smart mode: what the risk check found in the command, shown on the card. */
     concern?: import("./agent/smart").Concern;
+    /** What the call would write to the file `target` names, for the card. Gone once it is answered. */
+    change?: AskedChange;
+    /** What else the call was given, one argument a line, for the card. Gone once it is answered. */
+    given?: string;
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;
@@ -703,6 +756,8 @@ export interface SearchStep {
   reply?: UserReply | "cancelled";
   /** On a "research_plan" step: the plan the model drafted. */
   researchPlan?: import("./research/run").ResearchPlan;
+  /** On a "research_plan" step: the deepest research the settings allowed when the plan was drafted. */
+  researchMaxDepth?: import("./research/run").Depth;
   /** On a "research_run" step: where the run stands. */
   researchRun?: import("./research/runView").ResearchRunView;
   /** On a read_url step: the address, so a failed read can be retried or opened in the browser. */
@@ -792,10 +847,14 @@ export interface ImageEngineStatus {
   installed: boolean;
   runner: string | null;
   runners: string[];
+  /** The macOS the image engine needs, when this Mac runs an older one. */
+  needsMacos?: number | null;
   defaultRunner: string | null;
   model: string;
   models: ImageModelEntry[];
   ready: boolean;
+  /** Whether a cloud model draws the pictures. */
+  cloud?: boolean;
   server?: { running: boolean; model: string | null; busy: boolean; queued: number };
   error?: string;
 }
@@ -858,6 +917,8 @@ export interface ImageResult {
   /** A starting picture was given but the model cannot use one or the file had gone, so only the text was drawn. */
   referenceDropped?: boolean;
   code?: string;
+  /** Why a cloud model's provider failed (`E_CLOUD`), by the name a chat gives it. */
+  kind?: string;
   error?: string;
   params?: Record<string, string>;
 }
@@ -969,6 +1030,12 @@ export interface ApiServerStatus {
   baseUrl: string;
   /** Only while enabled. */
   key: string | null;
+  /** Why a new key did not take the old one's place. Only in the answer to that. */
+  keyError?: string;
+  /** Why the last change was not saved. Only in the answer to that change. */
+  saveError?: string;
+  /** The saved settings cannot be read right now, so these are the last ones known. */
+  settingsError?: string;
   error: string | null;
   settings: ApiSettings;
 }
@@ -983,6 +1050,12 @@ export interface ApiSampling {
   max_tokens?: number;
   seed?: number;
   overrideClient?: boolean;
+}
+
+/** A named set of sampling values a chat can switch to. */
+export interface SamplingPreset extends Pick<ApiSampling, "temperature" | "top_p" | "top_k" | "min_p" | "repeat_penalty" | "seed"> {
+  id: string;
+  name: string;
 }
 
 /** What the API page sets besides the switch, port and mode. Saved checked, so values are already in range. */
@@ -1114,6 +1187,8 @@ export interface MetricRow {
   priceUpdatedAt?: string | null;
   /** The user stopped the turn: it counts toward spend and the budget, never toward speed. */
   aborted?: boolean;
+  /** Not a reply but a request beside one, such as the one for a chat's name: tokens and spend count, nothing else. */
+  background?: boolean;
 }
 
 export type GitChangeKind =
@@ -1147,9 +1222,13 @@ export interface GithubPrCard {
   number: number;
   title: string;
   url: string;
+  /** `owner/name` of the repository it is in, which in a fork is the parent or the fork itself. */
+  repo: string;
   state: string;
   draft: boolean;
   checks: GithubCheck[];
+  /** Set when `checks` is not all of them, because GitHub refused some or there are too many. */
+  unread?: string | null;
 }
 
 export interface GitStatus {
@@ -1179,6 +1258,42 @@ export interface GitDiff {
   files?: number;
   /** Changed files left out because they hold credentials. */
   skipped?: number;
+  /** Every changed file with its line counts, when the diff was cut. */
+  changes?: GitFileChange[];
+  error?: string;
+}
+
+/** One changed file. The counts are missing for a binary file and for one that was not counted. */
+export interface GitFileChange {
+  path: string;
+  /** For a rename: where it was. */
+  from?: string;
+  kind: GitChangeKind;
+  added?: number;
+  removed?: number;
+  binary?: boolean;
+  submodule?: boolean;
+  /** Its permissions before and after, when they changed. */
+  modes?: [string, string];
+  /** Its own patch. Missing when it is too long to come along with the others. */
+  diff?: string;
+}
+
+/** What to list: one commit or the uncommitted work, and with a path that file alone, at any length. */
+export interface GitChangesQuery {
+  commit?: string;
+  path?: string;
+  from?: string;
+  ignoreWhitespace?: boolean;
+}
+
+export interface GitChanges {
+  success: boolean;
+  files?: GitFileChange[];
+  /** Changed files left out because they hold credentials. */
+  skipped?: number;
+  /** New files that are only named, because there are too many to read. */
+  uncounted?: number;
   error?: string;
 }
 
@@ -1261,9 +1376,9 @@ export interface MessageVersion {
   tail?: Message[];
 }
 
-/** How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
- * nothing written. */
-export type ReplyEnding = "outputLimit" | "contextFull" | "nothing";
+/** How a reply ended short of an answer: at the most the model may write at once, with the context window full, stopped
+ * because it kept repeating itself, or with nothing written. */
+export type ReplyEnding = "outputLimit" | "contextFull" | "repeating" | "nothing";
 
 /** Why a turn failed, which decides what the failure offers. */
 export type TurnErrorKind = "engine" | "memory" | "network" | "rate-limit" | "context" | "budget" | "unknown";
@@ -1279,6 +1394,8 @@ export interface QueuedMessage {
   agent?: AgentTurn;
   /** The paired device that queued this message, if any. */
   deviceId?: string;
+  /** It was queued with files in an earlier run, and they are still being read. */
+  filesUnread?: true;
 }
 
 export interface Message {
@@ -1347,6 +1464,8 @@ export interface McpRequirement {
   required?: boolean;
   placeholder?: string;
   multiple?: boolean;
+  /** What to enter and where it comes from, shown under the field. */
+  hint?: string;
 }
 
 export interface McpCatalogueEntry {
@@ -1364,6 +1483,8 @@ export interface McpCatalogueEntry {
   /** Shown next to the switch when a server can do something irreversible. */
   caution?: string;
   source?: "registry" | "local";
+  /** No longer offered. Listed only for someone who set it up, who can run it and delete it. */
+  retired?: boolean;
   /** The program a local server runs, shown in place of a package. */
   command?: string;
 }
@@ -1380,6 +1501,10 @@ export interface ImportItem {
   supported: boolean;
   note: string | null;
   needsKey: boolean;
+  /** Imported before, and since then without its arguments or its key field. Importing puts them back. */
+  restores?: boolean;
+  /** A key was left out that Draggy has no field for. */
+  leftOut?: boolean;
   suggested: string;
 }
 
@@ -1387,6 +1512,7 @@ export interface ImportResult {
   key: string;
   status: "imported" | "skipped";
   reason: string | null;
+  /** It has a field in the list of servers that waits for a key. */
   needsKey: boolean;
 }
 
@@ -1418,6 +1544,14 @@ export interface LoadedSkill extends InstalledSkill {
   files: string[];
 }
 
+/** One of the user's own skills, whole, for the editor. */
+export interface OwnSkillText {
+  description: string;
+  body: string;
+  /** The file as it was opened. Handed back on save, which refuses when the file has changed since. */
+  text: string;
+}
+
 /** A server found in the registry rather than one Draggy ships. */
 export interface RegistryEntry {
   id: string;
@@ -1426,6 +1560,8 @@ export interface RegistryEntry {
   source: "registry";
   docs?: string;
   package?: string;
+  args?: string[];
+  env?: McpRequirement[];
   url?: string;
   transport?: "http";
   remote?: boolean;
@@ -1458,7 +1594,7 @@ export interface Recipe {
   parameters?: RecipeParameter[];
   skills?: string[];
   mcpServers?: Record<string, RecipeServer>;
-  permissionMode?: "plan" | "ask" | "acceptEdits";
+  permissionMode?: "plan" | "ask";
   modelTier?: "weak" | "medium" | "strong";
 }
 
@@ -1487,6 +1623,15 @@ export interface McpServerConfig {
   cwd?: string;
   /** Whether this server may answer with an interface rather than with text. */
   apps?: boolean;
+  /** What an import or the registry says a package server asks for: values to type in, and variables such as a key. */
+  argumentsList?: McpRequirement[];
+  envDeclarations?: McpRequirement[];
+  /** Its saved keys could not be read, so `env` lacks them. Sent back with a save, it keeps them. */
+  keysUnread?: boolean;
+  /** Sent with a server that is being added, which is then never saved over another one. */
+  isNew?: boolean;
+  /** Its sign-in could not be saved and lasts until Draggy closes. */
+  signInUnsaved?: boolean;
 }
 
 export interface McpToolDescription {
@@ -1511,8 +1656,9 @@ export interface McpServerState {
 }
 
 /** How much a turn may do on its own. A workspace holds one of these, and every tool call is
- * measured against it. */
-export type PermissionMode = "plan" | "ask" | "acceptEdits" | "turbo" | "auto";
+ * measured against it. `acceptEdits` cannot be picked: agent files may still narrow a chat to it, and settings from
+ * before Smart hold it until smartMove.ts moves them. */
+export type PermissionMode = "plan" | "ask" | "acceptEdits" | "smart" | "turbo" | "auto";
 
 export type WorkspaceKind = "chat" | "project";
 
@@ -1528,11 +1674,16 @@ export type WorkspaceOverrides = Partial<
     | "libraryEnabled"
   >
 > & {
+  /** What a Chat project tells the model in each of its chats. */
+  instructions?: string;
   /** The mode Code goes back to once the model can use tools again, saved when a model without tools moved it to Plan only. */
   planReturn?: PermissionMode;
   /** Set on a task project: the project it was made from and its worktree. */
   worktree?: { parentId: string; task: TaskWorktree };
 };
+
+/** What a turn runs with: the user's settings, and the instructions of the Chat project its chat is in. */
+export type TurnSettings = AppSettings & { projectInstructions?: string };
 
 /** A git worktree made for one task, on a branch of its own. */
 export interface TaskWorktree {
@@ -1591,17 +1742,22 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  /** Never written anywhere and dropped once left. No memory is read or kept for it. */
+  temporary?: boolean;
   /** Set while the messages are only on disk: `messages` is empty and `messageCount` says how many there are. */
   unloaded?: true;
   messageCount?: number;
+  /** On an unloaded chat, that its last reply failed. A loaded chat's messages say so themselves. */
+  failed?: boolean;
   updatedAt: number;
   /** Which workspace it belongs to. Missing means the default one. */
   workspaceId?: string;
   /** What the model is working through, if it wrote a plan. */
   plan?: PlanItem[] | null;
   /** What the chat was last left on, restored when it is opened again. `noLimits` leaves Draggy's own content rules
-   * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy. */
-  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string } | null;
+   * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy.
+   * `knowsAuto` marks a level saved since Auto exists. */
+  generation?: { model?: string; effort?: EffortLevel; knowsAuto?: boolean; noLimits?: boolean; limitedModel?: string; personaId?: string; preset?: string } | null;
   isGenerating: boolean;
   isOutOfContext?: boolean;
   /** The window numbers when the reply was cut. Not stored: a restart keeps only the flag. */
@@ -1613,7 +1769,7 @@ export interface ChatSession {
   unread?: boolean;
   /** How much work the transcript shows. Missing means normal. */
   view?: import("./chat/transcriptView").TranscriptView;
-  /** Saved dock panes, active tab and width for this session. */
+  /** Dock panes, active tab and width for this session, kept until the app closes and never stored. */
   dock?: import("./app/dockLayout").DockLayout;
 }
 
@@ -1631,10 +1787,11 @@ export interface ChatMetaPatch {
   plan?: PlanItem[] | null;
 }
 
-/** A queued message as the database keeps it. Attachments are not kept. */
+/** A queued message as the database keeps it. */
 export interface StoredQueueItem {
   id: string;
   content: string;
+  attachments?: Attachment[];
   typedText?: string;
   agent?: AgentTurn;
 }
@@ -1684,6 +1841,8 @@ export interface ProviderFailure {
   message?: string;
   providerMessage?: string;
   retryAfter?: number;
+  /** The change failed because a key is still stored. */
+  keyStays?: boolean;
 }
 
 export type ProviderCapability = "tools" | "vision" | "thinking";
@@ -1738,6 +1897,8 @@ export interface ProviderInstance {
   baseUrl: string;
   enabled: boolean;
   pinnedModels: string[];
+  /** Models that were listed once already, so an unticked one is not ticked again by itself. */
+  seenModels?: string[];
   promptProfile: "auto" | "compact" | "full";
   modelOverrides: Record<string, Partial<Record<ProviderCapability, boolean>>>;
   headers?: Record<string, string>;
@@ -1748,6 +1909,8 @@ export interface ProviderInstance {
   newModels: string[];
   /** OpenRouter only, once its rules were changed. */
   routing?: RoutingRules;
+  /** Rules are stored that this version cannot read. They are kept, and only their privacy choices apply. */
+  routingUnread?: boolean;
   /** Every stored key, listed once there is more than one or the first has a name. */
   keys?: ProviderKey[];
 }
@@ -1787,12 +1950,28 @@ export interface ProviderModel {
   contextLength: number | null;
   maxOutputTokens: number | null;
   capabilities: string[];
+  /** The flags nobody has settled: neither the provider, nor the model's own answers, nor the user. */
+  unknown?: string[];
+  /** The thinking levels it takes, in the provider's names (`none` is off), or null where nobody named them. */
+  efforts?: string[] | null;
+  /** The level it runs at when none is asked for, where the provider names it. Shown, never sent. */
+  defaultEffort?: string | null;
+  /** With tools it answers without thinking on Auto, since its provider was seen to refuse the two together. */
+  toolsStopAuto?: boolean;
+  /** It was seen thinking without being asked to, so on Auto it thinks. */
+  thinksUnasked?: boolean;
+  /** When its server last refused tools and answered without them, in the last day. */
+  toolsRefusedAt?: number;
   /** Whether what it reads leaves this computer. */
   cloud: boolean;
   pinned: boolean;
   /** Left unticked when a provider is first added: not a chat model, or a dated snapshot of another listed id. */
   noise: boolean;
+  /** Its provider takes tools from it only with thinking off, so a turn with tools does not think. */
+  toolsStopThinking?: boolean;
   override: Partial<Record<ProviderCapability, boolean>> | null;
+  /** Known to answer without thinking first, so a limit of a few tokens holds an answer. Missing means no. */
+  answersAtOnce?: boolean;
 }
 
 export interface DiscoveredServer {
@@ -1802,6 +1981,8 @@ export interface DiscoveredServer {
   baseUrl: string;
   /** It answered only a model listing, so it is named after the port's usual server or as a generic one. */
   guessed: boolean;
+  /** It refused a request for want of a key, so adding it asks for one. */
+  needsKey: boolean;
 }
 
 /** How far a local scan has got: ports checked out of the total, and servers found so far. */
@@ -1855,7 +2036,7 @@ type ProviderResult<T> = ({ success: true } & T) | { success: false; error: Prov
 export type Language = "en" | "fr" | "es" | "ru";
 
 /** How hard a model reasons. Off sends no reasoning; each level above it asks for more. */
-export type EffortLevel = "off" | "low" | "medium" | "high" | "max";
+export type EffortLevel = "auto" | "off" | "low" | "medium" | "high" | "max";
 
 /** A daily and a monthly cap in micro-dollars; null leaves that period unlimited. */
 export interface BudgetLimits {
@@ -2025,6 +2206,7 @@ export interface SandboxBackendInfo {
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
   | { reason: "unpinned"; path: string }
+  | { reason: "away"; path: string }
   | { reason: "unreadable"; file: string; error: string };
 
 /** What a sandbox did to git in a project: repositories it made, ones whose config, hooks or attributes it changed,
@@ -2155,7 +2337,27 @@ export interface LocalVoiceApi {
   onEngineFailed: (callback: (failure: LocalVoiceEngineFailure) => void) => () => void;
 }
 
+export type PersonaTool = "web" | "browser" | "library" | "memory";
+
+/** A saved bundle a chat can be set to. An empty model or voice keeps the one in use. */
+export interface Persona {
+  id: string;
+  name: string;
+  instructions: string;
+  model: string;
+  /** A natural voice id, used in Talk. */
+  voice: string;
+  toolsOff: PersonaTool[];
+}
+
+/** A prompt the user saved, typed as /name. `{blank}` marks what to fill in. */
+export interface SavedPrompt {
+  name: string;
+  body: string;
+}
+
 export interface AppSettings {
+  savedPrompts: SavedPrompt[];
   /** User hooks run for every project, in list order. */
   hooks: import("./agent/hooks").HookEntry[];
   /** Scheduled routines. */
@@ -2164,6 +2366,8 @@ export interface AppSettings {
   hookTrust: Record<string, string>;
   /** "system" follows the operating system, and is what a new install starts on. */
   theme: "light" | "dark" | "system" | import("./app/themes").ColorThemeId;
+  /** Backed-up theme packs and active pack id synced with sqlite settings. */
+  themePacks?: import("./app/themePacks").ThemePackBackup;
   /** One of the seven accents in src/app/accent.ts. */
   accent: string;
   /** Interface text size in pixels, 7 to 16. All other text keeps its proportion to it. */
@@ -2171,19 +2375,21 @@ export interface AppSettings {
   language: Language;
   modelName: string;
   customInstructions: string[];
+  personas?: Persona[];
   /** The level the composer is on now. A new chat starts from `defaultEffort`. */
   effort: EffortLevel;
   /** The level new chats start at. */
   defaultEffort: EffortLevel;
+  /** Saved since Auto exists. Without it, Max was the old default and not a pick. */
+  knowsAuto?: boolean;
   /** Where a new chat's thinking level starts: the default level, or where the last chat was left. */
   newChatStart: "defaults" | "last";
+  /** Asks the model for a short name after a chat's first answer. */
+  nameChats: boolean;
   /** Lets Chat use Max, the slowest level. Code always may. */
   allowMaxInChat: boolean;
   /** Lets a slow model (under 3 tokens per second) think; off by default because thinking multiplies the wait. */
   slowModelThinking: boolean;
-  /** Smart approvals: a local risk model lets low-risk sandboxed commands run without a question. Off until the
-   * user turns it on and downloads the model. */
-  smartApprovals: boolean;
   /** Memories go into every prompt and the model may save new ones. */
   memoryEnabled: boolean;
   /** The model saves interests, work and preferences on its own, not only when asked. */
@@ -2193,6 +2399,8 @@ export interface AppSettings {
   webMode: "on" | "off";
   /** Lets the agent hover, drag, scroll, pick options, wait and click by position in the browser pane. */
   browserActions?: boolean;
+  /** Runs the scripts of a drawing in the chat, where the system allows it. */
+  drawingScripts?: boolean;
   voiceName: string;
   /** Model that answers in Talk. Empty means automatic, which sizes a small conversational model to
    * the graphics card and downloads it on first use. */
@@ -2260,6 +2468,10 @@ export interface AppSettings {
   libraryEnabled: boolean;
   embedModel: string;
   showMetrics: boolean;
+  /** Whether a system notification calls the user back to a chat that is ready or waits for them. */
+  answerNotices: boolean;
+  /** Hold off system sleep while a reply or a routine is running. */
+  keepAwake: boolean;
   /** The shell a new terminal opens. Empty leaves it to the login shell. */
   defaultShell?: string;
   /** Set once the user has flipped the speed line themselves. Until then it stays off, whatever an
@@ -2280,7 +2492,7 @@ export interface AppSettings {
   priceRefresh?: boolean;
   /** Install a found update at startup, and let the engine updater download and install builds. Checks run either way. */
   autoUpdate?: boolean;
-  /** Take updates from the dev channel, built from main every hour, instead of releases. Off unless turned on. */
+  /** Take updates from the dev channel, built from main after app changes, instead of releases. Off unless turned on. */
   mainUpdates?: boolean;
   /** Commands in the sandbox may reach the internet. Off unless turned on. */
   sandboxNetwork?: boolean;
@@ -2288,8 +2500,15 @@ export interface AppSettings {
   displayCurrency?: string;
   /** Models starred in the composer's model menu, by the name it picks, shared by Chat and Code. */
   favoriteModels?: string[];
+  /** How much of a turn's work every chat shows. Unset until someone picks a view, which reads as Normal. */
+  transcriptView?: import("./chat/transcriptView").TranscriptView;
+  /** The panes picked in the right sidebar and not closed since, the last one picked at the end. */
+  openPanes?: import("./app/rememberedPanes").ViewPane[];
+  /** The right sidebar was put away and nothing was picked in it since. */
+  dockHidden?: boolean;
   /** Which loop runs a turn: the renderer's, or the one in the app. Not in the Settings page; unset means "web". */
   agentRuntime?: "web" | "core";
+  samplingPresets?: SamplingPreset[];
 }
 
 export interface ModelLocationCandidate {
@@ -2311,9 +2530,13 @@ export interface ModelLocationState {
 declare global {
   interface Window {
     draggy?: {
-      notifyDone: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** A toast unless the window has focus. A click on it brings the window up and opens `chatId`, if one is given. */
+      notifyDone: (title: string, body: string, chatId?: string) => Promise<{ shown: boolean }>;
+      onNotifyOpen?: (callback: (chatId: string) => void) => Unsubscribe;
       /** A toast that shows even while the window has focus. */
       notifyShow: (title: string, body: string) => Promise<{ shown: boolean }>;
+      /** Holds off idle sleep while `on`. */
+      keepAwake?: (on: boolean) => Promise<{ held: boolean }>;
       /** The agent loop the app runs. Only the main window may call it. */
       agent?: {
         abort: (target: { runId?: string; chatId?: string }) => Promise<{ success: boolean; aborted?: boolean; error?: string }>;
@@ -2435,7 +2658,7 @@ declare global {
       setSearchConfig: (config: { searchProvider: string }) => Promise<{ success: boolean }>;
       /** Write-only keys for OpenAlex and GitHub; an empty key removes one, `kept` is false when no keystore holds
        * it past this run, and the status never carries any part of the key. */
-      setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean }>;
+      setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean; error?: string }>;
       serviceKeyStatus: (id: "openalex" | "github") => Promise<{ hasKey: boolean; keystore: boolean }>;
       /** Where the key to the saved keys is kept. Every call answers null where Draggy uses no system keyring.
        * `unlock` and `use` may open the keyring's own window and wait for the user. */
@@ -2443,6 +2666,8 @@ declare global {
         status: () => Promise<KeyringStatus | null>;
         unlock: () => Promise<KeyringStatus | null>;
         use: (on: boolean) => Promise<KeyringStatus | null>;
+        /** The saved keys were locked and are open now, whatever asked for them. */
+        onOpened: (callback: () => void) => Unsubscribe;
       };
       readUrl: (url: string, page?: number) => Promise<{
         title: string;
@@ -2473,9 +2698,10 @@ declare global {
       browserClick: (
         target: number | string | null,
         options?: { x?: number; y?: number; button?: string; count?: number; modifiers?: string[] },
+        caller?: BrowserCaller,
       ) => Promise<BrowserResult<{ title: string; url: string; changed?: string }>>;
-      browserSnapshot: (options?: { scope?: string; maxItems?: number }) => Promise<
-        BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number }>
+      browserSnapshot: (options?: { scope?: string; more?: boolean }) => Promise<
+        BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number; note?: string }>
       >;
       browserScreenshot: (options?: { mode?: "viewport" | "full" | "element"; ref?: string; marks?: boolean }) => Promise<
         BrowserResult<{ data: string; width: number; height: number; scale?: number; cssWidth?: number; cssHeight?: number; url: string }>
@@ -2484,20 +2710,22 @@ declare global {
         target: number | string,
         text: string,
         options?: { clear?: boolean; submit?: boolean; slowly?: boolean },
+        caller?: BrowserCaller,
       ) => Promise<BrowserResult<{ value?: string; landed?: boolean; changed?: string }>>;
-      browserPressKey: (key: string, options?: { repeat?: number }) => Promise<BrowserResult<{ changed?: string }>>;
-      browserHover: (target: string | { x: number; y: number }) => Promise<BrowserResult<{ changed?: string }>>;
+      browserPressKey: (key: string, options?: { repeat?: number }, caller?: BrowserCaller) => Promise<BrowserResult<{ changed?: string }>>;
+      browserHover: (target: string | { x: number; y: number }, caller?: BrowserCaller) => Promise<BrowserResult<{ changed?: string }>>;
       browserDrag: (
         from: string | { x: number; y: number },
         to: string | { x: number; y: number },
+        caller?: BrowserCaller,
       ) => Promise<BrowserResult<{ changed?: string }>>;
-      browserScroll: (options: { ref?: string; dx?: number; dy?: number; to?: "top" | "bottom" }) => Promise<
+      browserScroll: (options: { ref?: string; dx?: number; dy?: number; to?: "top" | "bottom" }, caller?: BrowserCaller) => Promise<
         BrowserResult<{ scroll: { y: number; max: number } }>
       >;
-      browserSelectOption: (ref: string, choice: { value?: string; label?: string }) => Promise<
+      browserSelectOption: (ref: string, choice: { value?: string; label?: string }, caller?: BrowserCaller) => Promise<
         BrowserResult<{ chosen: string; value: string; changed?: string }>
       >;
-      browserWait: (options: { text?: string; url?: string; ms?: number; timeoutMs?: number }) => Promise<
+      browserWait: (options: { text?: string; url?: string; ms?: number; timeoutMs?: number }, caller?: BrowserCaller) => Promise<
         BrowserResult<{ waited: number }>
       >;
       browserHistory: (action: "back" | "forward" | "reload") => Promise<BrowserResult<{ title: string; url: string }>>;
@@ -2553,18 +2781,23 @@ declare global {
         /** `truncated` means only the start was read; the text ends by saying so. */
       ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
       video: {
-        /** The Add files dialog, filtered to `extensions`; `data` is base64, absent for files over 25MB. */
-        pick: (
-          extensions: string[],
-        ) => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
+        /** The Add files dialog, with every file on offer; `data` is base64, absent for files over 25MB. */
+        pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
         import: (
           path: string,
           name?: string,
+        ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
+        /** A file by its path in the project folder; the code is `E_NOT_IN_PROJECT` when there is none. */
+        importFromProject: (
+          project: string,
+          path: string,
         ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
         importBytes: (
           name: string,
           bytes: Uint8Array,
         ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
+        /** Names the videos that only unsent messages hold, so deleting a chat does not remove them. */
+        keep: (hashes: string[]) => Promise<VideoReply<object>>;
         index: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         indexStatus: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         getIndex: (hash: string) => Promise<VideoReply<{ index: VideoIndex | null }>>;
@@ -2624,17 +2857,21 @@ declare global {
         /** One chat with its messages. Null when it is not stored. With `preview`, large attachments come empty and `attachmentsLeftOut` is true. */
         loadChat: (id: string, preview?: boolean) => Promise<{ success: boolean; chat?: ChatSession | null; attachmentsLeftOut?: boolean; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
+        /** The files that damaged lists were moved to, by the page that shows the list. */
+        setAside: () => Promise<{ providers: string[]; mcp: string[]; settings: string[]; projects: string[]; apiServer: string[]; skills: string[] }>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */
         saveMessages: (save: ChangedMessagesSave) => Promise<{ success: boolean; stale?: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
+        /** Deletes these chats in one step: all of them, or none when it fails. */
+        deleteChats: (ids: string[]) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;
         searchChats: (query: string) => Promise<{
           success: boolean;
           results?: ChatSearchHit[];
           error?: string;
         }>;
-        get: (key: string) => Promise<{ success: boolean; value?: string | null }>;
+        get: (key: string) => Promise<{ success: boolean; value?: string | null; error?: string }>;
         set: (key: string, value: string) => Promise<{ success: boolean; error?: string }>;
         importSessions: (sessions: unknown[]) => Promise<{ success: boolean; imported?: number }>;
         stats: () => Promise<{ success: boolean; stats?: StorageStats }>;
@@ -2666,11 +2903,28 @@ declare global {
           success: boolean;
           path?: string;
           text?: string;
+          /** The text was read with losses, so it must not be written back. */
+          notUtf8?: boolean;
           bytes?: number;
           isImage?: boolean;
           isMedia?: boolean;
           mime?: string;
           dataUrl?: string;
+          error?: string;
+        }>;
+        /** Some lines of a text file, counted from one; all the rest without a count. `more`: other lines follow. */
+        readLines: (
+          workspaceId: string,
+          path: string,
+          start: number,
+          count?: number,
+        ) => Promise<{
+          success: boolean;
+          path?: string;
+          text?: string;
+          first?: number;
+          last?: number;
+          more?: boolean;
           error?: string;
         }>;
         write: (
@@ -2709,8 +2963,10 @@ declare global {
           truncated?: boolean;
           error?: string;
         }>;
+        /** Asks where to save and writes the text there, as `file`. `saved` is false when the user cancelled. */
+        saveCopy: (name: string, text: string) => Promise<{ success: boolean; saved?: boolean; file?: string; error?: string }>;
         /** The blocked paths a call reaches by another name, such as a link, or the folder of one it holds. */
-        blockedAliases?: (paths: string[], blocked: string[]) => Promise<string[][]>;
+        blockedAliases?: (paths: string[], blocked: string[], root?: string) => Promise<string[][]>;
         /** What a command names and takes away, with its wildcards and folders looked up on the disk. */
         blockedInCommand?: (paths: CommandPaths, blocked: string[], root?: string) => Promise<CommandPaths>;
         /** Where paths really are when a link takes them out of the allowed ones that cover them. */
@@ -2793,8 +3049,8 @@ declare global {
         ) => Promise<GitDiff>;
         /** Recent commits; `all` takes in every branch, for the graph. */
         log: (workspaceId: string, limit?: number, all?: boolean) => Promise<GitLog>;
-        /** The diff one commit made against its first parent. */
-        show: (workspaceId: string, hash: string, ignoreWhitespace?: boolean) => Promise<GitDiff>;
+        /** Every file changed since the last commit, staged or not, or by one commit. */
+        changes: (workspaceId: string, query: GitChangesQuery) => Promise<GitChanges>;
         branches: (workspaceId: string) => Promise<GitBranches>;
         stage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;
         unstage: (workspaceId: string, paths: string[]) => Promise<GitWrite>;
@@ -2804,9 +3060,11 @@ declare global {
 
       github: {
         /** One GitHub tool for the web loop, run by the Rust tool group. */
-        tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
+        tool: (workspaceId: string, name: string, args: Record<string, unknown>, approved?: string) => Promise<string>;
+        /** Where a call that posts would post to, as the approval card names it. `others` when it may be someone else's. */
+        destination: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<{ success: boolean; error?: string; target?: string | null; others?: boolean }>;
         pr: (workspaceId: string) => Promise<{ success: boolean; error?: string; pr?: GithubPrCard | null }>;
-        ciLog: (workspaceId: string, number: number) => Promise<{ success: boolean; error?: string; log?: string }>;
+        ciLog: (workspaceId: string, repo: string, number: number) => Promise<{ success: boolean; error?: string; log?: string }>;
       };
 
       worktree: {
@@ -2834,7 +3092,7 @@ declare global {
         /** The user's skills, plus a project's own when one is named. */
         list: (
           workspaceId?: string,
-        ) => Promise<{ success: boolean; skills?: InstalledSkill[] }>;
+        ) => Promise<{ success: boolean; skills?: InstalledSkill[]; /** Why the switches shown are not the saved ones. */ problem?: string }>;
         read: (
           workspaceId: string,
           id: string,
@@ -2845,13 +3103,19 @@ declare global {
           file?: { name: string; content: string };
           error?: string;
         }>;
-        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean }>;
-        /** Writes a user skill. Refuses an existing one unless overwrite is set. */
+        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; error?: string }>;
+        diagnose?: (
+          skills: InstalledSkill[],
+          bodies?: Record<string, string>,
+          usage?: Record<string, { count: number; lastUsedAt: number }>,
+        ) => Promise<{ success: boolean; summary?: import("./skills/skillDoctor").SkillDoctorSummary; error?: string }>;
+        forEditing: (id: string) => Promise<{ success: boolean; skill?: OwnSkillText; error?: string }>;
+        /** Writes a new skill, or saves an existing one when `opened` carries the text it was opened with. */
         save: (skill: {
           name: string;
           description: string;
           body: string;
-          overwrite?: boolean;
+          opened?: string;
         }) => Promise<{ success: boolean; id?: string; error?: string }>;
         openFolder: () => Promise<string>;
       };
@@ -2904,6 +3168,25 @@ declare global {
         resumable: (workspaceId?: string) => Promise<{ success: boolean; runs?: import("./research/library").RunSummary[] }>;
         onRunUpdated: (callback: (update: import("./research/library").ResearchRunUpdate) => void) => Unsubscribe;
         session: import("./research/library").ResearchSessionApi;
+      };
+
+      /** The files kept with a project in Chat: copies in the app's data folder. */
+      projectFiles: {
+        /** `windowTokens` is the model's context, which decides how much of the files is sent whole. */
+        list: (
+          projectId: string,
+          windowTokens: number,
+        ) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFile[]; folder?: string; error?: string }>;
+        add: (
+          projectId: string,
+          name: string,
+          base64: string,
+        ) => Promise<{ success: boolean; name?: string; refused?: import("./project/projectFiles").FileRefusal; error?: string }>;
+        remove: (projectId: string, name: string) => Promise<{ success: boolean; error?: string }>;
+        turn: (
+          projectId: string,
+          windowTokens: number,
+        ) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFiles; error?: string }>;
       };
 
       library: {
@@ -3009,7 +3292,7 @@ declare global {
 
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
-        status: (options?: { fresh?: boolean }) => Promise<SandboxStatus>;
+        status: (options?: { fresh?: boolean; ask?: boolean }) => Promise<SandboxStatus>;
         /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
         image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup.
@@ -3032,7 +3315,12 @@ declare global {
         prepare: (
           workspaceId: string,
           options: { chatId?: string; chatFolder?: boolean; vmNetwork?: boolean },
-        ) => Promise<{ success: boolean; error?: string }>;
+        ) => Promise<{
+          success: boolean;
+          error?: string;
+          /** The project's file that leads to a git repository on another computer, when that is why. */
+          gitAway?: string | null;
+        }>;
         /** What a sandbox did to git in the chat's folder, whether or not its VM runs now. */
         gitNotice: (workspaceId: string, options: { chatId?: string; chatFolder?: boolean }) => Promise<SandboxGitNotice | null>;
         /** Where commands run, with what Docker and `~/.ssh/config` offer here. */
@@ -3103,12 +3391,12 @@ declare global {
         /** Keystrokes from the user's terminal view. No reply. */
         input: (chatId: string, id: string, data: string) => void;
         resize: (uid: string, cols: number, rows: number) => Promise<{ success: boolean }>;
-        snapshot: (uid: string) => Promise<{ success: boolean; error?: string; task?: BackgroundTask; data?: string }>;
+        snapshot: (uid: string) => Promise<{ success: boolean; error?: string; task?: BackgroundTask; data?: string; total?: number }>;
         /** Tasks that ended since the model last looked; each is returned once. */
         takeInbox: (chatId: string) => Promise<{ success: boolean; items?: TaskInboxItem[] }>;
         hasRunning: (chatId: string) => Promise<{ success: boolean; running?: boolean }>;
         forget: (chatId: string) => Promise<{ success: boolean }>;
-        onEvent: (callback: (event: TaskEvent) => void) => () => void;
+        onEvent: (callback: (event: TaskEvent) => void) => (() => void) & { ready?: Promise<unknown> };
       };
 
       shell: {
@@ -3122,8 +3410,11 @@ declare global {
         write: (id: string, data: string) => void;
         resize: (id: string, cols: number, rows: number) => Promise<{ success: boolean }>;
         close: (id: string) => Promise<{ success: boolean }>;
-        onData: (callback: (event: { id: string; data: string }) => void) => () => void;
-        onExit: (callback: (event: { id: string; exitCode: number }) => void) => () => void;
+        /** The terminals with a program running in them. */
+        busy?: () => Promise<string[]>;
+        /** `ready` settles once the listener is in place, so a shell started after it loses no output. */
+        onData: (callback: (event: { id: string; data: string }) => void) => (() => void) & { ready?: Promise<unknown> };
+        onExit: (callback: (event: { id: string; exitCode: number }) => void) => (() => void) & { ready?: Promise<unknown> };
       };
 
       runner: {
@@ -3168,16 +3459,16 @@ declare global {
 
       browserAgent: {
         stop: () => Promise<{ success: boolean }>;
+        /** Ends one acting step and takes its open question down. An answer that comes later does nothing. */
+        stopStep: (stepId: string) => Promise<{ success: boolean }>;
         release: () => Promise<{ success: boolean }>;
         pause: () => Promise<{ success: boolean }>;
         resume: () => Promise<{ success: boolean }>;
         takeOver: () => Promise<{ success: boolean }>;
         sendInput: (input: BrowserAgentInput) => Promise<{ success: boolean }>;
         onState: (callback: (state: BrowserAgentState) => void) => Unsubscribe;
-        onConsent: (callback: (ask: BrowserConsentAsk | null) => void) => Unsubscribe;
-        answerConsent: (id: string, choice: "session" | "once" | "always" | "deny") => Promise<{ success: boolean }>;
-        trustedSites: () => Promise<string[]>;
-        revokeSite: (origin: string) => Promise<{ success: boolean }>;
+        onConsent: (callback: (event: BrowserConsentEvent) => void) => Unsubscribe;
+        answerConsent: (id: string, choice: "once" | "session" | "deny") => Promise<{ success: boolean }>;
       };
 
 
@@ -3209,20 +3500,22 @@ declare global {
           success: boolean;
           servers: McpCatalogueEntry[];
         }>;
-        config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig> }>;
+        /** `success` is false when the list could not be read. An empty `config` says nothing then. */
+        config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig>; error?: string }>;
         save: (
           id: string,
           entry: McpServerConfig,
         ) => Promise<{ success: boolean; error?: string }>;
-        forget: (id: string) => Promise<{ success: boolean }>;
+        /** `keyStays` when it failed because a key is still stored. `anyway` lets the server go without removing it. */
+        forget: (id: string, anyway?: boolean) => Promise<{ success: boolean; error?: string; keyStays?: boolean }>;
         start: (
           id: string,
-        ) => Promise<{ success: boolean; state: McpServerState; error?: string }>;
+        ) => Promise<{ success: boolean; state?: McpServerState; error?: string }>;
         stop: (id: string) => Promise<{ success: boolean }>;
         running: () => Promise<{ success: boolean; servers: McpServerState[] }>;
         /** The servers switched on, for the whole app. */
-        enabled: () => Promise<{ success: boolean; ids?: string[] }>;
-        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; ids?: string[] }>;
+        enabled: () => Promise<{ success: boolean; ids?: string[]; error?: string }>;
+        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; ids?: string[]; error?: string }>;
         search: (query: string) => Promise<{
           success: boolean;
           entries?: RegistryEntry[];
@@ -3230,11 +3523,11 @@ declare global {
           stale?: boolean;
           error?: string;
         }>;
-        startEnabled: () => Promise<{ success: boolean; servers: McpServerState[] }>;
+        startEnabled: () => Promise<{ success: boolean; servers: McpServerState[]; error?: string }>;
         signIn: (
           id: string,
         ) => Promise<{ success: boolean; error?: string }>;
-        signOut: (id: string) => Promise<{ success: boolean }>;
+        signOut: (id: string) => Promise<{ success: boolean; error?: string }>;
         call: (
           serverId: string,
           toolName: string,
@@ -3252,11 +3545,13 @@ declare global {
       };
 
       widgets: {
-        /** Puts a widget's markup where a frame can load it, once. */
-        stage: (html: string) => Promise<{
+        /** Puts a page where a frame can load it, once. `nonce` is what its scripts carry. */
+        stage: (html: string, nonce: string) => Promise<{
           success: boolean;
           token?: string;
           url?: string;
+          /** Why not. "too large" is the one a person can do something about. */
+          reason?: string;
         }>;
         release: (token: string) => Promise<{ success: boolean }>;
       };
@@ -3303,7 +3598,7 @@ declare global {
       voice: LocalVoiceApi;
 
       images: {
-        cloudModels: () => Promise<{ providers: { id: string; name: string; models: string[] }[] }>;
+        cloudModels: () => Promise<CloudImageList>;
         cloudGenerate: (request: {
           provider: string;
           model: string;
@@ -3317,18 +3612,24 @@ declare global {
         catalog: () => Promise<ProviderCatalogEntry[]>;
         list: () => Promise<ProviderInstance[]>;
         add: (input: { type: string; label?: string; baseUrl?: string; headers?: Record<string, string> }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        remove: (id: string) => Promise<ProviderResult<object>>;
+        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "seenModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        /** `anyway` lets the provider go without removing a key that could not be removed. */
+        remove: (id: string, anyway?: boolean) => Promise<ProviderResult<object>>;
         /** Write-only: an empty key removes it and switches the provider off. */
         setKey: (id: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         addKey: (id: string, label: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         removeKey: (id: string, slot: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
+        /** Asks the servers that are on for their models in the background; `onModelsChanged` tells what is new. */
+        refresh: () => Promise<void>;
         /** OpenRouter only: the hosts its routing rules can name. */
         hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
+        /** Forgets that the model, named `@instance/model`, refused this thinking level. */
+        levelPicked: (model: string, level: EffortLevel) => Promise<ProviderResult<object>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
-        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number }>>;
+        /** `checked` counts the ports that were open; `silent` lists the usual ones that never answered. */
+        scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number; silent: number[] }>>;
         /** Hears after each port a running scan checks. */
         onScanProgress: (callback: (progress: ScanProgress) => void) => Unsubscribe;
         /** Through the vendor's own runtime and page; resolves once the browser sign-in ends either way. */
@@ -3346,8 +3647,12 @@ declare global {
       };
 
       appInfo: () => Promise<AppInfo>;
+      /** Opens a web, mail or phone link outside the app, in the system browser or mail program. */
+      openLink: (url: string) => Promise<void>;
       openLogs: () => Promise<string>;
       readLogs: (target: "debug" | "app" | "events", bytes?: number) => Promise<string>;
+      /** The text without keys, the home folder and the person's name, as the diagnostics file has it. */
+      scrubLogs: (text: string) => Promise<string>;
       getLogLevel: () => Promise<LogLevelState>;
       setLogLevel: (options: {
         level?: string;
@@ -3363,7 +3668,7 @@ declare global {
       exportChat: (request: {
         defaultName: string;
         content: string;
-        ext: "md" | "html" | "pdf" | "svg" | "png";
+        ext: "md" | "html" | "pdf" | "svg" | "png" | "wav" | "json";
       }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
       /** Saves one chat with its attachments and checkpoint list as a .draggy-session archive. */
       exportSession: (request: { chatId: string; defaultName: string }) => Promise<{ saved: boolean; file?: string; bytes?: number }>;
@@ -3384,6 +3689,12 @@ declare global {
       quitApp: () => void;
       /** Runs before Draggy quits and storage closes; the quit waits for it, up to a few seconds. */
       onBeforeQuit: (handler: () => Promise<void> | void) => Unsubscribe;
+      /** Runs what `onBeforeQuit` registered, for a reload, which loses the page as a quit does. */
+      saveAll?: () => Promise<void>;
+      /** The reload item of the macOS menu, pressed or clicked. */
+      onReloadKey?: (callback: () => void) => Unsubscribe;
+      /** The main page's zoom on macOS, 1 at 100%. */
+      pageZoom?: () => Promise<number>;
       /** The main window was closed while the app runs on, as on a Mac. */
       onWindowClosed?: (callback: () => void) => Unsubscribe;
 
@@ -3398,7 +3709,7 @@ declare global {
       sd?: {
         status: () => Promise<ImageEngineStatus>;
         configure: (options: { model: string; resolution?: string; cloud?: { provider: string; model: string } | null }) => Promise<{ success: boolean }>;
-        setupEngine: () => Promise<{ success: boolean; runner?: string; kind?: string; error?: string }>;
+        setupEngine: () => Promise<{ success: boolean; runner?: string; kind?: string; error?: string; params?: Record<string, string> }>;
         downloadRepo: (reference: string) => Promise<{ success: boolean; cancelled?: boolean; error?: string }>;
         cancelDownload: (id: string) => Promise<{ success: boolean }>;
         deleteModel: (id: string) => Promise<{ success: boolean; error?: string }>;
@@ -3423,7 +3734,7 @@ declare global {
           engineBuild?: string | null;
           modelsDir?: string;
         }>;
-        setupEngine: () => Promise<{ success: boolean; runnerType?: string; error?: string }>;
+        setupEngine: () => Promise<{ success: boolean; runnerType?: string; error?: string; cause?: string }>;
         start: (options: {
           modelPath: string;
           contextSize?: number;
@@ -3459,13 +3770,17 @@ declare global {
           /** From the chat template: tools and completion for all, thinking where the template has it. */
           capabilities?: string[];
         }[]>;
+        /** Split models with some of their files missing, which `listModels` leaves out. */
+        listIncompleteModels: () => ReturnType<NonNullable<NonNullable<Window["draggy"]>["gguf"]>["listModels"]>;
         deleteModel: (filename: string) => Promise<boolean>;
-        downloadModel: (options: { url: string; filename: string; cid?: string }) => Promise<{
+        /** `hold` keeps the finished file aside until `installModel` puts all of a model's files in place. */
+        downloadModel: (options: { url: string; filename: string; hold?: boolean; cid?: string }) => Promise<{
           success: boolean;
           path?: string;
           filename?: string;
           cancelled?: boolean;
         }>;
+        installModel: (filenames: string[]) => Promise<{ success: boolean }>;
         cancelDownload: (filename: string) => Promise<{ success: boolean }>;
         onProgress: (callback: (progress: {
           phase: "preparing" | "downloading" | "done";

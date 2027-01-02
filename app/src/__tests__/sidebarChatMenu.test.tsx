@@ -82,11 +82,24 @@ const en = translations.en;
 describe("Sidebar chat menu", () => {
   it("keeps the row menu short: one Export item and one Move item", () => {
     const items = within(openMenu({ onImportSession: () => {} })).getAllByRole("menuitem").map((item) => item.textContent);
-    expect(items).toHaveLength(3);
-    expect(items.slice(0, 2)).toEqual([en.exportEllipsis, en.moveToGroupEllipsis]);
-    expect(items[2]).toContain(en.delete);
+    expect(items).toHaveLength(4);
+    expect(items.slice(0, 3)).toEqual([en.exportEllipsis, en.sessionTagsEllipsis, en.moveToGroupEllipsis]);
+    expect(items[3]).toContain(en.delete);
     expect(items).not.toContain(en.importSession);
     expect(items).not.toContain(en.newGroup);
+  });
+
+  it("shows how much of the chat's work is on screen, and changes it", () => {
+    const onChangeChatView = vi.fn();
+    const list = openMenu({ sessions: [{ ...sessions[0], view: "thinking" }], onChangeChatView });
+    const views = within(list).getAllByRole("menuitemradio");
+    expect(views.map((view) => [view.textContent, view.getAttribute("aria-checked")])).toEqual([
+      [en.transcriptNormal, "false"],
+      [en.transcriptThinking, "true"],
+      [en.transcriptVerbose, "false"],
+    ]);
+    fireEvent.click(views[2]);
+    expect(onChangeChatView).toHaveBeenCalledWith("verbose");
   });
 
   it("puts Import beside the view options, not in the row menu", () => {

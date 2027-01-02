@@ -26,14 +26,15 @@ const MAX_SERVERS: usize = 16;
 const MAX_ARGS: usize = 32;
 const MAX_ENV: usize = 16;
 
-/// The modes a recipe may ask for. Turbo and Auto are left out: a file from someone else never runs commands unasked.
+/// The modes a recipe may ask for. A file from someone else never edits or runs commands unasked, so the ones that do
+/// are left out, and Accept edits, which an older recipe may name, reads as Ask.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mode {
     Plan,
     #[default]
+    #[serde(alias = "acceptEdits")]
     Ask,
-    AcceptEdits,
 }
 
 /// How strong a model the recipe wants, as the subagent tiers name it.

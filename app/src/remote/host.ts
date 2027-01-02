@@ -1,9 +1,11 @@
 import { allowedEfforts } from "../ai/effort";
-import { isRemote, listAllModels } from "../ai/providers";
+import { isRemote, levelPicked, listAllModels, unsettledCapabilities } from "../ai/providers";
+import { pickedEffort } from "../app/useChatGeneration";
 import { allSteps } from "../agent/allSteps";
 import { rulesFor } from "../agent/permissionRules";
 import { shownSlot } from "../agent/turnHistory";
-import { isProject, modeOf, patchForMode, settingsForMode, type AppMode } from "../app/modes";
+import { isChatProject, isProject, modeOf, patchForMode, settingsForMode, type AppMode } from "../app/modes";
+import type { SmartState } from "../app/riskModel";
 import { environmentFor } from "../app/useBackgroundChats";
 import type { AgentRuns } from "../app/useAgentRuns";
 import type { SessionStore } from "../app/useSessions";
@@ -47,7 +49,7 @@ const HEAVY_PATCH = 200_000;
 const HEAVY_WAIT_MS = 1000;
 const LONGEST_TEXT = 40_000;
 const LONGEST_FILE = 400_000;
-const PERMISSION_MODES: PermissionMode[] = ["plan", "ask", "acceptEdits", "turbo", "auto"];
+const PERMISSION_MODES: PermissionMode[] = ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"];
 
 export interface HostDeps {
   store: Pick<SessionStore, "sessions" | "getSession" | "updateSession" | "deleteSession"> & Partial<Pick<SessionStore, "loadChat" | "holdChat">>;
@@ -75,7 +77,10 @@ export interface HostDeps {
   /** The workspaces with documents to search. */
   indexedWorkspaces: string[];
   settings: AppSettings;
+  /** The saved settings cannot be read, so no call is answered. */
+  settingsUnread: boolean;
   commandsOutside: boolean;
+  smart: SmartState;
   updateSettings: (patch: Partial<AppSettings>) => void;
   /** The chat side's model, which the app keeps apart from the settings. */
   model: string;
@@ -210,12 +215,13 @@ const batches = (paths: string[]) =>
   Array.from({ length: Math.ceil(paths.length / GIT_FILES) }, (_, at) => paths.slice(at * GIT_FILES, (at + 1) * GIT_FILES));
 
 const waitsForPerson = (step: SearchStep) =>
-  (step.type === "approval" && step.approval && !step.answer) || (step.type === "question" && step.question && !step.reply);
+  (step.type === "approval" && step.approval && !step.answer) || ((step.type === "question" || step.type === "research_plan") && step.question && !step.reply);
 
 export function chatStatus(session: ChatSession, running: boolean): ChatStatus {
   const last = session.messages.at(-1);
   if (running) return allSteps(last?.steps).some(waitsForPerson) ? "waiting" : "running";
-  return last?.failed ? "failed" : "done";
+  // A chat on disk has no messages here, only what was listed with it.
+  return (session.unloaded ? session.failed : last?.failed) ? "failed" : "done";
 }
 
 /** Answers a paired device's requests against the running app, so both screens drive the same chats. */
@@ -225,6 +231,8 @@ export function createRemoteHost(deps: () => HostDeps) {
   /** Fallback ownership for runtimes without `keepDevices` (such as async Rust IPC or minimal mocks). */
   const owners = new Map<string, { runningBy: string | null; queued: { id?: string; content: string; deviceId: string }[] }>();
   const placed = new Set<string>();
+  /** How many messages in each chat still wait for it to be read before their turn can start. */
+  const reading = new Map<string, number>();
   /** The changes last sent for each project. A diff needs them, and asking git again for each file is slow. */
   const changesOf = new Map<string, GitChange[]>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -240,6 +248,12 @@ export function createRemoteHost(deps: () => HostDeps) {
   }
 
   const workspaceOf = (session: ChatSession) => deps().workspaces.find((one) => one.id === workspaceIdOf(session));
+
+  /** Where a device lists a chat. It knows Chat and the folder projects, so a chat of a project in Chat counts as Chat's. */
+  const listedIn = (session: ChatSession) => {
+    const workspace = workspaceOf(session);
+    return isChatProject(workspace) ? deps().workspaces[0].id : workspaceIdOf(session);
+  };
 
   function workspaceNamed(args: Arguments): Workspace {
     const id = text(args, "workspaceId");
@@ -258,7 +272,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   function chatNamed(args: Arguments): { chatId: string; session: ChatSession; workspace: Workspace } {
     const session = deps().store.getSession(text(args, "chatId"));
     const workspace = session && workspaceOf(session);
-    if (!session || !workspace) throw new RemoteRefusal("not_found");
+    if (!session || session.temporary || !workspace) throw new RemoteRefusal("not_found");
     return { chatId: session.id, session, workspace };
   }
 
@@ -289,7 +303,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   /** The pending step a device answers, looked for only in the chats it can see. */
   function pendingStep(matches: (step: SearchStep) => boolean) {
     return deps().store.sessions.some(
-      (session) => workspaceOf(session) && allSteps(session.messages.at(-1)?.steps).some((step) => waitsForPerson(step) && matches(step)),
+      (session) => !session.temporary && workspaceOf(session) && allSteps(session.messages.at(-1)?.steps).some((step) => waitsForPerson(step) && matches(step)),
     );
   }
 
@@ -308,6 +322,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       defaultWorkspaceId: workspaces[0].id,
       chatPermissionMode: narrowPermission("turbo", permissionModeOf(workspaces[0])),
       commandsOutside: deps().commandsOutside,
+      smart: deps().smart,
       projects: workspaces
         .filter(isProject)
         .map((one) => ({ id: one.id, name: one.name, permissionMode: permissionModeOf(one) })),
@@ -318,13 +333,13 @@ export function createRemoteHost(deps: () => HostDeps) {
   function chatsNow(): RemoteChatSummary[] {
     const { store, runs } = deps();
     return store.sessions
-      .filter(workspaceOf)
+      .filter((session) => !session.temporary && workspaceOf(session))
       .sort((left, right) => right.updatedAt - left.updatedAt)
       .slice(0, LISTED_CHATS)
       .map((session) => ({
         id: session.id,
         title: session.title,
-        workspaceId: workspaceIdOf(session),
+        workspaceId: listedIn(session),
         updatedAt: session.updatedAt,
         status: chatStatus(session, runs.running.includes(session.id)),
         unread: Boolean(session.unread),
@@ -338,7 +353,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     const chat = {
       id: session.id,
       title: session.title,
-      workspaceId: workspaceIdOf(session),
+      workspaceId: listedIn(session),
       updatedAt: session.updatedAt,
       running: runs.running.includes(session.id),
       outOfContext: Boolean(session.isOutOfContext),
@@ -403,6 +418,29 @@ export function createRemoteHost(deps: () => HostDeps) {
     if (placed.delete(chatId)) deps().runs.setChatContext(chatId, null);
   }
 
+  /** Waits for a send into a chat on disk, and takes back what was set up for one that never started. */
+  async function startedAfterRead(chatId: string, started: unknown, waiting: { content: string; deviceId: string } | null) {
+    reading.set(chatId, (reading.get(chatId) ?? 0) + 1);
+    let refusal: string | null = null;
+    try {
+      if (!(await deps().store.loadChat?.(chatId))) refusal = "not_read";
+      else if ((await started) === false) refusal = "stopped";
+    } finally {
+      const left = reading.get(chatId)! - 1;
+      if (left) reading.set(chatId, left);
+      else reading.delete(chatId);
+    }
+    if (!refusal) return;
+    const owner = owners.get(chatId);
+    if (owner && waiting) owner.queued = owner.queued.filter((item) => item !== waiting);
+    // A message sent after this one may still start, and it needs the context.
+    if (!reading.has(chatId) && !deps().runs.isRunning?.(chatId)) {
+      if (owner) owner.runningBy = null;
+      settleChat(chatId);
+    }
+    throw new RemoteRefusal(refusal);
+  }
+
   /** Where a chat a device drives runs: its own project, live permission and model, whatever this screen shows. */
   function placeChat(chatId: string, workspace: Workspace, startingBy: string | null): boolean {
     const { environment, indexedWorkspaces, runs, settings } = deps();
@@ -414,7 +452,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     const tracked = !runs.keepDevices;
     runs.setChatContext(chatId, {
       workspaceId: workspace.id,
-      environment: { ...environmentFor(environment, workspace, code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)), webMode: own.webMode },
+      environment: { ...environmentFor(environment, workspace, code, settings.libraryEnabled && indexedWorkspaces.includes(workspace.id)), webMode: own.webMode, drawingScripts: false },
       getPermission: () => {
         const currentDeps = deps();
         const current = currentDeps.workspaces.find((one) => one.id === workspace.id) ?? workspace;
@@ -502,7 +540,9 @@ export function createRemoteHost(deps: () => HostDeps) {
       api?.mcp.enabled(),
       api?.skills.list(deps().workspaces[0].id),
     ]);
-    const on = new Set(enabled?.ids ?? []);
+    // A list that could not be read is not an empty one.
+    checked(config);
+    const on = new Set(checked(enabled).ids ?? []);
     const running = (await api?.mcp.running())?.servers ?? [];
     return [
       // One that was never set up needs keys or a sign-in, which only this computer may enter.
@@ -530,7 +570,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   }
 
   async function setServer(id: string, on: boolean): Promise<Record<string, string>> {
-    const config = (await api?.mcp.config())?.config[id];
+    const config = checked(await api?.mcp.config()).config[id];
     checked(await api?.mcp.save(id, { ...(config ?? { env: {}, arguments: {} }), enabled: on }));
     checked(await api?.mcp.setEnabled(id, on));
     if (!on) {
@@ -544,9 +584,9 @@ export function createRemoteHost(deps: () => HostDeps) {
   async function models(): Promise<RemoteModelGroup[]> {
     const [installed, groups] = await Promise.all([listInstalledModels(), listAllModels()]);
     const names = installedModelDisplayNames(installed);
-    const able = async (ref: string, detected: string[]) => {
+    const able = async (ref: string, detected: string[], unsettled: string[] = []) => {
       const forced = await missingForced(ref, detected);
-      const has = (capability: "tools" | "thinking") => detected.includes(capability) || forced.includes(capability);
+      const has = (capability: "tools" | "thinking") => [detected, unsettled, forced].some((list) => (list as string[]).includes(capability));
       return { tools: has("tools"), thinking: has("thinking"), forced };
     };
     const listed = await Promise.all([
@@ -570,7 +610,7 @@ export function createRemoteHost(deps: () => HostDeps) {
             ref: model.ref,
             name: model.name || model.id,
             cloud: isRemote(model.ref) && model.cloud,
-            ...(await able(model.ref, model.capabilities)),
+            ...(await able(model.ref, model.capabilities, unsettledCapabilities(model))),
           })),
         ),
       })),
@@ -624,7 +664,9 @@ export function createRemoteHost(deps: () => HostDeps) {
       needModel(workspace);
       const { runs } = deps();
       const busy = runs.running.includes(chatId);
-      const placedOk = placeChat(chatId, workspace, busy ? null : deviceId);
+      // Without `keepDevices` the owners are tracked here, so a message behind one still being read counts as queued.
+      const behind = !busy && !runs.keepDevices && reading.has(chatId);
+      const placedOk = placeChat(chatId, workspace, busy || behind ? null : deviceId);
       const ownerId = placedOk ? deviceId : undefined;
       if (busy) {
         if (runs.keepDevices) {
@@ -638,14 +680,11 @@ export function createRemoteHost(deps: () => HostDeps) {
           }
         }
       } else {
-        runs.send(chatId, content, attachments, undefined, undefined, ownerId);
-        // The run reads a chat still on disk first, and the device is told if that cannot be done.
-        if (session.unloaded && !(await deps().store.loadChat?.(chatId))) {
-          const owner = owners.get(chatId);
-          if (owner) owner.runningBy = null;
-          settleChat(chatId);
-          throw new RemoteRefusal("not_read");
-        }
+        const waiting = behind && placedOk ? { content, deviceId } : null;
+        if (waiting) ownerOf(chatId).queued.push(waiting);
+        const started: unknown = runs.send(chatId, content, attachments, undefined, undefined, ownerId);
+        // The run reads a chat still on disk first, and the device is told if nothing came of it.
+        if (session.unloaded) await startedAfterRead(chatId, started, waiting);
       }
       return null;
     },
@@ -737,7 +776,11 @@ export function createRemoteHost(deps: () => HostDeps) {
       const { settings, updateSettings, selectChatModel } = deps();
       const mode = oneOf(args, "mode", ["chat", "code"] as const);
       const patch: Partial<AppSettings> = {};
-      if (args.effort !== undefined) patch.effort = oneOf(args, "effort", allowedEfforts(mode, settings.allowMaxInChat));
+      if (args.effort !== undefined) {
+        const effort = oneOf(args, "effort", allowedEfforts(mode, settings.allowMaxInChat));
+        Object.assign(patch, pickedEffort(settings.newChatStart, effort));
+        levelPicked(composerOf(mode).model, effort);
+      }
       if (args.webMode !== undefined) patch.webMode = oneOf(args, "webMode", ["on", "off"] as const);
       if (args.model !== undefined) {
         const model = await modelListed(text(args, "model"));
@@ -866,6 +909,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     try {
       if (!Object.hasOwn(handlers, name)) throw new RemoteRefusal("unknown");
       if (!deps().workspaces.length) throw new RemoteRefusal("starting");
+      if (deps().settingsUnread) throw new RemoteRefusal("settings_unread");
       let device = devices.get(deviceId);
       if (!device) {
         device = { chatId: null, sent: new Map(), sentMeta: "", sentOrder: "", deltas: false, revision: null, terminals: new Set(), opening: 0 };

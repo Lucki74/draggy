@@ -3,7 +3,11 @@
 
 export const IMAGE_EXTENSIONS = [
   "png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "ico", "cur", "avif", "apng", "tiff", "tif",
+  "heic", "heif",
 ];
+
+/** Pictures only the web view of a Mac can read, so the web picker offers them only there. */
+export const MAC_ONLY_EXTENSIONS = ["heic", "heif", "tiff", "tif"];
 
 export const VIDEO_EXTENSIONS = [
   "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "mts", "m2ts", "ogv",
@@ -22,14 +26,24 @@ export const TEXT_EXTENSIONS = [
   "gradle", "dockerfile", "makefile", "gitignore", "editorconfig",
 ];
 
-/** Every extension the picker offers, images aside. */
+/** The extensions the web picker offers, images aside. Any other text file is taken too, by its contents. */
 export const ACCEPTED_EXTENSIONS = [
   ...new Set([...VIDEO_EXTENSIONS, ...DOCUMENT_EXTENSIONS, ...TEXT_EXTENSIONS]),
 ];
 
+/** Formats Draggy can't read, and the one nearly every program that writes them can save instead. */
+export const SAVE_AS: Record<string, string> = {
+  doc: "docx", odt: "docx", rtf: "docx", pages: "docx",
+  xls: "xlsx", ods: "xlsx", numbers: "xlsx",
+  ppt: "pptx", odp: "pptx",
+  heic: "jpg", heif: "jpg",
+};
+
 export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Pasted and dropped videos cross IPC as text, and `staging.rs` takes 64MB of it. The picker copies larger ones by path. */
+export const MAX_PASTED_VIDEO_BYTES = 45 * 1024 * 1024;
 /** Videos are copied into storage by path and never read into memory, so the cap is the indexer's. */
 export const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
 
@@ -75,14 +89,10 @@ export function planAttachment(
   const extension = extensionOf(file.name);
 
   if (looksLikeImage(file)) {
-    // Refused before the size check: telling someone their photo is too large
-    // when the model could not have read it at any size is a worse message.
-    if (!options.visionSupported) {
-      if (extension === "svg") {
-        if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
-        return { kind: "text", extension };
-      }
-      return { kind: "reject", reason: "visionUnsupported" };
+    // A model without vision can still read an SVG's text. Any other picture waits in the box for one that sees.
+    if (!options.visionSupported && extension === "svg") {
+      if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
+      return { kind: "text", extension };
     }
     if (file.size > MAX_IMAGE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
     return { kind: "image", extension };
@@ -99,9 +109,10 @@ export function planAttachment(
     return { kind: "document", extension };
   }
 
-  if (!TEXT_EXTENSIONS.includes(extension)) {
-    return { kind: "reject", reason: "unsupportedFile" };
-  }
+  if (Object.hasOwn(SAVE_AS, extension)) return { kind: "reject", reason: "unsupportedFile" };
+
+  // A name says nothing certain about any other file, so its contents decide, and its size only once they are text.
+  if (!TEXT_EXTENSIONS.includes(extension)) return { kind: "text", extension };
 
   if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
 

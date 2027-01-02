@@ -14,10 +14,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_agent::agent_loop::{ApprovalAnswer, ApprovalRequest};
+use draggy_agent::compaction::{CompactionState, compaction_survives};
 use draggy_agent::context_fit::shrink_text;
 use draggy_agent::permissions::{Grant, PermissionMode};
-use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_agent::task_manager::{CancelSignal, Message, mark_failed};
 use draggy_agent_tools::{EditorFiles, EditorTerminal, ToolSpec};
+use draggy_providers::types::ErrorKind;
 use draggy_tools::shell::{CommandOutput, NON_INTERACTIVE_ENV, ShellInvocation, clip};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
@@ -27,7 +29,7 @@ use crate::host::{Asker, STOP_POLL};
 use crate::prompt::{self, Prompt};
 use crate::session::{self, Halt, Outside, Refused, Session, Turn};
 use crate::store::{Saved, Store};
-use crate::stream::{Event, Outcome, Report, Sink, printable};
+use crate::stream::{Event, Outcome, Report, Sink, Summary, printable};
 use crate::{MODES, Options, mcp, mode_id, mode_of};
 
 /// The protocol version this build speaks. Initialize answers it whatever the editor asks, as the spec says.
@@ -202,6 +204,8 @@ struct Slot {
 
 struct State {
     history: Vec<Message>,
+    /// The notes that stand for the oldest messages when the model is asked. The editor still shows all of them.
+    compaction: Option<CompactionState>,
     /// Starts as the session's model; the editor changes it with `session/set_model`, from the next prompt on.
     model: String,
     /// Starts as `--mode`; the editor changes it with `session/set_mode`, from the next prompt on.
@@ -417,6 +421,7 @@ impl Server<'_> {
         let id = format!("sess_{since:x}_{}", self.sessions.len() + 1);
         let state = State {
             history: Vec::new(),
+            compaction: None,
             model: session.model().to_owned(),
             mode: self.options.mode,
             grants: Vec::new(),
@@ -456,8 +461,11 @@ impl Server<'_> {
                 } else {
                     session.model().to_owned()
                 };
+                let compaction =
+                    compaction_survives(saved.compaction.as_ref(), &saved.history, None).cloned();
                 let state = State {
                     history: saved.history,
+                    compaction,
                     model,
                     mode: saved.mode,
                     grants: Vec::new(),
@@ -603,8 +611,7 @@ impl Server<'_> {
         let deadline = Arc::clone(&halt);
         let limit = Duration::from_secs(self.options.timeout_secs);
         let timer = self.runtime.spawn(async move {
-            tokio::time::sleep(limit).await;
-            deadline.stop(Outcome::Timeout);
+            deadline.stop_after(limit).await;
         });
         let peer = Arc::clone(&self.peer);
         let store = Arc::clone(&self.store);
@@ -709,6 +716,7 @@ fn persist(store: &Store, slot: &Slot) {
             model: state.model.clone(),
             mode: state.mode,
             history: state.history.clone(),
+            compaction: state.compaction.clone(),
         })
     });
     if let Err(error) = saved {
@@ -723,22 +731,30 @@ fn run_prompt(
     store: &Store,
     caps: ClientCaps,
     asked: Prompt,
-    halt: &Halt,
+    halt: &Arc<Halt>,
     limit: Duration,
 ) -> Result<&'static str, String> {
-    let turn = {
+    let mut turn = {
         let state = lock(slot);
         let mut prompt = session::message("user", &asked.text, state.history.len());
         prompt.attachments = Some(asked.attachments).filter(|attached| !attached.is_empty());
         Turn {
             session_id: slot.id.clone(),
             history: state.history.clone(),
+            compaction: state.compaction.clone(),
             prompt,
             model: state.model.clone(),
             mode: state.mode,
             grants: state.grants.clone(),
         }
     };
+    let notes = slot.session.fold(&turn, halt, &|| {
+        let _ = send_notices(peer, slot);
+    });
+    if let Some(notes) = notes {
+        lock(slot).compaction = Some(notes.clone());
+        turn.compaction = Some(notes);
+    }
     let current = Arc::new(Current::default());
     let editor = Editor {
         peer: Arc::clone(peer),
@@ -757,6 +773,7 @@ fn run_prompt(
         )),
         asker: Box::new(Permissions {
             editor: editor.clone(),
+            halt: Arc::clone(halt),
             slot: Arc::clone(slot),
             current: Arc::clone(&current),
         }),
@@ -771,7 +788,11 @@ fn run_prompt(
     };
     // What opening the session printed, such as where commands run; stderr alone may never reach the user.
     let _ = send_notices(peer, slot);
-    let summary = slot.session.prompt(&turn, outside, halt);
+    let summary = match halt.reason() {
+        // Stopped while the notes were written.
+        Some(reason) => Summary::of(reason),
+        None => slot.session.prompt(&turn, outside, halt),
+    };
     // A stop leaves calls the editor was shown and that never ran. Nothing else would end them.
     for id in current.take_ids() {
         current.end_call(&id, "failed", NEVER_RAN);
@@ -786,44 +807,78 @@ fn run_prompt(
             json!({"sessionId": slot.id, "update": update}),
         );
     }
-    let kept = summary.stop_reason != Outcome::Failed;
+    let failure = (summary.stop_reason == Outcome::Failed).then(|| {
+        summary
+            .error
+            .clone()
+            .unwrap_or_else(|| "The turn failed.".to_owned())
+    });
     {
         let mut state = lock(slot);
         state.running = None;
-        if kept {
-            let at = state.history.len();
-            state.history.push(turn.prompt);
-            let mut reply = session::message("assistant", &summary.text, at + 1);
-            reply.start_context = summary.start_context;
-            if summary.hooks_unread {
-                reply
-                    .extra
-                    .insert(session::HOOKS_UNREAD.to_owned(), Value::Bool(true));
-            }
-            reply.stopped = (summary.stop_reason == Outcome::Cancelled).then_some(true);
-            reply.steps = Some(summary.steps).filter(|steps| !steps.is_empty());
-            reply.tool_results = Some(summary.tool_results).filter(|results| !results.is_empty());
-            let calls = std::mem::take(&mut *lock_calls(&current.calls));
-            if !calls.is_empty() {
-                reply.extra.insert(CALLS.to_owned(), Value::Array(calls));
-            }
-            state.history.push(reply);
+        let at = state.history.len();
+        let mut prompt = turn.prompt;
+        if let Some(kind) = summary.prompt_refused {
+            leave_out_refused(&mut prompt, kind);
         }
+        state.history.push(prompt);
+        let mut reply = session::message("assistant", &summary.text, at + 1);
+        reply.start_context = summary.start_context;
+        if summary.hooks_unread {
+            reply
+                .extra
+                .insert(session::HOOKS_UNREAD.to_owned(), Value::Bool(true));
+        }
+        reply.stopped = (summary.stop_reason == Outcome::Cancelled).then_some(true);
+        reply.steps = Some(summary.steps).filter(|steps| !steps.is_empty());
+        reply.metrics = summary
+            .metrics
+            .and_then(|metrics| serde_json::to_value(metrics).ok());
+        match &failure {
+            Some(error) => {
+                reply.text_content = Some(summary.text);
+                mark_failed(
+                    &mut reply,
+                    error.clone(),
+                    summary.error_kind,
+                    &summary.tool_results,
+                );
+            }
+            None => {
+                reply.tool_results =
+                    Some(summary.tool_results).filter(|results| !results.is_empty());
+            }
+        }
+        let calls = std::mem::take(&mut *lock_calls(&current.calls));
+        if !calls.is_empty() {
+            reply.extra.insert(CALLS.to_owned(), Value::Array(calls));
+        }
+        state.history.push(reply);
     }
     // A hook that ran as the turn ended may have left a line.
     let _ = send_notices(peer, slot);
-    if kept {
-        persist(store, slot);
-    }
+    persist(store, slot);
     match summary.stop_reason {
         Outcome::Done => Ok("end_turn"),
         Outcome::Length => Ok("max_tokens"),
         Outcome::MaxTurns => Ok("max_turn_requests"),
         Outcome::Cancelled => Ok("cancelled"),
         Outcome::Timeout => Err(format!("Stopped after {} s (--timeout).", limit.as_secs())),
-        Outcome::Failed => Err(summary
-            .error
-            .unwrap_or_else(|| "The turn failed.".to_owned())),
+        Outcome::Failed => Err(failure.unwrap_or_default()),
+    }
+}
+
+/// Takes out of a prompt what the provider refused, since every later prompt would send it again and be refused too:
+/// all of it when the provider's filter stopped it, else its pictures. The model is told that something is missing.
+fn leave_out_refused(prompt: &mut Message, kind: ErrorKind) {
+    if kind == ErrorKind::Refused {
+        prompt.content = LEFT_OUT.to_owned();
+        prompt.attachments = None;
+    }
+    for attached in prompt.attachments.iter_mut().flatten() {
+        if attached.kind.starts_with("image/") {
+            attached.content.clear();
+        }
     }
 }
 
@@ -855,6 +910,8 @@ struct Current {
 
 /// What a call says that was still waiting its turn when the reply was stopped.
 const NEVER_RAN: &str = "This call did not run, because the reply was stopped.";
+/// What stands in the conversation for a prompt the provider's filter stopped.
+const LEFT_OUT: &str = "[The provider refused this message, so it was left out.]";
 /// Where a saved reply keeps its tool calls.
 const CALLS: &str = "toolCalls";
 /// Characters kept of each text in a saved call.
@@ -1072,6 +1129,7 @@ impl Report for Updates {
 /// Forwards the loop's permission questions to the editor as `session/request_permission`.
 struct Permissions {
     editor: Editor,
+    halt: Arc<Halt>,
     slot: Arc<Slot>,
     current: Arc<Current>,
 }
@@ -1094,15 +1152,20 @@ impl Asker for Permissions {
             }));
         }
         options.push(json!({"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}));
+        let mut call = json!({"toolCallId": self.current.back_id()});
+        if let Some(destination) = &request.destination {
+            call["title"] = json!(format!("{} {}", request.tool, printable(destination)));
+        }
         let params = json!({
             "sessionId": self.editor.session,
-            "toolCall": {"toolCallId": self.current.back_id()},
+            "toolCall": call,
             "options": options,
         });
-        let answer =
+        let answer = self.halt.while_asking(|| {
             self.editor
                 .peer
-                .request("session/request_permission", params, &self.editor.cancel);
+                .request("session/request_permission", params, &self.editor.cancel)
+        });
         let outcome = match &answer {
             Some(Ok(result)) => &result["outcome"],
             Some(Err(error)) => {

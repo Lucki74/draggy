@@ -9,6 +9,9 @@ export interface EffortBackdropProps {
     quiet: boolean;
 }
 
+/** Auto lights no cell, as Off does, so it plays from and to the same place. */
+const depthOf = (level: EffortLevel) => (level === "auto" ? 0 : EFFORT_ORDER.indexOf(level));
+
 /** The accent and theme where the canvas sits, so a themed subtree such as the gallery reads right. */
 const themeOf = (el: HTMLElement) => () => ({
     base: getComputedStyle(el).getPropertyValue("--ember-2") || "#D55E00",
@@ -33,15 +36,15 @@ export function EffortBackdrop({ level, quiet }: EffortBackdropProps) {
     }, []);
 
     useEffect(() => {
-        const from = EFFORT_ORDER.indexOf(last.current);
-        const to = EFFORT_ORDER.indexOf(level);
+        const from = depthOf(last.current);
+        const to = depthOf(level);
         last.current = level;
         const canvas = canvasRef.current;
         if (from === to || quiet || !canvas || !engine.current) return;
         if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
         const box = canvas.getBoundingClientRect();
         const gauge = canvas.closest("form")?.querySelector('[data-testid="effort-gauge"]')?.getBoundingClientRect();
-        const origin = gauge ? { x: gauge.left - box.left + gauge.width / 2, y: gauge.top - box.top + gauge.height / 2 } : { x: 26, y: box.height - 46 };
+        const origin = gauge ? { x: gauge.left - box.left + gauge.width / 2, y: gauge.top - box.top + gauge.height / 2 } : { x: box.width / 2, y: box.height / 2 };
         engine.current.play(from, to, origin);
         // quiet is read at the moment of the change only.
         // eslint-disable-next-line react-hooks/exhaustive-deps

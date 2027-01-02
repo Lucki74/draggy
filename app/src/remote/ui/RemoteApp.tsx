@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppMode } from "../../app/modes";
+import { ErrorBoundary } from "../../ErrorBoundary";
 import { setUiLanguage, useTranslator } from "../../i18n";
 import Logo from "../../Logo";
 import { Button, Icon } from "../../ui";
@@ -190,7 +191,12 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
       onBack={wide ? () => show({ tab: mode, open: null }, "replace") : leave}
     />
   );
-  const list = <ChatList mode={mode} chats={chats} openId={chatId} onOpen={openChat} />;
+  const list = (
+    <ErrorBoundary scope="area" style={{ height: "auto", background: "none" }}>
+      <ChatList mode={mode} chats={chats} openId={chatId} onOpen={openChat} />
+    </ErrorBoundary>
+  );
+  const place = `${route.tab} ${draftKey}`;
 
   const failed = status === "connected" && (startFailed || chatFailed);
   const banner = (status !== "connected" || failed) && (
@@ -249,7 +255,9 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
               {t(status !== "connected" ? BANNER[status] : failed ? "remoteErrorFailed" : "remoteLinked")}
             </p>
           </nav>
-          {session ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}
+          <ErrorBoundary scope="area" resetKey={place} className="r-session">
+            {session ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}
+          </ErrorBoundary>
           {alert}
         </div>
       </RemoteContext>
@@ -260,21 +268,23 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
     <RemoteContext value={tools}>
       <div className="r-app r-phone">
         {banner}
-        {session ?? (
-          <main className="r-view">
-            {page ?? (
-              <>
-                <header className="r-bar r-bar-end">
-                  <NewButton mode={mode} wide={false} onNew={startNew} />
-                </header>
-                <div className="r-scroll">
-                  <h1 className="r-big">{t(mode === "chat" ? "chatMode" : "codeMode")}</h1>
-                  {list}
-                </div>
-              </>
-            )}
-          </main>
-        )}
+        <ErrorBoundary scope="area" resetKey={place} onClose={open ? leave : undefined} className="r-view">
+          {session ?? (
+            <main className="r-view">
+              {page ?? (
+                <>
+                  <header className="r-bar r-bar-end">
+                    <NewButton mode={mode} wide={false} onNew={startNew} />
+                  </header>
+                  <div className="r-scroll">
+                    <h1 className="r-big">{t(mode === "chat" ? "chatMode" : "codeMode")}</h1>
+                    {list}
+                  </div>
+                </>
+              )}
+            </main>
+          )}
+        </ErrorBoundary>
         {alert}
         <nav className="r-tabs">
           {TABS.map((one) => {

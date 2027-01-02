@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use draggy_agent::agent_loop::ToolContext;
-use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status};
+use draggy_tools::git::{FileChange, Git, Kind, RepoState, Status, describe_changes};
 use serde_json::Value;
 
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
@@ -62,6 +62,9 @@ impl GitGroup {
                 "The diff was too long and has been cut short; ask for one file at a time."
                     .to_owned(),
             );
+            if !diff.changes.is_empty() {
+                notes.push(describe_changes(&diff.changes));
+            }
         }
         if diff.skipped > 0 {
             notes.push(format!(
@@ -130,13 +133,14 @@ fn describe_status(status: &Status) -> String {
 
 /// One changed file: its letter, its path and how far it is staged.
 fn describe_change(change: &FileChange) -> String {
-    let (letter, kind) = match change.kind {
-        Kind::Modified => ("M", "modified"),
-        Kind::Added => ("A", "added"),
-        Kind::Deleted => ("D", "deleted"),
-        Kind::Renamed => ("R", "renamed"),
-        Kind::Untracked => ("?", "untracked"),
-        Kind::Conflicted => ("U", "conflicted"),
+    let letter = change.kind.letter();
+    let kind = match change.kind {
+        Kind::Modified => "modified",
+        Kind::Added => "added",
+        Kind::Deleted => "deleted",
+        Kind::Renamed => "renamed",
+        Kind::Untracked => "untracked",
+        Kind::Conflicted => "conflicted",
     };
     let place = match &change.from {
         Some(from) => format!("{from} -> {}", change.path),

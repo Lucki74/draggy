@@ -4,58 +4,28 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use adblock::Engine;
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 use tauri::{AppHandle, Manager};
 
+use super::filter_lists::{self, Compiler};
 use super::{content_rules, scriptlets};
 use crate::AppState;
 
 /// The version is in the name: a cache is a compiled copy of these lists.
 const CACHE_FILE: &str = "adblock-engine-v1.bin";
-const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const SETTING_KEY: &str = "adblockEnabled";
 const STYLE_ID: &str = "draggy-cosmetic";
-
-/// Electron's list set: uBlock Origin's defaults, AdGuard's, OISD, and the anti-adblock wall list.
-const LIST_URLS: &[&str] = &[
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/easylist/easylist.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/peter-lowe/serverlist.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/badware.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters-2020.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters-2021.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters-2022.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters-2023.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters-2024.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters-2025.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/filters.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/quick-fixes.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/resource-abuse.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/unbreak.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/easylist/easyprivacy.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/privacy.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/easylist/easylist-cookie.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/annoyances-others.txt",
-    "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/annoyances-cookies.txt",
-    "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_2_Base/filter.txt",
-    "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_3_Spyware/filter.txt",
-    "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_11_Mobile/filter.txt",
-    "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_14_Annoyances/filter.txt",
-    "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/filters/filter_17_TrackParam/filter.txt",
-    "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt",
-    "https://small.oisd.nl/abp",
-];
 
 /// The first-party supplement that ships with the app; the lists leave these endpoints alone.
 pub(super) const EXTRA_RULES: &str = include_str!("filters/draggy-extra.txt");
 
-static ENGINE: OnceLock<Engine> = OnceLock::new();
+static ENGINE: RwLock<Option<Arc<Engine>>> = RwLock::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -69,8 +39,15 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
-/// Loads the engine in the background, once. Reads the saved choice, as Electron's start-up did.
-/// Fetching happens here whether or not blocking is on, which matches Electron's priming.
+fn engine() -> Option<Arc<Engine>> {
+    ENGINE
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Loads the engine in the background, once, and keeps its lists fresh. Reads the saved choice, as Electron's start-up did.
+/// The first lists are fetched whether or not blocking is on, which matches Electron's priming.
 pub fn start(app: &AppHandle) {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -97,80 +74,47 @@ pub fn start(app: &AppHandle) {
         });
         return;
     }
-    tauri::async_runtime::spawn(async move {
-        match load(dir).await {
-            Ok(mut engine) => {
-                // Scriptlets are not part of the cached lists, so they are attached on every start.
-                engine.use_resources(scriptlets::resources());
-                let _ = ENGINE.set(engine);
-                diag.info("net.adblock", "filter engine ready", None);
-            }
-            Err(reason) => diag.warn(
+    let failed = diag.clone();
+    tauri::async_runtime::spawn(filter_lists::keep_fresh(
+        dir,
+        Compiler {
+            cache: CACHE_FILE,
+            read,
+            build: |lists, cache| {
+                let engine = build(lists);
+                // A cache that cannot be written only costs the next start some time.
+                let _ = fs::write(cache, engine.serialize());
+                Some(engine)
+            },
+        },
+        enabled,
+        filter_lists::fetch,
+        move |mut engine| {
+            // Scriptlets are not part of the cached lists, so they are attached on every start.
+            engine.use_resources(scriptlets::resources());
+            *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(engine));
+            diag.info("net.adblock", "filter engine ready", None);
+        },
+        move |reason| {
+            failed.warn(
                 "net.adblock",
                 "filter lists unavailable",
                 Some(serde_json::json!({ "reason": reason })),
-            ),
-        }
-    });
+            )
+        },
+    ));
 }
 
-/// The cached engine when there is one; otherwise every list is fetched and the result cached.
-async fn load(dir: PathBuf) -> Result<Engine, &'static str> {
-    let cache = dir.join(CACHE_FILE);
-    let cached = tauri::async_runtime::spawn_blocking({
-        let cache = cache.clone();
-        move || {
-            let bytes = fs::read(cache).ok()?;
-            let mut engine = Engine::default();
-            engine.deserialize(&bytes).ok().map(|_| engine)
-        }
-    })
-    .await
-    .ok()
-    .flatten();
-    if let Some(engine) = cached {
-        return Ok(engine);
-    }
-
-    let lists = fetch_lists().await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let engine = build(lists);
-        // A cache that cannot be written only costs the next start a fetch.
-        let _ = fs::create_dir_all(&dir).and_then(|_| fs::write(cache, engine.serialize()));
-        Ok(engine)
-    })
-    .await
-    .map_err(|_| "the filter engine failed to build")?
-}
-
-/// Errors carry no URL: a list address is not something to write to the log.
-pub(super) async fn fetch_lists() -> Result<Vec<String>, &'static str> {
-    let client = draggy_web::tls::platform_roots(reqwest::Client::builder())
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|_| "the HTTP client failed to start")?;
-    let fetches = LIST_URLS.iter().map(|url| {
-        let client = client.clone();
-        async move {
-            let response = client
-                .get(*url)
-                .send()
-                .await
-                .and_then(|response| response.error_for_status())
-                .map_err(|_| "a filter list could not be fetched")?;
-            response
-                .text()
-                .await
-                .map_err(|_| "a filter list could not be read")
-        }
-    });
-    futures_util::future::try_join_all(fetches).await
+fn read(cache: &Path) -> Option<Engine> {
+    let bytes = fs::read(cache).ok()?;
+    let mut engine = Engine::default();
+    engine.deserialize(&bytes).ok().map(|_| engine)
 }
 
 fn build(lists: Vec<String>) -> Engine {
     let mut set = FilterSet::new(false);
     for text in lists {
-        set.add_filter_list(scriptlets::escape_args(&text), ParseOptions::default());
+        set.add_filter_list(scriptlets::encode_quotes(&text), ParseOptions::default());
     }
     set.add_filter_list(EXTRA_RULES.to_owned(), ParseOptions::default());
     Engine::new_with_filter_set(set)
@@ -181,7 +125,7 @@ pub fn should_block(url: &str, source_url: &str, request_type: &str) -> bool {
     if !ENABLED.load(Ordering::SeqCst) {
         return false;
     }
-    let Some(engine) = ENGINE.get() else {
+    let Some(engine) = engine() else {
         return false;
     };
     match Request::new(url, source_url, request_type, "GET") {
@@ -204,20 +148,26 @@ pub fn page_rules(url: &str) -> Option<PageRules> {
     if !ENABLED.load(Ordering::SeqCst) {
         return None;
     }
-    let resources = ENGINE.get()?.url_cosmetic_resources(url);
+    let resources = engine()?.url_cosmetic_resources(url);
     let mut selectors: Vec<String> = resources.hide_selectors.into_iter().collect();
     selectors.sort();
+    let script = match reqwest::Url::parse(url) {
+        Ok(page) if !resources.injected_script.is_empty() => {
+            scriptlets::for_host(&resources.injected_script, page.host_str().unwrap_or(""))
+        }
+        _ => String::new(),
+    };
     Some(PageRules {
         css: hide_css(&selectors),
         exceptions: resources.exceptions,
         generichide: resources.generichide,
-        script: resources.injected_script,
+        script,
     })
 }
 
 /// Generic hide rules for the classes and ids a page uses, less the page's exceptions.
 pub fn generic_css(classes: &[String], ids: &[String], exceptions: &HashSet<String>) -> String {
-    match ENGINE.get() {
+    match engine() {
         Some(engine) => hide_css(&engine.hidden_class_id_selectors(classes, ids, exceptions)),
         None => String::new(),
     }

@@ -1,7 +1,9 @@
-import { logBreadcrumb, logRendererEvent, logSwallow } from "../logger";
+import { logBreadcrumb, logRendererEvent, logSwallow, swallowed } from "../logger";
 import { createTerminalView, type TerminalView } from "./xtermView";
 import { promptText } from "./terminalBus";
+import { atPrompt, screenTells } from "./atPrompt";
 import type { ShellId } from "./shells";
+import { holdReload } from "../reload/unfinished";
 
 /** The open terminals, kept outside the pane so switching to another dock pane and back does not
  * close a shell. Each one is an xterm on its own element that the pane attaches where it shows. */
@@ -31,6 +33,32 @@ let sessions: TerminalSession[] = [];
 const active = new Map<string, string>();
 const listeners = new Set<() => void>();
 let disposers: Array<() => void> = [];
+/** Settles once the listeners are in place. */
+let listening: Promise<unknown> = Promise.resolve();
+
+type ShellEvent = { id: string; data: string } | { id: string; exitCode: number };
+/** Shells being started. Their first output can arrive before the answer that names them. */
+let starting = 0;
+let early: ShellEvent[] = [];
+
+/** Shells at their prompt at the last look. One that nothing is known about counts as at work. */
+let idle = new Set<string>();
+
+// A reloaded window cannot show a shell opened before it, and nothing else would ever close that shell.
+holdReload({
+  look: async () => {
+    if (!sessions.length) return;
+    const open = sessions;
+    idle = new Set();
+    const busy = await api()?.busy?.();
+    if (!busy) return;
+    const waits = ({ id, shell, view }: TerminalSession) => !busy.includes(id) && (!screenTells(shell) || atPrompt(shell, view?.cursorLine()));
+    idle = new Set(open.filter(waits).map((session) => session.id));
+  },
+  list: () => sessions.filter((session) => !session.exited && !idle.has(session.id)).map(() => "terminal" as const),
+  // Their tabs stay until the page goes, or the app would see a terminal missing and start a new shell.
+  end: () => Promise.all(sessions.map((session) => api()?.close(session.id))),
+});
 
 const notify = () => {
   sessions = [...sessions];
@@ -39,6 +67,7 @@ const notify = () => {
 
 const byId = (id: string) => sessions.find((session) => session.id === id);
 const api = () => window.draggy?.shell;
+type ShellBridge = NonNullable<ReturnType<typeof api>>;
 
 export const terminalAvailable = (): boolean => Boolean(api());
 
@@ -83,29 +112,37 @@ export function selectSession(workspaceId: string, id: string): void {
   notify();
 }
 
-function listen(): void {
-  if (disposers.length || !api()) return;
-  disposers = [
-    api()!.onData(({ id, data }) => {
-      const session = byId(id);
-      if (!session) return;
-      if (session.view) session.view.write(data);
-      else session.queue.push(data);
-    }),
-    api()!.onExit(({ id, exitCode }) => {
-      const session = byId(id);
-      if (!session) return;
-      session.exited = true;
-      session.exitCode = exitCode;
-      logRendererEvent("terminal", "INFO", "session exited", { id, exitCode });
-      session.view?.write(`\r\n[exit ${exitCode}]\r\n`);
-      notify();
-    }),
-  ];
+function show(session: TerminalSession, text: string): void {
+  if (session.view) session.view.write(text);
+  else session.queue.push(text);
+}
+
+function receive(event: ShellEvent): void {
+  const session = byId(event.id);
+  if (!session) {
+    if (starting) early.push(event);
+    return;
+  }
+  if ("data" in event) return show(session, event.data);
+  const { id, exitCode } = event;
+  session.exited = true;
+  session.exitCode = exitCode;
+  logRendererEvent("terminal", "INFO", "session exited", { id, exitCode });
+  show(session, `\r\n[exit ${exitCode}]\r\n`);
+  notify();
+}
+
+function listen(bridge: ShellBridge): Promise<unknown> {
+  if (!disposers.length) {
+    const added = [bridge.onData(receive), bridge.onExit(receive)];
+    disposers = added;
+    listening = Promise.all(added.map((stop) => stop.ready)).catch(swallowed("terminal", "the shell still opens, without its output"));
+  }
+  return listening;
 }
 
 function release(): void {
-  if (sessions.length) return;
+  if (sessions.length || starting) return;
   for (const dispose of disposers) dispose();
   disposers = [];
 }
@@ -115,6 +152,18 @@ export async function openSession(workspaceId: string, shell: ShellId | undefine
   if (!bridge) return { success: false, unavailable: true };
 
   logBreadcrumb("terminal:open", { shell: shell ?? defaultShell ?? "default" });
+  starting += 1;
+  try {
+    return await startSession(bridge, workspaceId, shell, defaultShell);
+  } finally {
+    starting -= 1;
+    if (!starting) early = [];
+    release();
+  }
+}
+
+async function startSession(bridge: ShellBridge, workspaceId: string, shell: ShellId | undefined, defaultShell: string | undefined): Promise<OpenOutcome> {
+  await listen(bridge);
   const result = await bridge.open(workspaceId, { shell, defaultShell });
   if (!result.success || !result.id) {
     logRendererEvent("terminal", "WARN", "spawn failed", { unavailable: result.unavailable, error: result.error });
@@ -128,7 +177,7 @@ export async function openSession(workspaceId: string, shell: ShellId | undefine
   const session: TerminalSession = { id, workspaceId, shell: result.shell ?? shell ?? "shell", exited: false, host, view: null, queue: [] };
   sessions = [...sessions, session];
   active.set(workspaceId, id);
-  listen();
+  for (const event of early) if (event.id === id) receive(event);
   notify();
 
   createTerminalView(host, {

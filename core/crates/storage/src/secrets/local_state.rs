@@ -1,7 +1,7 @@
 //! `Local State` in the user data folder, the file Chromium and Electron read the `os_crypt` key from.
 //! Only a missing key is written; an existing key is never replaced, or every stored secret would be lost.
 
-use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use base64::Engine;
@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
 use super::{ReadOnlyError, dpapi};
+use crate::held::{Disk, Files, wait_out};
 
 const FILE: &str = "Local State";
 const PREFIX: &[u8] = b"DPAPI";
@@ -17,8 +18,12 @@ const KEY_LEN: usize = 32;
 
 /// Returns the 32-byte AES key, creating and DPAPI-wrapping it first if Local State has none.
 pub fn load_or_create(dir: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    load_or_create_with(&Disk, dir)
+}
+
+fn load_or_create_with(files: &dyn Files, dir: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     let path = dir.join(FILE);
-    let mut root = read_root(&path)?;
+    let mut root = read_root(files, &path)?;
 
     if let Some(wrapped) = encrypted_key(&root)? {
         return unwrap_key(&wrapped);
@@ -52,19 +57,21 @@ pub fn load(dir: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, ReadOnlyError> {
         path: path.clone(),
         reason,
     };
-    let wrapped = encrypted_key(&read_root(&path).map_err(unreadable)?)
+    let wrapped = encrypted_key(&read_root(&Disk, &path).map_err(unreadable)?)
         .map_err(unreadable)?
         .ok_or_else(|| unreadable("Local State holds no os_crypt key".into()))?;
     unwrap_key(&wrapped).map_err(unreadable)
 }
 
-fn read_root(path: &Path) -> Result<Map<String, Value>, String> {
-    if !path.exists() {
-        return Ok(Map::new());
-    }
-    let text =
-        fs::read_to_string(path).map_err(|e| format!("Local State could not be read: {e}"))?;
-    match serde_json::from_str::<Value>(&text) {
+/// The file's object, empty only when there is no file. Any other failed read is an error, or a new key would
+/// replace the one in it.
+fn read_root(files: &dyn Files, path: &Path) -> Result<Map<String, Value>, String> {
+    let text = match wait_out(files, || files.read(path)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Map::new()),
+        Err(error) => return Err(format!("Local State could not be read: {error}")),
+    };
+    match serde_json::from_slice::<Value>(&text) {
         Ok(Value::Object(map)) => Ok(map),
         _ => Err("Local State is not a JSON object".into()),
     }
@@ -111,7 +118,35 @@ fn write_root(path: &Path, root: &Map<String, Value>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use crate::held::testing::HeldFiles;
+
+    #[test]
+    fn a_read_that_fails_once_gives_the_saved_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let files = HeldFiles::default();
+        let first = load_or_create_with(&files, dir.path()).expect("create");
+        files.hold_reads(1);
+
+        let again = load_or_create_with(&files, dir.path()).expect("read");
+
+        assert_eq!(again.as_slice(), first.as_slice());
+    }
+
+    #[test]
+    fn a_read_that_never_works_makes_no_new_key() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let files = HeldFiles::default();
+        load_or_create_with(&files, dir.path()).expect("create");
+        let before = fs::read(dir.path().join(FILE)).expect("file");
+        files.hold_reads(usize::MAX);
+
+        assert!(load_or_create_with(&files, dir.path()).is_err());
+
+        assert_eq!(fs::read(dir.path().join(FILE)).expect("file"), before);
+    }
 
     #[test]
     fn creates_a_key_once_and_keeps_other_fields() {

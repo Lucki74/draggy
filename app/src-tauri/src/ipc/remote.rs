@@ -7,7 +7,7 @@
 //! scanning a QR code or opening a link shown here.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_remote::host::{Device, Event, Host, Identity};
 use draggy_remote::message::{AppMessage, Content, DeviceMessage};
@@ -16,38 +16,31 @@ use draggy_remote::pairing::{
 };
 use draggy_remote::wire::Frame;
 use draggy_remote::{decode, encode};
-use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
+use draggy_storage::held::Disk;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_util::sync::CancellationToken;
 
+use self::line::{Ended, Pause, carry};
+use self::saved::{Config, Saved, UNREAD, UNSAVED, Unread};
+use super::again::{self, Changes, Start};
 use super::web::keys;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
+
+mod line;
+mod saved;
 
 const STATUS: &str = "remote-status";
 const CALL: &str = "remote-call";
 /// The interface devices load. `npm run build:remote` writes it and the app embeds it with the rest of the page.
 const INTERFACE: &str = "remote-ui.js.gz";
-const MAX_BACKOFF: Duration = Duration::from_secs(60);
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Config {
-    /// The user's own relay, or empty for the default one.
-    #[serde(default)]
-    relay: String,
-    #[serde(default)]
-    enabled: Option<bool>,
-    #[serde(default)]
-    devices: Vec<Device>,
-}
+/// How long the relay may take to answer a call. A dead network does not refuse it.
+const DIAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Info {
@@ -63,7 +56,10 @@ struct Live {
     relay: String,
 }
 
-static CONFIG: Mutex<Option<Config>> = Mutex::new(None);
+static CONFIG: Mutex<Saved> = Mutex::new(Saved::new(&Disk));
+static CHANGES: Changes = Changes::new();
+/// Held while remote access starts, so two starts never overlap.
+static TURN: Mutex<()> = Mutex::new(());
 static INFO: Mutex<Info> = Mutex::new(Info {
     connected: false,
     error: String::new(),
@@ -98,60 +94,35 @@ fn config_path() -> Option<std::path::PathBuf> {
         .map(|dir| dir.join("remote.json"))
 }
 
-/// Reads or changes the settings, and saves them when they changed.
-fn with_config<T>(change: impl FnOnce(&mut Config) -> T) -> T {
-    let mut guard = lock(&CONFIG);
-    let config = guard.get_or_insert_with(|| {
-        config_path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .map(migrate)
-            .unwrap_or_default()
-    });
-    let before = serde_json::to_string_pretty(config).ok();
-    let out = change(config);
-    let after = serde_json::to_string_pretty(config).ok();
-    if before != after
-        && let (Some(path), Some(text)) = (config_path(), after)
-    {
-        // Written beside and moved over, so a crash cannot leave half a list of devices.
-        let partial = path.with_extension("json.part");
-        if std::fs::write(&partial, text).is_ok() {
-            let _ = std::fs::rename(&partial, path);
-        }
-    }
-    out
+/// Reads or changes the settings, and saves them when they changed. Nothing changes when they could not be read.
+fn with_config<T>(change: impl FnOnce(&mut Config) -> T) -> Result<T, Unread> {
+    let path = config_path().ok_or(Unread)?;
+    lock(&CONFIG).with(&path, change)
 }
 
-/// Before there was a default relay, clearing the address turned remote access off. Keep it off for someone who
-/// did that and still has devices listed.
-fn migrate(mut config: Config) -> Config {
-    if config.enabled.is_none() {
-        config.enabled = Some(!config.relay.is_empty() || config.devices.is_empty());
-    }
-    if config.relay == DEFAULT_RELAY {
-        config.relay.clear();
-    }
-    config
+fn enabled() -> Result<bool, Unread> {
+    with_config(|config| config.is_on())
 }
 
-fn enabled() -> bool {
-    with_config(|config| config.enabled.unwrap_or(true))
-}
-
-fn wanted() -> bool {
+fn wanted() -> Result<bool, Unread> {
     let paired = match host() {
         Some(host) => lock(&host).devices().len(),
-        None => with_config(|config| config.devices.len()),
+        None => with_config(|config| config.devices.len())?,
     };
     let expires = lock(&INFO).pairing.as_ref().map(|(_, expires)| *expires);
-    needs_relay(enabled(), paired, expires, now())
+    Ok(needs_relay(enabled()?, paired, expires, now()))
 }
 
 /// Closes the relay socket once nothing needs it.
 fn settle() {
-    if !wanted() {
+    if wanted() == Ok(false) {
         stop_live();
+    }
+}
+
+impl From<Unread> for IpcError {
+    fn from(_: Unread) -> Self {
+        Self::Failed(UNREAD.to_owned())
     }
 }
 
@@ -161,14 +132,17 @@ fn log(app: &AppHandle, message: &str, detail: Option<Value>) {
     }
 }
 
-/// The saved key, or a new one saved now.
-fn identity(app: &AppHandle) -> Identity {
-    if let Some(private) = decode::<32>(&keys::REMOTE.key(app)) {
-        return Identity::from_private(private);
+/// The saved key, or a new one saved now. After a failed read there is neither, as every device knows the saved one.
+fn identity(
+    saved: Result<String, String>,
+    save: impl FnOnce(&Identity),
+) -> Result<Identity, String> {
+    if let Some(private) = decode::<32>(&saved?) {
+        return Ok(Identity::from_private(private));
     }
     let identity = Identity::new();
-    save_identity(app, &identity);
-    identity
+    save(&identity);
+    Ok(identity)
 }
 
 fn save_identity(app: &AppHandle, identity: &Identity) {
@@ -179,14 +153,26 @@ fn host() -> Option<Arc<Mutex<Host>>> {
     lock(&LIVE).as_ref().map(|live| Arc::clone(&live.host))
 }
 
-fn status_value() -> Value {
+fn status_value(app: &AppHandle) -> Value {
+    let saved =
+        with_config(|config| (config.relay.clone(), config.is_on(), config.devices.clone()));
+    let list_unsaved = lock(&CONFIG).is_unsaved();
+    let unsaved = list_unsaved || keys::REMOTE.is_unsaved(app);
+    let problem = match &saved {
+        Err(Unread) => UNREAD,
+        Ok(_) if unsaved => UNSAVED,
+        Ok(_) => "",
+    };
+    // While the settings are unread, the page shows remote access as on, with the error beside it.
+    let (relay, on, listed) = saved.unwrap_or_else(|_| (String::new(), true, Vec::new()));
     let (devices, online) = match host() {
         Some(host) => {
             let host = lock(&host);
             (host.devices().to_vec(), host.connected())
         }
-        None => (with_config(|config| config.devices.clone()), Vec::new()),
+        None => (listed, Vec::new()),
     };
+    let running = lock(&LIVE).is_some();
     let info = lock(&INFO);
     // An expired code is still reported, so the page can offer a new one.
     let pairing = info
@@ -196,12 +182,12 @@ fn status_value() -> Value {
             json!({ "url": url, "qrSvg": qr_svg(url).unwrap_or_default(), "expiresAt": expires * 1000 })
         });
     json!({
-        "relay": with_config(|config| config.relay.clone()),
+        "relay": relay,
         "defaultRelay": DEFAULT_RELAY,
-        "enabled": enabled(),
-        "running": lock(&LIVE).is_some(),
+        "enabled": on,
+        "running": running,
         "connected": info.connected,
-        "error": info.error,
+        "error": if info.error.is_empty() { problem } else { info.error.as_str() },
         "pairing": pairing,
         "devices": devices.iter().map(|device| json!({
             "id": device.id,
@@ -214,7 +200,7 @@ fn status_value() -> Value {
 }
 
 fn report(app: &AppHandle) -> Value {
-    let status = status_value();
+    let status = status_value(app);
     emit(app, STATUS, status.clone());
     status
 }
@@ -342,11 +328,15 @@ fn apply(app: &AppHandle, out: &mpsc::UnboundedSender<Frame>, events: Vec<Event>
     }
     if changed {
         if let Some(host) = host() {
-            let devices = lock(&host).devices().to_vec();
-            with_config(|config| config.devices = devices);
+            keep(lock(&host).devices().to_vec());
         }
         report(app);
     }
+}
+
+/// Keeps the list of the running host. Running means that the saved one was read.
+fn keep(devices: Vec<Device>) {
+    let _ = with_config(|config| config.devices = devices);
 }
 
 fn stop_live() {
@@ -360,13 +350,44 @@ fn stop_live() {
 
 /// Stops the relay socket. Called on exit.
 pub fn stop() {
+    CHANGES.note();
     stop_live();
 }
 
 /// Starts the relay socket at launch when a device is paired.
 pub fn start_saved(app: &AppHandle) {
-    if wanted() {
-        start(app);
+    bring_up(app, start_wanted);
+}
+
+/// Starts with `first`. When the settings or the key could not be read, it tries again by itself for a while.
+fn bring_up(app: &AppHandle, first: fn(&AppHandle) -> Start) {
+    let _turn = lock(&TURN);
+    let change = CHANGES.note();
+    if first(app) == Start::Settled {
+        return;
+    }
+    log(app, "the settings or the key could not be read", None);
+    let app = app.clone();
+    again::later(&CHANGES, change, move || {
+        let _turn = lock(&TURN);
+        if !CHANGES.is_latest(change) {
+            return Start::Settled;
+        }
+        let ended = start_wanted(&app);
+        report(&app);
+        ended
+    });
+}
+
+/// Starts the relay socket if something needs it, and stops it otherwise.
+fn start_wanted(app: &AppHandle) -> Start {
+    match wanted() {
+        Ok(true) => start(app),
+        Ok(false) => {
+            stop_live();
+            Start::Settled
+        }
+        Err(Unread) => Start::Unread,
     }
 }
 
@@ -387,23 +408,30 @@ fn room_request(relay: &str, identity: &Identity) -> Result<Request, String> {
     Ok(request)
 }
 
-fn start(app: &AppHandle) {
+fn start(app: &AppHandle) -> Start {
     stop_live();
-    lock(&INFO).error.clear();
-    let relay = with_config(|config| relay_or_default(&config.relay).to_owned());
-    if let Err(message) = page_of(&relay) {
+    let failed = |message: String, start: Start| {
         lock(&INFO).error = message;
-        return;
+        start
+    };
+    let saved = with_config(|config| {
+        let relay = relay_or_default(&config.relay).to_owned();
+        (relay, config.devices.clone())
+    });
+    let Ok((relay, devices)) = saved else {
+        return failed(UNREAD.to_owned(), Start::Unread);
+    };
+    if let Err(message) = page_of(&relay) {
+        return failed(message, Start::Settled);
     }
-    let identity = identity(app);
+    let identity = match identity(keys::REMOTE.saved(app), |new| save_identity(app, new)) {
+        Ok(identity) => identity,
+        Err(message) => return failed(message, Start::Unread),
+    };
     let request = match room_request(&relay, &identity) {
         Ok(request) => request,
-        Err(message) => {
-            lock(&INFO).error = message;
-            return;
-        }
+        Err(message) => return failed(message, Start::Settled),
     };
-    let devices = with_config(|config| config.devices.clone());
     let host = Arc::new(Mutex::new(Host::new(identity, devices)));
     let (out, mut frames) = mpsc::unbounded_channel::<Frame>();
     let cancel = CancellationToken::new();
@@ -415,15 +443,18 @@ fn start(app: &AppHandle) {
     });
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut backoff = Duration::from_secs(1);
+        let mut pause = Pause::new();
         while !cancel.is_cancelled() {
             let connected = tokio::select! {
                 () = cancel.cancelled() => break,
-                connected = tokio_tungstenite::connect_async(request.clone()) => connected,
+                connected = tokio::time::timeout(DIAL, tokio_tungstenite::connect_async(request.clone())) => {
+                    connected.map_err(|_| "it does not answer".to_owned())
+                        .and_then(|connected| connected.map_err(|error| error.to_string()))
+                }
             };
+            let mut held = Duration::ZERO;
             match connected {
                 Ok((socket, _)) => {
-                    backoff = Duration::from_secs(1);
                     {
                         let mut info = lock(&INFO);
                         // `stop_live` cancels before it takes this lock, so a stopped socket never writes here.
@@ -435,39 +466,18 @@ fn start(app: &AppHandle) {
                     }
                     log(&app, "relay connected", None);
                     report(&app);
-                    while frames.try_recv().is_ok() {}
-                    let (mut sink, mut stream) = socket.split();
-                    loop {
-                        tokio::select! {
-                            () = cancel.cancelled() => {
-                                // What is already queued, such as a revoke, still goes out.
-                                while let Ok(frame) = frames.try_recv() {
-                                    if sink.send(Message::Binary(frame.encode().into())).await.is_err() {
-                                        break;
-                                    }
-                                }
-                                let _ = sink.close().await;
-                                break;
-                            }
-                            frame = frames.recv() => {
-                                let Some(frame) = frame else { break };
-                                if sink.send(Message::Binary(frame.encode().into())).await.is_err() {
-                                    break;
-                                }
-                            }
-                            message = stream.next() => match message {
-                                Some(Ok(Message::Binary(bytes))) => {
-                                    let Some(frame) = Frame::decode(&bytes) else { continue };
-                                    let seconds = SystemTime::now()
-                                        .duration_since(UNIX_EPOCH)
-                                        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-                                    let events = receive(&host, &out, frame, seconds);
-                                    apply(&app, &out, events);
-                                }
-                                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
-                                Some(Ok(_)) => {}
-                            },
-                        }
+                    let began = Instant::now();
+                    let ended = carry(socket, &mut frames, &cancel, |frame| {
+                        let seconds = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+                        let events = receive(&host, &out, frame, seconds);
+                        apply(&app, &out, events);
+                    })
+                    .await;
+                    held = began.elapsed();
+                    if ended == Ended::Silent {
+                        log(&app, "relay went silent", None);
                     }
                     let events = lock(&host).relay_lost();
                     {
@@ -492,11 +502,11 @@ fn start(app: &AppHandle) {
             }
             tokio::select! {
                 () = cancel.cancelled() => break,
-                () = tokio::time::sleep(backoff) => {}
+                () = tokio::time::sleep(pause.after(held)) => {}
             }
-            backoff = (backoff * 2).min(MAX_BACKOFF);
         }
     });
+    Start::Settled
 }
 
 fn first(args: &[Value]) -> Value {
@@ -511,8 +521,8 @@ fn text_of(value: &Value, key: &str) -> String {
         .to_owned()
 }
 
-async fn status(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(status_value())
+async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(status_value(&app))
 }
 
 /// Turns remote access on or off, or names another relay. An empty relay means the default one.
@@ -537,30 +547,27 @@ async fn configure(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
         if let Some(on) = on {
             config.enabled = Some(on);
         }
-    });
+    })?;
     stop_live();
     lock(&INFO).pairing = None;
-    if wanted() {
-        start(&app);
-    }
+    bring_up(&app, start_wanted);
     Ok(report(&app))
 }
 
 async fn pair_start(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    if !enabled() {
+    if !enabled()? {
         return Err(IpcError::Failed("Remote access is off.".to_owned()));
     }
     // Two clicks at once must not leave the screen showing a code the host has already replaced.
     static PAIRING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = lock(&PAIRING);
     if lock(&LIVE).is_none() {
-        start(&app);
+        bring_up(&app, start);
     }
+    let reason = lock(&INFO).error.clone();
     let (host, relay) = {
         let live = lock(&LIVE);
-        let live = live.as_ref().ok_or_else(|| {
-            IpcError::Failed("The relay address must start with wss://.".to_owned())
-        })?;
+        let live = live.as_ref().ok_or(IpcError::Failed(reason))?;
         (Arc::clone(&live.host), live.relay.clone())
     };
     let now = now();
@@ -579,7 +586,7 @@ async fn pair_start(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
         settle();
         report(&watcher);
     });
-    Ok(status_value())
+    Ok(status_value(&app))
 }
 
 async fn pair_cancel(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -601,10 +608,9 @@ async fn revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         (Some(host), Some(out)) => {
             let events = lock(&host).revoke(&id);
             apply(&app, &out, events);
-            let devices = lock(&host).devices().to_vec();
-            with_config(|config| config.devices = devices);
+            keep(lock(&host).devices().to_vec());
         }
-        _ => with_config(|config| config.devices.retain(|device| device.id != id)),
+        _ => with_config(|config| config.devices.retain(|device| device.id != id))?,
     }
     log(&app, "device revoked", Some(json!({ "device": id })));
     settle();
@@ -613,10 +619,14 @@ async fn revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 /// Forgets every device and makes a new key and room, so no old QR code or device key works again.
 async fn revoke_all(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let _turn = lock(&TURN);
+    // Nothing is given up while the list cannot be read.
+    with_config(|_| ())?;
+    CHANGES.note();
+    // The host stops first, or it could put its own list back.
     stop_live();
-    let identity = Identity::new();
-    save_identity(&app, &identity);
-    with_config(|config| config.devices.clear());
+    with_config(|config| config.devices.clear())?;
+    save_identity(&app, &Identity::new());
     lock(&INFO).pairing = None;
     log(&app, "every device revoked", None);
     Ok(report(&app))
@@ -665,4 +675,27 @@ async fn push(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         value: input.get("value").cloned().unwrap_or(Value::Null),
     };
     tell(&text_of(&input, "deviceId"), &message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_key_that_could_not_be_read_is_never_replaced() {
+        let answer = identity(Err("held".to_owned()), |_| panic!("a new key was saved"));
+
+        assert_eq!(answer.err().as_deref(), Some("held"));
+    }
+
+    #[test]
+    fn a_key_is_made_and_saved_only_when_none_is_saved() {
+        let mut saved = String::new();
+        let made = identity(Ok(String::new()), |new| saved = encode(&new.private)).expect("a key");
+        assert_eq!(encode(&made.private), saved);
+
+        let again = identity(Ok(saved), |_| panic!("a new key was saved")).expect("the key");
+        assert_eq!(again.private, made.private);
+        assert_eq!(again.room, made.room);
+    }
 }

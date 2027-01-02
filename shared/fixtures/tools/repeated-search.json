@@ -1,0 +1,186 @@
+{
+  "area": "repeatedSearch",
+  "description": "Whether the second search_web call of a reply is the first one again, so it gets the first one's results",
+  "cases": [
+    {
+      "name": "two different searches in Russian",
+      "input": {
+        "first": "погода в Москве",
+        "second": "рецепт борща"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "the same search in Russian with other case and a question mark",
+      "input": {
+        "first": "Погода в Москве",
+        "second": "погода в москве?"
+      },
+      "expected": {
+        "repeat": true
+      }
+    },
+    {
+      "name": "Russian letters around one Latin name",
+      "input": {
+        "first": "цена iPhone",
+        "second": "обзор iPhone"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "two different searches in Japanese",
+      "input": {
+        "first": "東京の天気",
+        "second": "京都の寺"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "Japanese words that differ in one sound mark",
+      "input": {
+        "first": "ハス",
+        "second": "バス"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "two different searches in Chinese",
+      "input": {
+        "first": "北京天气",
+        "second": "上海美食"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "two different searches in Arabic",
+      "input": {
+        "first": "طقس القاهرة",
+        "second": "وصفة الكشري"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "Hindi words that differ in one vowel sign",
+      "input": {
+        "first": "दिन",
+        "second": "दीन"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "French words that differ in one accent",
+      "input": {
+        "first": "le pêcheur",
+        "second": "le pécheur"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "the same French search with other punctuation",
+      "input": {
+        "first": "Météo à Orléans ?",
+        "second": "météo à orléans"
+      },
+      "expected": {
+        "repeat": true
+      }
+    },
+    {
+      "name": "C++ is not C",
+      "input": {
+        "first": "C++ vs Java",
+        "second": "C vs Java"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "C# is not C",
+      "input": {
+        "first": "C# tutorial",
+        "second": "C tutorial"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "the same C++ search with other case",
+      "input": {
+        "first": "c++ vs java",
+        "second": "C++ vs. Java"
+      },
+      "expected": {
+        "repeat": true
+      }
+    },
+    {
+      "name": "the same English search with other case, punctuation and spaces",
+      "input": {
+        "first": "Rust's borrow-checker?",
+        "second": "rust s  borrow checker"
+      },
+      "expected": {
+        "repeat": true
+      }
+    },
+    {
+      "name": "two different searches in English",
+      "input": {
+        "first": "rust borrow checker",
+        "second": "rust lifetimes"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "two searches with no letter or digit",
+      "input": {
+        "first": "🍕",
+        "second": "🍔"
+      },
+      "expected": {
+        "repeat": false
+      }
+    },
+    {
+      "name": "the same search with no letter or digit",
+      "input": {
+        "first": "🍕",
+        "second": " 🍕 "
+      },
+      "expected": {
+        "repeat": true
+      }
+    },
+    {
+      "name": "two searches with nothing but punctuation",
+      "input": {
+        "first": "???",
+        "second": "!!!"
+      },
+      "expected": {
+        "repeat": false
+      }
+    }
+  ]
+}

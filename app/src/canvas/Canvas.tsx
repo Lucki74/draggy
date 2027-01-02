@@ -1,13 +1,15 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
 
 import { Menu } from "../ui/Menu";
+import { Toast } from "../ui/Toast";
 import type { MenuEntry } from "../ui/Menu";
 import { baseName } from "../files/tree";
 import { ConfirmDialog } from "../settings/Controls";
 import {
   afterSave,
+  fieldText,
   isCodeFile,
   isDirty,
   isHtmlFile,
@@ -16,18 +18,20 @@ import {
   isMediaFile,
   isPdfFile,
   keepMine,
+  lineCount,
   onDiskChange,
   prismLanguageOf,
   readChange,
   takeTheirs,
+  typedInto,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
 import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
 import { backendError } from "../backendErrors";
+import { copyText } from "../utils";
 import { logSwallow } from "../logger";
 import ReactMarkdown from "react-markdown";
-import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
-import { SYNTAX_THEME } from "../chat/syntaxTheme";
+import CodeLayer from "./CodeLayer";
 import {
   DOCUMENT_REMARK_PLUGINS,
   MARKDOWN_COMPONENTS,
@@ -35,16 +39,19 @@ import {
 } from "../chat/markdown";
 import { OpenOutsideContext } from "../chat/openFileContext";
 import { modHeld } from "../ui/shortcuts";
+import { holdReload } from "../reload/unfinished";
 
-const LINE_HEIGHT = 20;
 const AUTOSAVE_MS = 800;
-const CODE_FONT = {
+/** The field and the coloured text behind it, which have to put every letter in the same place. */
+const CODE_BOX = {
+  padding: "12px",
   fontSize: "0.8125rem",
-  lineHeight: `${LINE_HEIGHT}px`,
+  lineHeight: "1.25rem",
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
   tabSize: 2,
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
 } as const;
-const WRAP_STYLE = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 
 interface CanvasProps {
   workspaceId: string;
@@ -74,6 +81,11 @@ export default function Canvas({
 }: CanvasProps) {
   const [state, setState] = useState<CanvasState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [copyProblem, setCopyProblem] = useState<string | null>(null);
+  /** Where the last copy was saved, until its message goes. */
+  const [savedCopy, setSavedCopy] = useState<string | null>(null);
+  const closeSavedCopy = useCallback(() => setSavedCopy(null), []);
+  const [notUtf8, setNotUtf8] = useState(false);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
   const openOutside = useContext(OpenOutsideContext);
@@ -100,9 +112,6 @@ export default function Canvas({
   const [, setImageBytes] = useState<number>(0);
   const [zoom, setZoom] = useState<number>(1);
 
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const codeRef = useRef<HTMLDivElement>(null);
-  const mirrorRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const api = window.draggy?.files;
@@ -113,6 +122,10 @@ export default function Canvas({
   /** Settles when the rename under way has ended, with the save before it. */
   const renameEnds = useRef<Promise<unknown> | null>(null);
   const deleted = useRef(false);
+
+  // The app around the file draws it again at any time. Only another file may be read anew, or typed text would be lost.
+  const tellMoved = useEffectEvent((to: string) => onMoved?.(to));
+  const couldNotOpen = useEffectEvent((error: string | undefined) => backendError(error) || t("canvasCouldNotOpen"));
 
   // Opening, and following the file when something else changes it.
   useEffect(() => {
@@ -129,10 +142,11 @@ export default function Canvas({
           if (!current) return;
 
           if (!result?.success) {
-            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
+            setProblem(couldNotOpen(result?.error));
             return;
           }
 
+          setNotUtf8(result.notUtf8 === true);
           if (result.isImage || result.isMedia || isImageFile(path)) {
             setImageDataUrl(result.dataUrl || "");
             setImageBytes(result.bytes || 0);
@@ -144,7 +158,7 @@ export default function Canvas({
           }
 
           if (typeof result.text !== "string") {
-            setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
+            setProblem(couldNotOpen(result?.error));
             return;
           }
 
@@ -159,7 +173,7 @@ export default function Canvas({
 
       if (meaning === "moved") {
         movedTo.current = change.path;
-        onMoved?.(change.path);
+        tellMoved(change.path);
       }
       if (meaning !== "changed") return;
 
@@ -172,10 +186,10 @@ export default function Canvas({
       current = false;
       stop?.();
     };
-  }, [api, workspaceId, path, t, onMoved]);
+  }, [api, workspaceId, path]);
 
   const save = async () => {
-    if (!api || !state || saving || deleting || moving) return;
+    if (!api || !state || notUtf8 || saving || deleting || moving) return;
 
     const text = state.draft;
     writingText.current = text;
@@ -203,39 +217,15 @@ export default function Canvas({
       void save();
       return;
     }
-    if (event.key === "Tab") {
+    if (event.key === "Tab" && !notUtf8) {
       event.preventDefault();
-      const textarea = event.currentTarget;
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const current = textarea.value;
-      const next = current.substring(0, start) + "  " + current.substring(end);
-      setState((previous) => (previous ? { ...previous, draft: next } : previous));
-      requestAnimationFrame(() => {
-        textarea.selectionStart = textarea.selectionEnd = start + 2;
-      });
+      // Typed by the browser: a value set from code would empty its undo history.
+      document.execCommand("insertText", false, "  ");
     }
   };
 
   const dirty = state ? isDirty(state) : false;
-  const [lineHeights, setLineHeights] = useState<number[]>([]);
-
-  // Long lines wrap, so a line number sits beside the first row of its line and the gutter takes
-  // each line's height from a hidden copy of the text laid out at the same width.
-  useLayoutEffect(() => {
-    const mirror = mirrorRef.current;
-    if (!mirror) return;
-    const measure = () => {
-      const next = Array.from(mirror.children, (child) => (child as HTMLElement).offsetHeight || LINE_HEIGHT);
-      setLineHeights((previous) =>
-        previous.length === next.length && previous.every((h, i) => h === next[i]) ? previous : next,
-      );
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(mirror);
-    return () => observer?.disconnect();
-  }, [state?.draft, activeMode, isPdf, isMedia, isImage]);
+  const shown = useMemo(() => fieldText(state?.draft ?? ""), [state?.draft]);
 
   // Saving is automatic: a pause in typing writes the file. A change that landed on disk meanwhile
   // is left for the user to settle first.
@@ -290,6 +280,36 @@ export default function Canvas({
     return () => window.clearTimeout(timer);
   }, [canAutosave, state?.draft]);
 
+  // A reload writes what the pause in typing had not, and is held back by edits that cannot be written.
+  useEffect(() => {
+    const unwritten = () => {
+      const { state: last } = latest.current;
+      return last !== null && isDirty(last) ? last : null;
+    };
+    const rendered = () => new Promise((resolve) => setTimeout(resolve, 0));
+    return holdReload({
+      list: () => (unwritten() ? ["text"] : []),
+      save: async () => {
+        await writesEnded(workspaceId, path);
+        await rendered();
+        if (unwritten()?.conflict !== null) return;
+        await saveRef.current();
+        await rendered();
+      },
+    });
+  }, [workspaceId, path]);
+
+  const copy = async (text: string) => setCopyProblem((await copyText(text)) ? null : t("exportCopyFailed"));
+
+  /** Writes what the editor shows, unsaved edits included. The open file stays the one being edited. */
+  const saveAs = async (text: string) => {
+    if (!api) return;
+    setSavedCopy(null);
+    const result = await api.saveCopy(baseName(path), text);
+    setCopyProblem(result.success ? null : t("canvasCopyNotSaved").replace("{reason}", () => backendError(result.error)));
+    setSavedCopy(result.file ?? null);
+  };
+
   const menuItems: MenuEntry[] = [
     ...(isMarkdown || isSvg
       ? ([
@@ -328,6 +348,27 @@ export default function Canvas({
             label: t("openFile"),
             icon: <Icon name="arrow-square-out" size={16} />,
             onSelect: () => openOutside(path, workspaceId),
+          } as MenuEntry,
+        ]
+      : []),
+    ...(state && (!isImage || isSvg) && !isMedia
+      ? [
+          {
+            id: "copy",
+            label: t("copy"),
+            icon: <Icon name="copy" size={16} />,
+            onSelect: () => void copy(state.draft),
+          } as MenuEntry,
+        ]
+      : []),
+    // Text read with losses must not be written anywhere.
+    ...(state && (!isImage || isSvg) && !isMedia && !notUtf8
+      ? [
+          {
+            id: "save-as",
+            label: t("canvasSaveAs"),
+            icon: <Icon name="floppy-disk" size={16} />,
+            onSelect: () => void saveAs(state.draft),
           } as MenuEntry,
         ]
       : []),
@@ -424,7 +465,12 @@ export default function Canvas({
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void commitRename();
-              else if (e.key === "Escape") setRenaming(false);
+              else if (e.key === "Escape") {
+                // Taken here, or it would stop the running answer too.
+                e.preventDefault();
+                e.stopPropagation();
+                setRenaming(false);
+              }
             }}
             onBlur={() => void commitRename()}
             aria-label={t("rename")}
@@ -466,6 +512,21 @@ export default function Canvas({
       )}
 
       {problem && <p className="px-3 py-2 text-xs text-danger">{problem}</p>}
+      {copyProblem && <p className="px-3 py-2 text-xs text-danger">{copyProblem}</p>}
+      {savedCopy && (
+        <Toast
+          open
+          onClose={closeSavedCopy}
+          duration={8000}
+          title={t("canvasCopySaved").replace("{name}", () => baseName(savedCopy))}
+          action={{ label: t("showInFolder"), onClick: () => void window.draggy?.revealCreatedFile(savedCopy) }}
+        />
+      )}
+      {notUtf8 && !problem && (
+        <p role="status" className="px-3 py-2 pr-12 text-xs text-text-secondary">
+          {t("canvasOnlyRead")}
+        </p>
+      )}
 
       {isPdf ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 bg-surface-base text-text-secondary">
@@ -565,7 +626,7 @@ export default function Canvas({
           </div>
         ) : (
           <div
-            ref={scrollRef}
+            data-code-scroller
             className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden font-mono text-[0.8125rem] leading-5 ${
               isCode ? "bg-surface-base text-text-primary" : "bg-[var(--bg-base)] text-[var(--text-main)]"
             }`}
@@ -580,57 +641,37 @@ export default function Canvas({
                 }`}
                 style={{ minWidth: "3.5rem", padding: "12px 8px 12px 12px" }}
               >
-                {lineHeights.map((height, index) => (
-                  <div key={index} style={{ height: `${height}px`, lineHeight: `${LINE_HEIGHT}px` }}>
-                    {index + 1}
-                  </div>
-                ))}
+                {/* Holds the gutter as wide as its longest number; the numbers themselves stand beside their lines. */}
+                <span className="invisible">{lineCount(shown)}</span>
               </div>
-              <div ref={codeRef} className="relative min-w-0 flex-1">
+              <div className="relative min-w-0 flex-1">
                 <div
-                  ref={mirrorRef}
                   aria-hidden="true"
-                  className={`pointer-events-none invisible ${isCode ? "absolute inset-x-0 top-0" : ""}`}
-                  style={{ ...WRAP_STYLE, padding: "12px" }}
+                  className={`pointer-events-none select-none ${
+                    isCode ? "[--line-number:var(--text-tertiary)]" : "invisible [--line-number:var(--text-muted)]"
+                  }`}
+                  style={CODE_BOX}
                 >
-                  {state.draft.split("\n").map((line, index) => (
-                    <div key={index}>{line || "\u200b"}</div>
-                  ))}
+                  <CodeLayer text={shown} language={isCode ? prismLanguageOf(path) : null} />
                 </div>
-                {isCode && (
-                  <div aria-hidden="true" className="pointer-events-none m-0">
-                    <SyntaxHighlighter
-                      language={prismLanguageOf(path) || "text"}
-                      style={SYNTAX_THEME}
-                      customStyle={{
-                        ...CODE_FONT,
-                        ...WRAP_STYLE,
-                        margin: 0,
-                        padding: "12px",
-                        background: "transparent",
-                        overflow: "visible",
-                      }}
-                      codeTagProps={{ style: { ...CODE_FONT, ...WRAP_STYLE } }}
-                    >
-                      {state.draft.endsWith("\n") ? `${state.draft} ` : state.draft}
-                    </SyntaxHighlighter>
-                  </div>
-                )}
                 <textarea
                   ref={textareaRef}
-                  value={state.draft}
+                  value={shown}
                   onChange={(event) => {
-                    const draft = event.target.value;
-                    setState((previous) => (previous ? { ...previous, draft } : previous));
+                    const typed = event.target.value;
+                    setState((previous) =>
+                      previous ? { ...previous, draft: typedInto(previous.draft, typed) } : previous,
+                    );
                   }}
                   onKeyDown={onKeyDown}
+                  readOnly={notUtf8}
                   spellCheck={false}
                   wrap="soft"
                   aria-label={baseName(path)}
-                  className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent p-3 text-[0.8125rem] leading-5 font-mono outline-none ${
+                  className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent font-mono outline-none ${
                     isCode ? "code-editor-textarea" : "text-[var(--text-main)] caret-[var(--text-main)]"
                   }`}
-                  style={{ ...CODE_FONT, ...WRAP_STYLE }}
+                  style={CODE_BOX}
                 />
               </div>
             </div>

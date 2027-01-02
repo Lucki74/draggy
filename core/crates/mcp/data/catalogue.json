@@ -199,7 +199,8 @@
         "label": "Path to credentials JSON",
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "gmail",
@@ -220,7 +221,8 @@
         "secret": true,
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "google-calendar",
@@ -232,8 +234,9 @@
     "env": [
       {
         "key": "GOOGLE_OAUTH_CREDENTIALS",
-        "label": "Path to Google OAuth credentials JSON",
-        "required": true
+        "label": "Path to your Google credentials file",
+        "required": true,
+        "hint": "The credentials file you download from the Google Cloud console for an OAuth client of the type Desktop app. Before the first use, ask Draggy to sign in to Google Calendar, and your browser opens for it."
       }
     ]
   },
@@ -313,11 +316,22 @@
   {
     "id": "docker",
     "name": "Docker",
-    "description": "Inspect containers, list images, check container status and execute container commands.",
+    "description": "Run commands inside the Docker containers you allow.",
     "package": "mcp-server-docker",
     "site": "https://www.docker.com",
     "args": [],
-    "env": []
+    "env": [
+      {
+        "key": "ALLOWED_CONTAINERS",
+        "label": "Allowed containers as service:container, separated by commas",
+        "required": true
+      },
+      {
+        "key": "DEFAULT_SERVICE",
+        "label": "Service used when none is named",
+        "required": false
+      }
+    ]
   },
   {
     "id": "vercel",
@@ -325,7 +339,9 @@
     "description": "List deployments, inspect projects, manage domains and check build logs in Vercel.",
     "package": "vercel-mcp",
     "site": "https://vercel.com",
-    "args": [],
+    "args": [
+      "VERCEL_API_KEY={VERCEL_TOKEN}"
+    ],
     "env": [
       {
         "key": "VERCEL_TOKEN",
@@ -341,7 +357,16 @@
     "description": "Manage Workers, KV, R2 and D1 on a Cloudflare account.",
     "package": "@cloudflare/mcp-server-cloudflare",
     "site": "https://www.cloudflare.com",
-    "args": [],
+    "args": [
+      "run"
+    ],
+    "arguments": [
+      {
+        "key": "account",
+        "label": "Cloudflare account ID",
+        "required": true
+      }
+    ],
     "env": [
       {
         "key": "CLOUDFLARE_API_TOKEN",
@@ -415,7 +440,7 @@
     "id": "perplexity",
     "name": "Perplexity",
     "description": "Ask Perplexity a question and get an answer with its sources, rather than a page of results to read yourself.",
-    "package": "server-perplexity-ask",
+    "package": "@perplexity-ai/mcp-server",
     "site": "https://www.perplexity.ai",
     "args": [],
     "env": [
@@ -484,10 +509,11 @@
     "args": [],
     "env": [
       {
-        "key": "DISCORD_TOKEN",
+        "key": "DISCORD_BOT_TOKEN",
         "label": "Discord bot token",
         "secret": true,
-        "required": true
+        "required": true,
+        "was": "DISCORD_TOKEN"
       }
     ]
   },
@@ -655,14 +681,7 @@
         "required": true
       }
     ],
-    "env": [
-      {
-        "key": "AZURE_DEVOPS_EXT_PAT",
-        "label": "Personal access token",
-        "secret": true,
-        "required": false
-      }
-    ]
+    "env": []
   },
   {
     "id": "shopify",
@@ -733,6 +752,12 @@
         "key": "CLICKUP_TEAM_ID",
         "label": "ClickUp team ID",
         "required": false
+      },
+      {
+        "key": "CLICKUP_MCP_LICENSE_KEY",
+        "label": "Licence key from the server's maker (paid)",
+        "secret": true,
+        "required": true
       }
     ]
   },
@@ -882,7 +907,8 @@
         "secret": true,
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "strapi",
@@ -924,7 +950,8 @@
         "secret": true,
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "resend",
@@ -977,7 +1004,10 @@
         "secret": true,
         "required": true
       }
-    ]
+    ],
+    "set": {
+      "MAILJET_API_KEY": "{MJ_APIKEY_PUBLIC}:{MJ_APIKEY_PRIVATE}"
+    }
   },
   {
     "id": "clickhouse",
@@ -989,13 +1019,23 @@
     "env": [
       {
         "key": "CLICKHOUSE_HOST",
-        "label": "ClickHouse host URL",
+        "label": "ClickHouse host name, without https://",
         "required": true
+      },
+      {
+        "key": "CLICKHOUSE_PORT",
+        "label": "Port, 8443 unless you enter another",
+        "required": false
+      },
+      {
+        "key": "CLICKHOUSE_SECURE",
+        "label": "Use https: true or false",
+        "required": false
       },
       {
         "key": "CLICKHOUSE_USER",
         "label": "Username",
-        "required": false
+        "required": true
       },
       {
         "key": "CLICKHOUSE_PASSWORD",
@@ -1033,6 +1073,26 @@
         "label": "Snowflake password",
         "secret": true,
         "required": true
+      },
+      {
+        "key": "SNOWFLAKE_DATABASE",
+        "label": "Database",
+        "required": true
+      },
+      {
+        "key": "SNOWFLAKE_SCHEMA",
+        "label": "Schema",
+        "required": true
+      },
+      {
+        "key": "SNOWFLAKE_WAREHOUSE",
+        "label": "Warehouse",
+        "required": true
+      },
+      {
+        "key": "SNOWFLAKE_ROLE",
+        "label": "Role",
+        "required": true
       }
     ]
   },
@@ -1055,7 +1115,8 @@
         "secret": true,
         "required": false
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "upstash",
@@ -1102,7 +1163,8 @@
         "secret": true,
         "required": false
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "meilisearch",
@@ -1113,9 +1175,10 @@
     "args": [],
     "env": [
       {
-        "key": "MEILISEARCH_HOST",
+        "key": "MEILISEARCH_URL",
         "label": "Meilisearch host URL",
-        "required": true
+        "required": true,
+        "was": "MEILISEARCH_HOST"
       },
       {
         "key": "MEILISEARCH_API_KEY",
@@ -1144,7 +1207,8 @@
         "secret": true,
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "aws-s3",
@@ -1185,7 +1249,8 @@
         "label": "Broker addresses (comma-separated)",
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "rabbitmq",
@@ -1196,9 +1261,30 @@
     "args": [],
     "env": [
       {
-        "key": "RABBITMQ_URL",
-        "label": "RabbitMQ connection URL",
+        "key": "RABBITMQ_HOST",
+        "label": "RabbitMQ host name",
         "required": true
+      },
+      {
+        "key": "RABBITMQ_MANAGEMENT_PORT",
+        "label": "Port of the management plugin, such as 15671",
+        "required": true
+      },
+      {
+        "key": "RABBITMQ_USERNAME",
+        "label": "Username",
+        "required": true
+      },
+      {
+        "key": "RABBITMQ_PASSWORD",
+        "label": "Password",
+        "secret": true,
+        "required": true
+      },
+      {
+        "key": "RABBITMQ_PROTOCOL",
+        "label": "Protocol, https unless you enter http",
+        "required": false
       }
     ]
   },
@@ -1231,10 +1317,11 @@
         "required": true
       },
       {
-        "key": "GRAPHQL_TOKEN",
+        "key": "GRAPHQL_AUTH_TOKEN",
         "label": "Authorization bearer token",
         "secret": true,
-        "required": false
+        "required": false,
+        "was": "GRAPHQL_TOKEN"
       }
     ]
   },
@@ -1251,7 +1338,8 @@
         "label": "URL to OpenAPI/Swagger specification",
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "railway",
@@ -1299,10 +1387,11 @@
     "args": [],
     "env": [
       {
-        "key": "CODA_API_TOKEN",
+        "key": "API_KEY",
         "label": "Coda API token",
         "secret": true,
-        "required": true
+        "required": true,
+        "was": "CODA_API_TOKEN"
       }
     ]
   },
@@ -1320,10 +1409,11 @@
         "required": true
       },
       {
-        "key": "BITBUCKET_APP_PASSWORD",
-        "label": "Bitbucket app password",
+        "key": "BITBUCKET_PASSWORD",
+        "label": "Bitbucket API token or app password",
         "secret": true,
-        "required": true
+        "required": true,
+        "was": "BITBUCKET_APP_PASSWORD"
       }
     ]
   },
@@ -1432,6 +1522,16 @@
         "label": "Twilio auth token",
         "secret": true,
         "required": true
+      },
+      {
+        "key": "TWILIO_PHONE_NUMBER",
+        "label": "Twilio phone number, such as +15551234567",
+        "required": true
+      },
+      {
+        "key": "WEBHOOK_BASE_URL",
+        "label": "Public address for incoming messages, starting with https://",
+        "required": true
       }
     ]
   },
@@ -1480,7 +1580,8 @@
         "secret": true,
         "required": true
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "transcend",
@@ -1504,7 +1605,19 @@
     "description": "Query RESTful database endpoints and filter records served by PostgREST.",
     "package": "@supabase/mcp-server-postgrest",
     "site": "https://postgrest.org",
-    "args": [],
+    "args": [
+      "--apiUrl={POSTGREST_URL}",
+      "--apiKey={POSTGREST_TOKEN}",
+      "--schema={schema}"
+    ],
+    "arguments": [
+      {
+        "key": "schema",
+        "label": "Database schema",
+        "placeholder": "public",
+        "required": true
+      }
+    ],
     "env": [
       {
         "key": "POSTGREST_URL",
@@ -1525,18 +1638,22 @@
     "description": "Inspect Kubernetes deployments, sync application states and query clusters in Argo CD.",
     "package": "argocd-mcp",
     "site": "https://argo-cd.readthedocs.io",
-    "args": [],
+    "args": [
+      "stdio"
+    ],
     "env": [
       {
-        "key": "ARGOCD_SERVER",
+        "key": "ARGOCD_BASE_URL",
         "label": "Argo CD server URL",
-        "required": true
+        "required": true,
+        "was": "ARGOCD_SERVER"
       },
       {
-        "key": "ARGOCD_AUTH_TOKEN",
+        "key": "ARGOCD_API_TOKEN",
         "label": "Auth token",
         "secret": true,
-        "required": true
+        "required": true,
+        "was": "ARGOCD_AUTH_TOKEN"
       }
     ]
   },
@@ -1546,7 +1663,9 @@
     "description": "Query PromQL metrics, check target health and inspect alerts in Prometheus.",
     "package": "prometheus-mcp",
     "site": "https://prometheus.io",
-    "args": [],
+    "args": [
+      "stdio"
+    ],
     "env": [
       {
         "key": "PROMETHEUS_URL",
@@ -1577,7 +1696,9 @@
     "description": "Look up stock market quotes, company profiles, analyst ratings and financial news.",
     "package": "finnhub-mcp",
     "site": "https://finnhub.io",
-    "args": [],
+    "args": [
+      "--stdio"
+    ],
     "env": [
       {
         "key": "FINNHUB_API_KEY",
@@ -1628,10 +1749,11 @@
     "args": [],
     "env": [
       {
-        "key": "NEWSAPI_API_KEY",
+        "key": "NEWSAPI_KEY",
         "label": "NewsAPI.ai API key",
         "secret": true,
-        "required": true
+        "required": true,
+        "was": "NEWSAPI_API_KEY"
       }
     ]
   },
@@ -1657,7 +1779,8 @@
         "label": "Polygon RPC URL",
         "required": false
       }
-    ]
+    ],
+    "retired": true
   },
   {
     "id": "swagger",
@@ -1668,9 +1791,15 @@
     "args": [],
     "env": [
       {
-        "key": "SWAGGER_URL",
+        "key": "API_DOCS_URL",
         "label": "Swagger schema URL",
-        "required": true
+        "required": true,
+        "was": "SWAGGER_URL"
+      },
+      {
+        "key": "API_BASE_URL",
+        "label": "Base URL for requests to the API",
+        "required": false
       }
     ]
   },
@@ -1770,7 +1899,7 @@
     "id": "hostinger",
     "name": "Hostinger Cloud",
     "description": "Manage VPS servers, DNS zones, domain records and cloud hosting via Hostinger API.",
-    "package": "hostinger-api-mcp",
+    "package": "@hostinger/mcp",
     "site": "https://www.hostinger.com",
     "args": [],
     "env": [
@@ -1835,7 +1964,8 @@
     "package": "@phantom/mcp-server",
     "site": "https://phantom.app",
     "args": [],
-    "env": []
+    "env": [],
+    "caution": "Can send and swap real money from your wallet."
   },
   {
     "id": "scryfall",

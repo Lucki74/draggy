@@ -4,9 +4,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::agent_loop::is_binary;
+use crate::agent_loop::{is_binary, is_remote};
 use crate::context_fit::shrink_text;
-use crate::js::{CaseFold, Flags, JsRegex, cached, trim_js, utf16_len, utf16_suffix};
+use crate::js::{trim_js, utf16_len, utf16_suffix};
+use crate::parsing::strip_thought;
 use crate::task_manager::{Attachment, Message};
 
 /// Characters a token is worth before anything was counted. Code, JSON and non-English text run well under four,
@@ -32,7 +33,7 @@ pub const SUMMARY_CHAR_BUDGET: usize = 3000;
 pub const SUMMARY_NUM_PREDICT: u64 = 1024;
 
 /// Per message, in the transcript handed to the summariser: its words, its files together, its tool output together.
-const TRANSCRIPT_MESSAGE_LIMIT: usize = 4000;
+pub(crate) const TRANSCRIPT_MESSAGE_LIMIT: usize = 4000;
 const TRANSCRIPT_FILES_LIMIT: usize = 3000;
 const TRANSCRIPT_RESULTS_LIMIT: usize = 3000;
 
@@ -45,7 +46,7 @@ const CONDENSED_NOTES_CHARS: usize = 1200;
 /// Heads notes that lost their oldest part, so the model does not take them for the whole record.
 const NOTES_LEFT_OUT: &str = "[The oldest notes no longer fit and were left out.]";
 
-const SUMMARY_SYSTEM: &str = "You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
+pub(crate) const SUMMARY_SYSTEM: &str = "You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
 
 Write facts, not narration. That something was discussed or asked is worthless.
 
@@ -113,13 +114,40 @@ pub(crate) fn utf16_prefix(text: &str, units: usize) -> &str {
     &text[..end]
 }
 
+/// The most a reply's work recap adds on the wire, as `HISTORY_WORK_BUDGET` in the agent loop.
+const WORK_RECAP_CHARS: usize = 800;
+
 /// What one message costs on the wire, near enough for a budget.
 pub fn message_chars(message: &Message) -> i64 {
     let mut total = utf16_len(&message.content) as i64;
     for attachment in message.attachments.iter().flatten() {
         total += attachment_chars(attachment);
     }
+    if message.role == "assistant" {
+        total += reply_work_chars(message);
+    }
     total + start_context_chars(message)
+}
+
+/// A reply goes back with its reasoning, a recap of its tool work and its tool results, which the fold has to count.
+fn reply_work_chars(message: &Message) -> i64 {
+    let mut thinking = 0;
+    let mut work = 0;
+    for step in message.steps.iter().flatten() {
+        let chars = step.content.as_deref().map_or(0, utf16_len);
+        if step.kind == "thinking" {
+            thinking += chars;
+        } else {
+            work += chars;
+        }
+    }
+    let results: usize = message
+        .tool_results
+        .iter()
+        .flatten()
+        .map(|result| utf16_len(result))
+        .sum();
+    (thinking + work.min(WORK_RECAP_CHARS) + results) as i64
 }
 
 fn start_context_chars(message: &Message) -> i64 {
@@ -339,15 +367,20 @@ pub fn build_condense_messages(older: &str, room_chars: Option<usize>) -> Vec<Su
 /// The chat request that asks for notes, in at most `reply_tokens`. Thinking is off, so a reasoning model writes the
 /// notes directly.
 pub fn summary_request_body(model: &str, messages: &[SummaryMessage], reply_tokens: u64) -> Value {
-    json!({
+    let mut body = json!({
         "model": gguf_model_name(model),
         "stream": false,
-        "temperature": 0.2,
         "max_tokens": reply_tokens,
         "messages": messages,
         "chat_template_kwargs": { "enable_thinking": false },
         "think": false,
-    })
+    });
+    // Some providers' models refuse any temperature but their own.
+    if !is_remote(model) {
+        body["temperature"] = json!(0.2);
+        body["thinking_budget_tokens"] = json!(0);
+    }
+    body
 }
 
 /// A `gguf:` prefix names a local file, which the server does not know by that name.
@@ -425,30 +458,6 @@ pub fn compaction_survives<'a>(
     Some(state)
 }
 
-/// Removes reasoning as the reference does: closed `<think>` pairs, then an unclosed tail, then all up to a lone closer,
-/// since some templates open the reasoning in the prompt.
-fn strip_thinking(text: &str) -> String {
-    static PAIR: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
-    static OPEN_TAIL: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
-    static CLOSER: std::sync::OnceLock<Option<JsRegex>> = std::sync::OnceLock::new();
-    let flags = Flags {
-        case: CaseFold::AsciiOnly,
-        dot_all: false,
-    };
-
-    let mut out = text.to_string();
-    if let Some(pair) = cached(&PAIR, "<think>[\\s\\S]*?</think>", flags) {
-        out = pair.replace_all(&out, "");
-    }
-    if let Some(tail) = cached(&OPEN_TAIL, "<think>[\\s\\S]*$", flags) {
-        out = tail.replace_all(&out, "");
-    }
-    if let Some(closer) = cached(&CLOSER, "^[\\s\\S]*</think>", flags) {
-        out = closer.replace_all(&out, "");
-    }
-    out
-}
-
 /// What a summary request brought: notes, or why there are none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SummaryReply {
@@ -471,11 +480,18 @@ pub fn read_summary_reply(ok: bool, body: &str) -> SummaryReply {
             .unwrap_or_default()
     };
     let content = text_of("content");
-    let notes = strip_thinking(&content);
+    let thought_apart = ["reasoning_content", "reasoning"]
+        .iter()
+        .any(|key| !text_of(key).is_empty());
+    let notes = if thought_apart {
+        content.clone()
+    } else {
+        strip_thought(&content)
+    };
     let notes = trim_js(&notes);
     if !notes.is_empty() {
         SummaryReply::Notes(notes.to_string())
-    } else if content.is_empty() && text_of("reasoning_content").is_empty() {
+    } else if content.is_empty() && !thought_apart {
         SummaryReply::Failed
     } else {
         SummaryReply::OnlyThoughts
@@ -521,8 +537,8 @@ mod tests {
 
     #[test]
     fn thinking_tags_are_removed_before_the_notes_are_kept() {
-        assert_eq!(strip_thinking("<think>x</think>kept"), "kept");
-        assert_eq!(strip_thinking("kept<think>open"), "kept");
-        assert_eq!(strip_thinking("a</THINK>b"), "b");
+        assert_eq!(strip_thought("<think>x</think>kept"), "kept");
+        assert_eq!(strip_thought("kept<think>open"), "kept");
+        assert_eq!(strip_thought("a</THINK>b"), "b");
     }
 }

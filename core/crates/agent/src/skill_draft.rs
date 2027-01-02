@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::compaction::utf16_prefix;
 use crate::js::{CaseFold, Flags, JsRegex, cached, trim_js};
+use crate::parsing::strip_thought;
 use crate::resume::SearchStep;
 use crate::task_manager::Message;
 
@@ -205,16 +206,10 @@ fn field(frontmatter: &str, key: &str) -> String {
 
 /// Reads the model's reply as a draft. Tolerates a code fence and a think block; None without a name, description and body.
 pub fn parse_skill_draft(raw: &str) -> Option<SkillDraft> {
-    static CLOSED_THINK: OnceLock<Option<JsRegex>> = OnceLock::new();
-    static OPEN_THINK: OnceLock<Option<JsRegex>> = OnceLock::new();
     static FENCE: OnceLock<Option<JsRegex>> = OnceLock::new();
     static FRONTMATTER: OnceLock<Option<JsRegex>> = OnceLock::new();
 
-    let closed = cached(&CLOSED_THINK, r"<think>[\s\S]*?<\/think>", IGNORE_CASE)?;
-    let open = cached(&OPEN_THINK, r"<think>[\s\S]*$", IGNORE_CASE)?;
-    let unix = open
-        .replace_all(&closed.replace_all(raw, ""), "")
-        .replace("\r\n", "\n");
+    let unix = strip_thought(raw).replace("\r\n", "\n");
     let mut text = trim_js(&unix);
     let fence = cached(&FENCE, r"^```[a-z]*\n([\s\S]*?)\n```$", IGNORE_CASE)?;
     if let Some(inner) = fence.captures(text).and_then(|groups| groups[1]) {

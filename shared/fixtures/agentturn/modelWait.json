@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "recordWaits": true,
         "engine": {
@@ -174,7 +174,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "recordWaits": true,
         "engine": {
@@ -270,7 +270,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "recordWaits": true,
         "passes": [
@@ -387,7 +387,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "recordWaits": true,
         "passes": [
@@ -458,7 +458,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "recordWaits": true,
         "passes": [
@@ -527,7 +527,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "recordWaits": true,
         "tools": [

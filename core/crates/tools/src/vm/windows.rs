@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,9 @@ const REBOOT_PENDING: &str =
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
 /// Written when the user asked for the whole setup, so the import continues on its own after the restart.
 const REQUESTED: &str = "setup-requested";
+/// Written when the user removed the sandbox or stopped its download. The installer's `nsis/hooks.nsi` then leaves no
+/// REQUESTED, so an update does not download it again.
+const TURNED_DOWN: &str = "setup-declined";
 /// Windows' code for a UAC prompt the user declined (ERROR_CANCELLED), which the install script exits with.
 pub const DECLINED: i32 = 1223;
 /// What `wsl.exe` runs with as administrator, here and in the installer's `nsis/hooks.nsi`; a test compares the two.
@@ -51,6 +55,8 @@ pub struct Setup {
     /// Each tier's pinned tarball, or for tests other files.
     images: Catalog,
     status: Mutex<Option<(Status, Instant)>>,
+    /// The user looked at the sandbox or wants it, so WSL is asked even when nothing was set up from here.
+    asked: AtomicBool,
     /// One check at a time, so a command sent during the first check waits for it instead of booting WSL twice.
     checking: tokio::sync::Mutex<()>,
     /// Held by an install: a second one, as after a page reload, waits and then finds the image imported.
@@ -76,6 +82,7 @@ impl Setup {
             system,
             images: Catalog::pinned(ImageKind::Tarball),
             status: Mutex::new(None),
+            asked: AtomicBool::new(false),
             checking: tokio::sync::Mutex::new(()),
             installing: tokio::sync::Mutex::new(()),
             docs: None,
@@ -208,6 +215,18 @@ impl Setup {
         }
     }
 
+    /// Whether a setup ever began here. Only a setup, a chosen tier or the installer's WSL step makes the folder.
+    fn begun(&self) -> bool {
+        self.dir.is_dir()
+    }
+
+    /// Lets the checks ask WSL, whose answer boots its VM, although no setup began here.
+    pub fn ask(&self) {
+        if !self.asked.swap(true, Ordering::SeqCst) && !self.begun() {
+            self.forget();
+        }
+    }
+
     /// Whether the user asked for the setup and only the import is left, as after the restart WSL needs.
     pub fn resume_pending(&self) -> bool {
         self.requested().is_file()
@@ -230,11 +249,24 @@ impl Setup {
                 bytes: download.size,
             };
         }
+        let begun = self.begun();
+        // Any question boots WSL's VM, so someone who never set the sandbox up is not made to wait for one.
+        if !begun && !self.asked.load(Ordering::SeqCst) {
+            return Status::Missing {
+                bytes: download.size,
+            };
+        }
         let answer = self
             .wslc_call(&["image", "inspect", &image], self.answer_timeout)
             .await;
         match answer {
-            Ok(output) if output.success => Status::Ready,
+            Ok(output) if output.success => {
+                // An image from an earlier data folder: noted, so the next start knows of it without this question.
+                if !begun && let Err(error) = self.images.save(&self.dir, self.tier()) {
+                    tracing::debug!(target: "tools.vm", %error, "tier not saved");
+                }
+                Status::Ready
+            }
             // The list would only wait for the same boot again.
             Ok(output) if wslc::boot_failed(&output.text) => self.failed(output.text).await,
             // WSL words "not found" in the user's language, so a list that works and lacks the image decides.
@@ -406,6 +438,10 @@ impl Setup {
         Fut: Future<Output = Result<(), SetupError>>,
     {
         let _one_at_a_time = self.installing.lock().await;
+        self.ask();
+        // Even a setup that fails here has begun, so the next start asks WSL and can say why.
+        std::fs::create_dir_all(&self.dir)?;
+        let _ = std::fs::remove_file(self.dir.join(TURNED_DOWN));
         self.forget();
         let status = self.status().await;
         let chosen = self.tier();
@@ -426,11 +462,19 @@ impl Setup {
         if tier != chosen && self.has_image(&image).await == Some(true) {
             return self.done(tier);
         }
-        std::fs::create_dir_all(&self.dir)?;
         remove_partials(&self.dir);
         let part = match fetch_checked(&self.dir, &fetch, &download).await {
             Ok(part) => part,
-            Err(error) => return self.not_installed(error.of_tier(tier)),
+            Err(error) => {
+                // A stopped switch leaves the sandbox that is set up, so it turns nothing down.
+                if error == SetupError::Cancelled
+                    && status != Status::Ready
+                    && let Err(error) = self.turn_down()
+                {
+                    tracing::warn!(target: "tools.vm", %error, "the stopped setup was not noted");
+                }
+                return self.not_installed(error.of_tier(tier));
+            }
         };
         let tarball = self.dir.join(&download.file);
         let result = match std::fs::rename(&part, &tarball) {
@@ -451,6 +495,12 @@ impl Setup {
                 self.not_installed(format!("The image could not be imported: {error}").into())
             }
         }
+    }
+
+    /// Notes that the user does not want the sandbox, until a setup they start takes the note away.
+    fn turn_down(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        std::fs::write(self.dir.join(TURNED_DOWN), "")
     }
 
     /// A failed download or import drops the resume marker, so the next start asks first instead of downloading again.
@@ -507,10 +557,14 @@ impl Setup {
             }
         }
         remove_partials(&self.dir);
-        match std::fs::remove_file(self.requested()) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        let unmarked = match std::fs::remove_file(self.requested()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
-        }
+        };
+        // On a full disk the note fails, and a marker left behind would download the sandbox again.
+        let noted = self.turn_down();
+        unmarked.and(noted)?;
+        Ok(())
     }
 
     /// The image is in WSL's own disk, whose use by one image WSL does not report.
@@ -527,6 +581,10 @@ impl Setup {
 
     /// Removes containers left by a Draggy process that is gone, such as one that crashed.
     pub async fn sweep_runs(&self) {
+        // No setup, no containers, and the list alone would boot WSL's VM.
+        if !self.begun() {
+            return;
+        }
         let names = self.containers().await.unwrap_or_default();
         if names.is_empty() {
             return;

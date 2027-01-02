@@ -2,9 +2,11 @@ import { memo } from "react";
 import { motion } from "framer-motion";
 import { translations } from "./../translations";
 import { shownSlot } from "../agent/turnHistory";
+import { shownQuestion } from "./shownQuestion";
 import UserTurn from "./UserTurn";
 import AssistantTurn from "./AssistantTurn";
 import TaskNotice from "./TaskNotice";
+import ErrorHelpButton from "./ErrorHelpButton";
 import type {
   ApprovalAnswer,
   AppSettings,
@@ -22,7 +24,7 @@ export interface MessageItemProps {
   onResume?: () => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   copiedIndex: number | null;
-  copyToClipboard: (text: string, idx: number) => void;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => void;
   settings: AppSettings;
   onEditMessage: (messageIndex: number, newContent: string) => void;
   onFork?: (index: number) => void;
@@ -86,14 +88,17 @@ const MessageItem = memo(
       >
         <div className={`flex flex-col min-w-0 ${msg.role === "user" && !msg.notice ? "items-end w-full max-w-[85%]" : "items-stretch w-full"}`}>
           {msg.notice === "hook_note" ? (
-            <p data-testid="hook-notice" role="status" className="w-full text-[0.8125rem] leading-5 text-warning">
-              {msg.content}
-            </p>
+            <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+              <p data-testid="hook-notice" role="status" className="min-w-0 flex-1 text-[0.8125rem] leading-5 text-warning">
+                {msg.content}
+              </p>
+              <ErrorHelpButton text={msg.content} t={t} />
+            </div>
           ) : msg.notice ? (
             <TaskNotice msg={msg} t={t} />
           ) : msg.role === "user" ? (
             <UserTurn
-              msg={msg}
+              msg={shownQuestion(msg)}
               idx={idx}
               text={text}
               onEditMessage={onEditMessage}

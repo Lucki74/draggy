@@ -19,6 +19,8 @@ export function useSettingsFocus(open: boolean, panelRef: RefObject<HTMLElement 
     if (topModal()) return;
     const panel = panelRef.current;
     if (open) {
+      // Settings opened at one section has put the focus there already.
+      if (panel?.contains(document.activeElement)) return;
       panel?.querySelector<HTMLElement>("nav [aria-current='page']")?.focus();
       return;
     }

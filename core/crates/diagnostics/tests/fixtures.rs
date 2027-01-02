@@ -56,6 +56,10 @@ impl Clock for ScriptClock {
 /// The timer's start, in the same units as the TypeScript runner's `performance.now` mock.
 const MONO_START: f64 = 1000.0;
 
+fn one(value: &Value) -> Vec<String> {
+    value.as_str().map(str::to_owned).into_iter().collect()
+}
+
 #[test]
 fn fixtures_match_the_typescript_reference() {
     for file in files("diagnostics") {
@@ -66,8 +70,8 @@ fn fixtures_match_the_typescript_reference() {
                 "scrub.json" => json!(scrub_secrets(input.as_str().unwrap_or_default())),
                 "paths.json" => json!(scrub_paths(
                     input["text"].as_str().unwrap_or_default(),
-                    input["home"].as_str(),
-                    input["user"].as_str(),
+                    &one(&input["home"]),
+                    &one(&input["user"]),
                 )),
                 "hash.json" => run_hash(input.as_str().unwrap_or_default()),
                 "format.json" | "ingest.json" | "levelLines.json" | "values.json" => {

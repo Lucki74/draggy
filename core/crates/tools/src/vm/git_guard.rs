@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use super::{ExecOutput, ExecRequest, Sandbox, SandboxError, VmConfig};
+use crate::git_folder;
+use crate::same_disk::{is_refused, resolve};
 use crate::spawn::{CancelToken, CaptureLimits};
 
 /// Bumped only for a change older readers would misread; added fields keep it.
@@ -30,31 +32,36 @@ pub struct GitShare {
     pub worktree: Option<PathBuf>,
 }
 
-/// Refuses a project whose git the sandbox cannot protect: a linked `.git`, a pointer that leads nowhere, or a bare
-/// repository as the project. Otherwise returns what to share read-only, if anything.
-pub fn inspect(project: &Path) -> Result<Option<GitShare>, String> {
+/// Refuses a project whose git the sandbox cannot protect: a linked `.git`, a pointer that leads nowhere or to another
+/// computer, or a bare repository as the project. Otherwise returns what to share read-only, if anything.
+pub fn inspect(project: &Path) -> Result<Option<GitShare>, SandboxError> {
+    let refuse = |what: &Path, why: &str| {
+        SandboxError::Boot(format!(
+            "{} {why}, so the sandbox cannot share it read-only",
+            what.display()
+        ))
+    };
+    let unread = |what: PathBuf, error: io::Error| match error.kind() {
+        io::ErrorKind::CrossesDevices => SandboxError::GitAway(what),
+        io::ErrorKind::FileTooLarge => refuse(&what, "is too long for a file of git"),
+        _ => refuse(&what, &error.to_string()),
+    };
     if GitGuard::global().data_folder_is_in(project) {
-        return Err(format!(
+        return Err(SandboxError::Boot(format!(
             "{} holds Draggy's own data folder, with its key and every chat, so the sandbox cannot share it. Open a folder inside it instead",
             project.display()
-        ));
+        )));
     }
-    if is_git_dir(project) {
-        return Err(format!(
-            "{} is a bare git repository, so the sandbox cannot share it read-only",
-            project.display()
-        ));
+    // One that cannot be told is not shared either.
+    match is_git_dir(project) {
+        Ok(false) => {}
+        Ok(true) => return Err(refuse(project, "is a bare git repository")),
+        Err(error) => return Err(unread(project.to_path_buf(), error)),
     }
     let dot_git = project.join(".git");
-    let refuse = |why: &str| {
-        format!(
-            "{} {why}, so the sandbox cannot share it read-only",
-            dot_git.display()
-        )
-    };
     let kind = match fs::symlink_metadata(&dot_git) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(refuse(&error.to_string())),
+        Err(error) => return Err(refuse(&dot_git, &error.to_string())),
         Ok(meta) => meta.file_type(),
     };
     if kind.is_dir() {
@@ -64,26 +71,18 @@ pub fn inspect(project: &Path) -> Result<Option<GitShare>, String> {
         }));
     }
     if !kind.is_file() {
-        return Err(refuse("is a link or a special file"));
+        return Err(refuse(&dot_git, "is a link or a special file"));
     }
-    let text = fs::read_to_string(&dot_git).map_err(|error| refuse(&error.to_string()))?;
-    let target = text
-        .strip_prefix("gitdir:")
-        .map(|rest| project.join(rest.trim()))
-        .ok_or_else(|| refuse("has no gitdir line"))?;
-    let gitdir = target
-        .canonicalize()
-        .map(plain)
-        .map_err(|error| refuse(&error.to_string()))?;
-    let folder = match fs::read_to_string(gitdir.join("commondir")) {
-        Ok(common) => gitdir.join(common.trim()).canonicalize().map(plain),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(gitdir.clone()),
-        Err(error) => Err(error),
-    }
-    .map_err(|error| refuse(&error.to_string()))?;
+    let real = |found: io::Result<PathBuf>| {
+        found
+            .map(plain)
+            .map_err(|error| unread(dot_git.clone(), error))
+    };
+    let gitdir = real(git_folder::named(project, &dot_git))?;
+    let folder = real(git_folder::common(&gitdir))?;
     let inner = gitdir
         .strip_prefix(&folder)
-        .map_err(|_| refuse("points outside its repository"))?
+        .map_err(|_| refuse(&dot_git, "points outside its repository"))?
         .to_path_buf();
     Ok(Some(GitShare {
         folder,
@@ -121,54 +120,67 @@ impl Pin {
 #[derive(Debug, PartialEq)]
 pub struct Found {
     pub entry: PathBuf,
-    pub pin: Pin,
+    /// The kind of the refusal for one that Draggy does not look into: `CrossesDevices` where it leads to another
+    /// computer, `FileTooLarge` where its `.git` file is too long.
+    pub pin: Result<Pin, io::ErrorKind>,
 }
 
 /// Walks up from `start` as git does: a `.git` folder or pointer naming a repository, or a folder that is one.
 pub fn discover(start: &Path) -> Option<Found> {
     for dir in start.ancestors() {
-        let dot = dir.join(".git");
-        let git_dir = if dot.is_file() {
-            pointer_target(dir, &dot)
-        } else {
-            Some(dot.clone())
-        };
-        if let Some(git_dir) = git_dir.filter(|git_dir| is_git_dir(git_dir)) {
-            let work_tree = Some(dir.to_path_buf());
-            return Some(Found {
-                entry: dot,
-                pin: Pin { git_dir, work_tree },
-            });
+        let git = git_folder::of(dir).map(plain);
+        let named = git.and_then(|git| Ok(is_git_dir(&git)?.then_some(git)));
+        if let Some(pin) = repository(named, Some(dir)) {
+            let entry = dir.join(".git");
+            return Some(Found { entry, pin });
         }
-        if is_git_dir(dir) {
-            let git_dir = dir.to_path_buf();
-            return Some(Found {
-                entry: git_dir.clone(),
-                pin: Pin {
-                    git_dir,
-                    work_tree: None,
-                },
-            });
+        let bare = is_git_dir(dir).map(|yes| yes.then(|| dir.to_path_buf()));
+        if let Some(pin) = repository(bare, None) {
+            let entry = dir.to_path_buf();
+            return Some(Found { entry, pin });
         }
     }
     None
 }
 
-fn pointer_target(dir: &Path, dot: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(dot).ok()?;
-    let target = dir.join(text.strip_prefix("gitdir:")?.trim());
-    target.canonicalize().ok().map(plain)
+/// None for no repository. One that was refused counts as found, so that git is not run with one further up.
+fn repository(
+    found: io::Result<Option<PathBuf>>,
+    work_tree: Option<&Path>,
+) -> Option<Result<Pin, io::ErrorKind>> {
+    match found {
+        Ok(Some(git_dir)) => Some(Ok(Pin {
+            git_dir,
+            work_tree: work_tree.map(Path::to_path_buf),
+        })),
+        Err(error) if is_refused(&error) => Some(Err(error.kind())),
+        Ok(None) | Err(_) => None,
+    }
 }
 
 /// git's test for a repository: a HEAD, and objects and refs here or in the folder `commondir` names.
-fn is_git_dir(dir: &Path) -> bool {
-    if !dir.join("HEAD").is_file() {
-        return false;
+fn is_git_dir(dir: &Path) -> io::Result<bool> {
+    if !leads_to(dir, "HEAD", Metadata::is_file)? {
+        return Ok(false);
     }
-    let common = fs::read_to_string(dir.join("commondir"))
-        .map(|common| dir.join(common.trim()))
-        .unwrap_or_else(|_| dir.to_path_buf());
-    common.join("objects").is_dir() && common.join("refs").is_dir()
+    let common = match git_folder::common(dir) {
+        Ok(common) => common,
+        Err(error) if is_refused(&error) => return Err(error),
+        // It names a folder that is not there.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => dir.to_path_buf(),
+    };
+    Ok(leads_to(&common, "objects", Metadata::is_dir)?
+        && leads_to(&common, "refs", Metadata::is_dir)?)
+}
+
+/// Whether `name` in `dir`, or what it links to, is of that kind. An error only for one that is not to be followed.
+fn leads_to(dir: &Path, name: &str, kind: fn(&Metadata) -> bool) -> io::Result<bool> {
+    match resolve(dir, Path::new(name)) {
+        Ok(path) => Ok(fs::symlink_metadata(path).is_ok_and(|meta| kind(&meta))),
+        Err(error) if is_refused(&error) => Err(error),
+        Err(_) => Ok(false),
+    }
 }
 
 /// Every `.git` entry under `project` and every folder holding `HEAD` with `objects` and `refs` or with `commondir`,
@@ -217,7 +229,7 @@ fn absolute(project: &Path, key: &str) -> PathBuf {
 }
 
 /// The real path, without Windows' `\\?\` prefix on a drive path, which git does not take.
-fn plain(path: PathBuf) -> PathBuf {
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     if let Some(rest) = path
         .to_str()
@@ -237,6 +249,9 @@ fn real(path: &Path) -> PathBuf {
 /// The size and modification time of each file in a repository that can make git run code.
 type Fingerprint = BTreeMap<String, [u64; 2]>;
 
+/// Stands for a file that is not looked at, so that putting one in a file's place counts as a change.
+const REFUSED: [u64; 2] = [u64::MAX; 2];
+
 fn fingerprint(git_dir: &Path) -> Fingerprint {
     let mut files = Fingerprint::new();
     let mut pending: Vec<PathBuf> = ["config", "hooks", "info/attributes"]
@@ -244,7 +259,16 @@ fn fingerprint(git_dir: &Path) -> Fingerprint {
         .map(PathBuf::from)
         .collect();
     while let Some(relative) = pending.pop() {
-        let path = git_dir.join(&relative);
+        let folder = relative.parent().unwrap_or(Path::new(""));
+        let folder = match resolve(git_dir, folder) {
+            Err(error) if is_refused(&error) => {
+                files.insert(key(&relative), REFUSED);
+                continue;
+            }
+            Err(_) => continue,
+            Ok(folder) => folder,
+        };
+        let path = folder.join(relative.file_name().unwrap_or_default());
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
@@ -272,8 +296,15 @@ fn fingerprints(
     entries
         .iter()
         .map(|entry| (entry, absolute(project, entry)))
-        .filter(|(_, path)| path.is_dir() && Some(path.as_path()) != shared)
-        .map(|(entry, path)| (entry.clone(), fingerprint(&path)))
+        .filter(|(_, path)| Some(path.as_path()) != shared)
+        .filter_map(|(entry, _)| {
+            let print = match resolve(project, Path::new(entry)) {
+                Ok(path) if path.is_dir() => fingerprint(&path),
+                Err(error) if is_refused(&error) => [(String::new(), REFUSED)].into(),
+                _ => return None,
+            };
+            Some((entry.clone(), print))
+        })
         .collect()
 }
 
@@ -291,6 +322,11 @@ pub enum GitOff {
         .0.display()
     )]
     Unpinned(PathBuf),
+    #[error(
+        "Draggy's git stays off for this project: {} leads to a git repository on another computer or a device, which Draggy does not open.",
+        .0.display()
+    )]
+    Away(PathBuf),
     #[error(
         "Draggy's git stays off: {} could not be read ({error}), so Draggy cannot tell which git folders a sandbox made. Remove that file to turn git back on.",
         file.display()
@@ -408,11 +444,11 @@ impl GitGuard {
 
     /// Starts a session for a VM about to boot: refuses what cannot be protected, pins the repository and lists the
     /// `.git` entries. Returns the project's real path, the key every later call takes.
-    pub fn open(&self, project: &Path) -> Result<PathBuf, String> {
+    pub fn open(&self, project: &Path) -> Result<PathBuf, SandboxError> {
         if self.lock().file.is_none() {
-            return Err(format!(
+            return Err(SandboxError::Boot(format!(
                 "The sandbox cannot start: Draggy has not loaded {STATE_FILE}, so it could not tell later which git folders the sandbox made"
-            ));
+            )));
         }
         let shared = inspect(project)?.map(|share| real(&share.folder));
         let project = real(project);
@@ -447,7 +483,7 @@ impl GitGuard {
         }
         let pin = discover(&project)
             .filter(|found| !is_flagged(&project, &flagged, &found.entry))
-            .map(|found| found.pin);
+            .and_then(|found| found.pin.ok());
         let record = Record {
             pin,
             baseline: current,
@@ -584,7 +620,7 @@ impl GitGuard {
         let unreadable = inner.unreadable.clone();
         drop(inner);
         let git_off = unreadable.or_else(|| match decide(&project, record.as_ref(), &project) {
-            GitPlan::Off(off @ GitOff::Unpinned(_)) => Some(off),
+            GitPlan::Off(off @ (GitOff::Unpinned(_) | GitOff::Away(_))) => Some(off),
             _ => None,
         });
         Notice {
@@ -672,15 +708,17 @@ fn decide(project: &Path, record: Option<&Record>, cwd: &Path) -> GitPlan {
     let Some(record) = record else {
         return GitPlan::Free;
     };
-    match (&record.pin, discover(cwd)) {
-        (Some(pin), _) => GitPlan::Pinned(pin.clone()),
-        (None, Some(found))
-            if record.closed && !is_flagged(project, &record.flagged, &found.entry) =>
-        {
-            GitPlan::Pinned(found.pin)
-        }
-        (None, Some(found)) => GitPlan::Off(GitOff::Unpinned(found.entry)),
-        (None, None) => GitPlan::Off(GitOff::NoRepo),
+    if let Some(pin) = &record.pin {
+        return GitPlan::Pinned(pin.clone());
+    }
+    let Some(Found { entry, pin }) = discover(cwd) else {
+        return GitPlan::Off(GitOff::NoRepo);
+    };
+    let flagged = is_flagged(project, &record.flagged, &entry);
+    match pin {
+        Ok(pin) if record.closed && !flagged => GitPlan::Pinned(pin),
+        Err(io::ErrorKind::CrossesDevices) if !flagged => GitPlan::Off(GitOff::Away(entry)),
+        _ => GitPlan::Off(GitOff::Unpinned(entry)),
     }
 }
 
@@ -749,8 +787,7 @@ where
         let project = config.as_ref().project.clone();
         let project = tokio::task::spawn_blocking(move || GLOBAL.open(&project))
             .await
-            .map_err(|error| SandboxError::Boot(error.to_string()))?
-            .map_err(SandboxError::Boot)?;
+            .map_err(|error| SandboxError::Boot(error.to_string()))??;
         let session = Session {
             project,
             closed: false,
@@ -926,7 +963,7 @@ mod tests {
     fn a_vm_does_not_start_before_the_state_is_loaded() {
         let (_dir, root) = project();
         let error = GitGuard::default().open(&root).expect_err("refused");
-        assert!(error.contains(STATE_FILE), "{error}");
+        assert!(error.to_string().contains(STATE_FILE), "{error}");
         let (_state, guard) = loaded();
         guard.open(&root).expect("opens once loaded");
     }
@@ -958,13 +995,126 @@ mod tests {
         );
     }
 
+    /// Names of places that no test computer has, so that a test that asks for one would only wait.
+    const AWAY: &str = "//host.invalid/share/git";
+
+    /// What `inspect` names as leading to another computer.
+    fn away(project: &Path) -> Option<PathBuf> {
+        match inspect(project) {
+            Err(SandboxError::GitAway(path)) => Some(path),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_project_whose_repository_is_away_is_not_shared() {
+        let (_dir, root) = project();
+        let text = |name: &str, text: String| fs::write(root.join(name), text).expect("a file");
+        text(".git", format!("gitdir: {AWAY}\n"));
+        assert_eq!(away(&root), Some(root.join(".git")));
+
+        repository_at(&root.join("wt"));
+        text("wt/commondir", format!("{AWAY}\n"));
+        text(".git", "gitdir: wt\n".to_owned());
+        assert_eq!(away(&root), Some(root.join(".git")));
+
+        text("wt/commondir", "nowhere\n".to_owned());
+        inspect(&root).expect_err("leads nowhere");
+        assert_eq!(discover(&root.join("wt")).map(|found| found.entry), None);
+
+        fs::remove_file(root.join(".git")).expect("the file");
+        text("HEAD", "ref: refs/heads/main\n".to_owned());
+        text("commondir", format!("{AWAY}\n"));
+        assert_eq!(away(&root), Some(root.clone()), "not called a bare one");
+    }
+
+    /// Git must stay off there: going on to the repository above would hide the one that was not looked at.
+    #[tokio::test]
+    async fn git_stays_off_where_a_repository_is_away() {
+        for name in [".git", "commondir"] {
+            let (_state, guard) = loaded();
+            let (_dir, root) = project();
+            let sub = root.join("sub");
+            fs::create_dir(&sub).expect("sub");
+            repository_at(&root);
+            let entry = if name == ".git" {
+                fs::write(sub.join(name), format!("gitdir: {AWAY}\n")).expect("pointer");
+                sub.join(name)
+            } else {
+                fs::write(sub.join(name), format!("{AWAY}\n")).expect("commondir");
+                fs::write(sub.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+                sub.clone()
+            };
+            let found = discover(&sub).expect("found");
+            assert_eq!(found.entry, entry);
+            assert_eq!(found.pin, Err(io::ErrorKind::CrossesDevices));
+
+            let record = Record {
+                closed: true,
+                ..Record::default()
+            };
+            guard.lock().projects.insert(root.clone(), record);
+            let off = GitPlan::Off(GitOff::Away(entry.clone()));
+            assert_eq!(guard.plan(&sub).await, off, "{name}");
+            // One that a sandbox made is to be removed, wherever it leads.
+            let flagged = key(entry.strip_prefix(&root).expect("inside"));
+            let record = Record {
+                closed: true,
+                flagged: [flagged].into(),
+                ..Record::default()
+            };
+            guard.lock().projects.insert(root.clone(), record);
+            let off = GitPlan::Off(GitOff::Unpinned(entry));
+            assert_eq!(guard.plan(&sub).await, off, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repository_that_became_a_link_away_is_reported() {
+        let (_state, guard) = loaded();
+        let (_dir, root) = project();
+        let (gone, informed) = (root.join("a/.git"), root.join("b/.git"));
+        repository_at(&gone);
+        repository_at(&informed);
+        guard.open(&root).expect("opens");
+        fs::rename(&gone, root.join("a/old")).expect("moved");
+        crate::same_disk::link_folder(&gone, Path::new(AWAY));
+        crate::same_disk::link_folder(&informed.join("info"), Path::new(AWAY));
+        guard.rescan(&root);
+        assert_eq!(guard.notice(&root).changed, [gone, informed]);
+    }
+
+    #[test]
+    fn a_repository_reached_through_a_link_on_this_disk_is_found() {
+        let (_main, main) = project();
+        repository_at(&main.join("real/.git/worktrees/wt"));
+        repository_at(&main.join("real/.git"));
+        fs::write(main.join("real/.git/worktrees/wt/commondir"), "../..\n").expect("commondir");
+        crate::same_disk::link_folder(&main.join("link"), &main.join("real"));
+        let root = main.join("wt");
+        fs::create_dir(&root).expect("a folder");
+        for start in [
+            "../link".to_owned(),
+            main.join("link").display().to_string(),
+        ] {
+            let pointer = format!("gitdir: {start}/.git/worktrees/wt\n");
+            fs::write(root.join(".git"), pointer).expect("pointer");
+            let share = inspect(&root).expect("allowed").expect("a repository");
+            assert_eq!(share.folder, main.join("real/.git"));
+            assert_eq!(share.worktree, Some(PathBuf::from("worktrees").join("wt")));
+            let pin = discover(&root).expect("found").pin.expect("looked into");
+            assert_eq!(pin.git_dir, main.join("real/.git/worktrees/wt"));
+        }
+    }
+
     #[test]
     fn a_bare_repository_as_the_project_is_refused() {
         let (_dir, root) = project();
         repository_at(&root);
         let (_state, guard) = loaded();
         let error = guard.open(&root).expect_err("refused");
-        assert!(error.contains("bare"), "{error}");
+        assert!(error.to_string().contains("bare"), "{error}");
     }
 
     /// A fresh guard on the same state file, as after Draggy restarts.
@@ -1165,14 +1315,14 @@ mod tests {
         let data = root.join("Draggy");
         fs::create_dir(&data).expect("folder");
         let _turn = global(&data).await;
-        assert!(inspect(&root).is_err_and(|error| error.contains("data folder")));
-        assert_eq!(inspect(&data.join("chat")), Ok(None));
+        assert!(inspect(&root).is_err_and(|error| error.to_string().contains("data folder")));
+        assert_eq!(inspect(&data.join("chat")).expect("allowed"), None);
     }
 
     #[test]
     fn a_project_without_git_shares_nothing_more() {
         let (_dir, root) = project();
-        assert_eq!(inspect(&root), Ok(None));
+        assert_eq!(inspect(&root).expect("allowed"), None);
     }
 
     #[test]
@@ -1231,7 +1381,7 @@ mod tests {
     async fn draggys_git_reads_the_pinned_repository_not_a_planted_one() {
         let (_dir, parent) = project();
         if !host_git(&parent, &["init", "-q", "-b", "main"]).await {
-            eprintln!("skipping: git is not installed");
+            draggy_testkit::skip_without("git", "git is not installed");
             return;
         }
         assert!(host_git(&parent, &["commit", "-q", "--allow-empty", "-m", "one"]).await);

@@ -188,6 +188,7 @@ function Page({ schedule, onUpdate }: { schedule: string; onUpdate: (patch: Part
         if (patch.routines) setRoutines(patch.routines);
       }}
       workspaces={[workspace]}
+      model=""
       onRunNow={() => {}}
       onOpenChat={() => {}}
       t={tOf("en")}
@@ -229,6 +230,13 @@ describe("Set frequency dialog", () => {
     expect((screen.getByRole("spinbutton", { name: "Hour" }) as HTMLInputElement).value).toBe("8");
     expect(dialog.textContent).toContain(`Every weekday at ${timeText(8, 30, "en")}`);
     expect(dialog.textContent).toContain("Next run: ");
+  });
+
+  it("counts the next run from now, not from when the routine was made", () => {
+    const { dialog } = openPicker("every day at 9");
+    const slot = new Date(nextRun("0 9 * * *", Date.now()) ?? 0);
+    const day = new Intl.DateTimeFormat("en", { day: "numeric" }).format(slot);
+    expect(dialog.textContent).toMatch(new RegExp(`Next run: .*\\b${day}\\b`));
   });
 
   it("saves the picked frequency as a schedule the scheduler reads", () => {

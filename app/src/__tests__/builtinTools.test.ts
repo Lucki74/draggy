@@ -10,6 +10,7 @@ import type { SearchStep } from "../types";
 import { stepView } from "../chat/stepView";
 import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
+import browserSnapshots from "../../../shared/fixtures/tools/browser-snapshot.json";
 import browserSteps from "../../../shared/fixtures/tools/browser-steps.json";
 import libraryCitations from "../../../shared/fixtures/tools/library-citations.json";
 
@@ -165,13 +166,14 @@ describe("browser snapshot and screenshot tools", () => {
     vi.stubGlobal("window", { draggy: methods });
   }
 
-  it("hands the model the snapshot text", async () => {
-    const browserSnapshot = vi.fn().mockResolvedValue({ ok: true, title: "Shop", url: "https://shop.test/", text: 'e1 button "Buy"', total: 1, omitted: 0 });
-    stubBrowser({ browserSnapshot });
-    const { context } = harness();
-    const result = await runTool("browser_snapshot", { scope: "e4", maxItems: 20 }, context, ALL_ON);
-    expect(browserSnapshot).toHaveBeenCalledWith({ scope: "e4", maxItems: 20 });
-    expect(result).toContain('e1 button "Buy"');
+  it("asks for a snapshot and reads it to the model as the shared fixture says", async () => {
+    for (const { name, input, expected } of browserSnapshots.cases) {
+      const browserSnapshot = vi.fn().mockResolvedValue(input.reply);
+      stubBrowser({ browserSnapshot });
+      const { context } = harness();
+      expect(await runTool("browser_snapshot", input.args, context, ALL_ON), name).toBe(expected.text);
+      expect(browserSnapshot, name).toHaveBeenCalledWith(expected.options);
+    }
   });
 
   it("reads console lines and failed requests", async () => {
@@ -277,7 +279,7 @@ describe("browser snapshot and screenshot tools", () => {
     const { context } = harness();
     await runTool("browser_click", { ref: "e7" }, context, ALL_ON);
     await runTool("browser_get_text", { ref: "e7", selector: "main" }, context, ALL_ON);
-    expect(browserClick).toHaveBeenCalledWith("e7");
+    expect(browserClick).toHaveBeenCalledWith("e7", undefined, { chatId: undefined, stepId: "step-0" });
     expect(browserGetText).toHaveBeenCalledWith({ ref: "e7", selector: "main" });
   });
 });
@@ -311,7 +313,7 @@ describe("browser input tools", () => {
     const browserClick = vi.fn().mockResolvedValue({ ok: true, title: "T", url: "u", changed: "Nothing visibly changed on the page." });
     stub({ browserClick });
     const result = await runTool("browser_click", { x: 10, y: 20, button: "right", count: 2, modifiers: ["shift"] }, allowed(), ACTIONS_ON);
-    expect(browserClick).toHaveBeenCalledWith(null, { x: 10, y: 20, button: "right", count: 2, modifiers: ["shift"] });
+    expect(browserClick).toHaveBeenCalledWith(null, { x: 10, y: 20, button: "right", count: 2, modifiers: ["shift"] }, { chatId: undefined, stepId: "step-0" });
     expect(result).toContain("Nothing visibly changed");
   });
 
@@ -320,7 +322,7 @@ describe("browser input tools", () => {
     stub({ browserType });
     const { context } = harness();
     const result = await runTool("browser_type", { ref: "e4", text: "hello", clear: true, submit: true }, context, ALL_ON);
-    expect(browserType).toHaveBeenCalledWith("e4", "hello", { clear: true, submit: true, slowly: false });
+    expect(browserType).toHaveBeenCalledWith("e4", "hello", { clear: true, submit: true, slowly: false }, { chatId: undefined, stepId: "step-0" });
     expect(result).toContain('"hello"');
   });
 
@@ -336,7 +338,7 @@ describe("browser input tools", () => {
     stub({ browserType });
     const { context } = harness();
     await runTool("browser_type", { index: 2, text: "x" }, context, ALL_ON);
-    expect(browserType).toHaveBeenCalledWith(2, "x", { clear: false, submit: false, slowly: false });
+    expect(browserType).toHaveBeenCalledWith(2, "x", { clear: false, submit: false, slowly: false }, { chatId: undefined, stepId: "step-0" });
   });
 
   it("presses a chord with a repeat", async () => {
@@ -344,7 +346,7 @@ describe("browser input tools", () => {
     stub({ browserPressKey });
     const { context } = harness();
     await runTool("browser_press_key", { key: "Control+A", repeat: 2 }, context, ALL_ON);
-    expect(browserPressKey).toHaveBeenCalledWith("Control+A", { repeat: 2 });
+    expect(browserPressKey).toHaveBeenCalledWith("Control+A", { repeat: 2 }, { chatId: undefined, stepId: "step-0" });
   });
 
   it("forwards hover, scroll, select, wait and history", async () => {
@@ -365,17 +367,34 @@ describe("browser input tools", () => {
     const chosen = await runTool("browser_select_option", { ref: "e5", label: "Large" }, ctx, ACTIONS_ON);
     await runTool("browser_wait", { text: "Done", timeout_ms: 3000 }, ctx, ACTIONS_ON);
     await runTool("browser_history", { action: "back" }, ctx, ACTIONS_ON);
-    expect(api.browserHover).toHaveBeenCalledWith("e3");
-    expect(api.browserDrag).toHaveBeenCalledWith("e1", "e2");
-    expect(api.browserScroll).toHaveBeenCalledWith({ ref: undefined, dx: undefined, dy: 400, to: undefined });
-    expect(api.browserSelectOption).toHaveBeenCalledWith("e5", { label: "Large", value: undefined });
-    expect(api.browserWait).toHaveBeenCalledWith({ text: "Done", url: undefined, ms: undefined, timeoutMs: 3000 });
+    expect(api.browserHover).toHaveBeenCalledWith("e3", expect.anything());
+    expect(api.browserDrag).toHaveBeenCalledWith("e1", "e2", expect.anything());
+    expect(api.browserScroll).toHaveBeenCalledWith({ ref: undefined, dx: undefined, dy: 400, to: undefined }, expect.anything());
+    expect(api.browserSelectOption).toHaveBeenCalledWith("e5", { label: "Large", value: undefined }, expect.anything());
+    expect(api.browserWait).toHaveBeenCalledWith({ text: "Done", url: undefined, ms: undefined, timeoutMs: 3000 }, expect.anything());
     expect(api.browserHistory).toHaveBeenCalledWith("back");
     expect(scrolled).toContain("2000");
     expect(chosen).toContain("Large");
   });
 
+  it("says which chat and step act, so a question can name the one and a stop the other", async () => {
+    const names = ["browserClick", "browserType", "browserPressKey", "browserHover", "browserDrag", "browserScroll", "browserSelectOption", "browserWait"] as const;
+    const api = Object.fromEntries(names.map((name) => [name, vi.fn().mockResolvedValue({ ok: true, scroll: { y: 0, max: 0 } })]));
+    stub(api);
+    const ctx = Object.assign(allowed(), { chatId: "trip" });
+    await runTool("browser_click", { ref: "e1" }, ctx, ACTIONS_ON);
+    await runTool("browser_type", { ref: "e1", text: "a" }, ctx, ACTIONS_ON);
+    await runTool("browser_press_key", { key: "Enter" }, ctx, ACTIONS_ON);
+    await runTool("browser_hover", { ref: "e1" }, ctx, ACTIONS_ON);
+    await runTool("browser_drag", { from: "e1", to: "e2" }, ctx, ACTIONS_ON);
+    await runTool("browser_scroll", { dy: 1 }, ctx, ACTIONS_ON);
+    await runTool("browser_select_option", { ref: "e1", label: "L" }, ctx, ACTIONS_ON);
+    await runTool("browser_wait", { ms: 1 }, ctx, ACTIONS_ON);
+    for (const [at, name] of names.entries()) expect(api[name].mock.calls[0].at(-1), name).toEqual({ chatId: "trip", stepId: `step-${at}` });
+  });
+
   it("lists, opens, switches and closes tabs", async () => {
+    // The same rows as in the test of `tabs_after` in Rust, which answers all four actions.
     const tabs = [
       { index: 0, active: false, title: "A", url: "https://a.test/" },
       { index: 1, active: true, title: "B", url: "https://b.test/" },
@@ -383,16 +402,18 @@ describe("browser input tools", () => {
     const browserTabs = vi.fn().mockResolvedValue({ ok: true, tabs });
     stub({ browserTabs });
     const ctx = allowed();
-    const listed = await runTool("browser_tabs", { action: "list" }, ctx, ACTIONS_ON);
-    await runTool("browser_tabs", { action: "new", url: "https://c.test/" }, ctx, ACTIONS_ON);
-    await runTool("browser_tabs", { action: "select", index: 0 }, ctx, ACTIONS_ON);
-    await runTool("browser_tabs", { action: "close", index: 1 }, ctx, ACTIONS_ON);
+    const answers = [
+      await runTool("browser_tabs", { action: "list" }, ctx, ACTIONS_ON),
+      await runTool("browser_tabs", { action: "new", url: "https://c.test/" }, ctx, ACTIONS_ON),
+      await runTool("browser_tabs", { action: "select", index: 0 }, ctx, ACTIONS_ON),
+      await runTool("browser_tabs", { action: "close", index: 1 }, ctx, ACTIONS_ON),
+    ];
     expect(browserTabs).toHaveBeenNthCalledWith(1, "list", { index: undefined, url: undefined });
     expect(browserTabs).toHaveBeenNthCalledWith(2, "new", { index: undefined, url: "https://c.test/" });
     expect(browserTabs).toHaveBeenNthCalledWith(3, "select", { index: 0, url: undefined });
     expect(browserTabs).toHaveBeenNthCalledWith(4, "close", { index: 1, url: undefined });
-    expect(listed).toContain("1 (open)");
-    expect(listed).toContain("https://b.test/");
+    const rows = 'TOOL RESULT (browser_tabs): 0: "A" at https://a.test/\n1 (open): "B" at https://b.test/';
+    expect(answers).toEqual([rows, rows, rows, rows]);
   });
 
   it("answers a dialog, and works without Browser actions", async () => {
@@ -424,7 +445,7 @@ describe("browser input tools", () => {
     const browserDrag = vi.fn().mockResolvedValue({ ok: true, title: "t", url: "u" });
     stub({ browserDrag });
     await runTool("browser_drag", { from_x: 1, from_y: 2, to_x: 3, to_y: 4 }, allowed(), ACTIONS_ON);
-    expect(browserDrag).toHaveBeenCalledWith({ x: 1, y: 2 }, { x: 3, y: 4 });
+    expect(browserDrag).toHaveBeenCalledWith({ x: 1, y: 2 }, { x: 3, y: 4 }, { chatId: undefined, stepId: "step-0" });
   });
 });
 

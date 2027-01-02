@@ -154,6 +154,12 @@ describe("the splash's sequence", () => {
     await expect(autoSetup(api, "", () => {}, () => {})).rejects.toMatchObject({ key: "missingGgufEngine" });
   });
 
+  it("names the reason the installer gave", async () => {
+    const { api, raw } = machine({ hasBinary: false, installs: false });
+    raw.gguf.setupEngine.mockImplementation(async () => ({ success: false, cause: "rate-limited" }));
+    await expect(autoSetup(api, "", () => {}, () => {})).rejects.toMatchObject({ key: "engineDownloadRateLimited" });
+  });
+
   it("hands a provider's model straight through, still installing the engine the Library needs", async () => {
     const { api, raw, downloadModel } = machine({ hasBinary: false, installs: true, models: ["a.gguf"] });
     const statuses: string[] = [];

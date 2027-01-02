@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { swallowed } from "../logger";
 import type { UpdaterState } from "../types";
 
-/** "Later" puts one version off until Draggy restarts, on the Updates tab and in the title bar alike. */
+/** "Later" puts one version off until Draggy restarts, under Updates in Settings and in the title bar alike. */
 let laterVersion: string | null = null;
 const listeners = new Set<() => void>();
 

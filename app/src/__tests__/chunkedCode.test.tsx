@@ -52,9 +52,10 @@ function withoutChunks(container: HTMLElement): string {
 
 const lines = (count: number) => Array.from({ length: count }, (_, index) => `const step${index} = ${index}; // step`).join("\n");
 
+/** Every language, some 300 files. A busy computer needs longer for them than the usual limit. */
 beforeAll(async () => {
   await (SyntaxHighlighter as unknown as { preload: () => Promise<unknown> }).preload();
-});
+}, 60_000);
 
 beforeEach(() => {
   watched = new Set();

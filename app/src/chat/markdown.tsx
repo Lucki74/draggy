@@ -2,7 +2,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import remarkBreaks from "remark-breaks";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
@@ -14,54 +13,30 @@ import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
 import { rehypeSafeStyle } from "./safeCss";
-import { remarkTexMath, remarkUnfinishedCode } from "./texMath";
+import { HtmlPre } from "./HtmlBlock";
+import { remarkRawHtml } from "./rawHtml";
+import { remarkDollarMath, remarkTexMath, remarkUnfinishedCode } from "./texMath";
 
 /** How a reply is rendered. rehypeSanitize sits between rehypeRaw and the page, and that order
  * is all that stops HTML a model wrote from running. */
 
-interface InlineMathNode extends UnistNode {
-  value: string;
-}
-
-function remarkFixCurrencyMath() {
-  return (tree: UnistNode) => {
-    visit(
-      tree,
-      "inlineMath",
-      (node: InlineMathNode, index, parent: UnistParent | undefined) => {
-        if (typeof index !== "number" || !parent) return;
-        const val = node.value;
-        if (
-          /^\d/.test(val) &&
-          val.includes(" ") &&
-          !/[\\^_=+\-*/<>|(){}[\]]/.test(val)
-        ) {
-          parent.children[index] = {
-            type: "text",
-            value: `$${val}$`,
-          } as UnistNode;
-        }
-      },
-    );
-  };
-}
-
 export const DOCUMENT_REMARK_PLUGINS = [
   remarkGfm,
-  remarkMath,
-  remarkFixCurrencyMath,
+  remarkDollarMath,
 ];
 
 export const REMARK_PLUGINS = [
   remarkGfm,
-  remarkMath,
-  remarkFixCurrencyMath,
+  remarkDollarMath,
   remarkTexMath,
   remarkBreaks,
 ];
 
-/** For the block still being written, where a code span may not be closed yet. */
-export const UNFINISHED_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkUnfinishedCode];
+/** For a finished reply, or a finished block of one. */
+export const REPLY_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkRawHtml];
+
+/** For the block still being written, where a code span or a tag may not be closed yet. */
+export const UNFINISHED_REMARK_PLUGINS = [...REMARK_PLUGINS, remarkUnfinishedCode, () => remarkRawHtml({ unfinished: true })];
 
 const SANITIZE_SCHEMA = {
   ...defaultSchema,
@@ -144,3 +119,6 @@ export const MARKDOWN_COMPONENTS = {
   "draggy-cite": CiteChip,
   img: AnswerImage,
 };
+
+/** For a reply, where an HTML block is drawn. Files and release notes show theirs as code. */
+export const REPLY_COMPONENTS = { ...MARKDOWN_COMPONENTS, pre: HtmlPre };

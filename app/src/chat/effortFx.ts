@@ -417,10 +417,10 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
 
     const makeStorm = (now: number): Storm => {
         const sx = gx + 4;
-        const sy = gy - 34;
+        const sy = gy - 16;
         const ex = W * rand(0.62, 0.9);
         const ey = rand(14, 40);
-        const main = bolt(sx, sy, ex, ey, 46);
+        const main = bolt(sx, sy, ex, ey, Math.min(46, H * 0.3));
         const br: Pt[][] = [];
         for (let k = 0; k < 3; k++) {
             const [bx, by] = main[(rand(0.25, 0.8) * main.length) | 0];
@@ -528,9 +528,9 @@ export function createEffortBackdrop(canvas: HTMLCanvasElement, theme: () => { b
             if (rr < 2) continue;
             const v = (1 - q) * (1 - k / 4.2);
             const col = k === 0 ? ink.H : k < 2 ? ink.L : ink.B;
-            const n = Math.ceil(((Math.PI * rr) / P) * 1.2);
-            for (let j = 0; j <= n; j++) {
-                const a = -Math.PI / 2 + (Math.PI * j) / n;
+            const n = Math.ceil(((2 * Math.PI * rr) / P) * 1.2);
+            for (let j = 0; j < n; j++) {
+                const a = (2 * Math.PI * j) / n;
                 const cx = Math.round((e.ox + Math.cos(a) * rr) / P);
                 const cy = Math.round((e.oy + Math.sin(a) * rr) / P);
                 if (v > bay(cx, cy)) {

@@ -134,7 +134,7 @@ describe("an IME Enter does not submit", () => {
   it("in the plan panel's add-step field", () => {
     const onChange = vi.fn();
     render(
-      <PlanPanel items={parsePlan("[ ] Test it")} onChange={onChange} onContinue={() => {}} running={false} t={t} />,
+      <PlanPanel chatId={null} items={parsePlan("[ ] Test it")} onChange={onChange} onContinue={() => {}} running={false} t={t} />,
     );
     const field = screen.getByRole("textbox", { name: t("addStep") });
     fireEvent.change(field, { target: { value: "手順" } });

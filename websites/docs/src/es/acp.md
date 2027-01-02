@@ -93,7 +93,7 @@ Para usar los modelos de la app, activa **Servir una API compatible con OpenAI e
 | `--recipe-servers` | Arranca también los servidores MCP de la receta, con las variables que nombran tomadas de esta terminal | |
 | `--max-tokens <n>` | Limita la longitud de cada respuesta | |
 | `--temperature <x>` | Temperatura de muestreo, de 0 a 2 | |
-| `--timeout <secs>` | Detiene cada petición tras este tiempo | 600 |
+| `--timeout <secs>` | Detiene cada petición tras este tiempo. El tiempo que una pregunta de permiso espera tu respuesta no cuenta | 600 |
 | `--setup` | Elige la app de Draggy o un proveedor, guarda su clave de API y termina | |
 | `-h`, `--help` | Muestra la ayuda | |
 | `-V`, `--version` | Muestra el número de build | |
@@ -102,7 +102,7 @@ Para usar los modelos de la app, activa **Servir una API compatible con OpenAI e
 
 ## Modos de permiso
 
-Los modos son los mismos que los [permisos](doc:permissions) de la app, salvo que `yolo` sigue usando el entorno aislado, y el editor puede cambiar de uno a otro durante una sesión (`session/set_mode`).
+Los modos son los mismos que los [permisos](doc:permissions) de la app, con dos diferencias: `yolo` sigue usando el entorno aislado y `accept-edits` ocupa el lugar de Inteligente, porque `draggy acp` no tiene modelo de riesgo. El editor puede cambiar de uno a otro durante una sesión (`session/set_mode`).
 
 - `plan` lee el proyecto y no cambia nada.
 - `ask` pregunta antes de cada edición y cada comando. Es el modo por defecto.

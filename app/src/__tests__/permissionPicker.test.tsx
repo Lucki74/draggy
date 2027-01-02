@@ -41,7 +41,7 @@ describe("PermissionPicker for a model that cannot use tools", () => {
     const byName = (name: string) => screen.getByRole("menuitemradio", { name: new RegExp(name) }) as HTMLButtonElement;
 
     expect(byName("Plan only").title).toBe("");
-    for (const name of ["Ask first", "Accept edits", "YOLO"]) {
+    for (const name of ["Ask first", "Smart", "YOLO"]) {
       expect(byName(name).getAttribute("aria-disabled")).toBeNull();
       expect(byName(name).title).toBe("Needs a model that supports tools");
     }
@@ -50,10 +50,10 @@ describe("PermissionPicker for a model that cannot use tools", () => {
   it("asks for tools before picking a mode that needs them", () => {
     const { onPick, onEnableTools } = renderPicker(true);
 
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /Accept edits/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Smart/ }));
     expect(onPick).not.toHaveBeenCalled();
     act(() => onEnableTools.mock.calls[0][0]());
-    expect(onPick).toHaveBeenCalledWith("acceptEdits");
+    expect(onPick).toHaveBeenCalledWith("smart");
   });
 
   it("still asks YOLO's own question after tools are turned on", () => {
@@ -93,7 +93,7 @@ describe("PermissionPicker warning", () => {
     renderClosed(true);
 
     expect(screen.queryByTestId("permission-shield")).toBeNull();
-    // It takes the shield's place on the rail button.
+    // It takes the shield's place on the button.
     const pill = screen.getByRole("button", { name: /Plan only/ });
     expect(pill.firstElementChild?.contains(screen.getByTestId("no-tools-warning"))).toBe(true);
 
@@ -120,8 +120,8 @@ describe("PermissionPicker warning", () => {
       cleanup();
       return html;
     };
-    const names: IconName[] = ["shield", "shield-check", "shield-warning", "lightbulb"];
-    const shield = (mode: "ask" | "acceptEdits" | "turbo" | "plan") => {
+    const names: IconName[] = ["shield", "shield-star", "shield-triangle", "shield-warning", "lightbulb"];
+    const shield = (mode: "ask" | "smart" | "turbo" | "auto" | "plan") => {
       const drawn = names.map(glyph);
       render(<PermissionPicker mode={mode} open={false} onOpenChange={vi.fn()} onPick={vi.fn()} toolsUnavailable={false} onEnableTools={vi.fn()} t={t} />);
       const button = screen.getByRole("button", { name: /^Permissions/ });
@@ -131,8 +131,9 @@ describe("PermissionPicker warning", () => {
       return { name, warn };
     };
     expect(shield("ask")).toEqual({ name: "shield", warn: false });
-    expect(shield("acceptEdits")).toEqual({ name: "shield-check", warn: false });
+    expect(shield("smart")).toEqual({ name: "shield-star", warn: false });
     expect(shield("turbo")).toEqual({ name: "shield-warning", warn: true });
+    expect(shield("auto")).toEqual({ name: "shield-triangle", warn: true });
     expect(shield("plan")).toEqual({ name: "lightbulb", warn: false });
   });
 });

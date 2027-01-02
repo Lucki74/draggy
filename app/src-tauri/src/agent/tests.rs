@@ -278,16 +278,18 @@ fn test_context() -> RunContext {
 pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
+        project_files: None,
         resume_research_prompt: None,
         no_limits: false,
         profile: ModelProfile {
             model: MODEL.to_owned(),
             tool_access: ToolAccess::Native,
-            probed: true,
-            has_thinking: false,
+            can_think: Some(false),
+            efforts: None,
             thinking_allowed: true,
             native_vision: false,
             prompt_profile: PromptProfile::Full,
+            scene_example: false,
             loop_limit: Some(10),
             max_context: Some(32_768),
             fixed_context: None,
@@ -300,6 +302,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             allow_max_in_chat: false,
             web_mode: WebMode::Off,
             custom_instructions: Vec::new(),
+            project_instructions: None,
         },
         environment: PromptEnvironment {
             has_folder: true,
@@ -312,6 +315,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             sandbox_network: false,
             sandbox_tools: Vec::new(),
             browser_absence: None,
+            drawing_scripts: false,
         },
         tools: registry(None, root).definitions(),
         prompt_tools: Vec::new(),

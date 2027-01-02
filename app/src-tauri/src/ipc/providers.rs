@@ -4,18 +4,22 @@
 
 pub(crate) mod account;
 pub(crate) mod adapters;
+mod scan;
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_diagnostics::Diagnostics;
 use draggy_providers::autopin::plan_pins;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::discovery::{Discovery, ports as scan_ports};
-use draggy_providers::models::{ListError, ModelLister};
+use draggy_providers::discovery::{Discovery, targets};
+use draggy_providers::gateway::parse_ref;
+use draggy_providers::models::{ListError, ModelInfo, ModelLister};
 use draggy_providers::registry::{
-    AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
+    AddArgs, KEY_NOT_REMOVED, Keystore, KvStore, Patch, ProviderView, Registry as Providers,
+    RegistryError,
 };
 use draggy_providers::remote_catalog::{InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog};
 use draggy_providers::routing::RoutingRules;
@@ -24,20 +28,18 @@ use tauri::{AppHandle, Manager, WindowEvent};
 
 use self::adapters::{AppHttp, AppKeys, AppKv};
 use super::storage::blocking;
+use super::web::keys;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 
-/// The port the local engine listens on by default. Scans skip it.
-const ENGINE_PORT: u16 = 11435;
-/// The api server's default port and the key its settings live under. Scans skip its port too.
-const API_DEFAULT_PORT: u16 = 11500;
-const API_CONFIG_KEY: &str = "apiServer";
 const FIRST_REFRESH: Duration = Duration::from_secs(30);
 const EVERY_REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
 const MODELS_CHANGED: &str = "providers:models-changed";
 const SCAN_PROGRESS: &str = "providers:scan-progress";
-/// A focus refresh is skipped when the last one was this recent.
-const FOCUS_GAP: Duration = Duration::from_secs(60);
+/// A provider asked for its models this recently is not asked again by a round or by the window coming back.
+const ROUND_GAP: Duration = Duration::from_secs(60);
+/// The same for a new chat: shorter, since it is where somebody looks for the model they have just added.
+const CHAT_GAP: Duration = Duration::from_secs(15);
 /// The remote catalog is checked hourly; the file itself is fetched at most once a day.
 const REMOTE_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -53,8 +55,10 @@ const LISTING_WAIT: Duration = Duration::from_secs(3);
 static LAST_IDS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 /// The bundled catalog with the signed remote file laid over it, once one has been accepted.
 static ACTIVE_CATALOG: RwLock<Option<Catalog>> = RwLock::new(None);
-/// When the last focus refresh started. None until the first.
-static LAST_FOCUS: Mutex<Option<Instant>> = Mutex::new(None);
+/// When each provider was last asked in the background, and whether it still owes the answer.
+static ASKED: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
+/// Providers whose last listing to land had failed.
+static FAILING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:catalog" => catalog);
@@ -66,7 +70,9 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:add-key" => add_key);
     register!(registry, "providers:remove-key" => remove_key);
     register!(registry, "providers:models" => models);
+    register!(registry, "providers:refresh" => refresh);
     register!(registry, "providers:hosts" => hosts);
+    register!(registry, "providers:level-picked" => level_picked);
     register!(registry, "providers:test" => test);
     register!(registry, "providers:scan" => scan);
     register!(registry, "providers:account-sign-in" => account::sign_in);
@@ -90,7 +96,10 @@ async fn catalog(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 async fn list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    blocking(move || json!(store(&app).list())).await
+    let listed = blocking(move || store(&app).list()).await?;
+    listed
+        .map(|views| json!(views))
+        .map_err(|error| IpcError::Failed(error.0))
 }
 
 async fn add(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -123,10 +132,15 @@ async fn update(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
+    let anyway = args.get(1).and_then(Value::as_bool).unwrap_or(false);
     blocking(move || {
-        store(&app).remove(&id);
+        let mut store = store(&app);
+        if !anyway && store.may_have_key(&id) {
+            keys::open_for_removal(&app);
+        }
+        let result = store.remove(&id, |owner| anyway && keys::forget_later(&app, owner));
         forget(&id);
-        json!({ "success": true })
+        removal(&app, result, |()| json!({}))
     })
     .await
 }
@@ -135,9 +149,12 @@ async fn set_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let key = text(&args, 1);
     blocking(move || {
+        if key.trim().is_empty() {
+            keys::open_for_removal(&app);
+        }
         let result = store(&app).set_key(&id, &key);
         forget(&id);
-        outcome(&app, result, |view| json!({ "instance": view }))
+        removal(&app, result, |view| json!({ "instance": view }))
     })
     .await
 }
@@ -155,11 +172,17 @@ async fn add_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn remove_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let (id, slot) = (text(&args, 0), text(&args, 1));
     blocking(move || {
+        keys::open_for_removal(&app);
         let result = store(&app).remove_key(&id, &slot);
         forget(&id);
-        outcome(&app, result, |view| json!({ "instance": view }))
+        removal(&app, result, |view| json!({ "instance": view }))
     })
     .await
+}
+
+/// Tells every open screen that an instance's models are to be asked about again.
+pub fn models_changed(app: &AppHandle, id: &str) {
+    emit(app, MODELS_CHANGED, json!({ "id": id, "added": [] }));
 }
 
 async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -169,32 +192,30 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     blocking(move || {
-        let saved_key = format!("providers.models.{id}");
+        let saved_key = saved_key(&id);
         let (sender, answer) = std::sync::mpsc::channel();
         let (worker, worker_id, worker_key) = (app.clone(), id.clone(), saved_key.clone());
         std::thread::spawn(move || {
+            let before = kv(&worker).get(&worker_key).ok().flatten();
             let result = with_lister(&worker_id, |lister| {
-                lister.list(&store(&worker), &worker_id, refresh, now_ms())
+                lister.list(&mut store(&worker), &worker_id, refresh, now_ms())
             });
-            if let Ok(infos) = &result
-                && let Ok(text) = serde_json::to_string(infos)
-            {
-                kv(&worker).set(&worker_key, &text);
-            }
-            // The renderer got the saved list, so the fresh one is announced when it lands.
-            if sender.send(result).is_err() {
-                emit(
-                    &worker,
-                    MODELS_CHANGED,
-                    json!({ "id": worker_id, "added": [] }),
-                );
+            if land(
+                &mut kv(&worker),
+                &worker_key,
+                &FAILING,
+                before.as_deref(),
+                result,
+                &sender,
+            ) {
+                models_changed(&worker, &worker_id);
             }
         });
         let result = match answer.recv_timeout(LISTING_WAIT) {
             Ok(result) => result,
             Err(_) => {
                 let saved = (!refresh)
-                    .then(|| kv(&app).get(&saved_key))
+                    .then(|| kv(&app).get(&saved_key).ok().flatten())
                     .flatten()
                     .and_then(|text| serde_json::from_str::<Value>(&text).ok());
                 if let Some(models) = saved {
@@ -210,6 +231,53 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             Ok(infos) => json!({ "success": true, "models": infos }),
             Err(error) => failed(&app, &error),
         }
+    })
+    .await
+}
+
+type Listing = Result<Vec<ModelInfo>, ListError>;
+
+/// Saves a listing that has landed and hands it to the call waiting for it. True when the renderer has to be told:
+/// that call already answered with the saved list, and this is news. Every announcement makes every menu ask again,
+/// and a slow answer to that ask lands here too, so the same list or a repeated failure would go round without end.
+fn land(
+    kv: &mut impl KvStore,
+    key: &str,
+    failing: &Mutex<BTreeSet<String>>,
+    before: Option<&str>,
+    result: Listing,
+    waiting: &Sender<Listing>,
+) -> bool {
+    let mut failing = failing.lock().unwrap_or_else(PoisonError::into_inner);
+    let news = match &result {
+        Err(_) => failing.insert(key.to_owned()),
+        Ok(infos) => {
+            // Menus that heard of a failure have to hear that it is over, even when the list is the saved one.
+            let recovered = failing.remove(key);
+            match serde_json::to_string(infos) {
+                Ok(text) => {
+                    let changed = before != Some(text.as_str());
+                    kv.set(key, &text);
+                    recovered || changed
+                }
+                Err(_) => true,
+            }
+        }
+    };
+    waiting.send(result).is_err() && news
+}
+
+/// A thinking level the user picked for a model is tried again, though the model refused it lately.
+async fn level_picked(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (model, level) = (text(&args, 0), text(&args, 1));
+    blocking(move || {
+        let mut store = store(&app);
+        if let Some((id, model_id)) = parse_ref(&model)
+            && let Some(connection) = store.connection_for(id)
+        {
+            store.level_picked(&connection.base_url, model_id, &level);
+        }
+        json!({ "success": true })
     })
     .await
 }
@@ -230,7 +298,9 @@ async fn hosts(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     blocking(move || {
-        match with_lister(&id, |lister| lister.list(&store(&app), &id, true, now_ms())) {
+        match with_lister(&id, |lister| {
+            lister.list(&mut store(&app), &id, true, now_ms())
+        }) {
             Ok(infos) => {
                 diag(&app).info(
                     "providers.ipc",
@@ -247,18 +317,19 @@ async fn test(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn scan(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     blocking(move || {
-        let own = [ENGINE_PORT, api_port(&app)];
         let catalog = active_catalog();
-        let scanned = scan_ports(&catalog, &own, cfg!(debug_assertions));
-        let servers = Discovery::new(AppHttp).scan(&catalog, &scanned, |progress| {
+        let listeners = scan::listeners();
+        let own = scan::own_ports(&app);
+        let asked = targets(&catalog, &listeners, &own, cfg!(debug_assertions));
+        let found = Discovery::new(scan::ScanHttp).scan(&catalog, &asked, |progress| {
             emit(&app, SCAN_PROGRESS, json!(progress));
         });
         diag(&app).info(
             "providers.ipc",
             "scan done",
-            Some(json!({ "servers": servers.len() })),
+            Some(json!({ "servers": found.servers.len(), "asked": asked.len(), "open": found.open, "silent": found.silent.len() })),
         );
-        json!({ "success": true, "servers": servers, "checked": scanned.len() })
+        json!({ "success": true, "servers": found.servers, "checked": found.open, "silent": found.silent })
     })
     .await
 }
@@ -284,7 +355,7 @@ pub(crate) fn start_auto_refresh(app: &AppHandle) {
             let round_app = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 account::update_runtimes(&round_app);
-                refresh_round(&round_app, &[false, true])
+                refresh_round(&round_app, |_| Some(ROUND_GAP));
             })
             .await;
             tokio::time::sleep(EVERY_REFRESH).await;
@@ -292,46 +363,81 @@ pub(crate) fn start_auto_refresh(app: &AppHandle) {
     });
 }
 
-/// Refreshes local servers when the main window gains focus, from launch on.
+/// Asks the servers when the main window gains focus, from launch on.
 pub(crate) fn attach_focus_refresh(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let focus_app = app.clone();
         window.on_window_event(move |event| {
             if matches!(event, WindowEvent::Focused(true)) {
-                focus_refresh(&focus_app);
+                refresh_round(&focus_app, |view| is_server(view).then_some(ROUND_GAP));
             }
         });
     }
 }
 
-/// Cloud providers first, then local servers, as the reference does. Accounts refresh with the rest.
-fn refresh_round(app: &AppHandle, kinds: &[bool]) {
-    let mut providers = store(app);
-    for &local in kinds {
-        for view in providers.list() {
-            if !view.enabled || (view.kind == "local") != local {
+/// The app or a new chat has opened. Answers at once; what the servers say reaches the menus as an event.
+async fn refresh(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    refresh_round(&app, |view| is_server(view).then_some(CHAT_GAP));
+    Ok(Value::Null)
+}
+
+/// A server the user runs. A service, which a Custom one with a key behind https is too, waits for the next round:
+/// it has no need to hear when a chat is opened. So do accounts, since asking one starts its own program.
+fn is_server(view: &ProviderView) -> bool {
+    let is_custom_service = view.has_key && view.base_url.starts_with("https://");
+    view.kind != "account" && !view.needs_key && !is_custom_service
+}
+
+/// Asks the providers that are switched on, all at the same time, so one that is slow or off holds up no other. `gap`
+/// says how long ago each was last asked at least, or None to leave it out.
+fn refresh_round(app: &AppHandle, gap: fn(&ProviderView) -> Option<Duration>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for view in store(&app).list().unwrap_or_default() {
+            if !view.enabled || !gap(&view).is_some_and(|gap| claim(&view.id, gap)) {
                 continue;
             }
-            let _ = refresh_one(app, &mut providers, &view.id);
+            let (worker, id) = (app.clone(), view.id.clone());
+            let asking = tauri::async_runtime::spawn_blocking(move || refresh_one(&worker, &id));
+            tauri::async_runtime::spawn(async move {
+                let _ = asking.await;
+                if let Some(asked) = lock(&ASKED).get_mut(&view.id) {
+                    asked.waiting = false;
+                }
+            });
         }
-    }
+    });
 }
 
-/// The window coming back refreshes local servers only, at most once a minute.
-fn focus_refresh(app: &AppHandle) {
-    {
-        let mut last = LAST_FOCUS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !focus_due(*last, Instant::now()) {
-            return;
-        }
-        *last = Some(Instant::now());
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || refresh_round(&app, &[true]));
+#[derive(Clone, Copy)]
+struct Asked {
+    at: Instant,
+    waiting: bool,
 }
 
-fn focus_due(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|at| now.saturating_duration_since(at) >= FOCUS_GAP)
+/// Whether a provider may be asked now; if so, it counts as asked.
+fn claim(id: &str, gap: Duration) -> bool {
+    let mut asked = lock(&ASKED);
+    let now = Instant::now();
+    let is_due = due(asked.get(id), gap, now);
+    if is_due {
+        asked.insert(
+            id.to_owned(),
+            Asked {
+                at: now,
+                waiting: true,
+            },
+        );
+    }
+    is_due
+}
+
+fn due(last: Option<&Asked>, gap: Duration, now: Instant) -> bool {
+    last.is_none_or(|last| !last.waiting && now.saturating_duration_since(last.at) >= gap)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The stored remote file is laid over the bundled catalog at start, checked again as if just fetched.
@@ -374,6 +480,7 @@ fn instance_uses(app: &AppHandle) -> Vec<InstanceUse> {
 pub(crate) fn bundle_entries(app: &AppHandle) -> Vec<Value> {
     store(app)
         .list()
+        .unwrap_or_default()
         .into_iter()
         .map(|view| {
             json!({
@@ -402,51 +509,53 @@ fn set_active_catalog(catalog: Catalog) {
         .unwrap_or_else(PoisonError::into_inner) = Some(catalog);
 }
 
-fn refresh_one(app: &AppHandle, providers: &mut Store, id: &str) -> Option<()> {
-    let listed = with_lister(id, |lister| lister.list(&*providers, id, true, now_ms())).ok()?;
+/// Asks one provider and keeps its answer. One that gives none changes nothing: its known models stay as they are.
+fn refresh_one(app: &AppHandle, id: &str) -> Option<()> {
+    let mut providers = store(app);
+    let asked = providers.connection_for(id)?;
+    // With a lister of its own, so a chat that needs the list meanwhile has the last one without waiting.
+    let mut lister = new_lister();
+    let listed = lister.list(&mut providers, id, true, now_ms()).ok()?;
     let ids: Vec<String> = listed.into_iter().map(|model| model.id).collect();
-    let stored = providers.get(id)?;
     let conn = providers.connection_for(id)?;
-    let plan = plan_pins(
-        conn.entry.as_ref(),
-        &ids,
-        &stored.pinned_models,
-        stored.seen_models.as_deref(),
-    );
-    let seen_changed = stored
-        .seen_models
-        .as_ref()
-        .is_none_or(|seen| seen.len() != plan.seen_models.len());
-    if !plan.added.is_empty() {
-        let patch = Patch {
-            pinned_models: Some(plan.pinned_models.clone()),
-            seen_models: Some(plan.seen_models.clone()),
-            ..Patch::default()
-        };
-        let _ = providers.update(id, patch);
-    } else if seen_changed {
-        let patch = Patch {
-            seen_models: Some(plan.seen_models.clone()),
-            ..Patch::default()
-        };
-        let _ = providers.update(id, patch);
+    if (&conn.base_url, &conn.api_key) != (&asked.base_url, &asked.api_key) {
+        return None;
     }
+    with_lister(id, |shared| shared.take_over(lister));
+    let mut added = Vec::new();
+    // Planned from the list as it is saved now: the person may have ticked a model while the provider answered.
+    let _ = providers.update_with(id, |stored| {
+        let plan = plan_pins(
+            conn.entry.as_ref(),
+            &ids,
+            &stored.pinned_models,
+            stored.seen_models.as_deref(),
+            conn.is_server(),
+        );
+        let pins_changed = plan.pinned_models != stored.pinned_models;
+        let seen_changed = stored
+            .seen_models
+            .as_ref()
+            .is_none_or(|seen| seen.len() != plan.seen_models.len());
+        added = plan.added;
+        (pins_changed || seen_changed).then(|| Patch {
+            pinned_models: pins_changed.then_some(plan.pinned_models),
+            seen_models: Some(plan.seen_models),
+            ..Patch::default()
+        })
+    });
     let joined = ids.join("\n");
     let before = last_ids()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(id.to_owned(), joined.clone());
-    if !plan.added.is_empty() || before.is_some_and(|before| before != joined) {
+    if !added.is_empty() || before.is_some_and(|before| before != joined) {
         diag(app).info(
             "providers.autorefresh",
             "models changed",
-            Some(json!({ "added": plan.added.len(), "listed": ids.len() })),
+            Some(json!({ "added": added.len(), "listed": ids.len() })),
         );
-        emit(
-            app,
-            MODELS_CHANGED,
-            json!({ "id": id, "added": plan.added }),
-        );
+        emit(app, MODELS_CHANGED, json!({ "id": id, "added": added }));
     }
     Some(())
 }
@@ -483,6 +592,21 @@ fn non_empty(text: &str) -> Value {
     } else {
         json!(text)
     }
+}
+
+/// `outcome` for a change that removes a key. One that is still stored is said with what to do about it.
+fn removal<T>(
+    app: &AppHandle,
+    result: Result<T, RegistryError>,
+    wrap: impl FnOnce(T) -> Value,
+) -> Value {
+    let key_stays = matches!(&result, Err(error) if error.0 == KEY_NOT_REMOVED);
+    let mut body = outcome(app, result, wrap);
+    if key_stays {
+        body["error"]["message"] = json!(keys::not_removed(app));
+        body["error"]["keyStays"] = json!(true);
+    }
+    body
 }
 
 /// A success carries the registry's view; a refusal carries the reference's message as the user reads it.
@@ -530,19 +654,22 @@ fn log_failure(app: &AppHandle, kind: &str) {
     );
 }
 
+fn new_lister() -> Lister {
+    ModelLister::new(AppHttp)
+        .with_account("claude", Box::new(account::Claude))
+        .with_account("codex", Box::new(account::Codex))
+}
+
 fn with_lister<T>(id: &str, work: impl FnOnce(&mut Lister) -> T) -> T {
     let lister = {
         let mut all = LISTERS
             .get_or_init(Default::default)
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(all.entry(id.to_owned()).or_insert_with(|| {
-            Arc::new(Mutex::new(
-                ModelLister::new(AppHttp)
-                    .with_account("claude", Box::new(account::Claude))
-                    .with_account("codex", Box::new(account::Codex)),
-            ))
-        }))
+        Arc::clone(
+            all.entry(id.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(new_lister()))),
+        )
     };
     let mut guard = lister.lock().unwrap_or_else(PoisonError::into_inner);
     work(&mut guard)
@@ -572,7 +699,7 @@ pub(crate) struct CloudModel {
 /// where a listing has them.
 pub(crate) fn routable_cloud_models(
     sources: &[CloudSource],
-    known: impl Fn(&str) -> Vec<draggy_providers::models::ModelInfo>,
+    mut known: impl FnMut(&str) -> Vec<draggy_providers::models::ModelInfo>,
 ) -> Vec<CloudModel> {
     let mut out = Vec::new();
     for source in sources {
@@ -601,9 +728,10 @@ pub(crate) fn routable_cloud_models(
 
 /// The cloud models `/v1/models` lists. A provider whose listing fails still lists its pinned names.
 pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
-    let providers = store(app);
+    let mut providers = store(app);
     let sources: Vec<CloudSource> = providers
         .list()
+        .unwrap_or_default()
         .into_iter()
         .map(|view| CloudSource {
             connected: view.kind == "account" || !view.needs_key || view.has_key,
@@ -615,11 +743,22 @@ pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
         })
         .collect();
     routable_cloud_models(&sources, |id| {
-        with_lister(id, |lister| lister.list(&providers, id, false, now_ms())).unwrap_or_default()
+        with_lister(id, |lister| {
+            lister.list(&mut providers, id, false, now_ms())
+        })
+        .unwrap_or_default()
     })
 }
 
+fn saved_key(id: &str) -> String {
+    format!("providers.models.{id}")
+}
+
 fn forget(id: &str) {
+    FAILING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&saved_key(id));
     with_lister(id, |lister| lister.forget(Some(id)));
 }
 
@@ -629,7 +768,7 @@ fn last_ids() -> &'static Mutex<HashMap<String, String>> {
 
 /// The configured providers as the budget and pricing read them, as `providers:list` serves them to the window.
 pub(crate) fn provider_instances(app: &AppHandle) -> Vec<draggy_agent::budget::ProviderInstance> {
-    instances_of(store(app).list())
+    instances_of(store(app).list().unwrap_or_default())
 }
 
 /// The fields the budget and pricing read of each view: its id, type, kind and label.
@@ -645,7 +784,7 @@ fn instances_of(
 
 /// The host rules saved for a connected provider.
 pub(super) fn routing_of(app: &AppHandle, id: &str) -> Option<RoutingRules> {
-    store(app).get(id)?.routing
+    Some(store(app).get(id)?.routing?.in_force())
 }
 
 fn store(app: &AppHandle) -> Store {
@@ -658,24 +797,6 @@ fn kv(app: &AppHandle) -> AppKv {
         storage: state.storage.handle(),
         diag: Some(Arc::clone(&state.diag)),
     }
-}
-
-/// The port the api server is set to, or its default. Scans skip it, as they skip the engine's.
-fn api_port(app: &AppHandle) -> u16 {
-    let raw = app
-        .state::<AppState>()
-        .storage
-        .handle()
-        .and_then(|storage| storage.get_value(API_CONFIG_KEY).ok().flatten());
-    api_port_from(raw.as_deref())
-}
-
-fn api_port_from(raw: Option<&str>) -> u16 {
-    raw.and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.get("port").and_then(Value::as_u64))
-        .and_then(|port| u16::try_from(port).ok())
-        .filter(|port| (1024..=65535).contains(port))
-        .unwrap_or(API_DEFAULT_PORT)
 }
 
 fn keystore_open(app: &AppHandle) -> bool {
@@ -707,16 +828,85 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use draggy_providers::registry::Unread;
+
+    fn listing(id: &str) -> Listing {
+        Ok(vec![ModelInfo {
+            id: id.to_owned(),
+            reference: format!("@p/{id}"),
+            name: None,
+            context_length: None,
+            max_output_tokens: None,
+            capabilities: Vec::new(),
+            unknown: Vec::new(),
+            efforts: None,
+            default_effort: None,
+            tools_stop_auto: false,
+            thinks_unasked: false,
+            tools_refused_at: None,
+            cloud: false,
+            pinned: false,
+            noise: false,
+            tools_stop_thinking: false,
+            answers_at_once: false,
+            override_flags: None,
+        }])
+    }
+
+    #[test]
+    fn a_late_listing_is_announced_only_when_it_differs() {
+        let mut saved = MemoryKv::default();
+        // The call gave up waiting and answered with the saved list.
+        let (gave_up, _) = std::sync::mpsc::channel();
+        let failing = Mutex::new(BTreeSet::new());
+        let mut lands = |result| {
+            let before = saved.get("models").expect("read");
+            land(
+                &mut saved,
+                "models",
+                &failing,
+                before.as_deref(),
+                result,
+                &gave_up,
+            )
+        };
+
+        assert!(lands(listing("a")));
+        assert!(!lands(listing("a")), "nothing to ask again for");
+        assert!(lands(listing("b")));
+        assert!(lands(Err(ListError::Other("down".to_owned()))));
+        assert!(
+            !lands(Err(ListError::Other("down".to_owned()))),
+            "a failure is announced once"
+        );
+        assert!(
+            lands(listing("b")),
+            "menus that saw the failure hear it is over"
+        );
+        assert!(!lands(listing("b")));
+
+        let (waiting, answer) = std::sync::mpsc::channel();
+        assert!(!land(
+            &mut saved,
+            "models",
+            &failing,
+            None,
+            listing("c"),
+            &waiting
+        ));
+        assert_eq!(answer.recv(), Ok(listing("c")));
+    }
 
     #[derive(Default)]
     struct MemoryKv(HashMap<String, String>);
 
     impl KvStore for MemoryKv {
-        fn get(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
+        fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+            Ok(self.0.get(key).cloned())
         }
-        fn set(&mut self, key: &str, value: &str) {
+        fn set(&mut self, key: &str, value: &str) -> bool {
             self.0.insert(key.to_owned(), value.to_owned());
+            true
         }
     }
 
@@ -737,8 +927,9 @@ mod tests {
             };
             true
         }
-        fn remove(&mut self, owner: &str) {
+        fn remove(&mut self, owner: &str) -> bool {
             self.0.remove(owner);
+            true
         }
     }
 
@@ -756,10 +947,11 @@ mod tests {
             };
             registry.add(add).expect("added");
         }
-        let read: Vec<(Option<String>, Option<String>)> = instances_of(registry.list())
-            .into_iter()
-            .map(|instance| (instance.r#type, instance.kind))
-            .collect();
+        let read: Vec<(Option<String>, Option<String>)> =
+            instances_of(registry.list().expect("read"))
+                .into_iter()
+                .map(|instance| (instance.r#type, instance.kind))
+                .collect();
         let expected = [
             ("openai", "cloud"),
             ("chatgpt", "account"),
@@ -767,6 +959,30 @@ mod tests {
         ]
         .map(|(kind_of, kind)| (Some(kind_of.to_owned()), Some(kind.to_owned())));
         assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn a_new_chat_asks_the_user_s_own_servers_and_no_service() {
+        let asked = |provider_type: &str, base_url: Option<&str>, key: &str| {
+            let mut registry = Providers::new(
+                MemoryKv::default(),
+                MemoryKeys::default(),
+                Catalog::bundled(),
+            );
+            let add = AddArgs {
+                provider_type: provider_type.to_owned(),
+                base_url: base_url.map(str::to_owned),
+                ..AddArgs::default()
+            };
+            let added = registry.add(add).expect("added");
+            is_server(&registry.set_key(&added.id, key).unwrap_or(added))
+        };
+        assert!(asked("ollama", None, ""));
+        assert!(asked("custom", Some("http://gpu.lan:8000/v1"), "key"));
+        assert!(asked("custom", Some("https://gpu.lan/v1"), ""));
+        assert!(!asked("custom", Some("https://api.example.com/v1"), "key"));
+        assert!(!asked("openai", None, "key"));
+        assert!(!asked("chatgpt", None, ""));
     }
 
     fn source(
@@ -812,10 +1028,18 @@ mod tests {
                 context_length: Some(2000),
                 max_output_tokens: None,
                 capabilities: vec!["vision".to_owned()],
+                unknown: Vec::new(),
+                efforts: None,
+                default_effort: None,
+                tools_stop_auto: false,
+                thinks_unasked: false,
+                tools_refused_at: None,
                 cloud: true,
                 pinned: true,
                 noise: false,
+                tools_stop_thinking: false,
                 override_flags: None,
+                answers_at_once: false,
             }]
         });
         assert_eq!(listed[0].context_length, Some(2000));
@@ -877,11 +1101,17 @@ mod tests {
     }
 
     #[test]
-    fn a_focus_refresh_waits_out_the_gap() {
-        let now = Instant::now();
-        assert!(focus_due(None, now));
-        assert!(!focus_due(Some(now), now + Duration::from_secs(59)));
-        assert!(focus_due(Some(now), now + FOCUS_GAP));
+    fn a_provider_is_asked_again_only_after_its_answer_and_the_gap() {
+        let at = Instant::now();
+        let (answered, waiting) = (Asked { at, waiting: false }, Asked { at, waiting: true });
+        assert!(due(None, CHAT_GAP, at));
+        assert!(!due(
+            Some(&answered),
+            CHAT_GAP,
+            at + Duration::from_secs(14)
+        ));
+        assert!(due(Some(&answered), CHAT_GAP, at + CHAT_GAP));
+        assert!(!due(Some(&waiting), CHAT_GAP, at + CHAT_GAP * 9));
     }
 
     #[test]
@@ -890,17 +1120,5 @@ mod tests {
         assert_eq!(text(&[json!(3)], 0), "");
         assert_eq!(text(&[json!("id")], 0), "id");
         assert_eq!(arg(&[], 2), Value::Null);
-    }
-
-    #[test]
-    fn api_port_comes_from_settings_or_the_default() {
-        assert_eq!(api_port_from(None), 11500);
-        assert_eq!(
-            api_port_from(Some(r#"{"enabled":true,"port":12000}"#)),
-            12000
-        );
-        assert_eq!(api_port_from(Some(r#"{"port":80}"#)), 11500);
-        assert_eq!(api_port_from(Some(r#"{"port":70000}"#)), 11500);
-        assert_eq!(api_port_from(Some("junk")), 11500);
     }
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use draggy_models::draft_model::Drafts;
 use draggy_models::draft_pairing::MIN_TARGET_BYTES;
@@ -794,7 +794,8 @@ where
     } else {
         lock(&inner.drafts).find_companion_draft(&dir, &base)
     };
-    let tuning = llama_draft_stats::draft_settings(request.user_data.as_deref(), &model);
+    let tuning =
+        llama_draft_stats::draft_settings(request.user_data.as_deref(), &model, SystemTime::now());
     // A draft whose header cannot be read is asked for as a plain one, and the engine reports what is wrong with it.
     let draft_type = draft_companion
         .as_deref()
@@ -1185,7 +1186,7 @@ fn handle_line<P, C, R>(inner: &Inner<P, C, R>, run: &Run, stream: Stream, line:
                     generated = sample.generated,
                     "draft acceptance"
                 );
-                llama_draft_stats::record(user_data, &run.watch.model, sample);
+                llama_draft_stats::record(user_data, &run.watch.model, sample, SystemTime::now());
             }
         }
         None => {}

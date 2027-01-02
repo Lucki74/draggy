@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fill } from "../onboarding/text";
 import { FLOAT_CLASSES, useDismiss } from "../ui/float";
 import { Icon } from "../ui/icons/Icon";
-import { composing, modHeld } from "../ui/shortcuts";
+import { composing, modHeld, letterKey } from "../ui/shortcuts";
 import { markMatches, searchSettings, type SettingResult } from "./search";
 
 /** Settings most people look for, offered when a search finds nothing. */
@@ -41,6 +41,14 @@ export default function SettingsSearch({
   const listRef = useRef<HTMLUListElement>(null);
   const id = useId();
 
+  // Opening settings again starts a new search.
+  const [wasActive, setWasActive] = useState(active);
+  if (active !== wasActive) {
+    setWasActive(active);
+    setQuery("");
+    setOpen(false);
+  }
+
   const results = useMemo(() => searchSettings(query, language), [query, language]);
   const showing = open && query.trim() !== "";
 
@@ -63,9 +71,7 @@ export default function SettingsSearch({
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!modHeld(event) || event.shiftKey || event.altKey) return;
-      // A Russian keyboard types "а" with that key, so there its place counts.
-      if (/^[a-z]$/i.test(event.key) ? event.key.toLowerCase() !== "f" : event.code !== "KeyF") return;
+      if (!modHeld(event) || event.shiftKey || event.altKey || letterKey(event) !== "f") return;
       event.preventDefault();
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -122,7 +128,7 @@ export default function SettingsSearch({
           aria-activedescendant={showing && results[current] ? `${id}-${current}` : undefined}
           autoComplete="off"
           spellCheck={false}
-          className="min-w-0 flex-1 self-stretch bg-transparent text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary [&::-webkit-search-cancel-button]:hidden"
+          className="min-w-0 flex-1 self-stretch bg-transparent text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary"
         />
       </label>
 

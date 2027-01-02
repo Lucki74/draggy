@@ -17,6 +17,24 @@ export function splitText(text: string, size: number): string[] {
   return parts;
 }
 
+let sending: Promise<unknown> = Promise.resolve();
+
+async function ended(turn: Promise<unknown>): Promise<void> {
+  try {
+    await turn;
+  } catch {
+    // silent-ok: a payload that failed tells its own caller, and the next one goes either way.
+  }
+}
+
+/** Sends one payload's chunks after the ones before it have gone. The shell holds only a few payloads at once and
+ * refuses the next, which would lose a save when many long chats are saved together. */
+export function inTurn<T>(send: () => Promise<T>): Promise<T> {
+  const turn = sending.then(send);
+  sending = ended(turn);
+  return turn;
+}
+
 /** The chunks that carry a large argument list, or null when it is small enough to send whole. */
 export function stagedChunks(json: string): string[] | null {
   if (json.length <= STAGE_THRESHOLD) return null;

@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use draggy_providers::account::threads::{Threads, same_conversation};
+use draggy_providers::account::threads::{Start, Threads, same_conversation};
 use draggy_providers::claude::adapter::text_of;
 use draggy_providers::codex::adapter::{
     dynamic_tools, effort_of, to_input, to_items, turn_failure,
@@ -130,6 +130,8 @@ struct Turn {
     turn_start: Option<u64>,
     turn_id: Option<String>,
     messages: Vec<Value>,
+    /// The hash of what the thread was started with.
+    start_hash: String,
     calls: Vec<Pending>,
     calls_made: u64,
     usage: Usage,
@@ -203,6 +205,21 @@ async fn run(
     sink: &mut dyn AccountSink,
 ) -> Result<(), Box<AccountFailure>> {
     let root = app_data_root().map_err(|m| boxed(ErrorKind::UnknownError, &m))?;
+    let pictures =
+        crate::ipc::files::created_dir(app.state::<crate::AppState>().storage.data_dir());
+    let instance = &call.connection.instance.id;
+    let binary = async || install(app, instance, &root).await;
+    answer(&root, pictures, binary, call, sink).await
+}
+
+/// One request on a waiting turn, a kept thread or a new one. `binary` is asked for only when a process has to start.
+async fn answer(
+    root: &str,
+    pictures: PathBuf,
+    binary: impl AsyncFnOnce() -> Result<String, String>,
+    call: &AccountCall<'_>,
+    sink: &mut dyn AccountSink,
+) -> Result<(), Box<AccountFailure>> {
     let instance = call.connection.instance.id.clone();
     let messages: Vec<Value> = call
         .body
@@ -211,40 +228,46 @@ async fn run(
         .cloned()
         .unwrap_or_default();
 
+    let tools = dynamic_tools(call.body.get("tools").unwrap_or(&Value::Null));
+    let start = Start::new(call.model_id, &messages, tools);
+    let start_hash = start.hash();
+
     let results = trailing_results(&messages);
-    if let Some(mut waiting) = take_waiting(&results) {
+    if let Some(mut waiting) = take_waiting(&results, &start_hash) {
         answer_pending(&mut waiting, &results).await?;
         return drive(waiting, sink).await;
     }
 
     sweep(&messages);
-    let mut plan = threads_for(&instance, |threads| threads.plan(&messages));
-    let kept = plan.id.as_deref().and_then(|id| take_idle(&instance, id));
+    let mut plan = threads_for(&instance, |threads| threads.plan(&messages, &start_hash));
+    // An outdated thread's process takes the new thread, which saves a start.
+    let held = plan.id.as_deref().or(plan.outdated.as_deref());
+    let kept = held.and_then(|id| take_idle(&instance, id));
     if kept.is_none()
         && let Some(id) = plan.id.take()
     {
         // The process that held the thread is gone, and the thread with it, so start over with the history.
         plan = threads_for(&instance, |threads| {
             threads.forget(&id);
-            threads.plan(&messages)
+            threads.plan(&messages, &start_hash)
         });
     }
     let (home, mut client) = match kept {
         Some(mut client) => {
             drain(&mut client).await;
             (
-                setup(&root, &instance)
+                setup(root, &instance)
                     .map_err(|m| boxed(ErrorKind::UnknownError, &m))?
                     .0,
                 client,
             )
         }
         None => {
-            let binary = install(app, &instance, &root)
+            let binary = binary()
                 .await
                 .map_err(|m| boxed(ErrorKind::AccountRuntimeUnavailable, &m))?;
             let (home, env) =
-                setup(&root, &instance).map_err(|m| boxed(ErrorKind::UnknownError, &m))?;
+                setup(root, &instance).map_err(|m| boxed(ErrorKind::UnknownError, &m))?;
             let mut client = Client::start(&binary, &home, &env)
                 .await
                 .map_err(|m| boxed(ErrorKind::AccountRuntimeUnavailable, &m))?;
@@ -256,22 +279,16 @@ async fn run(
     let thread_id = match plan.id {
         Some(id) => id,
         None => {
-            let system = messages
-                .iter()
-                .filter(|m| m["role"] == "system")
-                .map(|m| text_of(&m["content"]))
-                .collect::<Vec<_>>()
-                .join("\n\n");
             let started = client
                 .request(
                     "thread/start",
                     json!({
-                        "model": call.model_id,
+                        "model": start.model,
                         "cwd": home,
                         "environments": [],
                         "ephemeral": true,
-                        "baseInstructions": system,
-                        "dynamicTools": dynamic_tools(call.body.get("tools").unwrap_or(&Value::Null)),
+                        "baseInstructions": start.system,
+                        "dynamicTools": start.tools,
                     }),
                 )
                 .await
@@ -307,6 +324,7 @@ async fn run(
         turn_start: None,
         turn_id: None,
         messages,
+        start_hash,
         calls: Vec::new(),
         calls_made: 0,
         usage: Usage::default(),
@@ -315,7 +333,7 @@ async fn run(
         parked: None,
         keep: false,
         epoch: stop_epoch(),
-        pictures: crate::ipc::files::created_dir(app.state::<crate::AppState>().storage.data_dir()),
+        pictures,
     };
     let id = turn
         .client
@@ -570,7 +588,7 @@ fn completed(turn: &mut Turn, result: &Value, sink: &mut dyn AccountSink) -> Flo
     match ending {
         Ending::Stop => {
             let recorded = threads_for(&turn.instance, |threads| {
-                threads.record(&turn.thread_id, &turn.messages)
+                threads.record(&turn.thread_id, &turn.messages, &turn.start_hash)
             });
             sink.provider_state(&ProviderState {
                 instance_id: turn.instance.clone(),
@@ -691,8 +709,9 @@ async fn answer_pending(turn: &mut Turn, results: &[Value]) -> Result<(), Box<Ac
     turn.client.flush().await.map_err(|_| stopped())
 }
 
-/// The parked turn these tool results belong to, taken out of the parked list.
-fn take_waiting(results: &[Value]) -> Option<Turn> {
+/// The parked turn these tool results belong to, taken out of the parked list. One started with another model, prompt
+/// or tools ends here, and the request goes on in a new thread: a tool that was only just loaded is not in the old one.
+fn take_waiting(results: &[Value], start_hash: &str) -> Option<Turn> {
     if results.is_empty() {
         return None;
     }
@@ -704,7 +723,7 @@ fn take_waiting(results: &[Value]) -> Option<Turn> {
                 .any(|m| m["tool_call_id"] == call.call_id.as_str())
         })
     })?;
-    Some(parked.remove(index))
+    Some(parked.remove(index)).filter(|turn| turn.start_hash == start_hash)
 }
 
 /// Drops parked turns that were left for too long or that a new message in their conversation has moved past.
@@ -729,6 +748,9 @@ fn boxed(kind: ErrorKind, message: &str) -> Box<AccountFailure> {
         retry_after: None,
     }))
 }
+
+#[cfg(all(test, unix))]
+mod stand_in;
 
 #[cfg(test)]
 mod tests {

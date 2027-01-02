@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::run::output;
+use crate::run::{INPUT_LIMITS, output};
 use crate::{FfmpegPaths, MediaError, VideoMeta};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(60);
@@ -26,6 +26,17 @@ fn base_args() -> Vec<OsString> {
         .collect()
 }
 
+/// `-ss` sits before `-i` for a fast keyframe seek; ffmpeg still decodes up to the exact time.
+fn input_at(args: &mut Vec<OsString>, file: &Path, time_s: f64) {
+    args.extend(INPUT_LIMITS.map(OsString::from));
+    args.extend([
+        "-ss".into(),
+        format!("{:.3}", time_s.max(0.0)).into(),
+        "-i".into(),
+        file.as_os_str().to_owned(),
+    ]);
+}
+
 fn jpeg_out(args: &mut Vec<OsString>) {
     args.extend(
         [
@@ -44,7 +55,6 @@ fn jpeg_out(args: &mut Vec<OsString>) {
     );
 }
 
-/// `-ss` sits before `-i` for a fast keyframe seek; ffmpeg still decodes up to the exact time.
 pub async fn extract_frame(
     paths: &FfmpegPaths,
     file: &Path,
@@ -52,15 +62,8 @@ pub async fn extract_frame(
     max_side: u32,
 ) -> Result<Vec<u8>, MediaError> {
     let mut args = base_args();
-    args.extend([
-        "-ss".into(),
-        format!("{:.3}", time_s.max(0.0)).into(),
-        "-i".into(),
-        file.as_os_str().to_owned(),
-        "-an".into(),
-        "-vf".into(),
-        fit(max_side).into(),
-    ]);
+    input_at(&mut args, file, time_s);
+    args.extend(["-an".into(), "-vf".into(), fit(max_side).into()]);
     jpeg_out(&mut args);
     let bytes = output(&paths.ffmpeg, &args, FRAME_TIMEOUT).await?;
     if bytes.is_empty() {
@@ -117,12 +120,7 @@ pub async fn contact_sheet(
     let (w, h) = tile_size(meta, times.len(), max_side, cols);
     let mut args = base_args();
     for time in times {
-        args.extend([
-            "-ss".into(),
-            format!("{:.3}", time.max(0.0)).into(),
-            "-i".into(),
-            file.as_os_str().to_owned(),
-        ]);
+        input_at(&mut args, file, *time);
     }
     let mut graph = String::new();
     for index in 0..times.len() {

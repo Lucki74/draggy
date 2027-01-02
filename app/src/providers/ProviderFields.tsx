@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
-import { Menu } from "../ui/Menu";
-import { Badge, Button, Check, ConfirmDialog, FIELD, Segmented } from "../settings/Controls";
+import { Menu, type MenuEntry } from "../ui/Menu";
+import { Badge, Button, Check, FIELD, Segmented } from "../settings/Controls";
 import { fill } from "../onboarding/text";
-import { ProviderIcon } from "./ProviderIcon";
+import { unsettledCapabilities } from "../ai/providers";
 import { forceCapability } from "../llama";
-import { modelVendor } from "./modelVendor";
-import type { Providers } from "./useProviders";
+import { swallowed } from "../logger";
+import { ModelIcon } from "./ModelIcon";
+import type { ChangeResult, Providers } from "./useProviders";
 import type { ProviderCapability, ProviderCatalogEntry, ProviderInstance, ProviderModel } from "../types";
 import { composing } from "../ui/shortcuts";
+import { removeAnyway } from "../settings/removeAnyway";
 import { useConfirm } from "../settings/useConfirm";
 import { ExternalLink } from "../ui/ExternalLink";
-import { type Translate, CAPABILITIES, isUnencrypted } from "./providerFacts";
+import { type Translate, CAPABILITIES, CHOICES, isUnencrypted } from "./providerFacts";
 import { FieldRow } from "./providerParts";
 
 /** The name the provider goes by everywhere, saved when the field is left; a blank one takes the catalog's name back. */
@@ -24,7 +26,7 @@ export function NameField({
 }: {
   instance: ProviderInstance;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   row?: boolean;
   t: Translate;
 }) {
@@ -62,7 +64,7 @@ export function NameField({
       }}
       maxLength={80}
       aria-label={`${t("providerName")} ${instance.label}`}
-      className={row ? FIELD.replace("sm:w-52", "") : FIELD}
+      className={row ? FIELD.replace("sm:w-60", "") : FIELD}
       spellCheck={false}
       autoComplete="off"
     />
@@ -94,7 +96,7 @@ export function KeyField({
   instance: ProviderInstance;
   entry: ProviderCatalogEntry | undefined;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   /** Laid out as a settings row: label first, the extras beside it, the field at the end. */
   row?: boolean;
   t: Translate;
@@ -117,7 +119,7 @@ export function KeyField({
         placeholder={instance.hasKey ? `•••• ${instance.keyHint}` : ""}
         aria-label={`${t("apiKeyLabel")} ${instance.label}`}
         disabled={entry?.available === false}
-        className={row ? FIELD.replace("sm:w-52", "") : FIELD}
+        className={row ? FIELD.replace("sm:w-60", "") : FIELD}
         spellCheck={false}
         autoComplete="off"
       />
@@ -176,7 +178,7 @@ export function KeyList({
 }: {
   instance: ProviderInstance;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   t: Translate;
 }) {
   const [adding, setAdding] = useState(false);
@@ -309,20 +311,33 @@ export function ModelList({
     const pinned = saved.current.pinned;
     saved.current.pinned = on ? [...pinned.filter((p) => p !== id), id] : pinned.filter((p) => p !== id);
     onModels((list) => list.map((model) => (model.id === id ? { ...model, pinned: on } : model)));
-    void providers.update(instance.id, { pinnedModels: saved.current.pinned });
+    // The first choice covers every model on show, so Draggy never ticks one that was left out here.
+    const seen = instance.seenModels ? {} : { seenModels: models.map((model) => model.id) };
+    void providers.update(instance.id, { pinnedModels: saved.current.pinned, ...seen });
   };
-  const override = (model: ProviderModel, flag: ProviderCapability) => {
-    const has = model.capabilities.includes(flag);
-    const overrides = saved.current.overrides;
-    saved.current.overrides = { ...overrides, [model.id]: { ...(overrides[model.id] ?? {}), [flag]: !has } };
+  /** The user's yes or no for a capability, or null to go by what Draggy finds out. */
+  const choose = (model: ProviderModel, flag: ProviderCapability, choice: boolean | null) => {
+    const { [flag]: _replaced, ...others } = saved.current.overrides[model.id] ?? {};
+    const override = choice === null ? others : { ...others, [flag]: choice };
+    saved.current.overrides = { ...saved.current.overrides, [model.id]: override };
+    const withFlag = (flags: string[], on: boolean) => [...flags.filter((entry) => entry !== flag), ...(on ? [flag] : [])];
     onModels((list) =>
       list.map((item) =>
-        item.id === model.id ? { ...item, capabilities: has ? item.capabilities.filter((c) => c !== flag) : [...item.capabilities, flag] } : item,
+        item.id === model.id
+          ? { ...item, override, capabilities: withFlag(item.capabilities, choice === true), unknown: withFlag(unsettledCapabilities(item), choice === null) }
+          : item,
       ),
     );
-    void providers.update(instance.id, { modelOverrides: saved.current.overrides });
+    const save = providers.update(instance.id, { modelOverrides: saved.current.overrides });
+    // Only the core knows what it had found out before the choice.
+    if (choice === null) {
+      void save
+        .then(() => window.draggy?.providers?.models(instance.id))
+        .then((answer) => answer?.success && onModels(() => answer.models))
+        .catch(swallowed("providers", "it shows as not known until the list is opened again"));
+    }
     // A "Yes" given in the composer would otherwise keep adding back what was just turned off here.
-    if (has && (flag === "tools" || flag === "thinking")) void forceCapability(model.ref, flag, false);
+    if (choice !== true && (flag === "tools" || flag === "thinking")) void forceCapability(model.ref, flag, false);
   };
 
   const on = models.filter((model) => model.pinned).length;
@@ -347,7 +362,10 @@ export function ModelList({
       <ul className="flex max-h-[26rem] flex-col divide-y divide-rule overflow-y-auto rounded-[12px] shadow-[inset_0_0_0_1px_var(--rule)]">
         {shown.map((model) => {
           const cloud = instance.kind === "local" && model.cloud;
-          const abilities = CAPABILITIES.filter(({ flag }) => model.capabilities.includes(flag)).map(({ label }) => t(label));
+          const unsettled = unsettledCapabilities(model);
+          const abilities = CAPABILITIES.flatMap(({ flag, label }) =>
+            model.capabilities.includes(flag) ? [t(label)] : unsettled.includes(flag) ? [`${t(label)}?`] : [],
+          );
           return (
             <li key={model.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 transition-colors hover:bg-surface-raised/50">
               <label className="flex min-w-[8rem] flex-1 cursor-pointer items-center gap-3">
@@ -356,7 +374,7 @@ export function ModelList({
                   onChange={(next) => pin(model.id, next)}
                   label={cloud ? `${model.id} ${t("cloudModelBadge")}` : model.id}
                 />
-                <ProviderIcon type={modelVendor(model.id) ?? (instance.type === "claude" ? "claude" : undefined)} name={model.name || model.id} size="w-4 h-4" />
+                <ModelIcon model={model.id} type={instance.type} name={instance.label} />
                 <span className="truncate text-[0.8125rem] font-medium" dir="ltr" title={model.name && model.name !== model.id ? model.id : undefined}>
                   {model.name || model.id}
                 </span>
@@ -366,13 +384,20 @@ export function ModelList({
                 label={`${t("modelAbilities")} ${model.id}`}
                 align="end"
                 fitWindow
-                items={CAPABILITIES.map(({ flag, label }) => ({
-                  id: flag,
-                  label: t(label),
-                  toggle: true,
-                  checked: model.capabilities.includes(flag),
-                  onSelect: () => override(model, flag),
-                }))}
+                items={CAPABILITIES.flatMap(({ flag, label }): MenuEntry[] => {
+                  const choice = model.override?.[flag] ?? null;
+                  const found = model.capabilities.includes(flag) ? "answerYes" : unsettled.includes(flag) ? "capabilityUnknown" : "answerNo";
+                  return [
+                    { type: "heading", id: flag, label: t(label) },
+                    ...CHOICES.map(({ value, name }) => ({
+                      id: `${flag}-${name}`,
+                      label: t(name),
+                      checked: choice === value,
+                      ...(value === null && choice === null ? { description: t(found) } : {}),
+                      onSelect: () => choose(model, flag, value),
+                    })),
+                  ];
+                })}
                 trigger={(props) => (
                   <button
                     {...props}
@@ -403,7 +428,7 @@ export function Advanced({
   instance: ProviderInstance;
   entry: ProviderCatalogEntry | undefined;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   t: Translate;
 }) {
   const [open, setOpen] = useState(false);
@@ -422,7 +447,7 @@ export function Advanced({
         <>
           <AdvancedFields instance={instance} entry={entry} providers={providers} onSaved={onSaved} t={t} />
           <div>
-            <RemoveProvider instance={instance} providers={providers} t={t} />
+            <RemoveProvider instance={instance} providers={providers} onSaved={onSaved} t={t} />
           </div>
         </>
       )}
@@ -441,7 +466,7 @@ export function AdvancedFields({
   instance: ProviderInstance;
   entry: ProviderCatalogEntry | undefined;
   providers: Providers;
-  onSaved: (result: { ok: boolean }) => void;
+  onSaved: (result: ChangeResult) => void;
   t: Translate;
 }) {
   const [address, setAddress] = useState(instance.baseUrl);
@@ -510,26 +535,26 @@ export function AdvancedFields({
 }
 
 /** Removing the provider, behind a confirmation. */
-export function RemoveProvider({ instance, providers, t }: { instance: ProviderInstance; providers: Providers; t: Translate }) {
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
+export function RemoveProvider({ instance, providers, onSaved, t }: { instance: ProviderInstance; providers: Providers; onSaved: (result: ChangeResult) => void; t: Translate }) {
+  const { ask, dialog } = useConfirm(t);
+  const remove = async (anyway = false) => {
+    const result = await providers.remove(instance.id, anyway);
+    onSaved(result);
+    if (!result.ok && result.error.keyStays) ask(removeAnyway(t, instance.label, result.error.message, () => void remove(true)));
+  };
+  const confirm = () =>
+    ask({
+      title: fill(t("removeProviderTitle"), { name: instance.label }),
+      body: t("removeProviderBody"),
+      confirmLabel: t("remove"),
+      onConfirm: () => void remove(),
+    });
   return (
     <>
-    <Button tone="danger" onClick={() => setConfirmingRemove(true)}>
-      {t("remove")}
-    </Button>
-    {confirmingRemove && (
-      <ConfirmDialog
-        title={fill(t("removeProviderTitle"), { name: instance.label })}
-        body={t("removeProviderBody")}
-        confirmLabel={t("remove")}
-        cancelLabel={t("cancel")}
-        onCancel={() => setConfirmingRemove(false)}
-        onConfirm={() => {
-          setConfirmingRemove(false);
-          void providers.remove(instance.id);
-        }}
-      />
-    )}
+      <Button tone="danger" onClick={confirm}>
+        {t("remove")}
+      </Button>
+      {dialog}
     </>
   );
 }

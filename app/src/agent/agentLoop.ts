@@ -17,6 +17,7 @@ import {
   REPLY_HEADROOM_TOKENS,
   gpuShareFor,
   hasCapability,
+  knownCapability,
   isLoadedAt,
   mergeMetrics,
   tokenRate,
@@ -36,6 +37,7 @@ import type { GenerationMetrics } from "../llama";
 import { buildSystemPrompt, currentTimeNote } from "../prompts";
 import { loadProjectMemory } from "../project/load";
 import { loadAutoMemory } from "../project/autoMemory";
+import { filesWindow, loadProjectFiles, renderProjectFiles } from "../project/projectFiles";
 import {
   describeSkills,
   loadSingleSkill,
@@ -46,13 +48,15 @@ import {
   renderSkill,
   skillInvocations,
 } from "../skills/skills";
+import { recordSkillUsage } from "../skills/skillDoctor";
 import type { LoadedSkill } from "../types";
+import type { SamplingValues } from "../ai/sampling";
 import { renderMemory } from "../project/memory";
 import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
 import { measureBreakdown } from "./contextBreakdown";
-import { colibriEngine, shouldNotify, toolLoopLimit } from "../slowMode";
-import { effectiveEffort, isThinking, localBudget, type EffectiveEffort } from "../ai/effort";
+import { colibriEngine, toolLoopLimit } from "../slowMode";
+import { effectiveEffort, effortOnWire, isThinking, localBudget, supportedEfforts, type EffectiveEffort } from "../ai/effort";
 import type { PromptParts } from "./contextBreakdown";
 import {
   FileStreamingArgsReader,
@@ -63,12 +67,17 @@ import {
   TOOL_MARKER_RE,
   detectToolCall,
   extractThought,
+  THINK_CLOSER_RE,
+  THINK_TAG_RE,
   parseToolCall,
+  stripThought,
   stripToolSyntax,
 } from "../toolParsing";
 
 import { WORK_RECAP_HEADING, buildResumeMessage, describeCompletedWork, joinContinuation, stripWorkRecap } from "./resume";
 import { detectRepetition } from "./repetition";
+import { stoppedReplyNote } from "./stoppedReply";
+import { DRAFT_ID } from "./turnHistory";
 import { callLane, runCalls } from "./parallelCalls";
 import { announcesAction } from "./announcement";
 import { ggufModelName } from "../ai/engineAdapter";
@@ -78,16 +87,19 @@ import type { GatewayError, GatewayRetry, PromptProgress, ToolArguments } from "
 import { TransientError, isTransientStatus, openStream, withRetries } from "./retry";
 import {
   annotationsFor,
+  destinationOf,
   parametersFor,
   requiredFor,
   availableTools,
   describeDeferredTools,
   describeToolsForPrompt,
+  fileChange,
   runTool,
   toolDefinitions,
   toolGroup,
   withoutTools,
 } from "../tools/registry";
+import { sentArgs } from "../tools/mcpSchema";
 import type { CommandSandbox, SubagentOutcome, SubagentRequest, ToolContext, ToolDefinition, ToolEnvironment, ToolGroup } from "../tools/registry";
 import { capNestedSteps, capSummary, childTask, offerTier, offerWorktree, subagentModel, subagentSlots, subagentTurnCap, worktreeNote } from "../tools/subagent";
 import { loadedToolNames } from "../tools/toolSearch";
@@ -104,14 +116,17 @@ import {
 import type { RepairedCall } from "./toolChannel";
 import {
   addGrant,
+  ASKED_EVERY_TIME,
   decide,
   deniedByUser,
   nobodyToAsk,
   refusalFor,
   grantsFor,
+  givenBeside,
   targetFromArgs,
   declaredArgs,
   pathsFromArgs,
+  pathsSent,
   missingTarget,
   modeChangeNote,
 } from "./permissions";
@@ -120,7 +135,7 @@ import { rulesInWorktree, withoutBlockedFiles } from "./permissionRules";
 import type { Grant } from "./permissions";
 import { smartVerdict, type Rater } from "./smart";
 import { narrowPermission, type AgentTurn } from "../chat/agentPolicy";
-import { describeEdit, describePlan, samePlan } from "../plan/plan";
+import { describeEdit, describePlan, samePlan, settlePlan } from "../plan/plan";
 import type { PlanItem } from "../plan/plan";
 import {
   loggedFetch,
@@ -137,12 +152,11 @@ import { describeEnded, inputFor, isHarmlessInput } from "../tools/tasks";
 import { cancelRun, completeRun, detachRun, gatherNudge, loopLimit, prepareWire, resumeRunSession, withoutFooter } from "../research/session";
 import { followUpInstruction, holdsFinishedRun } from "../research/command";
 import { toolGrammar } from "./toolGrammar";
-import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, windowFilled } from "./contextFit";
+import { callsText, ContextOverflowError, FALLBACK_CHARS_PER_TOKEN, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, windowFilled } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type { HookRunner } from "./hookRunner";
 import type {
-  AppSettings,
   ApprovalAnswer,
   CompactionState,
   Message,
@@ -150,6 +164,7 @@ import type {
   ReplyEnding,
   SearchStep,
   SubagentStepState,
+  TurnSettings,
   UserQuestion,
   UserReply,
 } from "../types";
@@ -197,6 +212,8 @@ export interface WireMessage {
   tool_name?: string;
   provider_state?: ProviderState;
   draggy_ref?: DraggyRef;
+  /** Kept when a long chat is squeezed into the window: the folded part's record and what a start hook said. Never sent. */
+  pinned?: boolean;
 }
 
 /** Pictures tools may hand the model in one turn, video frames included. */
@@ -235,10 +252,6 @@ const HISTORY_WORK_STEPS = new Set<string>(["command", "run_code", "create_file"
 
 /** `keepThinking` sends a reply's reasoning back with it. With reasoning dropped from history,
  * Laguna wrote none at all; kept, it wrote 400 characters. */
-/** Marks a stopped reply in history so the model treats it as abandoned, not as something to complete. */
-export const STOPPED_REPLY_NOTE =
-  "[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]";
-
 export function toWireMessage(
   message: Message,
   allowImages: boolean,
@@ -283,10 +296,8 @@ export function toWireMessage(
     }
   }
 
-  // A reply the user stopped is finished business: without this the next answer reads it as an open request and returns to it.
-  if (message.role === "assistant" && message.stopped) content += `
-
-${STOPPED_REPLY_NOTE}`;
+  // Without this the next answer takes the cut-off words for the whole reply, or for an open request it returns to.
+  if (message.role === "assistant" && message.stopped) content += `\n\n${stoppedReplyNote(message)}`;
 
   // Tool results live only in the steps, so without this a later turn cannot see what a script printed or a search found.
   if (message.role === "assistant") {
@@ -302,10 +313,12 @@ ${work}`;
     if (results.length > 0) content += `\n\n${TOOL_RESULTS_HEADING}\n${results.join("\n\n")}`;
   }
 
+  // Thinking read from between tags is in the text already, so it goes back there and not a second time.
+  const inText = (thought: string) => THINK_TAG_RE.test(message.content || "") && message.content.includes(thought);
   const thinking =
     keepThinking && message.role === "assistant"
       ? (message.steps ?? [])
-          .filter((step) => step.type === "thinking" && step.content.trim())
+          .filter((step) => step.type === "thinking" && step.content.trim() && !inText(step.content))
           .map((step) => step.content)
           .join("\n\n")
       : "";
@@ -361,7 +374,7 @@ export interface AgentSeed {
 
 export interface AgentRequest {
   model: string;
-  settings: AppSettings;
+  settings: TurnSettings;
   environment: ToolEnvironment;
   messages: Message[];
   isContinuation?: boolean;
@@ -385,6 +398,8 @@ export interface AgentRequest {
   resumeResearchRunId?: string;
   /** The chat has No limits on: the prompt leaves Draggy's own content rules out. */
   noLimits?: boolean;
+  /** The chat's sampling preset, sent as top-level request fields. */
+  sampling?: SamplingValues;
   signal: AbortSignal;
 }
 
@@ -416,6 +431,8 @@ export interface AgentHost {
   onSteps: (steps: SearchStep[]) => void;
   /** What the SessionStart hooks said, kept with the reply so later turns are told it too. */
   onStartContext?: (context: string) => void;
+  /** What the model reads back from a call that finished, kept with the reply even when the turn is stopped. */
+  onToolResult?: (result: string) => void;
   onOutOfContext: (outOfContext: boolean, info?: OutOfContextInfo) => void;
   onMetrics?: (metrics: GenerationMetrics | null) => void;
   /** Puts a call to the user and waits. Without it a turn that needs an answer has no one to ask,
@@ -423,8 +440,8 @@ export interface AgentHost {
   requestApproval?: (request: ApprovalRequest) => Promise<ApprovalAnswer>;
   /** Nobody answers here, as in a routine: every request comes back as a no at once. */
   unattended?: boolean;
-  /** Smart approvals: rates one part of a sandboxed command with the local risk model. Absent when the setting is
-   * off, and then every such command is asked about as before. */
+  /** Smart mode: rates one part of a sandboxed command with the local risk model. Without it every such command is
+   * asked about. */
   rateCommand?: Rater;
   /** The same for a question the model asks; null when the user dismisses it. */
   requestAnswer?: (question: UserQuestion) => Promise<UserReply | null>;
@@ -558,7 +575,8 @@ export interface PreparedTurn {
   info: Awaited<ReturnType<typeof getModelInfo>>;
   nativeTools: boolean;
   nativeVision: boolean;
-  hasThinkingCapability: boolean;
+  /** Null while nobody knows whether the model thinks: it is then treated as one that may. */
+  canThink: boolean | null;
   nativeThinking: boolean;
   /** The level asked for, and the one the turn actually sends after the model and mode limits. */
   effort: EffectiveEffort;
@@ -586,7 +604,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   // composer shows both as off. A probe that got no answer proves nothing, so an unknown model is
   // left as it was asked for.
   const cannotUseTools = needsTextModeTools(info);
-  const settings: AppSettings = {
+  const settings: TurnSettings = {
     ...request.settings,
     ...(cannotUseTools ? { webMode: "off" as const } : {}),
   };
@@ -607,30 +625,29 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   };
   const environment = cannotUseTools ? withoutTools(withResearch) : withResearch;
 
-  // A probe that failed is not proof a model cannot call tools: the engine may
-  // have been busy. What it said last time stands in.
+  // A failed probe proves nothing, so what the model said last time stands in. A provider's model gets its
+  // tools: the gateway asks once more without them where a server refuses.
   const capabilities = info
     ? info.capabilities
     : await recalledCapabilities(model);
 
   const nativeTools = info
-    ? hasCapability(info, "tools")
-    : chooseChannel(capabilities) === "native";
+    ? !cannotUseTools
+    : isRemote(model) || chooseChannel(capabilities) === "native";
   const nativeVision = hasCapability(info, "vision");
-  const hasThinkingCapability = hasCapability(info, "thinking");
+  const canThink = knownCapability(info, "thinking");
   const { colibri, slow } = await colibriEngine(model);
-  // The level the turn runs at. A model whose capabilities are not known yet keeps the level asked for,
-  // but nothing thinks until the probe says it can.
+  // The level the turn runs at. Only a model known not to think loses the level asked for.
   const effort = effectiveEffort({
     asked: settings.effort,
     mode: environment.hasFolder ? "code" : "chat",
     allowMaxInChat: settings.allowMaxInChat,
-    canThink: info ? hasThinkingCapability : null,
-    supported: null,
+    canThink,
+    supported: supportedEfforts(info?.efforts),
     slowBlocksThinking: slow && !settings.slowModelThinking,
   });
-  const nativeThinking = hasThinkingCapability && isThinking(effort.sent);
-  const cleanStream = nativeTools && nativeThinking;
+  const nativeThinking = isThinking(effort.sent);
+  const cleanStream = nativeTools && nativeThinking && canThink === true;
 
   // Read every turn rather than once: a project whose rules changed halfway
   // through a conversation should be followed from the next message.
@@ -643,6 +660,10 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     proactive: settings.memoryProactive !== false,
     canSave: availableTools(environment).some((spec) => spec.name === "save_memory"),
   });
+
+  const projectFiles = await loadProjectFiles(request.workspaceId, Boolean(environment.hasFolder), () =>
+    filesWindow(model, info?.contextLength ?? null, settings.fixedContextSize),
+  );
 
   // A project is Code's; everything else is Chat's, and each side has its own skills switched on.
   const skills = environment.hasSkills
@@ -687,7 +708,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const systemPrompt = [
     buildSystemPrompt(
       settings,
-      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact", noLimits: request.noLimits },
+      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact", sceneExample: info?.sceneExample, noLimits: request.noLimits },
       environment,
       memory,
       skills,
@@ -743,6 +764,8 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const memoryChars = memory ? renderMemory(memory).length : 0;
   const skillChars = describeSkills(skills).length;
   const loadedSkillChars = loadedSection.length;
+  // A project's files go with every message too, beside the system prompt and not in it.
+  const files = projectFiles && renderProjectFiles(projectFiles, environment.libraryReady);
   const catalogueChars = (nativeTools ? 0 : describeToolsForPrompt(environment).length) + describeDeferredTools(environment).length;
 
   const promptParts: PromptParts = {
@@ -751,7 +774,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
       systemPrompt.length - memoryChars - skillChars - loadedSkillChars - catalogueChars,
     ),
     toolChars: (nativeTools ? JSON.stringify(definitions).length : 0) + catalogueChars,
-    memoryChars,
+    memoryChars: memoryChars + (files?.length ?? 0),
     skillChars,
     summaryChars: compaction ? renderCompactionBlock(compaction).length : 0,
     loadedSkillChars,
@@ -764,17 +787,20 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     skillCount: skills.filter((skill) => skill.modelInvocable !== false).length,
   };
 
+  // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
+  const sendsThinkingBack = nativeThinking || isRemote(model);
   const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
-  if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction) });
+  if (files) wire.push({ role: "user", content: files, pinned: true });
+  if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction), pinned: true });
   // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
-  const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext });
+  const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext, pinned: true });
   if (compaction) history.slice(0, compaction.throughIndex).forEach(pushStart);
   const messageAt = new Map<number, Message>();
   carried.forEach((message, index) => {
     pushStart(message);
     messageAt.set(wire.length, message);
     wire.push({
-      ...toWireMessage(message, nativeVision, nativeThinking, videos, !cannotUseTools),
+      ...toWireMessage(message, nativeVision, sendsThinkingBack, videos, !cannotUseTools),
       ...(refs[index] ? { draggy_ref: refs[index] } : {}),
     });
   });
@@ -828,18 +854,15 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     const key = messageAt.get(i)?.id || String(i);
     const isLast = i === lastUserIndex;
 
-    let tail = preservePastNotes ? userTailNotes.get(key) : undefined;
+    // A draft is only measured, and the next one may say something else, so its note is not kept.
+    const keepsNote = preservePastNotes && key !== DRAFT_ID;
+
+    let tail = keepsNote ? userTailNotes.get(key) : undefined;
     if (!tail && isLast) {
-      if (preservePastNotes && userTailNotes.has("draft")) {
-        tail = userTailNotes.get("draft");
-        userTailNotes.delete("draft");
-        userTailNotes.set(key, tail!);
-      } else {
-        const skillPart = invoked && invokedSkill ? `\n\n${renderInvokedSkills(invokedSkills, invoked.request)}` : "";
-        const modeNote = modeNoteFor(request);
-        tail = `${skillPart}${modeNote ? `\n\n${modeNote}` : ""}\n\n${currentTimeNote()}`;
-        if (preservePastNotes) userTailNotes.set(key, tail);
-      }
+      const skillPart = invoked && invokedSkill ? `\n\n${renderInvokedSkills(invokedSkills, invoked.request)}` : "";
+      const modeNote = modeNoteFor(request);
+      tail = `${skillPart}${modeNote ? `\n\n${modeNote}` : ""}\n\n${currentTimeNote()}`;
+      if (keepsNote) userTailNotes.set(key, tail);
     }
     if (tail) {
       wire[i] = { ...wire[i], content: `${wire[i].content}${tail}` };
@@ -850,7 +873,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     info,
     nativeTools,
     nativeVision,
-    hasThinkingCapability,
+    canThink,
     nativeThinking,
     effort,
     slow,
@@ -956,6 +979,120 @@ export async function measureTurn(
     stopWatching();
     options.signal.removeEventListener("abort", abort);
   }
+}
+
+/** Designs whose template has the thinking switch behind the last message. In others it stands at the top of the prompt,
+ * and turning it for one question would make the engine read the whole chat twice. */
+const THINKING_SWITCH_LAST = /^qwen3/;
+
+interface AskedAtEnd {
+  text: string;
+  promptTokens: number;
+  responseTokens: number;
+  responseMs: number;
+}
+
+/** Sends one small request. It gives way the moment a reply starts. */
+async function askOnce(model: string, body: Record<string, unknown>, signal: AbortSignal): Promise<AskedAtEnd | null> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort);
+  const stopWatching = onLlamaWork(() => {
+    if (llamaIsBusy()) controller.abort();
+  });
+  try {
+    const response = await loggedFetch(chatEndpoint(model), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: ggufModelName(model), stream: false, temperature: 0, ...body }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const answer = safeJsonParse<{
+      choices?: { message?: { content?: string | null; tool_calls?: unknown[] } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      timings?: { predicted_ms?: number };
+    }>(await response.text());
+    const reply = answer?.choices?.[0]?.message;
+    return {
+      // A reply that calls a tool is no answer to the question, and nothing here runs one.
+      text: reply?.tool_calls?.length ? "" : (reply?.content ?? ""),
+      promptTokens: Number(answer?.usage?.prompt_tokens) || 0,
+      responseTokens: Number(answer?.usage?.completion_tokens) || 0,
+      responseMs: Number(answer?.timings?.predicted_ms) || 0,
+    };
+  } finally {
+    stopWatching();
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+/** The same question to a server of the person's own, which may also hold one prompt. It stands where the next message
+ * will, so what the server reads for it is what that message needs read anyway. */
+export async function askAtServerChatEnd(input: TurnInput, question: string, maxTokens: number, signal: AbortSignal): Promise<AskedAtEnd | null> {
+  const { model } = input;
+  if (!isRemote(model) || llamaIsBusy()) return null;
+  const turn = await prepareTurn({ ...input, messages: [...input.messages, { id: DRAFT_ID, role: "user", content: question }] });
+  const switchLast = THINKING_SWITCH_LAST.test(ggufModelName(model).split("/").pop()!.toLowerCase());
+  const level = turn.effort.sent;
+  const thinks = turn.nativeThinking && (turn.canThink === true || level !== "auto");
+  if (turn.colibri || (thinks && !switchLast) || signal.aborted || llamaIsBusy()) return null;
+  const maxContext = turn.info?.contextLength ?? null;
+  return askOnce(
+    model,
+    {
+      max_tokens: maxTokens,
+      // Ollama loads a model again for another window.
+      options: { num_ctx: contextSizeFor(model, 0, maxContext), num_predict: maxTokens },
+      messages: toLlamaMessages([...turn.wire.slice(0, -1), { role: "user", content: question }], model),
+      ...(turn.canThink !== false && (level === "off" || switchLast) ? { think: false, chat_template_kwargs: { enable_thinking: false } } : {}),
+      // As the chat sends them, since a server that hears that none may be called can leave them out and read it all again.
+      ...(turn.nativeTools ? { tools: turn.definitionsAfter([]) } : {}),
+      draggy_once: true,
+    },
+    signal,
+  );
+}
+
+/** One question at the end of the chat's own prompt: the engine keeps one, and after another it would read the chat again.
+ * `start` begins the reply, or a small model greets and calls tools. Null whenever asking would hold up a reply. */
+export async function askAtChatEnd(
+  input: TurnInput,
+  question: string,
+  start: string,
+  maxTokens: number,
+  signal: AbortSignal,
+): Promise<AskedAtEnd | null> {
+  if (isRemote(input.model) || isAux(input.model) || llamaIsBusy()) return null;
+  const turn = await prepareTurn(input);
+  const design = turn.info?.architecture;
+  if (!design || turn.colibri || (turn.nativeThinking && !THINKING_SWITCH_LAST.test(design))) return null;
+  const definitions = turn.definitionsAfter([]);
+  const wire: WireMessage[] = [...turn.wire, { role: "user", content: question }, { role: "assistant", content: start }];
+  const chars = estimateChars(wire, turn.nativeTools ? JSON.stringify(definitions).length : 0);
+  const numCtx = peekContextSize(
+    input.model,
+    Math.ceil(chars / FALLBACK_CHARS_PER_TOKEN) + maxTokens,
+    turn.info?.contextLength ?? null,
+    input.settings.fixedContextSize ?? null,
+  );
+  if ((await isLoadedAt(input.model, numCtx)) !== true || signal.aborted || llamaIsBusy()) return null;
+
+  const asked = await askOnce(
+    input.model,
+    {
+      max_tokens: maxTokens,
+      messages: toLlamaMessages(wire, input.model),
+      cache_prompt: true,
+      stop: ['"', "\n"],
+      // A model cannot think in front of a reply that has begun.
+      ...(turn.canThink !== false ? { think: false, chat_template_kwargs: { enable_thinking: false } } : {}),
+      // The tools stay in the prompt, where the engine has read them, and none may be called.
+      ...(turn.nativeTools ? { tools: definitions, parallel_tool_calls: true, tool_choice: "none" } : {}),
+    },
+    signal,
+  );
+  return asked && { ...asked, text: asked.text.startsWith(start) ? asked.text.slice(start.length) : asked.text };
 }
 
 /** How often the speed line and the meter hear from a running turn. */
@@ -1082,7 +1219,7 @@ async function runTurn(
       host.onPlan?.(items);
     },
     // Stopping a child alone leaves the parent's prompts open, so its stop dismisses the question.
-    askUser: ask && ((question) => raceAbort(signal, ask(question), null)),
+    askUser: ask && ((question) => raceAbort(signal, () => ask(question), null)),
     pushStep,
     patchStep,
     findStep: (predicate) => steps.find(predicate),
@@ -1285,6 +1422,7 @@ async function runTurn(
             seed: null,
             compaction: null,
             contextBase: null,
+            sampling: request.sampling,
             signal: childSignal,
           },
           childHost,
@@ -1371,12 +1509,13 @@ async function runTurn(
     if (command && place === "settingUp" && host.sandboxSettled) {
       const waitId = generateId();
       pushStep({ id: waitId, type: "command", content: `${host.t("sandboxWaiting")} \`${String(args.command)}\``, isComplete: false });
-      await raceAbort(signal, host.sandboxSettled(), undefined);
+      await raceAbort(signal, host.sandboxSettled, undefined);
       patchStep(waitId, { isComplete: true });
       syncSteps();
       if (signal.aborted) return CANCELLED_RESULT;
       place = host.commandPlace ? await host.commandPlace() : place;
     }
+    if (command && signal.aborted) return CANCELLED_RESULT;
     if (command && place === undefined && NO_SANDBOX) return "TOOL RESULT (run_command): Commands cannot run here.";
     const placed = place === environment.commandSandbox ? environment : { ...environment, commandSandbox: place };
     // Without a ready sandbox, a command runs on the computer only after the user approves that one command.
@@ -1405,7 +1544,8 @@ async function runTurn(
     const declared = declaredArgs(args, parametersFor(name));
     const target = typing ? (inputFor(args)?.replace(/\r$/, "") ?? null) : targetFromArgs(declared, !!annotations.executes);
     // A relative path is read from the project's folder, so a rule for a full path covers it too.
-    const paths = pathsFromArgs(declared, environment.projectRoot);
+    const sent = annotations.serverHints ? sentArgs(args, parametersFor(name) ?? {}) : null;
+    const paths = sent ? pathsSent(sent, environment.projectRoot) : pathsFromArgs(declared, environment.projectRoot);
     // Without a path the whole project is compared.
     if (name === "git_diff" && paths.length === 0 && environment.projectRoot) paths.push(environment.projectRoot);
     const blockedPaths = rules.filter((rule) => rule.effect === "deny" && rule.kind === "path").map((rule) => rule.value);
@@ -1436,10 +1576,13 @@ async function runTurn(
     const aliasesOf = window.draggy?.files?.blockedAliases;
     if (blockedPaths.length > 0 && aliasesOf) {
       // Without an answer nothing says the call stays clear of them, so it is refused.
-      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
+      if (paths.length > 0) paths.push(...(await aliasesOf([...paths], blockedPaths, environment.projectRoot).catch(swallowed("agent", "every blocked path counts as named, so the call is refused", [blockedPaths]))).flat());
       if (signal.aborted) return CANCELLED_RESULT;
     }
     paths.push(...led);
+    // A path deep in the arguments, or under a name that only reads like one, may only refuse a call: "Always allow" for
+    // its folder says nothing about the target.
+    if (sent && target && paths.length > 0 && pathsFromArgs(declared).length === 0) paths.push(target);
     const onDisk = window.draggy?.files?.blockedInCommand;
     if (inCommand.length + removed.length > 0 && onDisk) {
       const reached = await onDisk({ named: inCommand, removed }, blockedPaths, wordsFrom).catch(swallowed("agent", "every blocked path counts as named, so the command is refused", { named: blockedPaths, removed: [], unanswered: true }));
@@ -1451,18 +1594,25 @@ async function runTurn(
     const named = typeof args.shell === "string" ? args.shell : null;
     const sandboxed = !annotations.outsideSandbox && mode !== "auto";
     const shell = typing ? null : name === "run_as_admin" ? "cmd" : (named ?? (sandboxed ? "bash" : null));
-    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback, smartApprovals: !!host.rateCommand });
+    let verdict = decide({ mode, tool: name, annotations, target, grants, rules, paths, named: inCommand, removed, unanswered, shell, hostFallback });
     // A plain y/n or a key press skips the question, but not Plan only or a Never allow rule.
     if (typing && verdict.decision === "ask" && isHarmlessInput(args)) verdict = { decision: "allow", reason: "An answer to a prompt." };
     // Only a command the rules would ask about waits for the risk model.
-    if (verdict.rateable && host.rateCommand) {
+    if (verdict.rateable) {
       verdict = await smartVerdict(verdict, target, shell, host.rateCommand);
       if (signal.aborted) return CANCELLED_RESULT;
     }
     logRendererEvent("agent.permissions", "DEBUG", "verdict", { tool: name, mode, decision: verdict.decision, concern: verdict.concern }, correlationId);
     const kind = annotations.executes ? ("command" as const) : undefined;
-    // What "always" would remember, shown on the card so the user knows before choosing.
-    const remembered = typing || hostFallback ? [] : grantsFor(name, target, annotations, shell);
+    const findDestination = destinationOf(name);
+    let destination: { target: string; others?: boolean } | undefined;
+    const agreedContext = () => (destination ? { ...toolContext, approvedDestination: destination.target } : toolContext);
+    if (verdict.decision === "allow" && findDestination) {
+      const found = await raceAbort(signal, () => findDestination(args, toolContext), { refused: CANCELLED_RESULT });
+      if ("refused" in found) return found.refused;
+      destination = found;
+      if (found.others) verdict = ASKED_EVERY_TIME;
+    }
 
     if (verdict.decision === "allow") {
       const toolStart = performance.now();
@@ -1470,7 +1620,7 @@ async function runTurn(
       try {
         const toolOutput = await raceAbort(
           signal,
-          runTool(name, args, toolContext, placed),
+          () => runNamed(name, args, placed, agreedContext()),
           CANCELLED_RESULT,
         );
         logToolCall(name, "complete", { durationMs: performance.now() - toolStart }, correlationId);
@@ -1510,28 +1660,37 @@ async function runTurn(
       return signal.aborted ? refusalFor(name, verdict) : nobodyToAsk(name);
     }
 
-    pushStep({
+    if (findDestination && !destination) {
+      const found = await raceAbort(signal, () => findDestination(args, toolContext), { refused: refusalFor(name, verdict) });
+      if ("refused" in found) return found.refused;
+      destination = found;
+      if (found.others) verdict = ASKED_EVERY_TIME;
+    }
+    const shownTarget = destination?.target ?? target;
+    // What "always" would remember, shown on the card so the user knows before choosing. No answer covers a later post
+    // to somebody else's place.
+    const remembered = typing || hostFallback || destination?.others ? [] : grantsFor(name, target, annotations, shell);
+
+    const approval: SearchStep["approval"] = {
       id: stepId,
-      type: "approval",
-      content: host.t("approvalNeeded"),
-      isComplete: false,
-      approval: {
-        id: stepId,
-        tool: name,
-        target,
-        reason: verdict.reason,
-        kind,
-        allows: kind ? remembered.map((grant) => grant.target ?? "") : undefined,
-        ...(verdict.concern ? { concern: verdict.concern } : {}),
-        ...(leftYolo ? { outside: true } : {}),
-        ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
-      },
-    });
+      tool: name,
+      target: shownTarget,
+      reason: verdict.reason,
+      kind,
+      allows: kind || destination?.others ? remembered.map((grant) => grant.target ?? "") : undefined,
+      ...(verdict.concern ? { concern: verdict.concern } : {}),
+      ...(leftYolo ? { outside: true } : {}),
+      ...(hostPlace ? { sandbox: hostPlace, ...(asked.name === "run_command" ? { rerouted: true } : {}) } : {}),
+    };
+    const change = fileChange(name, args, toolContext);
+    // A command line says it all. A commit counts as a command too, and has only its arguments to show.
+    const given = typing || change || (kind && target) ? undefined : givenBeside(args, target);
+    pushStep({ id: stepId, type: "approval", content: host.t("approvalNeeded"), isComplete: false, approval: { ...approval, ...(change ? { change } : {}), ...(given ? { given } : {}) } });
 
     logRendererEvent("agent", "INFO", "approval asked", { tool: name, mode }, correlationId);
     const askedAt = performance.now();
     // Stopping a child alone leaves the parent's prompts open, so its stop answers no here.
-    const answer = await raceAbort(signal, host.requestApproval({ id: stepId, tool: name, target, reason: verdict.reason }), "no");
+    const answer = await raceAbort(signal, () => host.requestApproval!({ id: stepId, tool: name, target: shownTarget, reason: verdict.reason }), "no");
     logRendererEvent(
       "agent",
       "INFO",
@@ -1540,18 +1699,20 @@ async function runTurn(
       correlationId,
     );
 
-    patchStep(stepId, { answer, isComplete: true });
+    // The edit's own step keeps what changed, so the chat does not store it twice.
+    patchStep(stepId, { answer, isComplete: true, approval });
     syncSteps();
 
     if (answer === "no") return host.unattended ? nobodyToAsk(name) : deniedByUser(name);
 
     // The card's setup button: the command runs in the sandbox once it is ready, else the card asks again.
     if (answer === "sandbox") {
-      await raceAbort(signal, host.setUpSandbox?.() ?? Promise.resolve(), undefined);
+      await raceAbort(signal, async () => host.setUpSandbox?.(), undefined);
       if (signal.aborted) return CANCELLED_RESULT;
       const ready = host.commandPlace ? await host.commandPlace() : place;
+      if (signal.aborted) return CANCELLED_RESULT;
       if (ready !== "vm") return runCheckedTool(asked.name, asked.args);
-      return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT));
+      return withPostHooks("run_command", asked.args, await raceAbort(signal, () => runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: ready }), CANCELLED_RESULT));
     }
 
     // "once" leaves nothing behind: the next call of the same tool asks again.
@@ -1565,11 +1726,21 @@ async function runTurn(
     if (hostFallback) {
       // A command meant for the sandbox runs there if it became ready while the card waited.
       const now = asked.name !== "run_command" ? undefined : host.commandPlace ? await host.commandPlace() : place;
-      if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
+      if (signal.aborted) return CANCELLED_RESULT;
+      if (now === "vm") return withPostHooks("run_command", asked.args, await raceAbort(signal, () => runTool("run_command", asked.args, toolContext, { ...environment, commandSandbox: now }), CANCELLED_RESULT));
       // The model is not offered this request without a ready sandbox: the yes to this one command is what allows it.
-      if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
+      if (name === "request_outside_sandbox") return withPostHooks(name, args, await raceAbort(signal, () => runTool(name, args, toolContext, { ...environment, commandSandbox: "vm" }), CANCELLED_RESULT));
     }
-    return withPostHooks(name, args, await raceAbort(signal, runTool(name, args, toolContext, placed), CANCELLED_RESULT));
+    return withPostHooks(name, args, await raceAbort(signal, () => runNamed(name, args, placed, agreedContext()), CANCELLED_RESULT));
+  }
+
+  /** Runs a tool. A plan is first held against the user's changes, which it may be too old to know. */
+  async function runNamed(name: string, args: Record<string, unknown>, place: ToolEnvironment, context: ToolContext): Promise<string> {
+    if (name !== "update_plan") return runTool(name, args, context, place);
+    const settled = settlePlan(String(args.steps ?? ""), lastSeenPlan, host.getPlan?.() ?? null);
+    if ("refusal" in settled) return settled.refusal;
+    if (!settled.note) return runTool(name, args, context, place);
+    return (await runTool(name, { ...args, steps: settled.steps }, context, place)) + settled.note;
   }
 
   /** A call's result after its PostToolUse hooks, whether the call was allowed or the user approved it. A deny adds
@@ -1605,7 +1776,10 @@ async function runTurn(
             ...scopeToTarget(wire, model),
             { role: "user", content: repairPrompt(broken) },
           ],
-          ...(!isRemote(model) ? { cache_prompt: true } : {}),
+          cache_prompt: true,
+          // The limit above has no room for a model that reasons first.
+          chat_template_kwargs: { enable_thinking: false },
+          thinking_budget_tokens: 0,
         }),
         signal: abort,
       });
@@ -1629,7 +1803,7 @@ async function runTurn(
     info,
     nativeTools,
     nativeVision,
-    hasThinkingCapability,
+    canThink,
     nativeThinking,
     effort,
     slow,
@@ -1661,7 +1835,6 @@ async function runTurn(
   const baseLimit = toolLoopLimit(slow, environment.subagentDepth ? MAX_TOOL_LOOPS : Infinity);
   // A research run carries its own call budget, so the cap rises once one starts.
   const currentLimit = () => loopLimit(toolContext, baseLimit);
-  const turnStartedAt = Date.now();
 
   let definitions = definitionsAfter([]);
   let toolsText = nativeTools ? JSON.stringify(definitions) : "";
@@ -1677,6 +1850,7 @@ async function runTurn(
 
   // A slash command's skill shows where it loaded, as one the model asked for does.
   for (const invokedSkill of invokedSkills) {
+    recordSkillUsage(invokedSkill.id);
     pushStep({
       id: generateId(),
       type: "skill",
@@ -1689,9 +1863,10 @@ async function runTurn(
   let loopCount = 0;
   let isFinished = false;
   let turnState: ProviderState | undefined;
-  // How the last pass ended: with the window full, or at the most the model may write at once.
+  // How the last pass ended: with the window full, at the most the model may write at once, or going round in circles.
   let outOfContext = false;
   let outputLimit = false;
+  let repeating = false;
   let unreadablePasses = 0;
   // Assigned on the first pass of the loop below, which always runs.
   let numCtx: number;
@@ -1742,11 +1917,14 @@ async function runTurn(
   let fullFinalContent = request.seed?.content ?? "";
   let fullFinalTextContent = request.seed?.textContent ?? "";
 
+  /** Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote. */
+  let thoughtApart = false;
+
   /** Trimming is right for a fresh reply and wrong for a continued one: that space is the only
    * thing keeping the joined words apart. Runaway repetition loops are trimmed first. */
   const cleanText = (raw: string): string => {
     const trimmed = stripWorkRecap(detectRepetition(raw).trimmedText);
-    const cleaned = cleanStream ? trimmed.trim() : stripToolSyntax(trimmed);
+    const cleaned = cleanStream ? (thoughtApart ? trimmed : stripThought(trimmed)).trim() : stripToolSyntax(trimmed, thoughtApart);
     if (!cleaned || !request.isContinuation) return cleaned;
     return /^\s/.test(raw) ? " " + cleaned : cleaned;
   };
@@ -1770,7 +1948,7 @@ async function runTurn(
   if (firstTurn && host.runLifecycleHook) {
     const start = await host.runLifecycleHook("SessionStart", false);
     if (start.action === "continue" && start.context) {
-      wire.push({ role: "user", content: start.context });
+      wire.push({ role: "user", content: start.context, pinned: true });
       host.onStartContext?.(start.context);
     }
   }
@@ -1828,7 +2006,7 @@ async function runTurn(
      * restarts; after that only the user's edits are sent. */
     const livePlan = host.getPlan?.() ?? null;
 
-    if (livePlan && livePlan.length > 0 && !samePlan(lastSeenPlan ?? [], livePlan)) {
+    if (livePlan && !samePlan(lastSeenPlan ?? [], livePlan)) {
       wire.push({
         role: "user",
         content:
@@ -2004,10 +2182,11 @@ async function runTurn(
       }
 
       const thinkingBudget = localBudget(effort.sent, numCtx);
+      const level = effort.sent !== "auto" && canThink !== false ? effort.sent : null;
       const llamaMessages = toLlamaMessages(wire, model);
       if (
         effort.sent === "off" &&
-        hasThinkingCapability &&
+        canThink === true &&
         !isRemote(model) &&
         !request.isContinuation &&
         llamaMessages[llamaMessages.length - 1]?.role !== "assistant"
@@ -2025,16 +2204,17 @@ async function runTurn(
         stream_options: { include_usage: true },
         options: { num_ctx: numCtx, num_predict: -1 },
         messages: llamaMessages,
+        ...request.sampling,
         ...(!isRemote(model) ? { cache_prompt: true, return_progress: true } : {}),
 
-        // llama-server ignores `think`; the template option is what switches the reasoning on or off.
-        ...(hasThinkingCapability
+        // Auto says nothing about thinking. llama-server ignores `think` and takes the template option.
+        ...(level
           ? { think: nativeThinking, chat_template_kwargs: { enable_thinking: nativeThinking } }
           : {}),
         // llama-server cuts reasoning off at this many tokens and moves on to the answer.
-        ...(thinkingBudget !== null && nativeThinking && !isRemote(model) ? { thinking_budget_tokens: thinkingBudget } : {}),
+        ...(level && thinkingBudget !== null && !isRemote(model) ? { thinking_budget_tokens: thinkingBudget } : {}),
         // The pill's level, for a provider that takes one; the engine's body stays as it always was.
-        ...(hasThinkingCapability && isRemote(model) ? { thinking_level: effort.sent } : {}),
+        ...(level && isRemote(model) ? { thinking_level: effortOnWire(level, info?.efforts) } : {}),
         ...(nativeTools ? { tools: definitions } : {}),
         // llama-server answers with one call per reply unless told otherwise; a provider's models already do several.
         ...(nativeTools && !isRemote(model) ? { parallel_tool_calls: true } : {}),
@@ -2096,9 +2276,11 @@ async function runTurn(
         },
       );
 
+      repeating = false;
       let rawChunk = "";
       let thinkingText = "";
       let currentThought = "";
+      const thoughtSoFar = () => (thoughtApart ? thinkingText : (extractThought(rawChunk) ?? currentThought));
       let textContent = "";
       let toolMatch: string | null = null;
       let maybeToolCall = false;
@@ -2195,16 +2377,17 @@ async function runTurn(
           if (thinkingAdded) {
             if (thinkStartTime === null) thinkStartTime = performance.now();
             thinkingText += thinkingAdded;
+            if (thinkingAdded.trim()) thoughtApart = true;
           }
           // A tool call ends the reasoning just as reply text does; the timer stops there.
-          if (toolAdded && nativeThinking && thinkStartTime !== null && thoughtTime === null) {
+          if (toolAdded && thinkStartTime !== null && thoughtTime === null) {
             thoughtTime = (performance.now() - thinkStartTime) / 1000;
           }
 
           if (added) {
             logStreamChunk(added, correlationId);
 
-            if (nativeThinking && thinkStartTime !== null && thoughtTime === null) {
+            if (thinkingText && thinkStartTime !== null && thoughtTime === null) {
               thoughtTime = (performance.now() - thinkStartTime) / 1000;
             }
 
@@ -2214,15 +2397,13 @@ async function runTurn(
             const scanned = rawChunk.slice(scanFrom);
             if (!writesFile && scanned.includes("create_file")) writesFile = true;
 
-            if (!nativeThinking) {
-              if (thinkStartTime === null && /<\/?think>/i.test(scanned)) {
-                thinkStartTime = performance.now();
+            if (!thoughtApart) {
+              const closes = THINK_CLOSER_RE.test(scanned);
+              if (thinkStartTime === null && THINK_TAG_RE.test(scanned)) {
+                // A closing tag alone ends reasoning that began with the reply.
+                thinkStartTime = closes ? firstTokenAt : performance.now();
               }
-              if (
-                thoughtTime === null &&
-                thinkStartTime !== null &&
-                scanned.includes("</think>")
-              ) {
+              if (thoughtTime === null && thinkStartTime !== null && closes) {
                 thoughtTime = (performance.now() - thinkStartTime) / 1000;
               }
             }
@@ -2241,6 +2422,7 @@ async function runTurn(
             // Break degenerate model repetition loops before runaway output.
             const loopCheck = detectRepetition(rawChunk, added);
             if (loopCheck.hasLoop) {
+              repeating = true;
               rawChunk = loopCheck.trimmedText;
               loopController.abort();
               break;
@@ -2317,9 +2499,7 @@ async function runTurn(
             lastUpdateTime = now;
             lastEmittedLength = emitted;
 
-            currentThought = nativeThinking
-              ? thinkingText
-              : (extractThought(rawChunk) ?? currentThought);
+            currentThought = thoughtSoFar();
             textContent = cleanText(rawChunk);
 
             patchStep(thinkStepId, {
@@ -2345,9 +2525,11 @@ async function runTurn(
       }
 
 
+      // Reasoning that came goes back with its reply, asked for or not: a server that takes none drops it.
       // Signatures belong to the tool cycle under way, so the state rides on this pass's reply.
       const carried = passState ? { provider_state: passState } : {};
       if (passState) turnState = passState;
+      const keptWithReply = () => ({ ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried });
 
       let turnMetrics: GenerationMetrics | null = null;
       if (finalChunk) {
@@ -2435,18 +2617,20 @@ async function runTurn(
       }
       fitRetries = 0;
 
-      currentThought = nativeThinking
-        ? thinkingText
-        : (extractThought(rawChunk) ?? currentThought);
+      currentThought = thoughtSoFar();
       if (!nativeTools && !toolMatch) toolMatch = detectToolCall(rawChunk);
       const postLoop = detectRepetition(rawChunk);
-      if (postLoop.hasLoop) rawChunk = postLoop.trimmedText;
+      if (postLoop.hasLoop) {
+        repeating = true;
+        rawChunk = postLoop.trimmedText;
+      }
       textContent = cleanText(rawChunk);
 
       // A reply that was trying to be a tool call and came out mangled: worth
       // one constrained retry before it is shown to the user as prose.
       if (
         !nativeTools &&
+        !repeating &&
         toolMatch === null &&
         looksLikeCall(rawChunk, definitions.map((one) => one.function.name))
       ) {
@@ -2496,7 +2680,10 @@ async function runTurn(
 
       const thinkIndex = steps.findIndex((entry) => entry.id === thinkStepId);
       if (thinkIndex !== -1) {
-        if (!currentThought.trim()) {
+        const hiddenTokens = turnMetrics?.passUsage?.[0]?.reasoning ?? 0;
+        if (!currentThought.trim() && hiddenTokens > 0) {
+          steps[thinkIndex] = { ...steps[thinkIndex], content: "", hiddenTokens, isComplete: true };
+        } else if (!currentThought.trim()) {
           steps.splice(thinkIndex, 1);
         } else {
           steps[thinkIndex] = {
@@ -2544,7 +2731,7 @@ async function runTurn(
             fullFinalContent += rawChunk + "\n";
             host.onPatch(combine("", ""));
           }
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({ role: "user", content: nudge });
           continue;
@@ -2559,7 +2746,7 @@ async function runTurn(
           (thinkingText.trim() || toolsRan || wire.some((m) => m.role === "tool"))
         ) {
           answerAsked = true;
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({
             role: "user",
@@ -2582,7 +2769,7 @@ async function runTurn(
           fullFinalContent += rawChunk + "\n";
           host.onPatch(combine("", ""));
 
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk, ...kept });
           wire.push({ role: "user", content: ACT_ON_ANNOUNCEMENT });
           continue;
@@ -2594,7 +2781,7 @@ async function runTurn(
         const stop = host.runLifecycleHook ? await host.runLifecycleHook("Stop", stopContinues > 0) : null;
         if (stop?.action === "deny" && canContinueStop(stopContinues)) {
           stopContinues += 1;
-          const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({ role: "user", content: stop.message });
           continue;
@@ -2622,7 +2809,7 @@ async function runTurn(
 
       // The reasoning goes back with the call, since a model that cannot see
       // it reasoned before one stops reasoning before the next.
-      const kept = { ...(nativeThinking && thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+      const kept = keptWithReply();
 
       if (nativeTools) {
         const unreadable = (call: LlamaToolCall) => typeof call.function?.arguments === "string";
@@ -2641,9 +2828,13 @@ async function runTurn(
           },
           run: async (call) => {
             const { name = "", arguments: args = {} } = call.function ?? {};
-            if (typeof args !== "string") return runGuardedTool(name, args);
-            toolCalls[name] = (toolCalls[name] ?? 0) + 1;
-            return unreadableArguments(name, args);
+            if (typeof args === "string") {
+              toolCalls[name] = (toolCalls[name] ?? 0) + 1;
+              return unreadableArguments(name, args);
+            }
+            const result = await runGuardedTool(name, args);
+            if (!signal.aborted) host.onToolResult?.(withoutFooter(result));
+            return result;
           },
           stopped: () => signal.aborted,
         });
@@ -2680,6 +2871,7 @@ async function runTurn(
           toolsRan = true;
           const result = await runGuardedTool(name || "", args || {});
           turnResults.push(withoutFooter(result));
+          if (!signal.aborted) host.onToolResult?.(withoutFooter(result));
           wire.push({ role: "user", content: result });
           flushImages();
         }
@@ -2753,7 +2945,7 @@ async function runTurn(
   }
   // The reasoning and the tool output are no answer, so a reply without one says so instead of showing them as its text.
   const blank = !fullFinalTextContent.trim() && !signal.aborted;
-  const ending: ReplyEnding | undefined = outOfContext ? "contextFull" : outputLimit ? "outputLimit" : blank ? "nothing" : undefined;
+  const ending: ReplyEnding | undefined = outOfContext ? "contextFull" : outputLimit ? "outputLimit" : repeating ? "repeating" : blank ? "nothing" : undefined;
 
   if (!signal.aborted) host.onPatch(combine("", ""));
 
@@ -2771,10 +2963,6 @@ async function runTurn(
     if (colibri && !signal.aborted && metrics.tokensPerSecond > 0) {
       void window.draggy?.tier?.record?.({ tokPerSec: metrics.tokensPerSecond, tokens: metrics.responseTokens });
     }
-  }
-
-  if (!signal.aborted && shouldNotify(slow, Date.now() - turnStartedAt)) {
-    void window.draggy?.notifyDone?.(host.t("largeDoneTitle"), host.t("largeDoneBody"));
   }
 
   logAgentStep(

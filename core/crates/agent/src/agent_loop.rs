@@ -20,21 +20,25 @@ use crate::context_fit::{
     LearnedRatios, MAX_FIT_RETRIES, REPLY_HEADROOM_TOKENS, fit_wire, keep_tool_results,
     read_overflow, window_filled, wire_texts,
 };
-use crate::effort::{Effort, EffortInput, Surface, effective_effort};
+use crate::effort::{
+    Effort, EffortInput, Surface, effective_effort, effort_on_wire, local_budget, supported_efforts,
+};
 use crate::hooks::{HookDecision, HookEvent, can_continue_stop};
 use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len, utf16_suffix};
 use crate::live_turn::LiveTurn;
 use crate::parallel_calls::{CallGroup, MAX_PARALLEL_TOOLS, call_lane, partition_calls};
 use crate::parsing::{
-    ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought,
-    has_tool_marker_across, parse_tool_call,
+    ParsedToolCall, ToolParser, extract_file_streaming_args, extract_thought, has_think_closer,
+    has_think_tag, has_tool_marker_across, parse_tool_call, strip_thought,
 };
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
-    add_grant, decide, denied_by_user, grants_for, missing_target, nobody_to_ask, path_covers,
-    paths_from_args, refusal_for, target_from_args, without_blocked_files,
+    add_grant, asked_every_time, decide, denied_by_user, given_beside, grants_for, missing_target,
+    nobody_to_ask, path_covers, paths_from_args, paths_sent, refusal_for, target_from_args,
+    without_blocked_files,
 };
+use crate::project_files::{ProjectFiles, render_project_files};
 use crate::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
     PromptSkill, PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
@@ -49,6 +53,7 @@ use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
+use crate::stopped_reply::stopped_reply_note;
 use crate::subagent::{
     ChildRunResult, ChildRunSpec, MAX_SUBAGENT_LOOPS, ParentSpend, RUN_SUBAGENT, SubagentConfig,
     SubagentHost, SubagentStatus, SubagentStepState, SubagentUpdate, add_child_metrics,
@@ -80,6 +85,7 @@ pub const FINAL_ANSWER_PROMPT: &str = "Please provide your final answer to the u
 const IMAGE_EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 /// The one call streamed as a file card; project writes stay one row each, as in the web loop.
 const FILE_TOOL: &str = "create_file";
+const UPDATE_PLAN: &str = "update_plan";
 /// Step kinds that clear every live call row when they arrive.
 const CLEARS_ALL_LIVE: [&str; 5] = ["text", "thinking", "loading", "steer", "tool_call"];
 const STARTED_AT: &str = "startedAt";
@@ -151,6 +157,8 @@ pub struct WireMessage {
     pub provider_state: Option<Value>,
     /// The stored message's reference, sent to a provider so it can match turns. Never sent to the built-in engine.
     pub draggy_ref: Option<DraggyRef>,
+    /// Kept when a long chat is squeezed into the window: the folded part's record and what a start hook said. Never sent.
+    pub pinned: bool,
 }
 
 /// Identifies a stored message to a provider, by its id and a hash of what it holds.
@@ -171,6 +179,14 @@ impl WireMessage {
             role: role.to_string(),
             content: content.into(),
             ..Self::default()
+        }
+    }
+
+    /// A user message that stays when a long chat is squeezed into the window.
+    fn pinned(content: impl Into<String>) -> Self {
+        Self {
+            pinned: true,
+            ..Self::text("user", content)
         }
     }
 }
@@ -411,6 +427,70 @@ pub fn describe_edit(items: &[PlanItem]) -> String {
     )
 }
 
+/// What becomes of a plan the model wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettledPlan {
+    /// It is not recorded, and the tool answers this.
+    Refused(String),
+    /// These steps are recorded, and `note` is added to the tool's answer.
+    Taken { steps: String, note: String },
+}
+
+/// `settlePlan`: what becomes of a plan the model wrote, given the one it knew and the one there is now. A step the user
+/// only ticked goes into the model's plan. After any other change it is not recorded; the next request brings the user's.
+pub fn settle_plan(
+    steps: &str,
+    seen: Option<&[PlanItem]>,
+    live: Option<&[PlanItem]>,
+) -> SettledPlan {
+    let as_written = || SettledPlan::Taken {
+        steps: steps.to_owned(),
+        note: String::new(),
+    };
+    let known = seen.unwrap_or_default();
+    let Some(live) = live.filter(|live| !same_plan(known, live)) else {
+        return as_written();
+    };
+    if live.is_empty() {
+        return SettledPlan::Refused("TOOL RESULT (update_plan): Not recorded. The user cleared the plan while you were writing this one.".to_owned());
+    }
+    let same_steps =
+        live.len() == known.len() && live.iter().zip(known).all(|(a, b)| a.text == b.text);
+    if !same_steps {
+        return SettledPlan::Refused("TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.".to_owned());
+    }
+
+    let mut items = parse_plan(steps);
+    let mut unmatched: Vec<&mut PlanItem> = items.iter_mut().collect();
+    let mut marked = Vec::new();
+    for (item, before) in live.iter().zip(known) {
+        let at = unmatched.iter().position(|step| step.text == item.text);
+        let step = at.map(|at| unmatched.remove(at));
+        let is_done = |status: PlanStatus| status == PlanStatus::Done;
+        if item.status == before.status
+            || step
+                .as_ref()
+                .is_some_and(|step| is_done(step.status) == is_done(item.status))
+        {
+            continue;
+        }
+        if let Some(step) = step {
+            step.status = item.status;
+        }
+        marked.push(item.clone());
+    }
+    if items.is_empty() || marked.is_empty() {
+        return as_written();
+    }
+    SettledPlan::Taken {
+        steps: render_plan(&items),
+        note: format!(
+            "\nWhile you were writing, the user marked these steps:\n{}\nKeep that in your next plan.",
+            render_plan(&marked)
+        ),
+    }
+}
+
 /// `describePlan`: what the model is told at the start of a turn that already has a plan.
 pub fn describe_plan(items: &[PlanItem]) -> String {
     format!(
@@ -422,9 +502,6 @@ pub fn describe_plan(items: &[PlanItem]) -> String {
 // ---------------------------------------------------------------------------------------------------------------
 // Wire messages
 // ---------------------------------------------------------------------------------------------------------------
-
-/// Marks a stopped reply in history, so the model treats it as abandoned and not as something to complete.
-const STOPPED_REPLY_NOTE: &str = "[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]";
 
 /// Characters of earlier tool work kept per reply; the same text each turn keeps the cache prefix.
 const HISTORY_WORK_BUDGET: usize = 800;
@@ -461,7 +538,7 @@ fn reply_notes(message: &Message) -> Vec<String> {
     let stopped = message.stopped.unwrap_or(false);
     let work = describe_completed_work(&steps, HISTORY_WORK_BUDGET);
     [
-        stopped.then(|| STOPPED_REPLY_NOTE.to_string()),
+        stopped.then(|| stopped_reply_note(message)),
         work.map(|work| format!("{WORK_RECAP_HEADING}\n{work}")),
         tool_results_block(message.tool_results.as_deref().unwrap_or_default()),
     ]
@@ -551,6 +628,9 @@ pub fn to_wire_message_with_videos(
         }
     }
 
+    // Thinking read from between tags is in the text already, so it goes back there and not a second time.
+    let in_text =
+        |thought: &str| message.content.contains(thought) && has_think_tag(&message.content);
     let thinking = if keep_thinking && message.role == "assistant" {
         let parts: Vec<&str> = message
             .steps
@@ -558,7 +638,7 @@ pub fn to_wire_message_with_videos(
             .flatten()
             .filter(|step| step.kind == "thinking")
             .filter_map(|step| step.content.as_deref())
-            .filter(|text| !trim_js(text).is_empty())
+            .filter(|text| !trim_js(text).is_empty() && !in_text(text))
             .collect();
         parts.join("\n\n")
     } else {
@@ -704,10 +784,12 @@ pub struct ChatRequest {
     pub messages: Vec<WireMessage>,
     /// `None` when the model is sent no tool schemas at all; `Some(vec![])` when it is sent an empty list.
     pub tools: Option<Vec<ToolDefinition>>,
-    /// `None` for a model without a thinking capability, which is sent no thinking option.
+    /// `None` when nothing is asked about thinking, as under Auto.
     pub think: Option<bool>,
     /// Only a provider takes a level; the built-in engine's body stays as it was.
     pub thinking_level: Option<String>,
+    /// The reasoning tokens the built-in engine allows before it moves on to the answer.
+    pub thinking_budget: Option<u64>,
     /// The GBNF grammar a text-channel reply is decoded against, for the built-in engine.
     pub grammar: Option<String>,
 }
@@ -960,12 +1042,34 @@ pub const MAX_TURN_IMAGES: usize = 24;
 /// The text of the message that carries tool pictures to the model.
 pub const TOOL_IMAGES_TEXT: &str = "Image from the tool result above.";
 
+/// The place outside this computer a call posts to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    /// The place as the question names it.
+    pub target: String,
+    /// Whether it may belong to someone else, as far as can be told. Such a post is asked about in every mode.
+    pub others: bool,
+}
+
 /// The tools the turn may run. Definitions travel with the request; this trait runs them.
 pub trait ToolRuntime {
     /// What a tool can do to the world. An unknown tool reads as the cautious answer.
     fn annotations(&self, name: &str) -> ToolAnnotations;
+    /// What a call would write to a file, for the card that asks about it. None for a call that changes no file.
+    fn file_change(&self, _name: &str, _args: &Value) -> Option<Value> {
+        None
+    }
+    /// The arguments as they leave for a connected tool's server, which is what the permission check reads.
+    fn sent_args(&self, _name: &str, args: &Value) -> Value {
+        args.clone()
+    }
     /// Runs one tool and returns what the model reads back. An unknown name returns a message, not an error.
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String;
+    /// The place outside this computer a call posts to, looked up before the call runs or is asked about. An error is
+    /// the call's result, and the user is not asked.
+    fn destination(&mut self, _name: &str, _args: &Value) -> Result<Option<Destination>, String> {
+        Ok(None)
+    }
     /// Lets the tools rewrite the wire before each model call, as research receipts shrink read pages.
     fn prepare_wire(&mut self, _wire: &mut [WireMessage]) {}
     /// The loop cap for this pass; a research run raises it. The default keeps the base.
@@ -1086,6 +1190,8 @@ pub struct ApprovalRequest {
     pub id: String,
     pub tool: String,
     pub target: Option<String>,
+    /// Where the call posts to, for a tool that names no target of its own.
+    pub destination: Option<String>,
     /// Why this needs an answer, in the permission engine's words.
     pub reason: String,
 }
@@ -1123,6 +1229,8 @@ pub trait TurnObserver {
     fn on_tool_call(&mut self, _call: &ToolCall) {}
     /// What the model reads back for a call, refusals included, which never reach the tool runtime.
     fn on_tool_result(&mut self, _call: &ToolCall, _result: &str) {}
+    /// A call finished before any stop: its result is kept with the reply even when the turn is stopped later.
+    fn on_result_kept(&mut self, _result: &str) {}
 }
 
 /// Delivers events at most once per interval: the first at once, then the latest of each kind when the interval has
@@ -1182,7 +1290,7 @@ pub struct Permission {
     pub rules: Vec<PermissionRule>,
     /// Commands run on this computer because no sandbox is set up: each one is asked about, in every mode but plan.
     pub host_commands: bool,
-    /// Smart approvals: the risk model that may let a low-rated sandboxed command run unasked. None when off.
+    /// The risk model that lets low-rated sandboxed commands run unasked in Smart mode. None when not installed.
     pub rater: Option<crate::smart::SharedRater>,
 }
 
@@ -1208,13 +1316,16 @@ pub fn chars_per_token(checkpoint: Option<ContextBase>) -> f64 {
 pub struct ModelProfile {
     pub model: String,
     pub tool_access: ToolAccess,
-    /// Whether the probe answered at all. A model it could not reach keeps the thinking setting it was asked for.
-    pub probed: bool,
-    pub has_thinking: bool,
+    /// Whether the model thinks, or none while nobody knows: it is then treated as one that may.
+    pub can_think: Option<bool>,
+    /// The thinking levels it takes, in its endpoint's names, where they are known.
+    pub efforts: Option<Vec<String>>,
     /// Whether the settings allow reasoning for this model at all.
     pub thinking_allowed: bool,
     pub native_vision: bool,
     pub prompt_profile: PromptProfile,
+    /// Whether the full prompt shows a whole 3D scene too.
+    pub scene_example: bool,
     /// The most passes a turn may make; none lets it run until the model answers or it is stopped.
     pub loop_limit: Option<usize>,
     /// The largest window the model reports, when it reports one.
@@ -1266,6 +1377,8 @@ pub struct TurnRequest {
     pub subagent: SubagentConfig,
     /// The saved memories, rendered with their guide, for the system prompt.
     pub auto_memory: Option<String>,
+    /// The files kept with the chat's project, sent ahead of the conversation.
+    pub project_files: Option<ProjectFiles>,
     /// What carries the model on with a research run the app was closed during. It goes on the last user message.
     pub resume_research_prompt: Option<String>,
     /// The chat has No limits on: the prompt leaves Draggy's own content rules out.
@@ -1277,13 +1390,14 @@ pub struct TurnRequest {
 #[derive(Debug, Clone, Default)]
 pub struct TailNotes(HashMap<String, String>);
 
-/// How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
-/// nothing written.
+/// How a reply ended short of an answer: at the most the model may write at once, with the context window full, stopped
+/// because it kept repeating itself, or with nothing written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReplyEnding {
     OutputLimit,
     ContextFull,
+    Repeating,
     Nothing,
 }
 
@@ -1292,6 +1406,7 @@ impl ReplyEnding {
         match self {
             Self::OutputLimit => "outputLimit",
             Self::ContextFull => "contextFull",
+            Self::Repeating => "repeating",
             Self::Nothing => "nothing",
         }
     }
@@ -1350,7 +1465,8 @@ pub struct PreparedTurn {
     pub definitions: Vec<ToolDefinition>,
     pub native_tools: bool,
     pub native_thinking: bool,
-    pub has_thinking: bool,
+    pub can_think: Option<bool>,
+    pub efforts: Option<Vec<String>>,
     pub clean_stream: bool,
     pub settings: PromptSettings,
     /// The level the turn runs at, after the rules in [`effective_effort`] have applied.
@@ -1380,25 +1496,26 @@ pub fn prepare_turn(
     let remote = is_remote(&profile.model);
     let unavailable = profile.tool_access == ToolAccess::Unavailable;
 
-    // A model that cannot think is run as if thinking were off. A probe that got no answer proves nothing, so the setting stands.
+    // Only a model known not to think is run as if thinking were off.
     let surface = if request.environment.has_folder {
         Surface::Code
     } else {
         Surface::Chat
     };
+    let supported = supported_efforts(profile.efforts.as_deref());
     let outcome = effective_effort(EffortInput {
         asked: request.settings.effort,
         surface,
         allow_max_in_chat: request.settings.allow_max_in_chat,
-        can_think: profile.probed.then_some(profile.has_thinking),
-        supported: None,
+        can_think: profile.can_think,
+        supported: supported.as_deref(),
         // A slow model does not think until the settings allow it.
         slow_blocks_thinking: !profile.thinking_allowed,
     });
     let sent = outcome.sent;
     let native_tools = profile.tool_access == ToolAccess::Native;
-    let native_thinking = profile.has_thinking && sent.is_thinking();
-    let clean_stream = native_tools && native_thinking;
+    let native_thinking = sent.is_thinking();
+    let clean_stream = native_tools && native_thinking && profile.can_think == Some(true);
 
     // A model that cannot call tools is offered none, is told web access is off, and loses the prompt sections that
     // describe its tools. The folder stays, since its rules are still text.
@@ -1485,6 +1602,7 @@ pub fn prepare_turn(
             native_tools,
             native_thinking,
             profile: Some(profile.prompt_profile),
+            scene_example: profile.scene_example,
             no_limits: request.no_limits,
         },
         environment: &environment,
@@ -1508,12 +1626,22 @@ pub fn prepare_turn(
     let mut wire = build_wire(
         request,
         &system,
-        native_thinking,
+        // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
+        native_thinking || remote,
         remote,
         skill_tail.as_deref(),
         tail_notes,
         refs,
     );
+    let files = request
+        .project_files
+        .as_ref()
+        .and_then(|files| render_project_files(files, environment.library_ready));
+    // They go with every message too, beside the system prompt and not in it.
+    let file_chars = files.as_deref().map_or(0, utf16_len) as i64;
+    if let Some(files) = files {
+        wire.insert(1, WireMessage::pinned(files));
+    }
     if let Some(resumed) = request.resume_research_prompt.as_deref() {
         add_resume_prompt(&mut wire, resumed);
     }
@@ -1555,7 +1683,7 @@ pub fn prepare_turn(
         } else {
             catalogue_chars
         },
-        memory_chars,
+        memory_chars: memory_chars + file_chars,
         skill_chars,
         summary_chars,
         loaded_skill_chars: Some(loaded_skill_chars),
@@ -1584,7 +1712,8 @@ pub fn prepare_turn(
         definitions,
         native_tools,
         native_thinking,
-        has_thinking: profile.has_thinking,
+        can_think: profile.can_think,
+        efforts: profile.efforts.clone(),
         clean_stream,
         settings,
         effective_effort: sent,
@@ -1642,7 +1771,7 @@ fn without_tools(environment: &PromptEnvironment) -> PromptEnvironment {
 fn build_wire(
     request: &TurnRequest,
     system: &str,
-    native_thinking: bool,
+    sends_thinking_back: bool,
     remote: bool,
     skill_tail: Option<&str>,
     tail_notes: &mut TailNotes,
@@ -1680,17 +1809,21 @@ fn build_wire(
             .start_context
             .as_deref()
             .filter(|context| !context.is_empty())
-            .map(|context| WireMessage::text("user", context))
+            .map(WireMessage::pinned)
     };
     if let Some(state) = compaction {
-        wire.push(WireMessage::text("user", render_compaction_block(state)));
+        wire.push(WireMessage::pinned(render_compaction_block(state)));
         wire.extend(history[..state.through_index].iter().filter_map(start_of));
     }
     let mut message_at: HashMap<usize, &Message> = HashMap::new();
     let videos = track_videos(&history.iter().collect::<Vec<_>>());
     for message in &carried {
-        let mut entry =
-            to_wire_message_with_videos(message, profile.native_vision, native_thinking, &videos);
+        let mut entry = to_wire_message_with_videos(
+            message,
+            profile.native_vision,
+            sends_thinking_back,
+            &videos,
+        );
         if remote {
             entry.draggy_ref = Some(refs.reference(message));
         }
@@ -1871,6 +2004,8 @@ struct Pass {
     raw: String,
     thinking_text: String,
     current_thought: String,
+    /// Reasoning the provider counted. It is shown where the text of it never came.
+    hidden_tokens: u64,
     text_content: String,
     tool_match: Option<String>,
     maybe_tool_call: bool,
@@ -1886,6 +2021,22 @@ struct Pass {
     last_emitted: Option<usize>,
 }
 
+impl Pass {
+    /// The reasoning so far: what came in its own field, else what the reply holds between tags.
+    fn read_thought(&mut self, thought_apart: bool) {
+        if thought_apart {
+            self.current_thought.clone_from(&self.thinking_text);
+        } else if let Some(thought) = extract_thought(&self.raw) {
+            self.current_thought = thought;
+        }
+    }
+
+    /// The reasoning that goes back with its reply, asked for or not: a server that takes none drops it.
+    fn kept_thinking(&self) -> Option<String> {
+        (!trim_js(&self.thinking_text).is_empty()).then(|| self.thinking_text.clone())
+    }
+}
+
 /// The state of one turn while it runs.
 struct Turn<'a> {
     model: String,
@@ -1897,6 +2048,8 @@ struct Turn<'a> {
     ports: Ports<'a>,
     parser: ToolParser,
     prepared: PreparedTurn,
+    /// Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote.
+    thought_apart: bool,
     /// The mode the turn started in, and the one that holds for the call being checked.
     start_mode: PermissionMode,
     mode: PermissionMode,
@@ -1933,6 +2086,8 @@ struct Turn<'a> {
     /// How the last pass ended: with the window full, or at the most the model may write at once.
     out_of_context: bool,
     output_limit: bool,
+    /// The last pass was stopped because it kept repeating itself.
+    repeating: bool,
     /// Passes in a row whose every call had unreadable arguments.
     unreadable_passes: u32,
     metrics: Option<GenerationMetrics>,
@@ -2159,6 +2314,7 @@ impl<'a> Turn<'a> {
             fixed_context: request.profile.fixed_context,
             wire: prepared.wire.clone(),
             prepared,
+            thought_apart: false,
             ports,
             parser,
             start_mode: mode,
@@ -2196,6 +2352,7 @@ impl<'a> Turn<'a> {
             turn_state: None,
             out_of_context: false,
             output_limit: false,
+            repeating: false,
             unreadable_passes: 0,
             metrics: None,
             loop_count: 0,
@@ -2292,6 +2449,8 @@ impl<'a> Turn<'a> {
             Some(ReplyEnding::ContextFull)
         } else if self.output_limit {
             Some(ReplyEnding::OutputLimit)
+        } else if self.repeating {
+            Some(ReplyEnding::Repeating)
         } else {
             blank.then_some(ReplyEnding::Nothing)
         };
@@ -2339,7 +2498,7 @@ impl<'a> Turn<'a> {
         } = decision
             && !context.is_empty()
         {
-            self.wire.push(WireMessage::text("user", context.as_str()));
+            self.wire.push(WireMessage::pinned(context.as_str()));
             self.emit(TurnEvent::StartContext(context));
         }
     }
@@ -2386,7 +2545,7 @@ impl<'a> Turn<'a> {
                 step.is_complete = Some(true);
             });
         }
-        let kept = self.kept_thinking(pass);
+        let kept = pass.kept_thinking();
         self.wire.push(WireMessage {
             role: "assistant".into(),
             content: if pass.raw.is_empty() {
@@ -2474,6 +2633,7 @@ impl<'a> Turn<'a> {
             self.take_task_inbox();
             self.ports.tools.prepare_wire(&mut self.wire);
 
+            self.repeating = false;
             let mut pass = Pass {
                 think_step_id: self.next_id(),
                 ..Pass::default()
@@ -2703,7 +2863,7 @@ impl<'a> Turn<'a> {
 
         let mut messages = scope_to_target(&self.wire, &self.model);
         if self.prepared.effective_effort == Effort::Off
-            && self.prepared.has_thinking
+            && self.prepared.can_think == Some(true)
             && !self.remote
             && !self.is_continuation
             && messages.last().map(|m| m.role.as_str()) != Some("assistant")
@@ -2711,6 +2871,9 @@ impl<'a> Turn<'a> {
             messages.push(WireMessage::text("assistant", "Answer:\n"));
         }
 
+        // Auto says nothing about thinking.
+        let level = Some(self.prepared.effective_effort)
+            .filter(|level| *level != Effort::Auto && self.prepared.can_think != Some(false));
         let request = ChatRequest {
             model: self.model.clone(),
             num_ctx: self.num_ctx,
@@ -2719,12 +2882,13 @@ impl<'a> Turn<'a> {
                 .prepared
                 .native_tools
                 .then(|| self.prepared.definitions.clone()),
-            think: self
-                .prepared
-                .has_thinking
-                .then_some(self.prepared.native_thinking),
-            thinking_level: (self.remote && self.prepared.has_thinking)
-                .then(|| self.prepared.effective_effort.name().to_string()),
+            think: level.map(|_| self.prepared.native_thinking),
+            thinking_level: level
+                .filter(|_| self.remote)
+                .map(|level| effort_on_wire(level, self.prepared.efforts.as_deref()).to_string()),
+            thinking_budget: level
+                .filter(|_| !self.remote)
+                .and_then(|level| local_budget(level, self.num_ctx.max(0) as u64)),
             grammar: self.grammar(),
         };
         pass.request_start = self.ports.clock.now_ms();
@@ -2758,22 +2922,19 @@ impl<'a> Turn<'a> {
         }
         self.fit_retries = 0;
 
-        let current = if self.prepared.native_thinking {
-            pass.thinking_text.clone()
-        } else {
-            extract_thought(&pass.raw).map_or_else(|| pass.current_thought.clone(), str::to_string)
-        };
-        pass.current_thought = current;
+        pass.read_thought(self.thought_apart);
         if !self.prepared.native_tools && pass.tool_match.is_none() {
             pass.tool_match = self.parser.detect(&pass.raw);
         }
         if let Some(looped) = find_repetition(&pass.raw) {
+            self.repeating = true;
             pass.raw = looped.trimmed_text;
         }
         pass.text_content = self.clean_text(&pass.raw);
 
         // A reply that was trying to be a tool call and came out mangled gets one constrained retry.
         if !self.prepared.native_tools
+            && !self.repeating
             && pass.tool_match.is_none()
             && looks_like_call(&pass.raw, &self.tool_names())
         {
@@ -2939,6 +3100,7 @@ impl<'a> Turn<'a> {
                     pass.think_start = Some(self.ports.clock.now_ms());
                 }
                 pass.thinking_text.push_str(&thinking_added);
+                self.thought_apart |= !trim_js(&thinking_added).is_empty();
             }
 
             if !added.is_empty() {
@@ -2951,15 +3113,15 @@ impl<'a> Turn<'a> {
                 pass.file_in_text = pass.file_in_text
                     || utf16_suffix(&pass.raw, added_len + FILE_TOOL.len() - 1).contains(FILE_TOOL);
 
-                if !self.prepared.native_thinking {
+                if !self.thought_apart {
                     let fresh = utf16_suffix(&pass.raw, added_len + "</think>".len() - 1);
-                    if pass.think_start.is_none() && contains_think_tag(fresh) {
-                        pass.think_start = Some(self.ports.clock.now_ms());
+                    let closes = has_think_closer(fresh);
+                    if pass.think_start.is_none() && has_think_tag(fresh) {
+                        // A closing tag alone ends reasoning that began with the reply.
+                        let began = pass.first_token_at.filter(|_| closes);
+                        pass.think_start = began.or_else(|| Some(self.ports.clock.now_ms()));
                     }
-                    if pass.thought_time.is_none()
-                        && pass.think_start.is_some()
-                        && fresh.contains("</think>")
-                    {
+                    if pass.thought_time.is_none() && pass.think_start.is_some() && closes {
                         pass.thought_time = pass
                             .think_start
                             .map(|started| (self.ports.clock.now_ms() - started) / 1000.0);
@@ -2971,6 +3133,7 @@ impl<'a> Turn<'a> {
 
                 // Runaway repetition is cut before it fills the reply.
                 if let Some(looped) = find_repetition(&pass.raw) {
+                    self.repeating = true;
                     pass.raw = looped.trimmed_text;
                     break;
                 }
@@ -3017,12 +3180,7 @@ impl<'a> Turn<'a> {
             if pass.last_emitted != Some(emitted) {
                 pass.last_update = now;
                 pass.last_emitted = Some(emitted);
-                pass.current_thought = if self.prepared.native_thinking {
-                    pass.thinking_text.clone()
-                } else {
-                    extract_thought(&pass.raw)
-                        .map_or_else(|| pass.current_thought.clone(), str::to_string)
-                };
+                pass.read_thought(self.thought_apart);
                 pass.text_content = self.clean_text(&pass.raw);
                 let thought_time = pass
                     .thought_time
@@ -3106,6 +3264,7 @@ impl<'a> Turn<'a> {
             if let Some(metrics) = &turn_metrics {
                 debug!(target: "agent.loop", tokens = metrics.response_tokens, tps = metrics.tokens_per_second, "generation metrics");
             }
+            pass.hidden_tokens = counts.usage.map_or(0, |usage| usage.reasoning);
             self.metrics = merge_metrics(self.metrics.take(), turn_metrics.clone());
 
             let written = counts.eval_count;
@@ -3230,7 +3389,7 @@ impl<'a> Turn<'a> {
                 self.full_content.push('\n');
                 self.patch_now();
             }
-            let kept = self.kept_thinking(pass);
+            let kept = pass.kept_thinking();
             self.wire.push(WireMessage {
                 role: "assistant".into(),
                 content: if pass.raw.is_empty() {
@@ -3254,7 +3413,7 @@ impl<'a> Turn<'a> {
                 || self.wire.iter().any(|entry| entry.role == "tool"))
         {
             self.answer_asked = true;
-            let kept = self.kept_thinking(pass);
+            let kept = pass.kept_thinking();
             self.wire.push(WireMessage {
                 role: "assistant".into(),
                 content: if pass.raw.is_empty() {
@@ -3288,7 +3447,7 @@ impl<'a> Turn<'a> {
             self.full_content.push_str(&pass.raw);
             self.full_content.push('\n');
             self.patch_now();
-            let kept = self.kept_thinking(pass);
+            let kept = pass.kept_thinking();
             self.wire.push(WireMessage {
                 role: "assistant".into(),
                 content: pass.raw.clone(),
@@ -3325,7 +3484,7 @@ impl<'a> Turn<'a> {
         self.full_content.push('\n');
         self.patch_now();
 
-        let kept = self.kept_thinking(pass);
+        let kept = pass.kept_thinking();
         if self.prepared.native_tools {
             let calls = pass.native_calls.clone();
             self.wire.push(WireMessage {
@@ -3373,6 +3532,9 @@ impl<'a> Turn<'a> {
             self.ports.observer.on_tool_result(&call, &result);
             self.tools_ran = true;
             self.tool_results.push(without_footer(&result).to_string());
+            if !self.ports.cancel.is_aborted() {
+                self.ports.observer.on_result_kept(without_footer(&result));
+            }
             // A text call's result is already a user message, so its pictures ride along on it.
             let images = std::mem::take(&mut self.tool_images);
             self.wire.push(WireMessage {
@@ -3495,6 +3657,7 @@ impl<'a> Turn<'a> {
         }
         self.tools_ran = true;
         self.tool_results.push(without_footer(&result).to_string());
+        self.ports.observer.on_result_kept(without_footer(&result));
         self.wire.push(tool_message(call, result));
         true
     }
@@ -3705,7 +3868,10 @@ impl<'a> Turn<'a> {
         let target = if typing {
             input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
         } else if annotations.executes {
-            target_from_args(&json!({ "command": declared.get("command") }))
+            let command = declared
+                .get("command")
+                .filter(|command| command.is_string());
+            target_from_args(&json!({ "command": command }))
         } else {
             target_from_args(&declared)
         };
@@ -3722,6 +3888,8 @@ impl<'a> Turn<'a> {
         let is_command = typing || (annotations.executes && declared.get("command").is_some());
         let paths = if is_command {
             Vec::new()
+        } else if annotations.server_hints {
+            paths_sent(&self.ports.tools.sent_args(name, args))
         } else {
             paths_from_args(args)
         };
@@ -3740,11 +3908,11 @@ impl<'a> Turn<'a> {
             && !annotations.read_only
             && let Some(root) = &self.project_root
         {
-            let named: Vec<&str> = if paths.is_empty() {
-                target.as_deref().into_iter().collect()
-            } else {
-                paths.iter().map(String::as_str).collect()
-            };
+            let mut named: Vec<&str> = paths.iter().map(String::as_str).collect();
+            // A path found in a connected call does not stand in for what the call is about.
+            if named.is_empty() || annotations.server_hints {
+                named.extend(target.as_deref());
+            }
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
         let values = |effect: &str| -> Vec<String> {
@@ -3761,9 +3929,22 @@ impl<'a> Turn<'a> {
             led_out(&paths, &allowed)
         };
         if !blocked.is_empty() && !paths.is_empty() {
-            paths.extend(blocked_aliases(&paths, &blocked).concat());
+            let root = self
+                .project_root
+                .as_ref()
+                .map(|root| root.to_string_lossy());
+            paths.extend(blocked_aliases(&paths, &blocked, root.as_deref()).concat());
         }
         paths.extend(led);
+        // A path deep in the arguments, or under a name that only reads like one, may only refuse a call: "Always allow" for
+        // its folder says nothing about the target.
+        if annotations.server_hints
+            && !paths.is_empty()
+            && paths_from_args(&declared).is_empty()
+            && let Some(target) = &target
+        {
+            paths.push(target.clone());
+        }
         let mut in_command = CommandPaths::default();
         if let (true, Some(command)) = (is_command && !blocked.is_empty(), &target) {
             let root = self
@@ -3842,7 +4023,15 @@ impl<'a> Turn<'a> {
             remembered,
         } = checked;
         match verdict.decision {
-            Decision::Allow => self.run_placed(call),
+            Decision::Allow => match self.ports.tools.destination(name, call.args) {
+                Err(result) => result,
+                // A stop that lands during the lookup keeps the post from going out.
+                Ok(Some(_)) if self.ports.cancel.is_aborted() => CANCELLED_RESULT.to_string(),
+                Ok(Some(place)) if place.others => {
+                    self.ask_then_run(call, target, &asked_every_time(), kind, &[], Some(place))
+                }
+                Ok(_) => self.run_placed(call),
+            },
             Decision::Deny => {
                 let id = self.next_id();
                 let mut refused = step(&id, "approval", &self.ports.host.text("toolRefused"), true);
@@ -3858,7 +4047,7 @@ impl<'a> Turn<'a> {
                 self.push_step(refused);
                 refusal_for(name, &verdict)
             }
-            Decision::Ask => self.ask_then_run(call, target, &verdict, kind, &remembered),
+            Decision::Ask => self.ask_then_run(call, target, &verdict, kind, &remembered, None),
         }
     }
 
@@ -3869,6 +4058,7 @@ impl<'a> Turn<'a> {
         verdict: &Verdict,
         kind: Option<&'static str>,
         remembered: &[Grant],
+        destination: Option<Destination>,
     ) -> String {
         let name = call.name;
         // A command tool the turn was not offered has no schema here, and still needs its command.
@@ -3877,7 +4067,8 @@ impl<'a> Turn<'a> {
         } else {
             required_args(&self.prepared.definitions, name)
         };
-        if let Some(missing) = missing_target(call.args, &required) {
+        let executes = self.ports.tools.annotations(name).executes;
+        if let Some(missing) = missing_target(call.args, &required, executes) {
             return format!("TOOL ERROR ({name}): missing required argument(s): {missing}.");
         }
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.
@@ -3887,6 +4078,24 @@ impl<'a> Turn<'a> {
                 return refusal_for(name, verdict);
             }
             return nobody_to_ask(name);
+        }
+        let destination = match destination {
+            Some(found) => Some(found),
+            None => match self.ports.tools.destination(name, call.args) {
+                Ok(destination) => destination,
+                Err(result) => return result,
+            },
+        };
+        // No answer covers a later post to somebody else's place, so none is remembered or offered as lasting.
+        let others = destination.as_ref().is_some_and(|place| place.others);
+        let (verdict, remembered) = if others {
+            (&asked_every_time(), &[][..])
+        } else {
+            (verdict, remembered)
+        };
+        let destination = destination.map(|place| place.target);
+        if self.ports.cancel.is_aborted() {
+            return refusal_for(name, verdict);
         }
 
         let id = self.next_id();
@@ -3903,10 +4112,10 @@ impl<'a> Turn<'a> {
         let mut approval = step_approval(
             &id,
             name,
-            target.as_deref(),
+            destination.as_deref().or(target.as_deref()),
             verdict,
             kind,
-            kind.map(|_| allows.clone()),
+            (kind.is_some() || others).then(|| allows.clone()),
         );
         // Why a command would run on this computer, so the card offers that one command and the setup instead.
         if let Some(place) = call.host_place {
@@ -3917,6 +4126,14 @@ impl<'a> Turn<'a> {
         } else if call.left_yolo {
             approval.extra.insert("outside".into(), json!(true));
         }
+        if let Some(change) = self.ports.tools.file_change(name, call.args) {
+            approval.extra.insert("change".into(), change);
+        } else if name != TASK_INPUT && (kind.is_none() || target.is_none()) {
+            // A command line says it all. A commit counts as a command too, and has only its arguments to show.
+            if let Some(given) = given_beside(call.args, target.as_deref()) {
+                approval.extra.insert("given".into(), json!(given));
+            }
+        }
         pending.approval = Some(approval);
         self.push_step(pending);
         // The card has to be on screen before the answer is awaited.
@@ -3926,15 +4143,21 @@ impl<'a> Turn<'a> {
             id: id.clone(),
             tool: name.to_string(),
             target: target.clone(),
+            destination,
             reason: verdict.reason.clone(),
         };
         let Some(answer) = self.ports.host.request_approval(&request) else {
             tracing::warn!(target: "agent.loop", tool = name, "approval unavailable, call refused");
             return nobody_to_ask(name);
         };
-        self.patch_step(&id, "answer,isComplete", |step| {
+        self.patch_step(&id, "answer,isComplete,approval", |step| {
             step.answer = Some(answer.as_str().into());
             step.is_complete = Some(true);
+            // The edit's own step keeps what changed, so the chat does not store it twice.
+            if let Some(approval) = step.approval.as_mut() {
+                approval.extra.remove("change");
+                approval.extra.remove("given");
+            }
         });
         self.sync_steps();
 
@@ -4016,19 +4239,44 @@ impl<'a> Turn<'a> {
     }
 
     fn run_allowed(&mut self, name: &str, args: &Value) -> String {
+        // Stop pressed while the call was being checked: it has not started, so it never does.
+        if self.ports.cancel.is_aborted() {
+            return CANCELLED_RESULT.to_string();
+        }
         if name == RUN_SUBAGENT {
             return self.run_subagents(&[args]).remove(0);
+        }
+        if name == UPDATE_PLAN {
+            return self.run_update_plan(args);
         }
         let output = self.with_tools(|tools, ctx| tools.run(name, args, ctx));
         match &self.project_root {
             Some(root) if matches!(name, "code_search" | "repo_map") => {
                 without_blocked_files(output, &self.rules, |path, blocked| {
                     let mut names = in_folder(root, path.to_owned());
-                    names.extend(blocked_aliases(&names, blocked).concat());
+                    let root = root.to_string_lossy();
+                    names.extend(blocked_aliases(&names, blocked, Some(&root)).concat());
                     names
                 })
             }
             _ => output,
+        }
+    }
+
+    /// A plan is first held against the user's changes, which it may be too old to know.
+    fn run_update_plan(&mut self, args: &Value) -> String {
+        let live = self.ports.host.get_plan();
+        let steps = args["steps"].as_str().unwrap_or_default();
+        match settle_plan(steps, self.last_seen_plan.as_deref(), live.as_deref()) {
+            SettledPlan::Refused(answer) => answer,
+            SettledPlan::Taken { steps: _, note } if note.is_empty() => {
+                self.with_tools(|tools, ctx| tools.run(UPDATE_PLAN, args, ctx))
+            }
+            SettledPlan::Taken { steps, note } => {
+                let mut args = args.clone();
+                args["steps"] = steps.into();
+                self.with_tools(|tools, ctx| tools.run(UPDATE_PLAN, &args, ctx)) + &note
+            }
         }
     }
 
@@ -4293,10 +4541,12 @@ impl<'a> Turn<'a> {
     fn clean_text(&self, raw: &str) -> String {
         let looped = find_repetition(raw);
         let trimmed = strip_work_recap(looped.as_ref().map_or(raw, |found| &found.trimmed_text));
-        let cleaned = if self.prepared.clean_stream {
+        let cleaned = if !self.prepared.clean_stream {
+            self.parser.strip(&trimmed, self.thought_apart)
+        } else if self.thought_apart {
             trim_js(&trimmed).to_string()
         } else {
-            self.parser.strip(&trimmed)
+            trim_js(&strip_thought(&trimmed)).to_string()
         };
         if cleaned.is_empty() || !self.is_continuation {
             return cleaned;
@@ -4306,12 +4556,6 @@ impl<'a> Turn<'a> {
         } else {
             cleaned
         }
-    }
-
-    /// The reasoning a reply carries back to the model with its call, when the model reasons natively.
-    fn kept_thinking(&self, pass: &Pass) -> Option<String> {
-        (self.prepared.native_thinking && !trim_js(&pass.thinking_text).is_empty())
-            .then(|| pass.thinking_text.clone())
     }
 
     fn tool_chars(&self) -> i64 {
@@ -4328,11 +4572,11 @@ impl<'a> Turn<'a> {
 
     /// `maybeCatchUpOnPlan`: the first pass tells the model the plan it has; later passes tell it only the user's edits.
     fn catch_up_on_plan(&mut self) {
-        let Some(live) = self.ports.host.get_plan().filter(|items| !items.is_empty()) else {
+        let Some(live) = self.ports.host.get_plan() else {
             return;
         };
         let seen = self.last_seen_plan.clone();
-        if seen.as_ref().is_some_and(|seen| same_plan(seen, &live)) {
+        if same_plan(seen.as_deref().unwrap_or_default(), &live) {
             return;
         }
         let text = match seen {
@@ -4433,7 +4677,15 @@ impl<'a> Turn<'a> {
             return;
         };
         if trim_js(&pass.current_thought).is_empty() {
-            self.steps.remove(index);
+            if pass.hidden_tokens == 0 {
+                self.steps.remove(index);
+                return;
+            }
+            let entry = &mut self.steps[index];
+            entry
+                .extra
+                .insert("hiddenTokens".into(), json!(pass.hidden_tokens));
+            entry.is_complete = Some(true);
             return;
         }
         let entry = &mut self.steps[index];
@@ -4874,12 +5126,6 @@ fn step_approval(
 
 fn non_empty(value: Option<&str>) -> bool {
     value.is_some_and(|text| !text.is_empty())
-}
-
-/// Whether the text carries a `<think>` or `</think>` tag, in any letter case.
-fn contains_think_tag(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("<think>") || lower.contains("</think>")
 }
 
 /// The first `units` UTF-16 code units, with a surrogate pair cut by the window left out.

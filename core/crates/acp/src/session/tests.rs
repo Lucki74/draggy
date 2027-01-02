@@ -40,6 +40,18 @@ fn acp_keeps_the_never_allow_rules_for_every_project() {
     );
 }
 
+fn first_turn(mode: PermissionMode) -> Turn {
+    Turn {
+        session_id: "s".to_owned(),
+        history: Vec::new(),
+        compaction: None,
+        prompt: message("user", "hi", 0),
+        model: "q".to_owned(),
+        mode,
+        grants: Vec::new(),
+    }
+}
+
 #[test]
 fn only_commands_outside_the_vm_ask_each_time() {
     let args: Vec<String> = ["acp", "-m", "q", "--mode", "yolo"]
@@ -54,13 +66,10 @@ fn only_commands_outside_the_vm_ask_each_time() {
             &options,
             "@p/q",
             true,
-            options.mode,
             &shared_specs(),
             Vec::new(),
             Path::new("/p"),
-            &[],
-            &message("user", "hi", 0),
-            Vec::new(),
+            &first_turn(options.mode),
             Vec::new(),
             in_vm.then_some(&[][..]),
         );
@@ -90,13 +99,10 @@ fn web_access_is_on_only_when_search_web_is_offered() {
             &options,
             "@p/q",
             true,
-            options.mode,
             &offered,
             Vec::new(),
             Path::new("/p"),
-            &[],
-            &message("user", "hi", 0),
-            Vec::new(),
+            &first_turn(options.mode),
             Vec::new(),
             None,
         );
@@ -123,13 +129,10 @@ fn only_commands_in_the_vm_follow_the_network_flag() {
             &options,
             "@p/q",
             true,
-            options.mode,
             &shared_specs(),
             Vec::new(),
             Path::new("/p"),
-            &[],
-            &message("user", "hi", 0),
-            Vec::new(),
+            &first_turn(options.mode),
             Vec::new(),
             in_vm.then_some(&[][..]),
         );
@@ -164,13 +167,10 @@ fn on_macos_the_prompt_says_where_commands_run_as_the_app_does() {
         &options,
         "@p/q",
         true,
-        options.mode,
         &shared_specs(),
         Vec::new(),
         Path::new("/p"),
-        &[],
-        &message("user", "hi", 0),
-        Vec::new(),
+        &first_turn(options.mode),
         Vec::new(),
         None,
     );
@@ -182,6 +182,7 @@ fn on_macos_the_prompt_says_where_commands_run_as_the_app_does() {
             native_tools: true,
             native_thinking: false,
             profile: Some(PromptProfile::Full),
+            scene_example: false,
             no_limits: false,
         },
         environment: &environment,
@@ -240,13 +241,10 @@ fn in_the_vm_the_prompt_names_the_tier_tools_as_the_app_does() {
         &options,
         "@p/q",
         true,
-        options.mode,
         &shared_specs(),
         Vec::new(),
         Path::new("/p"),
-        &[],
-        &message("user", "hi", 0),
-        Vec::new(),
+        &first_turn(options.mode),
         Vec::new(),
         Some(&tools),
     );
@@ -256,6 +254,7 @@ fn in_the_vm_the_prompt_names_the_tier_tools_as_the_app_does() {
             native_tools: true,
             native_thinking: false,
             profile: Some(PromptProfile::Full),
+            scene_example: false,
             no_limits: false,
         },
         environment: &request.environment,
@@ -291,6 +290,19 @@ fn the_first_stop_wins() {
 }
 
 #[test]
+fn the_time_limit_goes_on_after_a_question() {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let halt = Arc::new(Halt::new());
+    let timed = Arc::clone(&halt);
+    let timer = runtime.spawn(async move { timed.stop_after(Duration::from_millis(400)).await });
+    halt.while_asking(|| std::thread::sleep(Duration::from_millis(600)));
+    assert_eq!(halt.reason(), None);
+    runtime.block_on(timer).expect("the timer ends");
+    assert_eq!(halt.reason(), Some(Outcome::Timeout));
+    assert!(halt.started.elapsed() >= Duration::from_secs(1));
+}
+
+#[test]
 fn the_date_is_iso() {
     let (date, now) = utc_now();
     assert_eq!(date.len(), 10);
@@ -303,7 +315,7 @@ fn supports_vision_follows_catalog_patterns_and_defaults_to_true() {
     assert!(supports_vision(None, "local-model"));
     let catalog = draggy_providers::catalog::Catalog::bundled();
     let entry = catalog.find("deepseek").expect("deepseek catalog entry");
-    assert!(!supports_vision(Some(entry), "deepseek-chat"));
+    assert!(!supports_vision(Some(entry), "deepseek-v4-pro"));
     let openai = catalog.find("openai").expect("openai catalog entry");
     assert!(supports_vision(Some(openai), "gpt-4o"));
     assert!(supports_vision(Some(openai), "unlisted-custom-model"));
@@ -312,4 +324,28 @@ fn supports_vision_follows_catalog_patterns_and_defaults_to_true() {
         catalog.find("openrouter"),
         "anthropic/claude-sonnet-4"
     ));
+}
+
+#[test]
+fn skill_switches_that_cannot_be_read_turn_no_skill_on() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    assert_eq!(skill_switches(dir.path()), BTreeMap::new());
+    let db = draggy_storage::Storage::open(dir.path()).expect("open");
+    let all_off = BTreeMap::from([("*".to_owned(), false)]);
+
+    db.set_value("skillsEnabled", r#"{"careful":false}"#)
+        .expect("saved");
+    let saved = BTreeMap::from([("careful".to_owned(), false)]);
+    assert_eq!(skill_switches(dir.path()), saved);
+
+    db.set_value("skillsEnabled", r#"{"careful":fal"#)
+        .expect("damaged");
+    assert_eq!(skill_switches(dir.path()), all_off);
+
+    drop(db);
+    for file in ["draggy.db-wal", "draggy.db-shm"] {
+        let _ = std::fs::remove_file(dir.path().join(file));
+    }
+    std::fs::write(dir.path().join("draggy.db"), "not a database").expect("broken");
+    assert_eq!(skill_switches(dir.path()), all_off);
 }

@@ -27,11 +27,11 @@ Draggy n'a pas de compte et n'envoie aucune télémétrie. Les requêtes qu'il f
 | La connexion avec ChatGPT ou Claude | OpenAI ou Anthropic, par l'outil ou le protocole de ce fournisseur |
 | Claude Code, au démarrage d'une connexion Claude | L'API d'Anthropic, une requête de démarrage |
 | L'utilisation d'un forfait Claude ou ChatGPT connecté | Anthropic ou OpenAI, par l'outil de ce fournisseur, quand le forfait est affiché |
-| Les icônes des modèles dans Statistiques | Hugging Face, l'avatar de l'organisation d'un modèle local quand aucune icône de famille ne correspond, gardé sur le disque pour chaque organisation |
+| Les icônes des modèles dans Utilisation et coûts | Hugging Face, l'avatar de l'organisation d'un modèle local quand aucune icône de famille ne correspond, gardé sur le disque pour chaque organisation |
 | La liste des fournisseurs | draggy.org, au plus une fois par jour, une fois un fournisseur cloud activé |
 | L'agent browser sur macOS et Linux | Google (storage.googleapis.com), le téléchargement de Chrome for Testing, après votre accord |
 | Les outils GitHub | api.github.com pour les pull requests, issues et CI |
-| Approbations intelligentes | Hugging Face pour le modèle de risque, et GitHub pour ONNX Runtime, après votre accord |
+| Le mode Intelligent | Hugging Face pour le modèle de risque, et GitHub pour ONNX Runtime, après votre accord |
 | Sans limites | GitHub (uv et llama.cpp), PyPI et Hugging Face, quand vous créez un modèle sur votre ordinateur |
 | Commandes dans Docker | Docker Hub, l'image Debian, après votre accord |
 | Accès à distance | relay.draggy.org, ou le relais que vous indiquez, tant que l'accès à distance est activé et qu'une association est en cours ou qu'un appareil est associé. Il transmet des messages chiffrés qu'il ne peut pas lire |
@@ -46,7 +46,7 @@ Le tableau liste les requêtes faites par Draggy. Le blocage des publicités res
 | macOS | `~/Library/Application Support/Draggy` |
 | Linux | `$XDG_DATA_HOME/Draggy`, ou `~/.local/share/Draggy` si cette variable n'est pas définie |
 
-Dedans : `draggy.db` pour les conversations et les paramètres, `library.db` pour l'index des documents, `secrets.bin` pour les clés des fournisseurs et les identifiants d'extensions chiffrés (avec la clé dans `secrets.key` sur macOS et dans le trousseau du système sur Linux), les dossiers de connexion ChatGPT et Claude, et des dossiers pour les fichiers créés, les dossiers de chat (`chats`), les exécutions de code, les modèles vocaux et les serveurs installés.
+Dedans : `draggy.db` pour les conversations et les paramètres, `library.db` pour l'index des documents, `secrets.bin` pour les clés des fournisseurs et les identifiants d'extensions chiffrés (avec la clé dans `secrets.key` sur macOS et dans le trousseau du système sur Linux), les dossiers de connexion ChatGPT et Claude, et des dossiers pour les fichiers créés, les dossiers de chat (`chats`), les copies des fichiers des projets de Chat (`project-files`), les exécutions de code, les modèles vocaux et les serveurs installés.
 
 Les données des versions de l'ère Electron sont transférées dans ce dossier au premier lancement, y compris l'ancien dossier `localai`. Copiez le dossier pour sauvegarder ou changer de machine, Draggy fermé. Supprimez-le pour repartir de zéro. Les identifiants de `secrets.bin` sont liés à cette machine et à ce compte : il faudra les ressaisir ailleurs.
 

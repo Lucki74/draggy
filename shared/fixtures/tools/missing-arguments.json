@@ -1,0 +1,209 @@
+{
+  "area": "tools",
+  "description": "Which required arguments of a call count as missing, asked before the tool runs. Input: the tool and the arguments the model sent. Expected: missing, in the order the tool lists them. Absent and null are missing; an empty string is too, unless the tool says that the argument may be empty.",
+  "cases": [
+    {
+      "name": "an edit may delete its text",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "a.ts",
+          "find": "debugger;\n",
+          "replace": ""
+        }
+      },
+      "expected": {
+        "missing": []
+      }
+    },
+    {
+      "name": "an edit without its new text",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "a.ts",
+          "find": "debugger;\n"
+        }
+      },
+      "expected": {
+        "missing": [
+          "replace"
+        ]
+      }
+    },
+    {
+      "name": "an edit whose new text is null",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "a.ts",
+          "find": "debugger;\n",
+          "replace": null
+        }
+      },
+      "expected": {
+        "missing": [
+          "replace"
+        ]
+      }
+    },
+    {
+      "name": "an edit needs text to find",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "a.ts",
+          "find": "",
+          "replace": ""
+        }
+      },
+      "expected": {
+        "missing": [
+          "find"
+        ]
+      }
+    },
+    {
+      "name": "an edit needs a path",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "",
+          "find": "a",
+          "replace": "b"
+        }
+      },
+      "expected": {
+        "missing": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "a new file may be empty",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "pkg/__init__.py",
+          "content": ""
+        }
+      },
+      "expected": {
+        "missing": []
+      }
+    },
+    {
+      "name": "a new file without contents",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "pkg/__init__.py"
+        }
+      },
+      "expected": {
+        "missing": [
+          "content"
+        ]
+      }
+    },
+    {
+      "name": "a new file needs a path",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "",
+          "content": ""
+        }
+      },
+      "expected": {
+        "missing": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "a file for the user may be empty",
+      "input": {
+        "tool": "create_file",
+        "args": {
+          "filename": "empty.txt",
+          "content": ""
+        }
+      },
+      "expected": {
+        "missing": []
+      }
+    },
+    {
+      "name": "a file for the user needs a name",
+      "input": {
+        "tool": "create_file",
+        "args": {
+          "filename": "",
+          "content": ""
+        }
+      },
+      "expected": {
+        "missing": [
+          "filename"
+        ]
+      }
+    },
+    {
+      "name": "a read needs a path",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": ""
+        }
+      },
+      "expected": {
+        "missing": [
+          "path"
+        ]
+      }
+    },
+    {
+      "name": "a command may not be empty",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": ""
+        }
+      },
+      "expected": {
+        "missing": [
+          "command"
+        ]
+      }
+    },
+    {
+      "name": "a search needs its query",
+      "input": {
+        "tool": "search_web",
+        "args": {
+          "query": ""
+        }
+      },
+      "expected": {
+        "missing": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "zero and false are values",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "a.ts",
+          "find": 0,
+          "replace": false
+        }
+      },
+      "expected": {
+        "missing": []
+      }
+    }
+  ]
+}

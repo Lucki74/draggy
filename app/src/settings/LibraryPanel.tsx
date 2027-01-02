@@ -5,11 +5,10 @@ import { fill } from "../onboarding/text";
 import { baseName } from "../files/tree";
 import PullProgress from "./PullProgress";
 import { ProgressLine } from "../ui/ProgressLine";
-import { installedMatch, isEmbedModel, planEmbedModel } from "../embedModel";
-import { isActivePull, type ModelManager } from "./useModelManager";
-import type { LibraryProgress, LibrarySource } from "../types";
+import { useFolderIndex } from "./useFolderIndex";
+import type { ModelManager } from "./useModelManager";
+import type { LibrarySource } from "../types";
 import { swallowed } from "../logger";
-import { backendError } from "../backendErrors";
 
 interface LibraryPanelProps {
   /** Whose folders these are: Chat's, or one project's. Neither sees the other's. */
@@ -25,8 +24,6 @@ interface LibraryPanelProps {
 export default function LibraryPanel({ workspaceId, manager, embedModel, onChange, t }: LibraryPanelProps) {
   const [sources, setSources] = useState<LibrarySource[]>([]);
   const [confirmingSource, setConfirmingSource] = useState<LibrarySource | null>(null);
-  const [progress, setProgress] = useState<LibraryProgress | null>(null);
-  const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
 
   const api = window.draggy?.library;
@@ -42,10 +39,8 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
       })
       .catch(swallowed("settings", "the main process already logged this call"));
 
-    const stop = api.onProgress(setProgress);
     return () => {
       current = false;
-      stop?.();
     };
   }, [api, workspaceId, revision]);
 
@@ -53,38 +48,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
     setRevision((count) => count + 1);
     onChange?.();
   }, [onChange]);
-
-  const resolveModel = async (): Promise<string | null> => {
-    const plan = planEmbedModel({
-      override: embedModel,
-      installed: manager.installed.map((entry) => entry.name),
-      vram: manager.vram,
-    });
-    if (!plan.download) return plan.model;
-    if (!(await manager.startPull(plan.download.reference, { immediate: true }))) return null;
-
-    // The file keeps the name the repository gave it, so it is looked up again once it has landed.
-    const files = (await window.draggy?.gguf?.listModels()) ?? [];
-    return installedMatch(plan.download.model, files.map((file) => file.filename));
-  };
-
-  const index = async (path: string) => {
-    if (!api) return;
-
-    setError("");
-    const model = await resolveModel();
-    if (!model) {
-      setError(manager.error || t("embedModelFailed"));
-      return;
-    }
-
-    setProgress({ phase: "indexing", current: 0, total: 0, file: "" });
-    const result = await api.index(path, model, workspaceId);
-    setProgress(null);
-
-    if (!result?.success) setError(backendError(result?.error) || t("indexingFailed"));
-    changed();
-  };
+  const { index, progress, error, failed, pull: embedPull } = useFolderIndex({ workspaceId, manager, embedModel, onIndexed: changed, t });
 
   const addFolder = async () => {
     const picked = await api?.pickFolder();
@@ -98,8 +62,6 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
 
   if (!api) return null;
 
-  // A chat model downloading on the Models tab shares this manager and must not take over here.
-  const embedPull = manager.pulls.find((pull) => isActivePull(pull) && isEmbedModel(pull.name, embedModel));
   const isEmbedPull = Boolean(embedPull);
 
   const indexed = progress && progress.total > 0 ? progress.current / progress.total : undefined;
@@ -179,6 +141,12 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
           <Icon name="folder-simple-plus" size={16} />
           {t("addFolder")}
         </Button>
+      )}
+
+      {failed && (
+        <p role="status" className="text-[0.8125rem] text-text-secondary">
+          {fill(t("libraryFilesFailed"), failed)}
+        </p>
       )}
 
       {error && (

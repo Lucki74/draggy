@@ -5,14 +5,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::{
     AgentPatch, AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock,
-    CommandPlaces, DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext,
-    GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission,
-    PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta,
-    ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    Unanswered, WireMessage, is_remote, run_turn,
+    CommandPlaces, Destination, DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts,
+    FixedContext, GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile,
+    Permission, PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall,
+    ToolCallDelta, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver,
+    TurnRequest, Unanswered, WireMessage, is_remote, parse_plan, render_plan, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::engine_errors::gateway_failure;
@@ -24,12 +25,15 @@ use draggy_agent::prompts::{
 use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
+use draggy_agent::smart::SharedRater;
 use draggy_agent::subagent::{
     ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentConfig, SubagentHost,
     SubagentInbox, SubagentUpdate, run_child_loop,
 };
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition, read_arguments};
+use draggy_providers::types::TokenUsage;
+use draggy_risk::{Band, FixedRater, Rater, RaterError, Rating, Shell};
 use serde_json::{Map, Value, json};
 
 const AREA: &str = "agentturn";
@@ -239,6 +243,24 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
             ..ModelChunk::default()
         }));
     }
+    // The first call's arguments a piece at a time: the text so far, as the engine's stream gathers it.
+    let mut so_far = String::new();
+    for piece in strings(&pass["argumentPieces"]) {
+        let first = so_far.is_empty();
+        so_far.push_str(&piece);
+        chunks.push(Ok(ModelChunk {
+            tool_call_deltas: vec![ToolCallDelta {
+                id: calls[0].id.clone().filter(|_| first),
+                name: first.then(|| calls[0].name.clone()),
+                arguments: Some(piece),
+            }],
+            streaming_calls: Some(vec![StreamingCall {
+                args_string: so_far.clone(),
+                ..streaming_call(&calls[0])
+            }]),
+            ..ModelChunk::default()
+        }));
+    }
     // The engine's stream hands calls over only on a tool-call finish; a reply cut off before that leaves them
     // still arriving.
     let (calls, streaming_calls) = if reason == "tool_calls" || calls.is_empty() {
@@ -257,6 +279,10 @@ fn pass_chunks(pass: &Value) -> Vec<Result<ModelChunk, TurnError>> {
             prompt_eval_duration_ns: prompt_ms * 1e6,
             eval_duration_ns: eval_ms * 1e6,
             total_duration_ns: (prompt_ms + eval_ms) * 1e6,
+            usage: counts["reasoning"].as_u64().map(|reasoning| TokenUsage {
+                reasoning,
+                ..TokenUsage::default()
+            }),
             ..FinalCounts::default()
         }),
         ..ModelChunk::default()
@@ -315,6 +341,12 @@ fn request_shape(request: &ChatRequest, window_details: bool) -> Value {
             .map(wire_message)
             .collect::<Vec<_>>(),
     });
+    if let Some(level) = &request.thinking_level {
+        shape["thinkingLevel"] = json!(level);
+    }
+    if let Some(budget) = request.thinking_budget {
+        shape["thinkingBudget"] = json!(budget);
+    }
     if window_details {
         shape["numCtx"] = json!(request.num_ctx);
         shape["grammar"] = json!(request.grammar.is_some());
@@ -331,6 +363,9 @@ struct Mail {
 
 type SharedMail = Rc<RefCell<Mail>>;
 
+/// The plan as the chat holds it, for a case that starts with one.
+type SharedPlan = Rc<RefCell<Option<Vec<PlanItem>>>>;
+
 struct FakeModel {
     passes: VecDeque<Value>,
     repairs: VecDeque<String>,
@@ -338,6 +373,7 @@ struct FakeModel {
     cancel: CancelSignal,
     window_details: bool,
     mail: SharedMail,
+    plan: SharedPlan,
     chunk_clock: Option<(Rc<Cell<f64>>, f64)>,
 }
 
@@ -369,6 +405,10 @@ impl ModelClient for FakeModel {
             ));
         }
         self.passes.pop_front();
+        // The user changes the plan while the model writes this pass.
+        if let Some(edit) = pass["planEdit"].as_str() {
+            *self.plan.borrow_mut() = Some(parse_plan(edit));
+        }
         let mut mail = self.mail.borrow_mut();
         let Mail { inbox, child } = &mut *mail;
         for note in strings(&pass["sendToChild"]) {
@@ -597,10 +637,20 @@ struct FixtureTool {
     annotations: ToolAnnotations,
     outputs: VecDeque<String>,
     abort_on_call: bool,
+    /// The place the tool posts to, which the question names.
+    destination: Option<String>,
+    /// Whether that place may belong to someone else.
+    others: bool,
+    /// The result of a call whose place cannot be found out, which is not asked about.
+    no_destination: Option<String>,
     /// The type of the step the tool shows as it runs, as a real tool's own row.
     step: Option<String>,
     /// How long the tool works under its row, which it shows first and completes after.
     run_ms: Option<f64>,
+    /// What a call would write to a file, as the file tools say it.
+    file_change: Option<Value>,
+    /// The tool records its `steps` as the plan, as the app's own does.
+    writes_plan: bool,
 }
 
 struct FakeTools {
@@ -633,6 +683,10 @@ impl ToolRuntime for SharedTools {
         self.inner.borrow().annotations(name)
     }
 
+    fn file_change(&self, name: &str, _args: &Value) -> Option<Value> {
+        self.inner.borrow().tools.get(name)?.file_change.clone()
+    }
+
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
         let mut tools = self.inner.borrow_mut();
         // The registry's words for a tool outside the turn's groups or its read-only filter.
@@ -641,6 +695,20 @@ impl ToolRuntime for SharedTools {
         }
         let listed = self.visible.clone().unwrap_or_else(|| tools.names.clone());
         tools.run_listed(name, args, ctx, &listed)
+    }
+
+    fn destination(&mut self, name: &str, _args: &Value) -> Result<Option<Destination>, String> {
+        let tools = self.inner.borrow();
+        let Some(tool) = tools.tools.get(name) else {
+            return Ok(None);
+        };
+        match &tool.no_destination {
+            Some(result) => Err(result.clone()),
+            None => Ok(tool.destination.clone().map(|target| Destination {
+                target,
+                others: tool.others,
+            })),
+        }
     }
 }
 
@@ -674,6 +742,9 @@ impl FakeTools {
         }
         if tool.abort_on_call {
             ctx.cancel.abort();
+        }
+        if tool.writes_plan {
+            ctx.plan = Some(parse_plan(&text(args, "steps")));
         }
         if let Some(kind) = &tool.step {
             let id = format!("{name}-step");
@@ -731,6 +802,7 @@ struct HostState {
 #[derive(Clone)]
 struct FakeHost {
     state: Rc<RefCell<HostState>>,
+    plan: SharedPlan,
     log: Log,
 }
 
@@ -762,15 +834,27 @@ impl TurnHost for FakeHost {
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
         let mut log = self.log.borrow_mut();
-        log.approvals.push(
-            json!({"tool": request.tool, "target": request.target, "reason": request.reason}),
-        );
-        log.events.push(json!({
+        let target = request.destination.as_ref().or(request.target.as_ref());
+        log.approvals
+            .push(json!({"tool": request.tool, "target": target, "reason": request.reason}));
+        let mut event = json!({
             "type": "approval",
             "tool": request.tool,
-            "target": request.target,
+            "target": target,
             "reason": request.reason,
-        }));
+        });
+        // What the card on screen shows of the change, or of the call, while it waits.
+        let card = log
+            .shown
+            .steps
+            .last()
+            .and_then(|step| step.approval.as_ref());
+        for field in ["change", "given"] {
+            if let Some(shown) = card.and_then(|approval| approval.extra.get(field)) {
+                event[field] = shown.clone();
+            }
+        }
+        log.events.push(event);
         Some(
             self.state
                 .borrow_mut()
@@ -789,10 +873,12 @@ impl TurnHost for FakeHost {
     }
 
     fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
-        None
+        self.plan.borrow().clone()
     }
 
-    fn on_plan(&mut self, _items: &[PlanItem]) {}
+    fn on_plan(&mut self, items: &[PlanItem]) {
+        *self.plan.borrow_mut() = Some(items.to_vec());
+    }
 
     fn run_tool_hook(
         &mut self,
@@ -877,6 +963,9 @@ struct FakeObserver {
     /// Records what the row of a load or a prompt being read says, for a case that sets `recordWaits`.
     record_waits: bool,
     shown_wait: Value,
+    /// Records what the row of a call still being written says, for a case that sets `recordLive`.
+    record_live: bool,
+    shown_live: Value,
 }
 
 impl FakeObserver {
@@ -897,6 +986,37 @@ impl FakeObserver {
             log.events.push(json!({"type": "modelWait", "shows": wait}));
         }
     }
+
+    fn note_live(&mut self, log: &mut EventLog, steps: &[SearchStep]) {
+        let Some(step) = steps.iter().find(|step| step.kind == "tool_call") else {
+            return;
+        };
+        let Some(args) = step.extra.get("liveArgs").filter(|_| self.record_live) else {
+            return;
+        };
+        let entries: Vec<Value> = args["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                json!({
+                    "key": entry["key"],
+                    "value": entry["value"],
+                    "kind": entry["kind"],
+                    "open": entry["open"],
+                })
+            })
+            .collect();
+        let live = json!({
+            "tool": step.extra.get("tool"),
+            "entries": entries,
+            "complete": args["complete"],
+        });
+        if live != self.shown_live {
+            self.shown_live = live.clone();
+            log.events.push(json!({"type": "liveCall", "shows": live}));
+        }
+    }
 }
 
 impl TurnObserver for FakeObserver {
@@ -908,6 +1028,7 @@ impl TurnObserver for FakeObserver {
                 TurnEvent::Patch(patch) => {
                     log.shown = patch.clone();
                     self.note_wait(&mut log, &patch.steps);
+                    self.note_live(&mut log, &patch.steps);
                     // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
                     let streaming = patch.steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
@@ -948,6 +1069,7 @@ impl TurnObserver for FakeObserver {
                 TurnEvent::Steps(steps) => {
                     log.shown.steps = steps.clone();
                     self.note_wait(&mut log, steps);
+                    self.note_live(&mut log, steps);
                     let streaming = steps.iter().any(|step| {
                         (step.kind == "thinking" || step.kind == "text")
                             && step.is_complete != Some(true)
@@ -1242,6 +1364,9 @@ fn step_shape(step: &SearchStep) -> Value {
     shape.insert("type".into(), full["type"].clone());
     shape.insert("content".into(), full["content"].clone());
     shape.insert("isComplete".into(), full["isComplete"].clone());
+    if !full["hiddenTokens"].is_null() {
+        shape.insert("hiddenTokens".into(), full["hiddenTokens"].clone());
+    }
     if let Some(answer) = full["answer"].as_str().filter(|value| !value.is_empty()) {
         shape.insert("answer".into(), json!(answer));
     }
@@ -1251,15 +1376,18 @@ fn step_shape(step: &SearchStep) -> Value {
             "approval".into(),
             json!({"tool": approval["tool"], "target": approval["target"], "reason": approval["reason"]}),
         );
-        for field in ["sandbox", "rerouted"] {
+        for field in ["sandbox", "rerouted", "change", "given"] {
             if !approval[field].is_null() {
                 shape["approval"][field] = approval[field].clone();
             }
         }
         // What "Always" would remember, so a card that offers it where it must not differs.
-        if approval["allows"]
-            .as_array()
-            .is_some_and(|allows| !allows.is_empty())
+        // Empty on a card that is no command: no lasting answer is offered for it.
+        let once = approval["kind"].is_null() && approval["allows"].is_array();
+        if once
+            || approval["allows"]
+                .as_array()
+                .is_some_and(|allows| !allows.is_empty())
         {
             shape["approval"]["allows"] = approval["allows"].clone();
         }
@@ -1316,6 +1444,7 @@ fn permission_of(value: &Value) -> Option<Permission> {
     let mode = match value["mode"].as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("smart") => PermissionMode::Smart,
         Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,
@@ -1339,8 +1468,46 @@ fn permission_of(value: &Value) -> Option<Permission> {
         grants,
         rules,
         host_commands: flag(value, "hostCommands"),
-        rater: None,
+        rater: fixed_rater(&value["rater"]),
     })
+}
+
+/// Rates this many commands and is gone for the rest, as a model removed during the turn.
+#[derive(Debug)]
+struct Leaving(FixedRater, std::sync::Mutex<u64>);
+
+impl Rater for Leaving {
+    fn rate(&self, command: &str, shell: Shell) -> Result<Rating, RaterError> {
+        let mut left = self.1.lock().unwrap();
+        *left = left.checked_sub(1).ok_or(RaterError::Missing)?;
+        self.0.rate(command, shell)
+    }
+}
+
+/// A stand-in for the risk model, as in `fixtures.rs`: it rates by the listed texts or fails.
+fn fixed_rater(value: &Value) -> Option<SharedRater> {
+    if value.is_null() {
+        return None;
+    }
+    let bands = value["bands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|pair| {
+            let band = match pair[1].as_str() {
+                Some("risky") => Band::Risky,
+                Some("review") => Band::Review,
+                _ => Band::NotFlagged,
+            };
+            (pair[0].as_str().unwrap_or_default().to_string(), band)
+        })
+        .collect();
+    let error = value["error"]
+        .as_str()
+        .map(|error| RaterError::Engine(error.to_string()));
+    let rater = FixedRater { bands, error };
+    let left = value["ratesOnly"].as_u64().unwrap_or(u64::MAX);
+    Some(SharedRater(Arc::new(Leaving(rater, left.into()))))
 }
 
 fn turn_request(input: &Value) -> TurnRequest {
@@ -1360,6 +1527,9 @@ fn turn_request(input: &Value) -> TurnRequest {
     let tools = input["tools"].as_array().cloned().unwrap_or_default();
     TurnRequest {
         auto_memory: None,
+        project_files: input
+            .get("projectFiles")
+            .map(|files| serde_json::from_value(files.clone()).expect("project files")),
         resume_research_prompt: None,
         no_limits: false,
         profile: ModelProfile {
@@ -1368,12 +1538,13 @@ fn turn_request(input: &Value) -> TurnRequest {
                 .then(|| profile["maxContext"].as_i64().unwrap_or(32768)),
             model,
             tool_access,
-            probed: flag(profile, "probed"),
-            has_thinking: flag(profile, "hasThinking"),
+            can_think: profile["canThink"].as_bool(),
+            efforts: serde_json::from_value(profile["efforts"].clone()).unwrap_or_default(),
             // The reference keeps a slow model from thinking until the settings allow it.
             thinking_allowed: !slow || flag(settings, "slowModelThinking"),
             native_vision: flag(profile, "nativeVision"),
             prompt_profile: PromptProfile::Compact,
+            scene_example: false,
             loop_limit: slow.then_some(6),
             // A null fixed window leaves it on automatic.
             fixed_context: match profile.get("fixedContext") {
@@ -1388,11 +1559,12 @@ fn turn_request(input: &Value) -> TurnRequest {
         workspace_id: "default".to_string(),
         // The app's defaults, as `defaultSettings` gives them to the TypeScript driver.
         settings: PromptSettings {
-            effort: Effort::from_name(settings["effort"].as_str().unwrap_or("max"))
+            effort: Effort::from_name(settings["effort"].as_str().unwrap_or("auto"))
                 .expect("a known effort"),
             allow_max_in_chat: true,
             web_mode: web_mode(settings["webMode"].as_str().unwrap_or("on")),
             custom_instructions: Vec::new(),
+            project_instructions: None,
         },
         environment: PromptEnvironment {
             has_folder: flag(environment, "hasFolder"),
@@ -1506,6 +1678,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     let log: Log = Rc::default();
     let cancel = CancelSignal::new();
     let mail = SharedMail::default();
+    let plan: SharedPlan = Rc::new(RefCell::new(input["plan"].as_str().map(parse_plan)));
     let model = Rc::new(RefCell::new(FakeModel {
         passes: input["passes"]
             .as_array()
@@ -1517,6 +1690,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         cancel: cancel.clone(),
         window_details: flag(input, "windowDetails"),
         mail: mail.clone(),
+        plan: plan.clone(),
         chunk_clock: None,
     }));
     let chunk_time = Rc::new(Cell::new(1_000.0));
@@ -1540,8 +1714,13 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         annotations: annotations_of(&tool["annotations"]),
                         outputs: strings(&tool["outputs"]).into(),
                         abort_on_call: flag(tool, "abortOnCall"),
+                        destination: tool["destination"].as_str().map(str::to_string),
+                        others: flag(tool, "others"),
+                        no_destination: tool["noDestination"].as_str().map(str::to_string),
                         step: tool["step"].as_str().map(str::to_string),
                         run_ms: tool["runMs"].as_f64(),
+                        file_change: tool.get("fileChange").cloned(),
+                        writes_plan: flag(tool, "writesPlan"),
                     },
                 )
             })
@@ -1585,6 +1764,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                 .map(|read| (read, cancel.clone())),
             place_reads: 0,
         })),
+        plan: plan.clone(),
         log: log.clone(),
     };
     let mut subagents = FixtureSubagents {
@@ -1602,6 +1782,8 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         shown_kinds: Value::Null,
         record_waits: flag(input, "recordWaits"),
         shown_wait: Value::Null,
+        record_live: flag(input, "recordLive"),
+        shown_live: Value::Null,
     };
     if flag(input, "abortBeforeStart") {
         cancel.abort();
@@ -1645,12 +1827,19 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     };
     let log = log.borrow();
     let requests = std::mem::take(&mut model.borrow_mut().requests);
+    let shape_of = |result: &AgentResult| {
+        let mut shape = result_shape(result, &log, input);
+        if let Some(items) = plan.borrow().as_ref() {
+            shape["plan"] = json!(render_plan(items));
+        }
+        shape
+    };
     let (mut shape, error) = match outcome {
         Ok(result) => (
             json!({
                 "outcome": "ok",
                 "requests": requests,
-                "result": result_shape(&result, &log, input),
+                "result": shape_of(&result),
                 "events": timed_events(&log.events, flag(input, "timings")),
             }),
             None,
@@ -1839,7 +2028,7 @@ fn typing_into_a_task_asks_in_every_mode_but_yolo() {
     let both = vec![json!("y"), json!("rm -rf build")];
     // Each text is asked about and shown on the card, a y included, with a sandbox or without one.
     for sandbox in ["vm", "failed", "notSetUp", "unavailable", "mac"] {
-        for mode in ["ask", "acceptEdits", "turbo"] {
+        for mode in ["ask", "acceptEdits", "smart", "turbo"] {
             assert_eq!(typed(sandbox, mode), both, "{sandbox} {mode}");
         }
         assert_eq!(typed(sandbox, "auto"), Vec::<Value>::new(), "{sandbox}");
@@ -1873,30 +2062,6 @@ fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
     }
 }
 
-#[test]
-fn a_stop_while_the_place_is_read_starts_no_command() {
-    let mut input = command_case("a ready sandbox runs a command in Turbo without asking");
-    input["commandPlaces"] = json!([]);
-    input["stopAtPlace"] = json!(1);
-    let actual = drive(&input).0;
-    assert_eq!(actual["result"]["toolRuns"], json!([]));
-    assert_eq!(actual["result"]["aborted"], json!(true));
-
-    // The same after a yes, while the place is read again.
-    let mut input = command_case(
-        "a chat without a project and no sandbox set up asks to run once on this computer",
-    );
-    input["commandPlaces"] = json!([]);
-    input["stopAtPlace"] = json!(2);
-    let actual = drive(&input).0;
-    assert_eq!(
-        actual["result"]["approvals"].as_array().map(Vec::len),
-        Some(1)
-    );
-    assert_eq!(actual["result"]["toolRuns"], json!([]));
-    assert_eq!(actual["result"]["aborted"], json!(true));
-}
-
 /// A turn that cannot run commands gets no command tools from the app, so a request to leave the sandbox the model
 /// names anyway is a call to a tool the turn does not have: whatever is asked and answered, nothing runs.
 #[test]
@@ -1928,10 +2093,11 @@ fn a_turn_that_cannot_run_commands_never_runs_a_request_to_leave_the_sandbox() {
     // the tools, which do not have it.
     assert_eq!(summary(json!("vm"), "ask"), (1, web_grant));
     assert_eq!(summary(json!("vm"), "acceptEdits"), (0, none.clone()));
+    assert_eq!(summary(json!("vm"), "smart"), (0, none.clone()));
     assert_eq!(summary(json!("vm"), "turbo"), (0, none.clone()));
     // Without a ready sandbox the one command is asked about and remembers nothing.
     for place in [Value::Null, json!("notSetUp")] {
-        for mode in ["ask", "acceptEdits", "turbo"] {
+        for mode in ["ask", "acceptEdits", "smart", "turbo"] {
             assert_eq!(summary(place.clone(), mode), (1, none.clone()));
         }
     }

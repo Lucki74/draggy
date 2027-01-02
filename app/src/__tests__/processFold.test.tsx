@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ProcessFold from "../chat/ProcessFold";
 import Rail, { type RailEntry } from "../chat/Rail";
-import { processFoldLength } from "../chat/workSummary";
+import TurnTime from "../chat/TurnTime";
+import { stepIcon } from "../chat/workSummary";
+import type { TranscriptView } from "../chat/transcriptView";
 import type { SearchStep } from "../types";
 
 afterEach(cleanup);
@@ -16,32 +18,11 @@ const step = (id: string, type: SearchStep["type"], extra: Partial<SearchStep> =
   ...extra,
 });
 
-describe("processFoldLength", () => {
-  it("folds reasoning, work and finished prose but not prose still being written", () => {
-    const head = [[step("a", "thinking")], [step("b", "reading"), step("c", "searching")], [step("d", "text")], [step("e", "command")]];
-    expect(processFoldLength([...head, [step("f", "text")]])).toBe(5);
-    expect(processFoldLength([...head, [step("f", "text", { isComplete: false })]])).toBe(4);
-  });
-
-  it("stops at an unanswered approval or a question, and folds an error with the work", () => {
-    const work = [step("a", "reading"), step("b", "searching")];
-    expect(processFoldLength([work, [step("p", "approval")], work])).toBe(1);
-    expect(processFoldLength([work, [step("e", "error")], work])).toBe(3);
-    expect(processFoldLength([[step("q", "question")], work])).toBe(0);
-  });
-
-  it("leaves a turn with no steps alone", () => {
-    expect(processFoldLength([])).toBe(0);
-  });
-
-  it("folds every step of a turn that has no final prose", () => {
-    expect(processFoldLength([[step("a", "reading")], [step("b", "thinking")]])).toBe(2);
-  });
-});
-
 const words: Record<string, string> = {
   working: "Working",
-  workedFor: "Worked {time}",
+  workingFor: "Working for {time}",
+  workedFor: "Worked for {time}",
+  thoughtFor: "Thought for",
   workRead_one: "Read {n} file",
   workRead_other: "Read {n} files",
   workFailed_one: "{n} failed",
@@ -50,69 +31,131 @@ const words: Record<string, string> = {
   earlierSteps_other: "{n} earlier steps",
 };
 const t = (key: string) => words[key] ?? key;
-const entry = (key: string, state: RailEntry["state"] = "done"): RailEntry => ({ key, state, kind: "step", node: <p>{key}</p> });
+const entry = (key: string, state: RailEntry["state"] = "done"): RailEntry => ({ key, state, node: <p>{key}</p> });
+
+describe("TurnTime", () => {
+  it("says how long the turn has run, then how long it took, and nothing when that is not known", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<TurnTime turnId="turn" running t={t} />);
+    expect(screen.getByText("Working")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(21_000));
+    expect(screen.getByText("Working for 21s")).toBeTruthy();
+    rerender(<TurnTime turnId="turn" running={false} durationMs={65_000} t={t} />);
+    expect(screen.getByText("Worked for 1m 05s")).toBeTruthy();
+    rerender(<TurnTime turnId="turn" running={false} t={t} />);
+    expect(screen.queryByTestId("process-time")).toBeNull();
+    vi.useRealTimers();
+  });
+});
 
 describe("ProcessFold", () => {
-  const steps = [step("a", "reading"), step("b", "reading")];
-  const entries = [entry("inner")];
+  const read = (id: string) => step(id, "reading");
+  const failed = (id: string) => step(id, "error");
+  const fold = (steps: SearchStep[], { live = false, view = "normal" as TranscriptView, waits = "" } = {}) => (
+    <ProcessFold steps={steps} entries={steps.map((one) => ({ ...entry(one.id), waits: one.id === waits }))} live={live} view={view} language="en" t={t} />
+  );
+  const rows = () => [...document.querySelectorAll(".rail-item")].map((row) => row.textContent);
 
-  it("is open and reads as working while the turn runs", () => {
-    render(<ProcessFold turnId="turn-live" steps={steps} entries={entries} live view="normal" language="en" t={t} />);
-    expect(screen.getByText("Working")).toBeTruthy();
-    expect(screen.getByText("inner")).toBeTruthy();
+  it("keeps finished steps on one line above the step it is on", () => {
+    const { rerender } = render(fold([read("a")], { live: true }));
+    expect(rows()).toEqual(["a"]);
+    rerender(fold([read("a"), read("b")], { live: true }));
+    expect(rows()).toEqual(["a", "b"]);
+    rerender(fold([read("a"), read("b"), read("c")], { live: true }));
+    expect(rows()).toEqual(["Read 2 files", "c"]);
+    rerender(fold([read("a"), read("b"), read("c")]));
+    expect(rows()).toEqual(["Read 3 files"]);
   });
 
-  it("folds under the summary once done and reopens in full on click", () => {
-    const { rerender } = render(<ProcessFold turnId="turn-done" steps={steps} entries={entries} live view="normal" language="en" t={t} />);
-    rerender(<ProcessFold turnId="turn-done" steps={steps} entries={entries} live={false} durationMs={9000} view="normal" language="en" t={t} />);
-    expect(screen.getByText("Worked 9s")).toBeTruthy();
-    expect(screen.getByText("Read 2 files")).toBeTruthy();
-    expect(screen.queryByText("inner")).toBeNull();
-    fireEvent.click(screen.getByRole("button"));
-    expect(screen.getByText("inner")).toBeTruthy();
+  it("lists every step on a click and folds them again on the next", () => {
+    render(fold([read("a"), read("b")]));
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(rows()).toEqual(["Read 2 files", "a", "b"]);
+    fireEvent.click(screen.getByRole("button", { expanded: true }));
+    expect(rows()).toEqual(["Read 2 files"]);
   });
 
-  it("reads as plain words for every mix of failed and finished steps, with a dot only between two parts", () => {
-    const failed = (id: string) => step(id, "error");
-    const header = (work: SearchStep[], durationMs?: number) => {
-      render(<ProcessFold turnId={`turn-${work.length}-${durationMs}`} steps={work} entries={entries} live={false} durationMs={durationMs} view="normal" language="en" t={t} />);
+  it("lists every step from the start in the thinking and verbose views", () => {
+    for (const view of ["thinking", "verbose"] as const) {
+      render(fold([read("a"), read("b")], { view }));
+      expect(rows()).toEqual(["Read 2 files", "a", "b"]);
+      cleanup();
+    }
+  });
+
+  it("keeps a step that waits for an answer in sight", () => {
+    render(fold([read("a"), read("b"), read("ask"), read("c")], { live: true, waits: "ask" }));
+    expect(rows()).toEqual(["Read 3 files", "ask", "c"]);
+  });
+
+  it("names what failed in red, with a dot only between two parts", () => {
+    const line = (steps: SearchStep[]) => {
+      render(fold(steps));
       const text = screen.getByRole("button").textContent;
+      expect(screen.getByText(/failed/).className).toContain("text-danger");
       cleanup();
       return text;
     };
-    expect(header([failed("a")])).toBe("1 failed");
-    expect(header([failed("a"), failed("b")])).toBe("2 failed");
-    expect(header([failed("a")], 9000)).toBe("Worked 9s·1 failed");
-    expect(header([step("r", "reading"), failed("a")])).toBe("Read 1 file·1 failed");
-    expect(header([step("r", "reading"), failed("a"), failed("b")], 9000)).toBe("Worked 9s·Read 1 file·2 failed");
+    expect(line([failed("a"), failed("b")])).toBe("2 failed");
+    expect(line([read("r"), failed("a")])).toBe("Read 1 file·1 failed");
   });
 
-  it("stays open once done in the thinking and verbose views", () => {
-    render(<ProcessFold turnId="turn-thinking" steps={steps} entries={entries} live={false} view="thinking" language="en" t={t} />);
-    expect(screen.getByText("inner")).toBeTruthy();
+  it("is the last thought when there was nothing but thoughts, and their time once open", () => {
+    render(fold([step("The counts first.", "thinking", { thoughtTime: 4 }), step("Then the rain.", "thinking", { thoughtTime: 5 })]));
+    expect(rows()).toEqual(["Then the rain.9s"]);
+    fireEvent.click(screen.getByRole("button"));
+    expect(rows()[0]).toBe("Thought for 9s");
   });
 
-  it("shows edit counts in the row only while the turn is folded", () => {
+  it("says what became of the last approval when that is all there is to sum up", () => {
+    const asked = (id: string, answer?: SearchStep["answer"]) => step(id, "approval", { answer, isComplete: Boolean(answer) });
+    const running = step("npm test", "command", { isComplete: false });
+    const line = (...steps: SearchStep[]) => {
+      render(fold([...steps, running], { live: true, view: "verbose" }));
+      const first = rows()[0];
+      cleanup();
+      return first;
+    };
+    expect(line(asked("a", "once"))).toBe("approvalAllowed");
+    expect(line(asked("a", "no"), asked("b", "task"))).toBe("approvalAllowed");
+    expect(line(asked("a", "once"), asked("b", "no"))).toBe("approvalDeclined");
+    expect(line(asked("a"))).toBe("approvalNeeded");
+  });
+
+  it("shows edit counts only while the steps are folded", () => {
     const edit = (id: string) => step(id, "edit_file", { before: "a\n", after: "b\n" });
-    render(<ProcessFold turnId="turn-edit" steps={[edit("a")]} entries={entries} live={false} view="normal" language="en" t={t} />);
-    expect(screen.getByText("+1")).toBeTruthy();
+    render(fold([edit("a"), edit("b")]));
+    expect(screen.getByText("+2")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { expanded: false }));
-    expect(screen.queryByText("+1")).toBeNull();
+    expect(screen.queryByText("+2")).toBeNull();
+  });
+});
+
+describe("a step's icon", () => {
+  it("follows what the step does, and is the same while its call is still being written", () => {
+    expect(stepIcon(step("a", "thinking"))).toBe("brain");
+    expect(stepIcon(step("a", "command"))).toBe("terminal");
+    expect(stepIcon(step("a", "tool_call", { tool: "run_command" }))).toBe("terminal");
+    expect(stepIcon(step("a", "reading"))).toBe("file-text");
+    expect(stepIcon(step("a", "reading", { url: "https://example.com" }))).toBe("globe-simple");
+    expect(stepIcon(step("a", "extension"))).toBe("gear-six");
+    expect(stepIcon(step("a", "approval", { answer: "once" }))).toBe("shield-check");
+    expect(stepIcon(step("a", "approval", { answer: "no" }))).toBe("shield-slash");
   });
 });
 
 describe("Rail", () => {
   const five = ["a", "b", "c", "d", "e"].map((key, index) => entry(key, index === 4 ? "live" : "done"));
 
-  it("keeps only the newest steps in focus and counts the rest", () => {
-    const { container } = render(<Rail entries={five} focus running t={t} />);
-    expect(container.querySelectorAll(".rail-gone")).toHaveLength(2);
-    fireEvent.click(screen.getByText("2 earlier steps"));
+  it("keeps only the newest step in focus and counts the rest", () => {
+    const { container } = render(<Rail entries={five} focus t={t} />);
+    expect(container.querySelectorAll(".rail-gone")).toHaveLength(4);
+    fireEvent.click(screen.getByText("4 earlier steps"));
     expect(container.querySelectorAll(".rail-gone")).toHaveLength(0);
   });
 
   it("shows every step without focus and marks the live one", () => {
-    const { container } = render(<Rail entries={five} focus={false} running t={t} />);
+    const { container } = render(<Rail entries={five} focus={false} t={t} />);
     expect(container.querySelectorAll(".rail-gone")).toHaveLength(0);
     expect(container.querySelectorAll(".rail-item.is-live")).toHaveLength(1);
     expect(screen.queryByText(/earlier step/)).toBeNull();

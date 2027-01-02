@@ -1,6 +1,6 @@
 import { webcrypto } from "node:crypto";
 import { ReadableStream } from "node:stream/web";
-import { afterAll } from "vitest";
+import { afterAll, afterEach } from "vitest";
 
 /** Node 25 exposes its own `localStorage` global, unusable without a file, and it shadows the one
  * jsdom installs. Component tests get a working one here. */
@@ -78,4 +78,17 @@ if (typeof window !== "undefined") {
 
   // A chat save waits 700 ms. One still queued when a file ends would fire after jsdom is gone.
   afterAll(async () => (await import("../../storage")).flushSessionSaves());
+
+  // An error screen would otherwise hide a component that broke in a test. React reports each one here,
+  // and a test that breaks one on purpose silences console.error.
+  const caught: unknown[] = [];
+  const report = console.error;
+  console.error = (...args: unknown[]) => {
+    if (args.some((arg) => typeof arg === "string" && arg.includes("using the error boundary you provided"))) caught.push(args.find((arg) => arg instanceof Error) ?? args);
+    report(...args);
+  };
+  afterEach(() => {
+    const [first] = caught.splice(0);
+    if (first) throw first;
+  });
 }

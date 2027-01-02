@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use crate::spawn::{self, CancelToken, Capture, CaptureLimits, Captured, SpawnError, SpawnOptions};
+use crate::spawn::{
+    self, CancelToken, Capture, CaptureLimits, Captured, Left, Run, SpawnError, SpawnOptions,
+};
 use crate::vm::pool::Pool;
 use crate::vm::{ExecRequest, OUTPUT_CHUNKS, Sandbox};
 
@@ -282,6 +284,21 @@ pub struct CommandOutput {
 /// Runs one command in the project folder. Refused before it starts when the command is empty or too long, or the
 /// folder is missing or the shell is unavailable.
 pub async fn run_command(request: CommandRequest) -> Result<CommandOutput, ShellError> {
+    execute(request, false).await.map(|(output, _)| output)
+}
+
+/// `run_command` for a caller that can keep what the command leaves running. The output then has no exit code yet;
+/// `Left` gives it back when it ends.
+pub async fn run_command_or_leave(
+    request: CommandRequest,
+) -> Result<(CommandOutput, Option<Left>), ShellError> {
+    execute(request, true).await
+}
+
+async fn execute(
+    request: CommandRequest,
+    may_leave: bool,
+) -> Result<(CommandOutput, Option<Left>), ShellError> {
     let text = request.command.as_str();
     if text.trim().is_empty() {
         tracing::warn!(target: "tools.shell", reason = "NoCommand", "command refused");
@@ -327,19 +344,22 @@ pub async fn run_command(request: CommandRequest) -> Result<CommandOutput, Shell
             (PathBuf::from(program), args)
         }
     };
-    let output = spawn::run(
-        &file,
-        args.as_slice(),
-        SpawnOptions {
-            cwd: Some(request.cwd),
-            env: Some(env),
-            timeout: limit,
-            cancel: request.cancel,
-            merge_output: true,
-            capture: OUTPUT_LIMITS,
-        },
-    )
-    .await?;
+    let options = SpawnOptions {
+        cwd: Some(request.cwd),
+        env: Some(env),
+        timeout: limit,
+        cancel: request.cancel,
+        merge_output: true,
+        capture: OUTPUT_LIMITS,
+    };
+    let (output, left) = if may_leave {
+        match spawn::run_or_leave(&file, args.as_slice(), options).await? {
+            Run::Ended(output) => (output, None),
+            Run::Left(output, left) => (output, Some(left)),
+        }
+    } else {
+        (spawn::run(&file, args.as_slice(), options).await?, None)
+    };
 
     let success = output.success();
     if output.exit_code.is_some_and(|code| code != 0) {
@@ -354,10 +374,11 @@ pub async fn run_command(request: CommandRequest) -> Result<CommandOutput, Shell
         exit_code = ?output.exit_code,
         timed_out = output.timed_out,
         cancelled = output.cancelled,
+        left_running = left.is_some(),
         "command finished"
     );
     let rendered = render(output.stdout);
-    Ok(CommandOutput {
+    let output = CommandOutput {
         success,
         exit_code: output.exit_code,
         signal: output.signal,
@@ -367,7 +388,8 @@ pub async fn run_command(request: CommandRequest) -> Result<CommandOutput, Shell
         truncated: rendered.truncated,
         shell: invocation.shell,
         duration: output.duration,
-    })
+    };
+    Ok((output, left))
 }
 
 /// Why a VM run stopped before its command ended.

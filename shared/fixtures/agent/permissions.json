@@ -1121,6 +1121,79 @@
       ]
     },
     {
+      "name": "the question shows a whole commit message",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "message": "Open every day\n\nFrom 7 to 3."
+        }
+      },
+      "expected": "message: Open every day\n\nFrom 7 to 3."
+    },
+    {
+      "name": "the question shows what is given beside the target",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "path": " a.txt ",
+          "to": "b.txt",
+          "force": true,
+          "note": null,
+          "label": ""
+        },
+        "target": "a.txt"
+      },
+      "expected": "to: b.txt\nforce: true"
+    },
+    {
+      "name": "the question shows an argument that repeats the target",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "path": "a.txt",
+          "copy": "a.txt"
+        },
+        "target": "a.txt"
+      },
+      "expected": "copy: a.txt"
+    },
+    {
+      "name": "the question shows lists and objects as written",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "ids": [
+            1,
+            2
+          ],
+          "options": {
+            "all": true,
+            "name": "é"
+          }
+        }
+      },
+      "expected": "ids: [1,2]\noptions: {\"all\":true,\"name\":\"é\"}"
+    },
+    {
+      "name": "nothing is given beside the target",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "url": "https://example.com"
+        },
+        "target": "https://example.com"
+      },
+      "expected": null
+    },
+    {
+      "name": "a call with no arguments gives nothing",
+      "input": {
+        "op": "givenBeside",
+        "args": {}
+      },
+      "expected": null
+    },
+    {
       "name": "a target from a path key",
       "input": {
         "op": "targetFromArgs",
@@ -1170,6 +1243,574 @@
         }
       },
       "expected": "notes/\u65e5\u8a18.md"
+    },
+    {
+      "name": "a list of paths is named by its JSON",
+      "input": {
+        "op": "targetFromArgs",
+        "args": {
+          "file": [
+            "a.txt",
+            "b.txt"
+          ]
+        }
+      },
+      "expected": "[\"a.txt\",\"b.txt\"]"
+    },
+    {
+      "name": "an object is named by its JSON",
+      "input": {
+        "op": "targetFromArgs",
+        "args": {
+          "source": {
+            "url": "https://example.com"
+          }
+        }
+      },
+      "expected": "{\"url\":\"https://example.com\"}"
+    },
+    {
+      "name": "a number names nothing",
+      "input": {
+        "op": "targetFromArgs",
+        "args": {
+          "source": 7,
+          "url": "https://example.com"
+        }
+      },
+      "expected": "https://example.com"
+    },
+    {
+      "name": "a list of paths is read whole",
+      "input": {
+        "op": "pathsFromArgs",
+        "args": {
+          "paths": [
+            "/a.txt",
+            " /b.txt "
+          ]
+        }
+      },
+      "expected": [
+        "/a.txt",
+        "/b.txt"
+      ]
+    },
+    {
+      "name": "a list of paths written as text is read as a list too",
+      "input": {
+        "op": "pathsFromArgs",
+        "args": {
+          "paths": "[\"/a.txt\", \"/b.txt\"]"
+        }
+      },
+      "expected": [
+        "[\"/a.txt\", \"/b.txt\"]",
+        "/a.txt",
+        "/b.txt"
+      ]
+    },
+    {
+      "name": "a file name that begins with a bracket is one path",
+      "input": {
+        "op": "pathsFromArgs",
+        "args": {
+          "path": "[id].tsx"
+        }
+      },
+      "expected": [
+        "[id].tsx"
+      ]
+    },
+    {
+      "name": "a list given for a needed file is not missing",
+      "input": {
+        "op": "missingTarget",
+        "args": {
+          "file": [
+            "a.txt"
+          ]
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a command given as a list is not missing",
+      "input": {
+        "op": "missingTarget",
+        "args": {
+          "command": [
+            "ls",
+            "-l"
+          ]
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a needed file left out is missing",
+      "input": {
+        "op": "missingTarget",
+        "args": {
+          "text": "a"
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "expected": "file"
+    },
+    {
+      "name": "a path rule reads a path inside an object",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "path": "/secret/a.txt"
+          }
+        },
+        "parameters": {
+          "options": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads the paths in a list of objects",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            {
+              "path": "/open/a.txt"
+            },
+            {
+              "path": "/secret/b.txt"
+            }
+          ]
+        },
+        "parameters": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads an object written as text",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": "{\"path\":\"/secret/a.txt\"}"
+        },
+        "parameters": {
+          "options": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a list of paths deep in a call",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "a": [
+            {
+              "b": {
+                "paths": [
+                  "/open/a.txt",
+                  "/secret/b.txt"
+                ]
+              }
+            }
+          ]
+        },
+        "parameters": {
+          "a": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads every argument of a tool whose arguments are not listed",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "path": "/secret/a.txt"
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads an argument the tool did not list",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "q": "x",
+          "more": {
+            "file": "/secret/a.txt"
+          }
+        },
+        "parameters": {
+          "q": {
+            "type": "string"
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path inside an object that no rule names stays allowed",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "path": "/open/a.txt"
+          },
+          "note": "/secret/a.txt"
+        },
+        "parameters": {
+          "options": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "the text of a file is not read for paths",
+      "input": {
+        "op": "pathRule",
+        "connected": false,
+        "args": {
+          "path": "/open/a.json",
+          "content": "{\"path\":\"/secret/a.txt\"}"
+        },
+        "parameters": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a path rule reads a name written another way",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "filePath": "/secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a name that ends in path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "OUTPUT-PATH": "/secret/a.txt"
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a list under a name that ends in paths",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "sourcePaths": [
+            "/open/a.txt",
+            "/secret/b.txt"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a list of files",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            "/open/a.txt",
+            "/secret/b.txt"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file:///secret/a%20b.txt"
+        },
+        "parameters": {},
+        "rule": "/secret/a b.txt"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address that names this computer",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uris": [
+            "FILE://localhost/secret/a.txt"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address with a drive",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file:///C:/secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "C:\\secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address on a share",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file://server/share/a.txt"
+        },
+        "parameters": {},
+        "rule": "\\\\server\\share"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address with only its start cut off",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file://secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address under a listed name",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "path": "file:///secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a web address is not a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "https://example.com/a.key"
+        },
+        "parameters": {},
+        "rule": "**/*.key"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a path rule reads the names of files",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": {
+            "/secret/a.txt": "text"
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads the names of files in a list",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            {
+              "/secret/a.txt": "text"
+            }
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "the fields of a file in a list are not paths",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            {
+              "path": "/open/a.txt",
+              "content": "text"
+            }
+          ]
+        },
+        "parameters": {},
+        "rule": "content"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a name inside another argument is not a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "/secret/a.txt": true
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "an XPath or a JSONPath is not a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "xpath": "/secret/a",
+          "XPaths": {
+            "/secret/b": "/secret/c"
+          },
+          "json_path": "/secret/d",
+          "jsonPaths": [
+            "/secret/e"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a long text is not read as a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "filePath": "/open/a.md",
+          "content": "See these files:\n/secret/a.txt\nfile:///secret/b.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a tool of the app has only the listed names",
+      "input": {
+        "op": "pathRule",
+        "connected": false,
+        "args": {
+          "filePath": "/secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
     },
     {
       "name": "no target when the call is about nothing",
@@ -1248,6 +1889,24 @@
         "current": "acceptEdits"
       },
       "expected": null
+    },
+    {
+      "name": "mode change note: acceptEdits to smart",
+      "input": {
+        "op": "modeNote",
+        "previous": "acceptEdits",
+        "current": "smart"
+      },
+      "expected": "[The permission mode changed from Accept edits to Smart. Work by Smart mode from now on; what earlier messages say about Accept edits mode no longer applies.]"
+    },
+    {
+      "name": "mode change note: smart to turbo",
+      "input": {
+        "op": "modeNote",
+        "previous": "smart",
+        "current": "turbo"
+      },
+      "expected": "[The permission mode changed from Smart to Turbo. Work by Turbo mode from now on; what earlier messages say about Smart mode no longer applies.]"
     },
     {
       "name": "a first turn says nothing",
@@ -2662,10 +3321,565 @@
       "expected": true
     },
     {
-      "name": "smart approvals: a low-rated command runs unasked",
+      "name": "every mode: reading a file",
+      "input": {
+        "op": "modes",
+        "tool": "read_file",
+        "annotations": {
+          "readOnly": true
+        },
+        "target": "a.ts"
+      },
+      "expected": {
+        "plan": "allow",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: editing a project file",
+      "input": {
+        "op": "modes",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "a.ts"
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a file in Draggy's own storage, a click in the browser",
+      "input": {
+        "op": "modes",
+        "tool": "browser_click",
+        "annotations": {
+          "sandboxed": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a commit",
+      "input": {
+        "op": "modes",
+        "tool": "git_commit",
+        "annotations": {
+          "executes": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a pull request",
+      "input": {
+        "op": "modes",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a subagent",
+      "input": {
+        "op": "modes",
+        "tool": "run_subagent",
+        "annotations": {}
+      },
+      "expected": {
+        "plan": "allow",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: an extension that says it only reads",
+      "input": {
+        "op": "modes",
+        "tool": "ext",
+        "annotations": {
+          "serverHints": true,
+          "readOnly": true
+        }
+      },
+      "expected": {
+        "plan": "ask",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: an extension that says it is harmless",
+      "input": {
+        "op": "modes",
+        "tool": "ext",
+        "annotations": {
+          "serverHints": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: an extension that may destroy",
+      "input": {
+        "op": "modes",
+        "tool": "ext",
+        "annotations": {
+          "serverHints": true,
+          "destructive": true
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command that only reads",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "ls src",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command rated low",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a flagged command",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test && flagme",
+        "rater": {
+          "bands": [
+            [
+              "flagme",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command on the list that always asks",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "rm -rf ~",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command without the model",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test"
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command when the model fails",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "rater": {
+          "error": "engine"
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command allowed earlier",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "grants": [
+          {
+            "tool": "run_command",
+            "target": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "allow",
+        "acceptEdits": "allow",
+        "smart": "allow",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a command without a sandbox, allowed earlier",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "npm test",
+        "hostFallback": true,
+        "rater": {
+          "bands": []
+        },
+        "grants": [
+          {
+            "tool": "run_command",
+            "target": "npm test"
+          }
+        ],
+        "rules": [
+          {
+            "id": "r2",
+            "effect": "allow",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "ask"
+      }
+    },
+    {
+      "name": "every mode: leaving the sandbox",
+      "input": {
+        "op": "modes",
+        "tool": "request_outside_sandbox",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "target": "npm test",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: text typed into a task",
+      "input": {
+        "op": "modes",
+        "tool": "task_input",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        },
+        "target": "npm test",
+        "rater": {
+          "bands": []
+        }
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "ask",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a never allow path, read",
+      "input": {
+        "op": "modes",
+        "tool": "read_file",
+        "annotations": {
+          "readOnly": true
+        },
+        "target": "/p/secret/a",
+        "paths": [
+          "/p/secret/a"
+        ],
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/p/secret"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "deny",
+        "acceptEdits": "deny",
+        "smart": "deny",
+        "turbo": "deny",
+        "auto": "deny"
+      }
+    },
+    {
+      "name": "every mode: a never allow path, edited, beside an allow rule",
+      "input": {
+        "op": "modes",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "/p/secret/a",
+        "paths": [
+          "/p/secret/a"
+        ],
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/p/secret"
+          },
+          {
+            "id": "r2",
+            "effect": "allow",
+            "kind": "path",
+            "value": "/p"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "deny",
+        "acceptEdits": "deny",
+        "smart": "deny",
+        "turbo": "deny",
+        "auto": "deny"
+      }
+    },
+    {
+      "name": "every mode: a never allow path that a search could show",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "grep -rn key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": "/p/secret"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "ask",
+        "acceptEdits": "ask",
+        "smart": "ask",
+        "turbo": "allow",
+        "auto": "allow"
+      }
+    },
+    {
+      "name": "every mode: a never allow command, in a chain",
+      "input": {
+        "op": "modes",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "destructive": true,
+          "openWorld": true
+        },
+        "target": "ls && npm test",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "plan": "deny",
+        "ask": "deny",
+        "acceptEdits": "deny",
+        "smart": "deny",
+        "turbo": "deny",
+        "auto": "deny"
+      }
+    },
+    {
+      "name": "smart mode: a low-rated command runs unasked",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2700,7 +3914,7 @@
       }
     },
     {
-      "name": "smart approvals: accept-edits mode rates too",
+      "name": "smart mode: accept edits asks although a model is there",
       "input": {
         "op": "decide",
         "mode": "acceptEdits",
@@ -2733,15 +3947,15 @@
         }
       },
       "expected": {
-        "decision": "allow",
-        "reason": "The risk model rates this command low, so it runs without asking."
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
       }
     },
     {
-      "name": "smart approvals: one flagged part asks for the whole line",
+      "name": "smart mode: one flagged part asks for the whole line",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2777,10 +3991,10 @@
       }
     },
     {
-      "name": "smart approvals: a flagged push names the network",
+      "name": "smart mode: a flagged push names the network",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2816,10 +4030,10 @@
       }
     },
     {
-      "name": "smart approvals: a flagged install names the package",
+      "name": "smart mode: a flagged install names the package",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2855,10 +4069,10 @@
       }
     },
     {
-      "name": "smart approvals: a flag no check explains is the model's",
+      "name": "smart mode: a flag no check explains is the model's",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2894,10 +4108,10 @@
       }
     },
     {
-      "name": "smart approvals: a home delete always asks",
+      "name": "smart mode: a home delete always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2933,10 +4147,10 @@
       }
     },
     {
-      "name": "smart approvals: a PowerShell drive delete always asks",
+      "name": "smart mode: a PowerShell drive delete always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -2972,10 +4186,10 @@
       }
     },
     {
-      "name": "smart approvals: a cmd disk format always asks",
+      "name": "smart mode: a cmd disk format always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3011,10 +4225,10 @@
       }
     },
     {
-      "name": "smart approvals: a credential path always asks",
+      "name": "smart mode: a credential path always asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3050,10 +4264,10 @@
       }
     },
     {
-      "name": "smart approvals: a slow model asks",
+      "name": "smart mode: a slow model asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3072,10 +4286,10 @@
       }
     },
     {
-      "name": "smart approvals: a missing model asks",
+      "name": "smart mode: a missing model asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3094,10 +4308,10 @@
       }
     },
     {
-      "name": "smart approvals: a line that cannot be split asks",
+      "name": "smart mode: a line that cannot be split asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3133,10 +4347,10 @@
       }
     },
     {
-      "name": "smart approvals: read-only commands skip the model",
+      "name": "smart mode: read-only commands skip the model",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3154,10 +4368,10 @@
       }
     },
     {
-      "name": "smart approvals: outside the sandbox the model is not asked",
+      "name": "smart mode: outside the sandbox the model is not asked",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3193,7 +4407,7 @@
       }
     },
     {
-      "name": "smart approvals: turbo does not need the model",
+      "name": "smart mode: turbo does not need the model",
       "input": {
         "op": "decide",
         "mode": "turbo",
@@ -3214,10 +4428,10 @@
       }
     },
     {
-      "name": "smart approvals: a low-rated network write still asks",
+      "name": "smart mode: a low-rated network write still asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3241,10 +4455,10 @@
       }
     },
     {
-      "name": "smart approvals: a low-rated kill of every process still asks",
+      "name": "smart mode: a low-rated kill of every process still asks",
       "input": {
         "op": "decide",
-        "mode": "ask",
+        "mode": "smart",
         "tool": "run_command",
         "annotations": {
           "executes": true,
@@ -3265,6 +4479,562 @@
         "decision": "ask",
         "reason": "This command is on the list that always asks, so the user is asked first.",
         "concern": "systemTool"
+      }
+    },
+    {
+      "name": "smart mode: ask first asks although a model is there",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "ask",
+        "target": "npm test",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: no model asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart mode: no model still names a blocked command",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "sudo reboot"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This command is on the list that always asks, so the user is asked first.",
+        "concern": "systemTool"
+      }
+    },
+    {
+      "name": "smart mode: a broken model asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test",
+        "rater": {
+          "error": "session lost"
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "The risk model could not rate this command, so the user is asked first.",
+        "concern": "unrated"
+      }
+    },
+    {
+      "name": "smart mode: a never allow rule wins over a low rating",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "command",
+            "value": "npm test"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+      }
+    },
+    {
+      "name": "smart mode: a command that can show a blocked file asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "git diff",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep -rn key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -rn key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep key --recursive src",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep key --recursive src",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep -5r key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -5r key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep --recurs key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep --recurs key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep -d recurse key src",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -d recurse key src",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep --directories=recurse key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep --directories=recurse key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: ugrep -rn key",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "ugrep -rn key",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: git grep key",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "git grep key",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: cd src && egrep -Rl key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "cd src && egrep -Rl key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: the same search with nothing blocked runs",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -rn key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": []
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "The risk model rates this command low, so it runs without asking."
+      }
+    },
+    {
+      "name": "smart mode: a search in one named file runs",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -n key src/a.ts | sort -r",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "This command only reads, inside the sandbox."
+      }
+    },
+    {
+      "name": "smart mode: a command that runs on this computer asks",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "npm test",
+        "rater": {
+          "bands": [
+            [
+              "curl",
+              "review"
+            ],
+            [
+              "mystery",
+              "risky"
+            ]
+          ]
+        },
+        "hostFallback": true
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked for this one command."
+      }
+    },
+    {
+      "name": "smart mode: edits a project file unasked",
+      "input": {
+        "op": "decide",
+        "mode": "smart",
+        "tool": "edit_file",
+        "annotations": {},
+        "target": "src/a.ts"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "Edits are accepted in this workspace."
+      }
+    },
+    {
+      "name": "smart mode: asks before losing work",
+      "input": {
+        "op": "decide",
+        "mode": "smart",
+        "tool": "delete_file",
+        "annotations": {
+          "destructive": true
+        },
+        "target": "src/a.ts"
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: asks before posting outside the computer",
+      "input": {
+        "op": "decide",
+        "mode": "smart",
+        "tool": "pr_create",
+        "annotations": {
+          "destructive": true,
+          "openWorld": true,
+          "outsideSandbox": true
+        }
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This can lose work, so the user is asked first."
       }
     },
     {
@@ -15855,6 +17625,116 @@
         "folder": "/p"
       },
       "expected": false
+    },
+    {
+      "name": "names a blocked file, from C:/p: cat //nas/work/secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: type '\\\\nas\\work\\secret.txt'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "type '\\\\nas\\work\\secret.txt'",
+        "rule": "\\\\nas\\work\\secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: type '\\\\?\\UNC\\nas\\work\\secret.txt'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "type '\\\\?\\UNC\\nas\\work\\secret.txt'",
+        "rule": "\\\\nas\\work\\secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: cat //nas/work/*.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/*.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: cd //nas/work && cat secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cd //nas/work && cat secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: rm -rf //nas/work",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "rm -rf //nas/work",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from //nas/work: cat //nas/work/secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "//nas/work"
+      },
+      "expected": true
+    },
+    {
+      "name": "leaves a file on a share free, from C:/p: cat //nas/other/secret.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/other/secret.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "C:/p"
+      },
+      "expected": false
+    },
+    {
+      "name": "leaves a file on a share free, from //nas/work: cat //nas/work/open.txt",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //nas/work/open.txt",
+        "rule": "//nas/work/secret.txt",
+        "folder": "//nas/work"
+      },
+      "expected": false
+    },
+    {
+      "name": "names a blocked file, from /p: cat //home/me/.ssh/id",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "cat //home/me/.ssh/id",
+        "rule": "/home/me/.ssh",
+        "folder": "/p"
+      },
+      "expected": true
+    },
+    {
+      "name": "names a blocked file, from C:/p: type '\\\\.\\C:\\Users\\me\\.ssh\\id'",
+      "input": {
+        "op": "commandNamesBlocked",
+        "command": "type '\\\\.\\C:\\Users\\me\\.ssh\\id'",
+        "rule": "C:\\Users\\me\\.ssh",
+        "folder": "C:/p"
+      },
+      "expected": true
     }
   ]
 }

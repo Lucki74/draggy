@@ -212,13 +212,18 @@ async fn runner_probe(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
     }))
 }
 
-/// Node's name for this system and processor, as runner.cjs reported it.
-fn runner_platform() -> String {
-    let os = match std::env::consts::OS {
+/// Node's name for this system.
+pub(crate) fn node_platform() -> &'static str {
+    match std::env::consts::OS {
         "windows" => "win32",
         "macos" => "darwin",
         other => other,
-    };
+    }
+}
+
+/// Node's name for this system and processor, as runner.cjs reported it.
+fn runner_platform() -> String {
+    let os = node_platform();
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {

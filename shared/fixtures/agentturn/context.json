@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -42,7 +42,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           }
         ],
@@ -153,7 +153,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -338,7 +338,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null,
           "maxContext": 8192
         },
@@ -360,14 +360,6 @@
             "tools": [],
             "think": null,
             "messages": [
-              {
-                "role": "user",
-                "content": "Question 3: q3 note 0: the figures for week 0 moved by 0 percent against plan. q3 note 1: the figures for week 1 moved by 7 percent against plan. q3 note 2: the figures for week 2 moved by 1 percent against plan. q3 note 3: the figures for week 3 moved by 8 percent against plan. q3 note 4: the figures for week 4 moved by 2 percent against plan. q3 note 5: the figures for week 5 moved by 9 percent against plan. q3 note 6: the figures for week 6 moved by 3 percent against plan. q3 note 7: the figures for week 7 moved by 10 percent against plan. q3 note 8: the figures for week 8 moved by 4 percent against plan. q3 note 9: the figures for week 9 moved by 11 percent against plan. q3 note 10: the figures for week 10 moved by 5 percent against plan. q3 note 11: the figures for week 11 moved by 12 percent against plan. q3 note 12: the figures for week 12 moved by 6 percent against plan. q3 note 13: the figures for week 13 moved by 0 percent against plan. q3 note 14: the figures for week 14 moved by 7 percent against plan. q3 note 15: the figures for week 15 moved by 1 percent against plan. q3 note 16: the figures for week 16 moved by 8 percent against plan. q3 note 17: the figures for week 17 moved by 2 percent against plan. q3 note 18: the figures for week 18 moved by 9 percent against plan. q3 note 19: the figures for week 19 moved by 3 percent against plan. q3 note 20: the figures for week 20 moved by 10 percent against plan. q3 note 21: the figures for week 21 moved by 4 percent against plan. q3 note 22: the figures for week 22 moved by 11 percent against plan. q3 note 23: the figures for week 23 moved by 5 percent against plan. q3 note 24: the figures for week 24 moved by 12 percent against plan. q3 note 25: the figures for week 25 moved by 6 percent against plan. q3 note 26: the figures for week 26 moved by 0 percent against plan. q3 note 27: the figures for week 27 moved by 7 percent against plan. q3 note 28: the figures for week 28 moved by 1 percent against plan. q3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "assistant",
-                "content": "Answer 3: a3 note 0: the figures for week 0 moved by 0 percent against plan. a3 note 1: the figures for week 1 moved by 7 percent against plan. a3 note 2: the figures for week 2 moved by 1 percent against plan. a3 note 3: the figures for week 3 moved by 8 percent against plan. a3 note 4: the figures for week 4 moved by 2 percent against plan. a3 note 5: the figures for week 5 moved by 9 percent against plan. a3 note 6: the figures for week 6 moved by 3 percent against plan. a3 note 7: the figures for week 7 moved by 10 percent against plan. a3 note 8: the figures for week 8 moved by 4 percent against plan. a3 note 9: the figures for week 9 moved by 11 percent against plan. a3 note 10: the figures for week 10 moved by 5 percent against plan. a3 note 11: the figures for week 11 moved by 12 percent against plan. a3 note 12: the figures for week 12 moved by 6 percent against plan. a3 note 13: the figures for week 13 moved by 0 percent against plan. a3 note 14: the figures for week 14 moved by 7 percent against plan. a3 note 15: the figures for week 15 moved by 1 percent against plan. a3 note 16: the figures for week 16 moved by 8 percent against plan. a3 note 17: the figures for week 17 moved by 2 percent against plan. a3 note 18: the figures for week 18 moved by 9 percent against plan. a3 note 19: the figures for week 19 moved by 3 percent against plan. a3 note 20: the figures for week 20 moved by 10 percent against plan. a3 note 21: the figures for week 21 moved by 4 percent against plan. a3 note 22: the figures for week 22 moved by 11 percent against plan. a3 note 23: the figures for week 23 moved by 5 percent against plan. a3 note 24: the figures for week 24 moved by 12 percent against plan. a3 note 25: the figures for week 25 moved by 6 percent against plan. a3 note 26: the figures for week 26 moved by 0 percent against plan. a3 note 27: the figures for week 27 moved by 7 percent against plan. a3 note 28: the figures for week 28 moved by 1 percent against plan. a3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
               {
                 "role": "user",
                 "content": "Question 4: q4 note 0: the figures for week 0 moved by 0 percent against plan. q4 note 1: the figures for week 1 moved by 7 percent against plan. q4 note 2: the figures for week 2 moved by 1 percent against plan. q4 note 3: the figures for week 3 moved by 8 percent against plan. q4 note 4: the figures for week 4 moved by 2 percent against plan. q4 note 5: the figures for week 5 moved by 9 percent against plan. q4 note 6: the figures for week 6 moved by 3 percent against plan. q4 note 7: the figures for week 7 moved by 10 percent against plan. q4 note 8: the figures for week 8 moved by 4 percent against plan. q4 note 9: the figures for week 9 moved by 11 percent against plan. q4 note 10: the figures for week 10 moved by 5 percent against plan. q4 note 11: the figures for week 11 moved by 12 percent against plan. q4 note 12: the figures for week 12 moved by 6 percent against plan. q4 note 13: the figures for week 13 moved by 0 percent against plan. q4 note 14: the figures for week 14 moved by 7 percent against plan. q4 note 15: the figures for week 15 moved by 1 percent against plan. q4 note 16: the figures for week 16 moved by 8 percent against plan. q4 note 17: the figures for week 17 moved by 2 percent against plan. q4 note 18: the figures for week 18 moved by 9 percent against plan. q4 note 19: the figures for week 19 moved by 3 percent against plan. q4 note 20: the figures for week 20 moved by 10 percent against plan. q4 note 21: the figures for week 21 moved by 4 percent against plan. q4 note 22: the figures for week 22 moved by 11 percent against plan. q4 note 23: the figures for week 23 moved by 5 percent against plan. q4 note 24: the figures for week 24 moved by 12 percent against plan. q4 note 25: the figures for week 25 moved by 6 percent against plan. q4 note 26: the figures for week 26 moved by 0 percent against plan. q4 note 27: the figures for week 27 moved by 7 percent against plan. q4 note 28: the figures for week 28 moved by 1 percent against plan. q4 note 29: the figures for week 29 moved by 8 percent against plan."
@@ -427,6 +419,139 @@
       }
     },
     {
+      "name": "a long chat that is fitted keeps the record of its folded part and what the start hook said",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Let us plan the workshop."
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "Gladly.",
+            "textContent": "Gladly.",
+            "startContext": "The project's codename is Heron."
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "Here is the first list. Row 0: the oak table is 1 cm long. Row 1: the oak table is 4 cm long. Row 2: the oak table is 7 cm long. Row 3: the oak table is 10 cm long. Row 4: the oak table is 13 cm long. Row 5: the oak table is 16 cm long. Row 6: the oak table is 19 cm long. Row 7: the oak table is 22 cm long. Row 8: the oak table is 25 cm long. Row 9: the oak table is 28 cm long. Row 10: the oak table is 31 cm long. Row 11: the oak table is 34 cm long. Row 12: the oak table is 37 cm long. Row 13: the oak table is 40 cm long. Row 14: the oak table is 43 cm long. Row 15: the oak table is 46 cm long. Row 16: the oak table is 49 cm long. Row 17: the oak table is 52 cm long. Row 18: the oak table is 55 cm long. Row 19: the oak table is 58 cm long. Row 20: the oak table is 61 cm long. Row 21: the oak table is 64 cm long. Row 22: the oak table is 67 cm long. Row 23: the oak table is 70 cm long. Row 24: the oak table is 73 cm long. Row 25: the oak table is 76 cm long. Row 26: the oak table is 79 cm long. Row 27: the oak table is 82 cm long. Row 28: the oak table is 85 cm long. Row 29: the oak table is 88 cm long. Row 30: the oak table is 91 cm long. Row 31: the oak table is 94 cm long. Row 32: the oak table is 97 cm long. Row 33: the oak table is 100 cm long. Row 34: the oak table is 103 cm long. Row 35: the oak table is 106 cm long. Row 36: the oak table is 109 cm long. Row 37: the oak table is 112 cm long. Row 38: the oak table is 115 cm long. Row 39: the oak table is 118 cm long. Row 40: the oak table is 121 cm long. Row 41: the oak table is 124 cm long. Row 42: the oak table is 127 cm long. Row 43: the oak table is 130 cm long. Row 44: the oak table is 133 cm long. Row 45: the oak table is 136 cm long. Row 46: the oak table is 139 cm long. Row 47: the oak table is 142 cm long. Row 48: the oak table is 145 cm long. Row 49: the oak table is 148 cm long. Row 50: the oak table is 151 cm long. Row 51: the oak table is 154 cm long. Row 52: the oak table is 157 cm long. Row 53: the oak table is 160 cm long. Row 54: the oak table is 163 cm long. Row 55: the oak table is 166 cm long. Row 56: the oak table is 169 cm long. Row 57: the oak table is 172 cm long. Row 58: the oak table is 175 cm long. Row 59: the oak table is 178 cm long. Row 60: the oak table is 181 cm long. Row 61: the oak table is 184 cm long. Row 62: the oak table is 187 cm long. Row 63: the oak table is 190 cm long. Row 64: the oak table is 193 cm long. Row 65: the oak table is 196 cm long. Row 66: the oak table is 199 cm long. Row 67: the oak table is 202 cm long. Row 68: the oak table is 205 cm long. Row 69: the oak table is 208 cm long. Row 70: the oak table is 211 cm long. Row 71: the oak table is 214 cm long. Row 72: the oak table is 217 cm long. Row 73: the oak table is 220 cm long. Row 74: the oak table is 223 cm long. Row 75: the oak table is 226 cm long. Row 76: the oak table is 229 cm long. Row 77: the oak table is 232 cm long. Row 78: the oak table is 235 cm long. Row 79: the oak table is 238 cm long. Row 80: the oak table is 241 cm long. Row 81: the oak table is 244 cm long. Row 82: the oak table is 247 cm long. Row 83: the oak table is 250 cm long. Row 84: the oak table is 253 cm long. Row 85: the oak table is 256 cm long. Row 86: the oak table is 259 cm long. Row 87: the oak table is 262 cm long. Row 88: the oak table is 265 cm long. Row 89: the oak table is 268 cm long. Row 90: the oak table is 271 cm long. Row 91: the oak table is 274 cm long. Row 92: the oak table is 277 cm long. Row 93: the oak table is 280 cm long. Row 94: the oak table is 283 cm long. Row 95: the oak table is 286 cm long. Row 96: the oak table is 289 cm long. Row 97: the oak table is 292 cm long. Row 98: the oak table is 295 cm long. Row 99: the oak table is 298 cm long. Row 100: the oak table is 301 cm long. Row 101: the oak table is 304 cm long. Row 102: the oak table is 307 cm long. Row 103: the oak table is 310 cm long. Row 104: the oak table is 313 cm long. Row 105: the oak table is 316 cm long. Row 106: the oak table is 319 cm long. Row 107: the oak table is 322 cm long. Row 108: the oak table is 325 cm long. Row 109: the oak table is 328 cm long. Row 110: the oak table is 331 cm long. Row 111: the oak table is 334 cm long. Row 112: the oak table is 337 cm long. Row 113: the oak table is 340 cm long. Row 114: the oak table is 343 cm long. Row 115: the oak table is 346 cm long. Row 116: the oak table is 349 cm long. Row 117: the oak table is 352 cm long. Row 118: the oak table is 355 cm long. Row 119: the oak table is 358 cm long. Row 120: the oak table is 361 cm long. Row 121: the oak table is 364 cm long. Row 122: the oak table is 367 cm long. Row 123: the oak table is 370 cm long. Row 124: the oak table is 373 cm long. Row 125: the oak table is 376 cm long. Row 126: the oak table is 379 cm long. Row 127: the oak table is 382 cm long. Row 128: the oak table is 385 cm long. Row 129: the oak table is 388 cm long. Row 130: the oak table is 391 cm long. Row 131: the oak table is 394 cm long. Row 132: the oak table is 397 cm long. Row 133: the oak table is 400 cm long. Row 134: the oak table is 403 cm long. Row 135: the oak table is 406 cm long. Row 136: the oak table is 409 cm long. Row 137: the oak table is 412 cm long. Row 138: the oak table is 415 cm long. Row 139: the oak table is 418 cm long. Row 140: the oak table is 421 cm long. Row 141: the oak table is 424 cm long. Row 142: the oak table is 427 cm long. Row 143: the oak table is 430 cm long. Row 144: the oak table is 433 cm long. Row 145: the oak table is 436 cm long. Row 146: the oak table is 439 cm long. Row 147: the oak table is 442 cm long. Row 148: the oak table is 445 cm long. Row 149: the oak table is 448 cm long. Row 150: the oak table is 451 cm long. Row 151: the oak table is 454 cm long. Row 152: the oak table is 457 cm long. Row 153: the oak table is 460 cm long. Row 154: the oak table is 463 cm long. Row 155: the oak table is 466 cm long. Row 156: the oak table is 469 cm long. Row 157: the oak table is 472 cm long. Row 158: the oak table is 475 cm long. Row 159: the oak table is 478 cm long. Row 160: the oak table is 481 cm long. Row 161: the oak table is 484 cm long. Row 162: the oak table is 487 cm long. Row 163: the oak table is 490 cm long. Row 164: the oak table is 493 cm long. Row 165: the oak table is 496 cm long. Row 166: the oak table is 499 cm long. Row 167: the oak table is 502 cm long. Row 168: the oak table is 505 cm long. Row 169: the oak table is 508 cm long. Row 170: the oak table is 511 cm long. Row 171: the oak table is 514 cm long. Row 172: the oak table is 517 cm long. Row 173: the oak table is 520 cm long. Row 174: the oak table is 523 cm long. Row 175: the oak table is 526 cm long. Row 176: the oak table is 529 cm long. Row 177: the oak table is 532 cm long. Row 178: the oak table is 535 cm long. Row 179: the oak table is 538 cm long. Row 180: the oak table is 541 cm long. Row 181: the oak table is 544 cm long. Row 182: the oak table is 547 cm long. Row 183: the oak table is 550 cm long. Row 184: the oak table is 553 cm long. Row 185: the oak table is 556 cm long. Row 186: the oak table is 559 cm long. Row 187: the oak table is 562 cm long. Row 188: the oak table is 565 cm long. Row 189: the oak table is 568 cm long. Row 190: the oak table is 571 cm long. Row 191: the oak table is 574 cm long. Row 192: the oak table is 577 cm long. Row 193: the oak table is 580 cm long. Row 194: the oak table is 583 cm long. Row 195: the oak table is 586 cm long. Row 196: the oak table is 589 cm long. Row 197: the oak table is 592 cm long. Row 198: the oak table is 595 cm long. Row 199: the oak table is 598 cm long. Row 200: the oak table is 601 cm long. Row 201: the oak table is 604 cm long. Row 202: the oak table is 607 cm long. Row 203: the oak table is 610 cm long. Row 204: the oak table is 613 cm long. Row 205: the oak table is 616 cm long. Row 206: the oak table is 619 cm long. Row 207: the oak table is 622 cm long. Row 208: the oak table is 625 cm long. Row 209: the oak table is 628 cm long. Row 210: the oak table is 631 cm long. Row 211: the oak table is 634 cm long. Row 212: the oak table is 637 cm long. Row 213: the oak table is 640 cm long. Row 214: the oak table is 643 cm long. Row 215: the oak table is 646 cm long. Row 216: the oak table is 649 cm long. Row 217: the oak table is 652 cm long. Row 218: the oak table is 655 cm long. Row 219: the oak table is 658 cm long. Row 220: the oak table is 661 cm long. Row 221: the oak table is 664 cm long. Row 222: the oak table is 667 cm long. Row 223: the oak table is 670 cm long. Row 224: the oak table is 673 cm long. Row 225: the oak table is 676 cm long. Row 226: the oak table is 679 cm long. Row 227: the oak table is 682 cm long. Row 228: the oak table is 685 cm long. Row 229: the oak table is 688 cm long. Row 230: the oak table is 691 cm long. Row 231: the oak table is 694 cm long. Row 232: the oak table is 697 cm long. Row 233: the oak table is 700 cm long. Row 234: the oak table is 703 cm long. Row 235: the oak table is 706 cm long. Row 236: the oak table is 709 cm long. Row 237: the oak table is 712 cm long. Row 238: the oak table is 715 cm long. Row 239: the oak table is 718 cm long. Row 240: the oak table is 721 cm long. Row 241: the oak table is 724 cm long. Row 242: the oak table is 727 cm long. Row 243: the oak table is 730 cm long. Row 244: the oak table is 733 cm long. Row 245: the oak table is 736 cm long. Row 246: the oak table is 739 cm long. Row 247: the oak table is 742 cm long. Row 248: the oak table is 745 cm long. Row 249: the oak table is 748 cm long. Row 250: the oak table is 751 cm long. Row 251: the oak table is 754 cm long. Row 252: the oak table is 757 cm long. Row 253: the oak table is 760 cm long. Row 254: the oak table is 763 cm long. Row 255: the oak table is 766 cm long. Row 256: the oak table is 769 cm long. Row 257: the oak table is 772 cm long. Row 258: the oak table is 775 cm long. Row 259: the oak table is 778 cm long. Row 260: the oak table is 781 cm long. Row 261: the oak table is 784 cm long. Row 262: the oak table is 787 cm long. Row 263: the oak table is 790 cm long. Row 264: the oak table is 793 cm long. Row 265: the oak table is 796 cm long. Row 266: the oak table is 799 cm long. Row 267: the oak table is 802 cm long. Row 268: the oak table is 805 cm long. Row 269: the oak table is 808 cm long. Row 270: the oak table is 811 cm long. Row 271: the oak table is 814 cm long. Row 272: the oak table is 817 cm long. Row 273: the oak table is 820 cm long. Row 274: the oak table is 823 cm long. Row 275: the oak table is 826 cm long. Row 276: the oak table is 829 cm long. Row 277: the oak table is 832 cm long. Row 278: the oak table is 835 cm long. Row 279: the oak table is 838 cm long. Row 280: the oak table is 841 cm long. Row 281: the oak table is 844 cm long. Row 282: the oak table is 847 cm long. Row 283: the oak table is 850 cm long. Row 284: the oak table is 853 cm long. Row 285: the oak table is 856 cm long. Row 286: the oak table is 859 cm long. Row 287: the oak table is 862 cm long. Row 288: the oak table is 865 cm long. Row 289: the oak table is 868 cm long. Row 290: the oak table is 871 cm long. Row 291: the oak table is 874 cm long. Row 292: the oak table is 877 cm long. Row 293: the oak table is 880 cm long. Row 294: the oak table is 883 cm long. Row 295: the oak table is 886 cm long. Row 296: the oak table is 889 cm long. Row 297: the oak table is 892 cm long. Row 298: the oak table is 895 cm long. Row 299: the oak table is 898 cm long."
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "Read.",
+            "textContent": "Read."
+          },
+          {
+            "id": "u3",
+            "role": "user",
+            "content": "Here is the second list. Row 0: the oak table is 2 cm long. Row 1: the oak table is 5 cm long. Row 2: the oak table is 8 cm long. Row 3: the oak table is 11 cm long. Row 4: the oak table is 14 cm long. Row 5: the oak table is 17 cm long. Row 6: the oak table is 20 cm long. Row 7: the oak table is 23 cm long. Row 8: the oak table is 26 cm long. Row 9: the oak table is 29 cm long. Row 10: the oak table is 32 cm long. Row 11: the oak table is 35 cm long. Row 12: the oak table is 38 cm long. Row 13: the oak table is 41 cm long. Row 14: the oak table is 44 cm long. Row 15: the oak table is 47 cm long. Row 16: the oak table is 50 cm long. Row 17: the oak table is 53 cm long. Row 18: the oak table is 56 cm long. Row 19: the oak table is 59 cm long. Row 20: the oak table is 62 cm long. Row 21: the oak table is 65 cm long. Row 22: the oak table is 68 cm long. Row 23: the oak table is 71 cm long. Row 24: the oak table is 74 cm long. Row 25: the oak table is 77 cm long. Row 26: the oak table is 80 cm long. Row 27: the oak table is 83 cm long. Row 28: the oak table is 86 cm long. Row 29: the oak table is 89 cm long. Row 30: the oak table is 92 cm long. Row 31: the oak table is 95 cm long. Row 32: the oak table is 98 cm long. Row 33: the oak table is 101 cm long. Row 34: the oak table is 104 cm long. Row 35: the oak table is 107 cm long. Row 36: the oak table is 110 cm long. Row 37: the oak table is 113 cm long. Row 38: the oak table is 116 cm long. Row 39: the oak table is 119 cm long. Row 40: the oak table is 122 cm long. Row 41: the oak table is 125 cm long. Row 42: the oak table is 128 cm long. Row 43: the oak table is 131 cm long. Row 44: the oak table is 134 cm long. Row 45: the oak table is 137 cm long. Row 46: the oak table is 140 cm long. Row 47: the oak table is 143 cm long. Row 48: the oak table is 146 cm long. Row 49: the oak table is 149 cm long. Row 50: the oak table is 152 cm long. Row 51: the oak table is 155 cm long. Row 52: the oak table is 158 cm long. Row 53: the oak table is 161 cm long. Row 54: the oak table is 164 cm long. Row 55: the oak table is 167 cm long. Row 56: the oak table is 170 cm long. Row 57: the oak table is 173 cm long. Row 58: the oak table is 176 cm long. Row 59: the oak table is 179 cm long. Row 60: the oak table is 182 cm long. Row 61: the oak table is 185 cm long. Row 62: the oak table is 188 cm long. Row 63: the oak table is 191 cm long. Row 64: the oak table is 194 cm long. Row 65: the oak table is 197 cm long. Row 66: the oak table is 200 cm long. Row 67: the oak table is 203 cm long. Row 68: the oak table is 206 cm long. Row 69: the oak table is 209 cm long. Row 70: the oak table is 212 cm long. Row 71: the oak table is 215 cm long. Row 72: the oak table is 218 cm long. Row 73: the oak table is 221 cm long. Row 74: the oak table is 224 cm long. Row 75: the oak table is 227 cm long. Row 76: the oak table is 230 cm long. Row 77: the oak table is 233 cm long. Row 78: the oak table is 236 cm long. Row 79: the oak table is 239 cm long. Row 80: the oak table is 242 cm long. Row 81: the oak table is 245 cm long. Row 82: the oak table is 248 cm long. Row 83: the oak table is 251 cm long. Row 84: the oak table is 254 cm long. Row 85: the oak table is 257 cm long. Row 86: the oak table is 260 cm long. Row 87: the oak table is 263 cm long. Row 88: the oak table is 266 cm long. Row 89: the oak table is 269 cm long. Row 90: the oak table is 272 cm long. Row 91: the oak table is 275 cm long. Row 92: the oak table is 278 cm long. Row 93: the oak table is 281 cm long. Row 94: the oak table is 284 cm long. Row 95: the oak table is 287 cm long. Row 96: the oak table is 290 cm long. Row 97: the oak table is 293 cm long. Row 98: the oak table is 296 cm long. Row 99: the oak table is 299 cm long. Row 100: the oak table is 302 cm long. Row 101: the oak table is 305 cm long. Row 102: the oak table is 308 cm long. Row 103: the oak table is 311 cm long. Row 104: the oak table is 314 cm long. Row 105: the oak table is 317 cm long. Row 106: the oak table is 320 cm long. Row 107: the oak table is 323 cm long. Row 108: the oak table is 326 cm long. Row 109: the oak table is 329 cm long. Row 110: the oak table is 332 cm long. Row 111: the oak table is 335 cm long. Row 112: the oak table is 338 cm long. Row 113: the oak table is 341 cm long. Row 114: the oak table is 344 cm long. Row 115: the oak table is 347 cm long. Row 116: the oak table is 350 cm long. Row 117: the oak table is 353 cm long. Row 118: the oak table is 356 cm long. Row 119: the oak table is 359 cm long. Row 120: the oak table is 362 cm long. Row 121: the oak table is 365 cm long. Row 122: the oak table is 368 cm long. Row 123: the oak table is 371 cm long. Row 124: the oak table is 374 cm long. Row 125: the oak table is 377 cm long. Row 126: the oak table is 380 cm long. Row 127: the oak table is 383 cm long. Row 128: the oak table is 386 cm long. Row 129: the oak table is 389 cm long. Row 130: the oak table is 392 cm long. Row 131: the oak table is 395 cm long. Row 132: the oak table is 398 cm long. Row 133: the oak table is 401 cm long. Row 134: the oak table is 404 cm long. Row 135: the oak table is 407 cm long. Row 136: the oak table is 410 cm long. Row 137: the oak table is 413 cm long. Row 138: the oak table is 416 cm long. Row 139: the oak table is 419 cm long. Row 140: the oak table is 422 cm long. Row 141: the oak table is 425 cm long. Row 142: the oak table is 428 cm long. Row 143: the oak table is 431 cm long. Row 144: the oak table is 434 cm long. Row 145: the oak table is 437 cm long. Row 146: the oak table is 440 cm long. Row 147: the oak table is 443 cm long. Row 148: the oak table is 446 cm long. Row 149: the oak table is 449 cm long. Row 150: the oak table is 452 cm long. Row 151: the oak table is 455 cm long. Row 152: the oak table is 458 cm long. Row 153: the oak table is 461 cm long. Row 154: the oak table is 464 cm long. Row 155: the oak table is 467 cm long. Row 156: the oak table is 470 cm long. Row 157: the oak table is 473 cm long. Row 158: the oak table is 476 cm long. Row 159: the oak table is 479 cm long. Row 160: the oak table is 482 cm long. Row 161: the oak table is 485 cm long. Row 162: the oak table is 488 cm long. Row 163: the oak table is 491 cm long. Row 164: the oak table is 494 cm long. Row 165: the oak table is 497 cm long. Row 166: the oak table is 500 cm long. Row 167: the oak table is 503 cm long. Row 168: the oak table is 506 cm long. Row 169: the oak table is 509 cm long. Row 170: the oak table is 512 cm long. Row 171: the oak table is 515 cm long. Row 172: the oak table is 518 cm long. Row 173: the oak table is 521 cm long. Row 174: the oak table is 524 cm long. Row 175: the oak table is 527 cm long. Row 176: the oak table is 530 cm long. Row 177: the oak table is 533 cm long. Row 178: the oak table is 536 cm long. Row 179: the oak table is 539 cm long. Row 180: the oak table is 542 cm long. Row 181: the oak table is 545 cm long. Row 182: the oak table is 548 cm long. Row 183: the oak table is 551 cm long. Row 184: the oak table is 554 cm long. Row 185: the oak table is 557 cm long. Row 186: the oak table is 560 cm long. Row 187: the oak table is 563 cm long. Row 188: the oak table is 566 cm long. Row 189: the oak table is 569 cm long. Row 190: the oak table is 572 cm long. Row 191: the oak table is 575 cm long. Row 192: the oak table is 578 cm long. Row 193: the oak table is 581 cm long. Row 194: the oak table is 584 cm long. Row 195: the oak table is 587 cm long. Row 196: the oak table is 590 cm long. Row 197: the oak table is 593 cm long. Row 198: the oak table is 596 cm long. Row 199: the oak table is 599 cm long. Row 200: the oak table is 602 cm long. Row 201: the oak table is 605 cm long. Row 202: the oak table is 608 cm long. Row 203: the oak table is 611 cm long. Row 204: the oak table is 614 cm long. Row 205: the oak table is 617 cm long. Row 206: the oak table is 620 cm long. Row 207: the oak table is 623 cm long. Row 208: the oak table is 626 cm long. Row 209: the oak table is 629 cm long. Row 210: the oak table is 632 cm long. Row 211: the oak table is 635 cm long. Row 212: the oak table is 638 cm long. Row 213: the oak table is 641 cm long. Row 214: the oak table is 644 cm long. Row 215: the oak table is 647 cm long. Row 216: the oak table is 650 cm long. Row 217: the oak table is 653 cm long. Row 218: the oak table is 656 cm long. Row 219: the oak table is 659 cm long. Row 220: the oak table is 662 cm long. Row 221: the oak table is 665 cm long. Row 222: the oak table is 668 cm long. Row 223: the oak table is 671 cm long. Row 224: the oak table is 674 cm long. Row 225: the oak table is 677 cm long. Row 226: the oak table is 680 cm long. Row 227: the oak table is 683 cm long. Row 228: the oak table is 686 cm long. Row 229: the oak table is 689 cm long. Row 230: the oak table is 692 cm long. Row 231: the oak table is 695 cm long. Row 232: the oak table is 698 cm long. Row 233: the oak table is 701 cm long. Row 234: the oak table is 704 cm long. Row 235: the oak table is 707 cm long. Row 236: the oak table is 710 cm long. Row 237: the oak table is 713 cm long. Row 238: the oak table is 716 cm long. Row 239: the oak table is 719 cm long. Row 240: the oak table is 722 cm long. Row 241: the oak table is 725 cm long. Row 242: the oak table is 728 cm long. Row 243: the oak table is 731 cm long. Row 244: the oak table is 734 cm long. Row 245: the oak table is 737 cm long. Row 246: the oak table is 740 cm long. Row 247: the oak table is 743 cm long. Row 248: the oak table is 746 cm long. Row 249: the oak table is 749 cm long. Row 250: the oak table is 752 cm long. Row 251: the oak table is 755 cm long. Row 252: the oak table is 758 cm long. Row 253: the oak table is 761 cm long. Row 254: the oak table is 764 cm long. Row 255: the oak table is 767 cm long. Row 256: the oak table is 770 cm long. Row 257: the oak table is 773 cm long. Row 258: the oak table is 776 cm long. Row 259: the oak table is 779 cm long. Row 260: the oak table is 782 cm long. Row 261: the oak table is 785 cm long. Row 262: the oak table is 788 cm long. Row 263: the oak table is 791 cm long. Row 264: the oak table is 794 cm long. Row 265: the oak table is 797 cm long. Row 266: the oak table is 800 cm long. Row 267: the oak table is 803 cm long. Row 268: the oak table is 806 cm long. Row 269: the oak table is 809 cm long. Row 270: the oak table is 812 cm long. Row 271: the oak table is 815 cm long. Row 272: the oak table is 818 cm long. Row 273: the oak table is 821 cm long. Row 274: the oak table is 824 cm long. Row 275: the oak table is 827 cm long. Row 276: the oak table is 830 cm long. Row 277: the oak table is 833 cm long. Row 278: the oak table is 836 cm long. Row 279: the oak table is 839 cm long. Row 280: the oak table is 842 cm long. Row 281: the oak table is 845 cm long. Row 282: the oak table is 848 cm long. Row 283: the oak table is 851 cm long. Row 284: the oak table is 854 cm long. Row 285: the oak table is 857 cm long. Row 286: the oak table is 860 cm long. Row 287: the oak table is 863 cm long. Row 288: the oak table is 866 cm long. Row 289: the oak table is 869 cm long. Row 290: the oak table is 872 cm long. Row 291: the oak table is 875 cm long. Row 292: the oak table is 878 cm long. Row 293: the oak table is 881 cm long. Row 294: the oak table is 884 cm long. Row 295: the oak table is 887 cm long. Row 296: the oak table is 890 cm long. Row 297: the oak table is 893 cm long. Row 298: the oak table is 896 cm long. Row 299: the oak table is 899 cm long."
+          },
+          {
+            "id": "a3",
+            "role": "assistant",
+            "content": "Read too.",
+            "textContent": "Read too."
+          },
+          {
+            "id": "u4",
+            "role": "user",
+            "content": "Which wood did we choose?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false,
+          "fixedContext": null,
+          "maxContext": 9216
+        },
+        "tools": [],
+        "passes": [
+          {
+            "content": [
+              "Oak."
+            ]
+          }
+        ],
+        "windowDetails": true,
+        "compaction": {
+          "throughIndex": 2,
+          "summary": "The user chose oak over beech. The budget is 400 euros. The bench must fit under the window.",
+          "updatedAt": 1
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "[Record of the earlier part of this conversation, condensed to save space. These are established facts, not a new question. Continue from the messages that follow.]\n\nThe user chose oak over beech. The budget is 400 euros. The bench must fit under the window.\n\n[End of record. The conversation continues below, in full.]"
+              },
+              {
+                "role": "user",
+                "content": "The project's codename is Heron."
+              },
+              {
+                "role": "user",
+                "content": "Here is the second list. Row 0: the oak table is 2 cm long. Row 1: the oak table is 5 cm long. Row 2: the oak table is 8 cm long. Row 3: the oak table is 11 cm long. Row 4: the oak table is 14 cm long. Row 5: the oak table is 17 cm long. Row 6: the oak table is 20 cm long. Row 7: the oak table is 23 cm long. Row 8: the oak table is 26 cm long. Row 9: the oak table is 29 cm long. Row 10: the oak table is 32 cm long. Row 11: the oak table is 35 cm long. Row 12: the oak table is 38 cm long. Row 13: the oak table is 41 cm long. Row 14: the oak table is 44 cm long. Row 15: the oak table is 47 cm long. Row 16: the oak table is 50 cm long. Row 17: the oak table is 53 cm long. Row 18: the oak table is 56 cm long. Row 19: the oak table is 59 cm long. Row 20: the oak table is 62 cm long. Row 21: the oak table is 65 cm long. Row 22: the oak table is 68 cm long. Row 23: the oak table is 71 cm long. Row 24: the oak table is 74 cm long. Row 25: the oak table is 77 cm long. Row 26: the oak table is 80 cm long. Row 27: the oak table is 83 cm long. Row 28: the oak table is 86 cm long. Row 29: the oak table is 89 cm long. Row 30: the oak table is 92 cm long. Row 31: the oak table is 95 cm long. Row 32: the oak table is 98 cm long. Row 33: the oak table is 101 cm long. Row 34: the oak table is 104 cm long. Row 35: the oak table is 107 cm long. Row 36: the oak table is 110 cm long. Row 37: the oak table is 113 cm long. Row 38: the oak table is 116 cm long. Row 39: the oak table is 119 cm long. Row 40: the oak table is 122 cm long. Row 41: the oak table is 125 cm long. Row 42: the oak table is 128 cm long. Row 43: the oak table is 131 cm long. Row 44: the oak table is 134 cm long. Row 45: the oak table is 137 cm long. Row 46: the oak table is 140 cm long. Row 47: the oak table is 143 cm long. Row 48: the oak table is 146 cm long. Row 49: the oak table is 149 cm long. Row 50: the oak table is 152 cm long. Row 51: the oak table is 155 cm long. Row 52: the oak table is 158 cm long. Row 53: the oak table is 161 cm long. Row 54: the oak table is 164 cm long. Row 55: the oak table is 167 cm long. Row 56: the oak table is 170 cm long. Row 57: the oak table is 173 cm long. Row 58: the oak table is 176 cm long. Row 59: the oak table is 179 cm long. Row 60: the oak table is 182 cm long. Row 61: the oak table is 185 cm long. Row 62: the oak table is 188 cm long. Row 63: the oak table is 191 cm long. Row 64: the oak table is 194 cm long. Row 65: the oak table is 197 cm long. Row 66: the oak table is 200 cm long. Row 67: the oak table is 203 cm long. Row 68: the oak table is 206 cm long. Row 69: the oak table is 209 cm long. Row 70: the oak table is 212 cm long. Row 71: the oak table is 215 cm long. Row 72: the oak table is 218 cm long. Row 73: the oak table is 221 cm long. Row 74: the oak table is 224 cm long. Row 75: the oak table is 227 cm long. Row 76: the oak table is 230 cm long. Row 77: the oak table is 233 cm long. Row 78: the oak table is 236 cm long. Row 79: the oak table is 239 cm long. Row 80: the oak table is 242 cm long. Row 81: the oak table is 245 cm long. Row 82: the oak table is 248 cm long. Row 83: the oak table is 251 cm long. Row 84: the oak table is 254 cm long. Row 85: the oak table is 257 cm long. Row 86: the oak table is 260 cm long. Row 87: the oak table is 263 cm long. Row 88: the oak table is 266 cm long. Row 89: the oak table is 269 cm long. Row 90: the oak table is 272 cm long. Row 91: the oak table is 275 cm long. Row 92: the oak table is 278 cm long. Row 93: the oak table is 281 cm long. Row 94: the oak table is 284 cm long. Row 95: the oak table is 287 cm long. Row 96: the oak table is 290 cm long. Row 97: the oak table is 293 cm long. Row 98: the oak table is 296 cm long. Row 99: the oak table is 299 cm long. Row 100: the oak table is 302 cm long. Row 101: the oak table is 305 cm long. Row 102: the oak table is 308 cm long. Row 103: the oak table is 311 cm long. Row 104: the oak table is 314 cm long. Row 105: the oak table is 317 cm long. Row 106: the oak table is 320 cm long. Row 107: the oak table is 323 cm long. Row 108: the oak table is 326 cm long. Row 109: the oak table is 329 cm long. Row 110: the oak table is 332 cm long. Row 111: the oak table is 335 cm long. Row 112: the oak table is 338 cm long. Row 113: the oak table is 341 cm long. Row 114: the oak table is 344 cm long. Row 115: the oak table is 347 cm long. Row 116: the oak table is 350 cm long. Row 117: the oak table is 353 cm long. Row 118: the oak table is 356 cm long. Row 119: the oak table is 359 cm long. Row 120: the oak table is 362 cm long. Row 121: the oak table is 365 cm long. Row 122: the oak table is 368 cm long. Row 123: the oak table is 371 cm long. Row 124: the oak table is 374 cm long. Row 125: the oak table is 377 cm long. Row 126: the oak table is 380 cm long. Row 127: the oak table is 383 cm long. Row 128: the oak table is 386 cm long. Row 129: the oak table is 389 cm long. Row 130: the oak table is 392 cm long. Row 131: the oak table is 395 cm long. Row 132: the oak table is 398 cm long. Row 133: the oak table is 401 cm long. Row 134: the oak table is 404 cm long. Row 135: the oak table is 407 cm long. Row 136: the oak table is 410 cm long. Row 137: the oak table is 413 cm long. Row 138: the oak table is 416 cm long. Row 139: the oak table is 419 cm long. Row 140: the oak table is 422 cm long. Row 141: the oak table is 425 cm long. Row 142: the oak table is 428 cm long. Row 143: the oak table is 431 cm long. Row 144: the oak table is 434 cm long. Row 145: the oak table is 437 cm long. Row 146: the oak table is 440 cm long. Row 147: the oak table is 443 cm long. Row 148: the oak table is 446 cm long. Row 149: the oak table is 449 cm long. Row 150: the oak table is 452 cm long. Row 151: the oak table is 455 cm long. Row 152: the oak table is 458 cm long. Row 153: the oak table is 461 cm long. Row 154: the oak table is 464 cm long. Row 155: the oak table is 467 cm long. Row 156: the oak table is 470 cm long. Row 157: the oak table is 473 cm long. Row 158: the oak table is 476 cm long. Row 159: the oak table is 479 cm long. Row 160: the oak table is 482 cm long. Row 161: the oak table is 485 cm long. Row 162: the oak table is 488 cm long. Row 163: the oak table is 491 cm long. Row 164: the oak table is 494 cm long. Row 165: the oak table is 497 cm long. Row 166: the oak table is 500 cm long. Row 167: the oak table is 503 cm long. Row 168: the oak table is 506 cm long. Row 169: the oak table is 509 cm long. Row 170: the oak table is 512 cm long. Row 171: the oak table is 515 cm long. Row 172: the oak table is 518 cm long. Row 173: the oak table is 521 cm long. Row 174: the oak table is 524 cm long. Row 175: the oak table is 527 cm long. Row 176: the oak table is 530 cm long. Row 177: the oak table is 533 cm long. Row 178: the oak table is 536 cm long. Row 179: the oak table is 539 cm long. Row 180: the oak table is 542 cm long. Row 181: the oak table is 545 cm long. Row 182: the oak table is 548 cm long. Row 183: the oak table is 551 cm long. Row 184: the oak table is 554 cm long. Row 185: the oak table is 557 cm long. Row 186: the oak table is 560 cm long. Row 187: the oak table is 563 cm long. Row 188: the oak table is 566 cm long. Row 189: the oak table is 569 cm long. Row 190: the oak table is 572 cm long. Row 191: the oak table is 575 cm long. Row 192: the oak table is 578 cm long. Row 193: the oak table is 581 cm long. Row 194: the oak table is 584 cm long. Row 195: the oak table is 587 cm long. Row 196: the oak table is 590 cm long. Row 197: the oak table is 593 cm long. Row 198: the oak table is 596 cm long. Row 199: the oak table is 599 cm long. Row 200: the oak table is 602 cm long. Row 201: the oak table is 605 cm long. Row 202: the oak table is 608 cm long. Row 203: the oak table is 611 cm long. Row 204: the oak table is 614 cm long. Row 205: the oak table is 617 cm long. Row 206: the oak table is 620 cm long. Row 207: the oak table is 623 cm long. Row 208: the oak table is 626 cm long. Row 209: the oak table is 629 cm long. Row 210: the oak table is 632 cm long. Row 211: the oak table is 635 cm long. Row 212: the oak table is 638 cm long. Row 213: the oak table is 641 cm long. Row 214: the oak table is 644 cm long. Row 215: the oak table is 647 cm long. Row 216: the oak table is 650 cm long. Row 217: the oak table is 653 cm long. Row 218: the oak table is 656 cm long. Row 219: the oak table is 659 cm long. Row 220: the oak table is 662 cm long. Row 221: the oak table is 665 cm long. Row 222: the oak table is 668 cm long. Row 223: the oak table is 671 cm long. Row 224: the oak table is 674 cm long. Row 225: the oak table is 677 cm long. Row 226: the oak table is 680 cm long. Row 227: the oak table is 683 cm long. Row 228: the oak table is 686 cm long. Row 229: the oak table is 689 cm long. Row 230: the oak table is 692 cm long. Row 231: the oak table is 695 cm long. Row 232: the oak table is 698 cm long. Row 233: the oak table is 701 cm long. Row 234: the oak table is 704 cm long. Row 235: the oak table is 707 cm long. Row 236: the oak table is 710 cm long. Row 237: the oak table is 713 cm long. Row 238: the oak table is 716 cm long. Row 239: the oak table is 719 cm long. Row 240: the oak table is 722 cm long. Row 241: the oak table is 725 cm long. Row 242: the oak table is 728 cm long. Row 243: the oak table is 731 cm long. Row 244: the oak table is 734 cm long. Row 245: the oak table is 737 cm long. Row 246: the oak table is 740 cm long. Row 247: the oak table is 743 cm long. Row 248: the oak table is 746 cm long. Row 249: the oak table is 749 cm long. Row 250: the oak table is 752 cm long. Row 251: the oak table is 755 cm long. Row 252: the oak table is 758 cm long. Row 253: the oak table is 761 cm long. Row 254: the oak table is 764 cm long. Row 255: the oak table is 767 cm long. Row 256: the oak table is 770 cm long. Row 257: the oak table is 773 cm long. Row 258: the oak table is 776 cm long. Row 259: the oak table is 779 cm long. Row 260: the oak table is 782 cm long. Row 261: the oak table is 785 cm long. Row 262: the oak table is 788 cm long. Row 263: the oak table is 791 cm long. Row 264: the oak table is 794 cm long. Row 265: the oak table is 797 cm long. Row 266: the oak table is 800 cm long. Row 267: the oak table is 803 cm long. Row 268: the oak table is 806 cm long. Row 269: the oak table is 809 cm long. Row 270: the oak table is 812 cm long. Row 271: the oak table is 815 cm long. Row 272: the oak table is 818 cm long. Row 273: the oak table is 821 cm long. Row 274: the oak table is 824 cm long. Row 275: the oak table is 827 cm long. Row 276: the oak table is 830 cm long. Row 277: the oak table is 833 cm long. Row 278: the oak table is 836 cm long. Row 279: the oak table is 839 cm long. Row 280: the oak table is 842 cm long. Row 281: the oak table is 845 cm long. Row 282: the oak table is 848 cm long. Row 283: the oak table is 851 cm long. Row 284: the oak table is 854 cm long. Row 285: the oak table is 857 cm long. Row 286: the oak table is 860 cm long. Row 287: the oak table is 863 cm long. Row 288: the oak table is 866 cm long. Row 289: the oak table is 869 cm long. Row 290: the oak table is 872 cm long. Row 291: the oak table is 875 cm long. Row 292: the oak table is 878 cm long. Row 293: the oak table is 881 cm long. Row 294: the oak table is 884 cm long. Row 295: the oak table is 887 cm long. Row 296: the oak table is 890 cm long. Row 297: the oak table is 893 cm long. Row 298: the oak table is 896 cm long. Row 299: the oak table is 899 cm long."
+              },
+              {
+                "role": "assistant",
+                "content": "Read too."
+              },
+              {
+                "role": "user",
+                "content": "[Earlier messages were left out to fit the context window.]\n\nWhich wood did we choose?\n\n[Current time: 12:00]"
+              }
+            ],
+            "numCtx": 9216,
+            "grammar": false
+          }
+        ],
+        "result": {
+          "content": "Oak.",
+          "textContent": "Oak.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": [],
+          "toolResults": [],
+          "outOfContextInfo": null
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Oak.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
       "name": "a reply the window cut off is asked again in a bigger one",
       "input": {
         "date": "2026-04-12",
@@ -440,7 +565,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -472,7 +597,7 @@
                 "content": "Write a long story.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -485,7 +610,7 @@
                 "content": "Write a long story.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           }
         ],
@@ -536,7 +661,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -565,7 +690,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -578,7 +703,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           }
         ],
@@ -689,7 +814,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null,
           "maxContext": 8192
         },
@@ -714,14 +839,6 @@
             "tools": [],
             "think": null,
             "messages": [
-              {
-                "role": "user",
-                "content": "Question 3: q3 note 0: the figures for week 0 moved by 0 percent against plan. q3 note 1: the figures for week 1 moved by 7 percent against plan. q3 note 2: the figures for week 2 moved by 1 percent against plan. q3 note 3: the figures for week 3 moved by 8 percent against plan. q3 note 4: the figures for week 4 moved by 2 percent against plan. q3 note 5: the figures for week 5 moved by 9 percent against plan. q3 note 6: the figures for week 6 moved by 3 percent against plan. q3 note 7: the figures for week 7 moved by 10 percent against plan. q3 note 8: the figures for week 8 moved by 4 percent against plan. q3 note 9: the figures for week 9 moved by 11 percent against plan. q3 note 10: the figures for week 10 moved by 5 percent against plan. q3 note 11: the figures for week 11 moved by 12 percent against plan. q3 note 12: the figures for week 12 moved by 6 percent against plan. q3 note 13: the figures for week 13 moved by 0 percent against plan. q3 note 14: the figures for week 14 moved by 7 percent against plan. q3 note 15: the figures for week 15 moved by 1 percent against plan. q3 note 16: the figures for week 16 moved by 8 percent against plan. q3 note 17: the figures for week 17 moved by 2 percent against plan. q3 note 18: the figures for week 18 moved by 9 percent against plan. q3 note 19: the figures for week 19 moved by 3 percent against plan. q3 note 20: the figures for week 20 moved by 10 percent against plan. q3 note 21: the figures for week 21 moved by 4 percent against plan. q3 note 22: the figures for week 22 moved by 11 percent against plan. q3 note 23: the figures for week 23 moved by 5 percent against plan. q3 note 24: the figures for week 24 moved by 12 percent against plan. q3 note 25: the figures for week 25 moved by 6 percent against plan. q3 note 26: the figures for week 26 moved by 0 percent against plan. q3 note 27: the figures for week 27 moved by 7 percent against plan. q3 note 28: the figures for week 28 moved by 1 percent against plan. q3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "assistant",
-                "content": "Answer 3: a3 note 0: the figures for week 0 moved by 0 percent against plan. a3 note 1: the figures for week 1 moved by 7 percent against plan. a3 note 2: the figures for week 2 moved by 1 percent against plan. a3 note 3: the figures for week 3 moved by 8 percent against plan. a3 note 4: the figures for week 4 moved by 2 percent against plan. a3 note 5: the figures for week 5 moved by 9 percent against plan. a3 note 6: the figures for week 6 moved by 3 percent against plan. a3 note 7: the figures for week 7 moved by 10 percent against plan. a3 note 8: the figures for week 8 moved by 4 percent against plan. a3 note 9: the figures for week 9 moved by 11 percent against plan. a3 note 10: the figures for week 10 moved by 5 percent against plan. a3 note 11: the figures for week 11 moved by 12 percent against plan. a3 note 12: the figures for week 12 moved by 6 percent against plan. a3 note 13: the figures for week 13 moved by 0 percent against plan. a3 note 14: the figures for week 14 moved by 7 percent against plan. a3 note 15: the figures for week 15 moved by 1 percent against plan. a3 note 16: the figures for week 16 moved by 8 percent against plan. a3 note 17: the figures for week 17 moved by 2 percent against plan. a3 note 18: the figures for week 18 moved by 9 percent against plan. a3 note 19: the figures for week 19 moved by 3 percent against plan. a3 note 20: the figures for week 20 moved by 10 percent against plan. a3 note 21: the figures for week 21 moved by 4 percent against plan. a3 note 22: the figures for week 22 moved by 11 percent against plan. a3 note 23: the figures for week 23 moved by 5 percent against plan. a3 note 24: the figures for week 24 moved by 12 percent against plan. a3 note 25: the figures for week 25 moved by 6 percent against plan. a3 note 26: the figures for week 26 moved by 0 percent against plan. a3 note 27: the figures for week 27 moved by 7 percent against plan. a3 note 28: the figures for week 28 moved by 1 percent against plan. a3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
               {
                 "role": "user",
                 "content": "Question 4: q4 note 0: the figures for week 0 moved by 0 percent against plan. q4 note 1: the figures for week 1 moved by 7 percent against plan. q4 note 2: the figures for week 2 moved by 1 percent against plan. q4 note 3: the figures for week 3 moved by 8 percent against plan. q4 note 4: the figures for week 4 moved by 2 percent against plan. q4 note 5: the figures for week 5 moved by 9 percent against plan. q4 note 6: the figures for week 6 moved by 3 percent against plan. q4 note 7: the figures for week 7 moved by 10 percent against plan. q4 note 8: the figures for week 8 moved by 4 percent against plan. q4 note 9: the figures for week 9 moved by 11 percent against plan. q4 note 10: the figures for week 10 moved by 5 percent against plan. q4 note 11: the figures for week 11 moved by 12 percent against plan. q4 note 12: the figures for week 12 moved by 6 percent against plan. q4 note 13: the figures for week 13 moved by 0 percent against plan. q4 note 14: the figures for week 14 moved by 7 percent against plan. q4 note 15: the figures for week 15 moved by 1 percent against plan. q4 note 16: the figures for week 16 moved by 8 percent against plan. q4 note 17: the figures for week 17 moved by 2 percent against plan. q4 note 18: the figures for week 18 moved by 9 percent against plan. q4 note 19: the figures for week 19 moved by 3 percent against plan. q4 note 20: the figures for week 20 moved by 10 percent against plan. q4 note 21: the figures for week 21 moved by 4 percent against plan. q4 note 22: the figures for week 22 moved by 11 percent against plan. q4 note 23: the figures for week 23 moved by 5 percent against plan. q4 note 24: the figures for week 24 moved by 12 percent against plan. q4 note 25: the figures for week 25 moved by 6 percent against plan. q4 note 26: the figures for week 26 moved by 0 percent against plan. q4 note 27: the figures for week 27 moved by 7 percent against plan. q4 note 28: the figures for week 28 moved by 1 percent against plan. q4 note 29: the figures for week 29 moved by 8 percent against plan."
@@ -815,7 +932,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null,
           "maxContext": 8192
         },
@@ -852,7 +969,7 @@
                 "content": "Hello there.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -925,7 +1042,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null,
           "maxContext": 4096
         },
@@ -1086,7 +1203,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": 4096
         },
         "tools": [],
@@ -1230,7 +1347,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null,
           "maxContext": 32768
         },
@@ -1372,7 +1489,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -1396,14 +1513,6 @@
             "tools": [],
             "think": null,
             "messages": [
-              {
-                "role": "user",
-                "content": "Question 3: q3 note 0: the figures for week 0 moved by 0 percent against plan. q3 note 1: the figures for week 1 moved by 7 percent against plan. q3 note 2: the figures for week 2 moved by 1 percent against plan. q3 note 3: the figures for week 3 moved by 8 percent against plan. q3 note 4: the figures for week 4 moved by 2 percent against plan. q3 note 5: the figures for week 5 moved by 9 percent against plan. q3 note 6: the figures for week 6 moved by 3 percent against plan. q3 note 7: the figures for week 7 moved by 10 percent against plan. q3 note 8: the figures for week 8 moved by 4 percent against plan. q3 note 9: the figures for week 9 moved by 11 percent against plan. q3 note 10: the figures for week 10 moved by 5 percent against plan. q3 note 11: the figures for week 11 moved by 12 percent against plan. q3 note 12: the figures for week 12 moved by 6 percent against plan. q3 note 13: the figures for week 13 moved by 0 percent against plan. q3 note 14: the figures for week 14 moved by 7 percent against plan. q3 note 15: the figures for week 15 moved by 1 percent against plan. q3 note 16: the figures for week 16 moved by 8 percent against plan. q3 note 17: the figures for week 17 moved by 2 percent against plan. q3 note 18: the figures for week 18 moved by 9 percent against plan. q3 note 19: the figures for week 19 moved by 3 percent against plan. q3 note 20: the figures for week 20 moved by 10 percent against plan. q3 note 21: the figures for week 21 moved by 4 percent against plan. q3 note 22: the figures for week 22 moved by 11 percent against plan. q3 note 23: the figures for week 23 moved by 5 percent against plan. q3 note 24: the figures for week 24 moved by 12 percent against plan. q3 note 25: the figures for week 25 moved by 6 percent against plan. q3 note 26: the figures for week 26 moved by 0 percent against plan. q3 note 27: the figures for week 27 moved by 7 percent against plan. q3 note 28: the figures for week 28 moved by 1 percent against plan. q3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
-              {
-                "role": "assistant",
-                "content": "Answer 3: a3 note 0: the figures for week 0 moved by 0 percent against plan. a3 note 1: the figures for week 1 moved by 7 percent against plan. a3 note 2: the figures for week 2 moved by 1 percent against plan. a3 note 3: the figures for week 3 moved by 8 percent against plan. a3 note 4: the figures for week 4 moved by 2 percent against plan. a3 note 5: the figures for week 5 moved by 9 percent against plan. a3 note 6: the figures for week 6 moved by 3 percent against plan. a3 note 7: the figures for week 7 moved by 10 percent against plan. a3 note 8: the figures for week 8 moved by 4 percent against plan. a3 note 9: the figures for week 9 moved by 11 percent against plan. a3 note 10: the figures for week 10 moved by 5 percent against plan. a3 note 11: the figures for week 11 moved by 12 percent against plan. a3 note 12: the figures for week 12 moved by 6 percent against plan. a3 note 13: the figures for week 13 moved by 0 percent against plan. a3 note 14: the figures for week 14 moved by 7 percent against plan. a3 note 15: the figures for week 15 moved by 1 percent against plan. a3 note 16: the figures for week 16 moved by 8 percent against plan. a3 note 17: the figures for week 17 moved by 2 percent against plan. a3 note 18: the figures for week 18 moved by 9 percent against plan. a3 note 19: the figures for week 19 moved by 3 percent against plan. a3 note 20: the figures for week 20 moved by 10 percent against plan. a3 note 21: the figures for week 21 moved by 4 percent against plan. a3 note 22: the figures for week 22 moved by 11 percent against plan. a3 note 23: the figures for week 23 moved by 5 percent against plan. a3 note 24: the figures for week 24 moved by 12 percent against plan. a3 note 25: the figures for week 25 moved by 6 percent against plan. a3 note 26: the figures for week 26 moved by 0 percent against plan. a3 note 27: the figures for week 27 moved by 7 percent against plan. a3 note 28: the figures for week 28 moved by 1 percent against plan. a3 note 29: the figures for week 29 moved by 8 percent against plan."
-              },
               {
                 "role": "user",
                 "content": "Question 4: q4 note 0: the figures for week 0 moved by 0 percent against plan. q4 note 1: the figures for week 1 moved by 7 percent against plan. q4 note 2: the figures for week 2 moved by 1 percent against plan. q4 note 3: the figures for week 3 moved by 8 percent against plan. q4 note 4: the figures for week 4 moved by 2 percent against plan. q4 note 5: the figures for week 5 moved by 9 percent against plan. q4 note 6: the figures for week 6 moved by 3 percent against plan. q4 note 7: the figures for week 7 moved by 10 percent against plan. q4 note 8: the figures for week 8 moved by 4 percent against plan. q4 note 9: the figures for week 9 moved by 11 percent against plan. q4 note 10: the figures for week 10 moved by 5 percent against plan. q4 note 11: the figures for week 11 moved by 12 percent against plan. q4 note 12: the figures for week 12 moved by 6 percent against plan. q4 note 13: the figures for week 13 moved by 0 percent against plan. q4 note 14: the figures for week 14 moved by 7 percent against plan. q4 note 15: the figures for week 15 moved by 1 percent against plan. q4 note 16: the figures for week 16 moved by 8 percent against plan. q4 note 17: the figures for week 17 moved by 2 percent against plan. q4 note 18: the figures for week 18 moved by 9 percent against plan. q4 note 19: the figures for week 19 moved by 3 percent against plan. q4 note 20: the figures for week 20 moved by 10 percent against plan. q4 note 21: the figures for week 21 moved by 4 percent against plan. q4 note 22: the figures for week 22 moved by 11 percent against plan. q4 note 23: the figures for week 23 moved by 5 percent against plan. q4 note 24: the figures for week 24 moved by 12 percent against plan. q4 note 25: the figures for week 25 moved by 6 percent against plan. q4 note 26: the figures for week 26 moved by 0 percent against plan. q4 note 27: the figures for week 27 moved by 7 percent against plan. q4 note 28: the figures for week 28 moved by 1 percent against plan. q4 note 29: the figures for week 29 moved by 8 percent against plan."
@@ -1506,7 +1615,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -1640,7 +1749,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -1744,7 +1853,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null,
           "maxContext": 8192
         },
@@ -1834,7 +1943,7 @@
                 "content": "Read the three logs.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -2117,7 +2226,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [
@@ -2194,7 +2303,7 @@
                 "content": "Read a.txt.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -2209,7 +2318,7 @@
                 "content": "Read a.txt.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           },
           {
@@ -2243,7 +2352,7 @@
                 "toolName": "read_file"
               }
             ],
-            "numCtx": 8192,
+            "numCtx": 16384,
             "grammar": false
           }
         ],
@@ -2329,7 +2438,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [
@@ -2394,7 +2503,7 @@
                 "content": "Read the log.\n\n[Current time: 12:00]"
               }
             ],
-            "numCtx": 4096,
+            "numCtx": 8192,
             "grammar": false
           },
           {
@@ -2535,7 +2644,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {

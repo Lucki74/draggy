@@ -21,6 +21,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "shell:write" => shell_write);
     register!(registry, "shell:resize" => shell_resize);
     register!(registry, "shell:close" => shell_close);
+    register!(registry, "shell:busy" => shell_busy);
     register!(registry, "tasks:list" => tasks_list);
     register!(registry, "tasks:output" => tasks_output);
     register!(registry, "tasks:wait" => tasks_wait);
@@ -303,4 +304,12 @@ async fn shell_resize(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
 
 async fn shell_close(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": TERMINALS.close(&text(args.first())) }))
+}
+
+/// The ids of the terminals with a program running in them.
+async fn shell_busy(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let busy = tauri::async_runtime::spawn_blocking(|| TERMINALS.busy())
+        .await
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!(busy))
 }

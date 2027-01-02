@@ -13,12 +13,13 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
-use draggy_providers::discovery::{Discovery, Progress, ports};
+use draggy_providers::discovery::{Discovery, Progress, REFUSED, Target, targets};
+use draggy_providers::facts::{Learned, Lesson};
 use draggy_providers::http::{
-    ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, TransportError, read_text,
+    ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, Method, TransportError, read_text,
 };
 use draggy_providers::models::{ListError, ModelLister};
-use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 use draggy_providers::remote_catalog::{
     InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog, STORE, URL_JSON, verified,
 };
@@ -81,11 +82,12 @@ impl HttpClient for FakeNet {
 struct Kv(Rc<RefCell<BTreeMap<String, String>>>);
 
 impl KvStore for Kv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.borrow().get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.borrow().get(key).cloned())
     }
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.borrow_mut().insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -106,8 +108,9 @@ impl Keystore for Vault {
         };
         true
     }
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.0.borrow_mut().remove(owner);
+        true
     }
 }
 
@@ -138,23 +141,28 @@ fn a_listing_is_kept_a_day_and_asked_again_on_refresh_or_after() {
     let net = openai_net(200, r#"{"data":[{"id":"gpt-5.5"}]}"#);
     let calls = net.calls.clone();
     let vault = Vault::default();
-    let registry = openai_registry(&vault);
+    let mut registry = openai_registry(&vault);
     let mut lister = ModelLister::new(net);
     let day = 24 * 60 * 60 * 1000;
 
     lister
-        .list(&registry, "openai", false, 0)
+        .list(&mut registry, "openai", false, 0)
         .expect("the listing answers");
     lister
-        .list(&registry, "openai", false, 23 * 60 * 60 * 1000)
+        .list(&mut registry, "openai", false, 23 * 60 * 60 * 1000)
         .expect("the cache answers");
     assert_eq!(calls.get(), 1, "a day-old listing is served from the cache");
     lister
-        .list(&registry, "openai", true, 23 * 60 * 60 * 1000)
+        .list(&mut registry, "openai", true, 23 * 60 * 60 * 1000)
         .expect("refresh asks again");
     assert_eq!(calls.get(), 2);
     lister
-        .list(&registry, "openai", false, 23 * 60 * 60 * 1000 + day + 1)
+        .list(
+            &mut registry,
+            "openai",
+            false,
+            23 * 60 * 60 * 1000 + day + 1,
+        )
         .expect("an old listing is asked again");
     assert_eq!(calls.get(), 3);
 }
@@ -164,18 +172,18 @@ fn a_refusal_is_kept_a_minute_so_the_menu_does_not_ask_every_time() {
     let net = openai_net(401, r#"{"error":{"message":"Incorrect API key provided"}}"#);
     let calls = net.calls.clone();
     let vault = Vault::default();
-    let registry = openai_registry(&vault);
+    let mut registry = openai_registry(&vault);
     let mut lister = ModelLister::new(net);
 
     let first = lister
-        .list(&registry, "openai", false, 0)
+        .list(&mut registry, "openai", false, 0)
         .expect_err("the refusal is named");
     assert!(matches!(&first, ListError::Failure(f) if f.kind == ErrorKind::InvalidKey));
-    assert!(lister.list(&registry, "openai", false, 0).is_err());
+    assert!(lister.list(&mut registry, "openai", false, 0).is_err());
     assert_eq!(calls.get(), 1, "the second look is answered from the cache");
-    assert!(lister.list(&registry, "openai", false, 61_000).is_err());
+    assert!(lister.list(&mut registry, "openai", false, 61_000).is_err());
     assert_eq!(calls.get(), 2, "after a minute the listing is asked again");
-    assert!(lister.list(&registry, "openai", true, 61_000).is_err());
+    assert!(lister.list(&mut registry, "openai", true, 61_000).is_err());
     assert_eq!(calls.get(), 3, "a refresh always asks");
 }
 
@@ -229,7 +237,7 @@ fn routing_rules_are_kept_for_openrouter_and_refused_elsewhere() {
     let reopened = Registry::new(kv, Vault::default(), Catalog::bundled());
     let stored = reopened
         .get("openrouter")
-        .and_then(|instance| instance.routing);
+        .and_then(|instance| Some(instance.routing?.in_force()));
     let routed = stored.expect("the rules survive a restart").apply("a/b");
     assert_eq!(routed.model, "a/b:nitro");
 
@@ -238,31 +246,91 @@ fn routing_rules_are_kept_for_openrouter_and_refused_elsewhere() {
     assert!(openai.update("openai", routing_patch(rules)).is_err());
 }
 
-#[test]
-fn rules_this_version_cannot_read_do_not_lose_the_providers() {
-    let kv = Kv::default();
+/// A registry whose OpenRouter account holds `rules` as another version stored them.
+fn registry_holding(kv: &Kv, rules: &Value) -> Registry<Kv, Vault> {
     openrouter_registry(kv.clone());
-    let mut stored: Value =
-        serde_json::from_str(&kv.get("providers").expect("the provider is stored"))
-            .expect("it is JSON");
+    let mut stored = stored_providers(kv);
     assert!(stored["instances"][0].is_object());
-    stored["instances"][0]["routing"] = json!({ "defaults": { "mode": "from-the-future" } });
+    stored["instances"][0]["routing"] = rules.clone();
     kv.clone().set("providers", &stored.to_string());
+    Registry::new(kv.clone(), Vault::default(), Catalog::bundled())
+}
 
-    let registry = Registry::new(kv, Vault::default(), Catalog::bundled());
-    let instance = registry
-        .get("openrouter")
-        .expect("the provider is still there");
-    assert!(instance.routing.is_none());
+fn stored_providers(kv: &Kv) -> Value {
+    let stored = kv.get("providers").expect("read");
+    serde_json::from_str(&stored.expect("the provider is stored")).expect("it is JSON")
+}
+
+#[test]
+fn rules_this_version_cannot_read_are_never_saved_over() {
+    let kv = Kv::default();
+    let rules = json!({ "defaults": { "mode": "from-the-future", "zdr": true }, "new": [1] });
+    let mut registry = registry_holding(&kv, &rules);
+    let view = registry.list().expect("read").remove(0);
+    assert!(view.routing_unread && view.routing.is_none());
+
+    let rename = json!({ "label": "Mine" });
+    let view = registry
+        .update(
+            "openrouter",
+            serde_json::from_value(rename).expect("a patch reads"),
+        )
+        .expect("the rest can still be changed");
+    assert_eq!(view.label, "Mine");
+    let neutral = json!({ "defaults": {} });
+    assert!(
+        registry
+            .update("openrouter", routing_patch(neutral))
+            .is_err()
+    );
+    assert_eq!(stored_providers(&kv)["instances"][0]["routing"], rules);
+}
+
+#[test]
+fn rules_with_a_field_this_version_does_not_know_are_unread() {
+    let kv = Kv::default();
+    let rules = json!({ "rules": [{ "zdr": true }] });
+    let mut registry = registry_holding(&kv, &rules);
+    assert!(registry.list().expect("read").remove(0).routing_unread);
+    let neutral = routing_patch(json!({ "defaults": {} }));
+    assert!(registry.update("openrouter", neutral).is_err());
+    assert_eq!(stored_providers(&kv)["instances"][0]["routing"], rules);
+}
+
+#[test]
+fn privacy_choices_hold_in_rules_this_version_cannot_read() {
+    let privacy = |rules: Value, model: &str| {
+        registry_holding(&Kv::default(), &rules)
+            .connection_for("openrouter")
+            .expect("the provider is still there")
+            .adapter()
+            .routing
+            .expect("rules are in force")
+            .privacy(model)
+    };
+    let strict = json!({ "zdr": true, "data_collection": "deny" });
+    let rules = json!({
+        "defaults": { "mode": "from-the-future", "allowTraining": false },
+        "models": { "a/b": { "zdr": "always" }, "c/d": { "zdr": false } }
+    });
+    let no_training = json!({ "data_collection": "deny" });
+    assert_eq!(privacy(rules.clone(), "x/y"), Some(no_training));
+    assert_eq!(privacy(rules.clone(), "a/b"), Some(json!({ "zdr": true })));
+    assert_eq!(privacy(rules, "c/d"), None);
+    assert_eq!(privacy(json!("another shape"), "x/y"), Some(strict.clone()));
+    let no_defaults = json!({ "rules": [{ "zdr": true }] });
+    assert_eq!(privacy(no_defaults, "x/y"), Some(strict.clone()));
+    let models_as_list = json!({ "defaults": { "zdr": false }, "models": [{ "id": "a/b" }] });
+    assert_eq!(privacy(models_as_list, "a/b"), Some(strict));
 }
 
 #[test]
 fn every_listing_request_carries_the_fifteen_second_timeout() {
     let net = openai_net(200, r#"{"data":[]}"#);
     let seen = net.requests.clone();
-    let registry = openai_registry(&Vault::default());
+    let mut registry = openai_registry(&Vault::default());
     ModelLister::new(net)
-        .list(&registry, "openai", false, 0)
+        .list(&mut registry, "openai", false, 0)
         .expect("the listing answers");
     let requests = seen.borrow();
     assert_eq!(requests.len(), 1);
@@ -274,10 +342,30 @@ fn every_listing_request_carries_the_fifteen_second_timeout() {
 }
 
 #[test]
+fn a_model_taken_off_the_menu_counts_as_seen() {
+    let vault = Vault::default();
+    let mut registry = openai_registry(&vault);
+    let id = registry.list().expect("read")[0].id.clone();
+    let pins = |ids: &[&str]| Some(ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>());
+    let ticked = Patch {
+        pinned_models: pins(&["a", "new"]),
+        seen_models: pins(&["a"]),
+        ..Patch::default()
+    };
+    registry.update(&id, ticked).expect("ticked");
+    let unticked = Patch {
+        pinned_models: pins(&["a"]),
+        ..Patch::default()
+    };
+    let view = registry.update(&id, unticked).expect("unticked");
+    assert_eq!(view.seen_models, pins(&["a", "new"]));
+}
+
+#[test]
 fn a_catalog_swap_changes_which_models_are_offered_as_new() {
     let vault = Vault::default();
     let mut registry = openai_registry(&vault);
-    let before = registry.list();
+    let before = registry.list().expect("read");
     assert!(before[0].new_models.is_empty());
 
     let mut catalog = Catalog::bundled();
@@ -294,7 +382,7 @@ fn a_catalog_swap_changes_which_models_are_offered_as_new() {
         .collect();
     catalog = Catalog::from_entries(entries);
     registry.set_catalog(catalog);
-    let after = registry.list();
+    let after = registry.list().expect("read");
     assert_eq!(after[0].new_models, vec!["gpt-9".to_owned()]);
     assert!(
         !after[0].pinned_models.contains(&"gpt-9".to_owned()),
@@ -323,8 +411,8 @@ impl HttpClient for &Loopback {
         let url = url::Url::parse(&request.url).unwrap();
         let refused = TransportError {
             message: "fetch failed".to_owned(),
-            cause_message: Some("ECONNREFUSED".to_owned()),
-            code: None,
+            cause_message: None,
+            code: Some(REFUSED.to_owned()),
         };
         let listing = self.listings.get(&url.port().unwrap()).ok_or(refused)?;
         let (status, body) = match url.path() {
@@ -339,19 +427,37 @@ impl HttpClient for &Loopback {
     }
 }
 
+/// The usual ports of a scan that found nothing in the system's table.
+fn usual(catalog: &Catalog) -> Vec<Target> {
+    targets(catalog, &[], &[], false)
+}
+
+/// One usual port on 127.0.0.1.
+fn port(port: u16) -> [Target; 1] {
+    [Target {
+        port,
+        hosts: vec![std::net::Ipv4Addr::LOCALHOST.into()],
+        usual: true,
+    }]
+}
+
 #[test]
-fn a_probe_of_a_local_server_gives_up_within_its_400_millisecond_timeout() {
-    let net = Loopback::default();
+fn a_scan_sends_only_plain_gets_with_a_time_limit_and_no_headers() {
+    let net = Loopback {
+        listings: HashMap::from([(8000, "{}")]),
+        ..Loopback::default()
+    };
     let catalog = Catalog::bundled();
-    let found = Discovery::new(&net).scan(&catalog, &ports(&catalog, &[], false), |_| {});
-    assert!(found.is_empty());
+    let scan = Discovery::new(&net).scan(&catalog, &usual(&catalog), |_| {});
+    assert!(scan.servers.is_empty());
     let requests = net.requests.lock().unwrap();
-    assert!(!requests.is_empty());
-    assert!(
-        requests
-            .iter()
-            .all(|r| r.timeout_ms == Some(400) && r.url.starts_with("http://127.0.0.1:"))
-    );
+    assert!(requests.len() > 30);
+    for request in requests.iter() {
+        assert_eq!(request.method, Method::Get);
+        assert!(request.url.starts_with("http://127.0.0.1:"));
+        assert!(request.headers.is_empty() && request.body.is_none());
+        assert!(request.timeout_ms.is_some_and(|limit| limit <= 5_000));
+    }
 }
 
 #[test]
@@ -362,12 +468,14 @@ fn a_scan_reports_each_port_as_it_is_checked_and_what_it_found() {
         ..Loopback::default()
     };
     let catalog = Catalog::bundled();
-    let scanned = ports(&catalog, &[], false);
+    let scanned = usual(&catalog);
     let total = scanned.len();
     let seen = Mutex::new(Vec::new());
-    let found = Discovery::new(&net).scan(&catalog, &scanned, |progress| {
-        seen.lock().unwrap().push(progress)
-    });
+    let found = Discovery::new(&net)
+        .scan(&catalog, &scanned, |progress| {
+            seen.lock().unwrap().push(progress)
+        })
+        .servers;
     let seen = seen.into_inner().unwrap();
     assert_eq!(found.len(), 2);
     assert_eq!(
@@ -394,7 +502,7 @@ fn a_scan_probes_ports_side_by_side() {
         ..Loopback::default()
     };
     let catalog = Catalog::bundled();
-    Discovery::new(&net).scan(&catalog, &ports(&catalog, &[], false), |_| {});
+    Discovery::new(&net).scan(&catalog, &usual(&catalog), |_| {});
     assert!(
         net.most_open.load(Ordering::SeqCst) > 1,
         "ports are probed at the same time, not one after another"
@@ -403,7 +511,10 @@ fn a_scan_probes_ports_side_by_side() {
 
 #[test]
 fn draggys_own_ports_are_left_out_of_the_scan() {
-    let scanned = ports(&Catalog::bundled(), &[8080, 11500], true);
+    let scanned: Vec<u16> = targets(&Catalog::bundled(), &[], &[8080, 11500], true)
+        .iter()
+        .map(|target| target.port)
+        .collect();
     assert!(!scanned.contains(&8080));
     assert!(!scanned.contains(&5173));
     assert!(scanned.contains(&11434));
@@ -494,7 +605,9 @@ impl HttpClient for &StreamingNet {
 #[test]
 fn a_probe_stops_reading_a_body_past_one_mebibyte() {
     let net = StreamingNet::new(vec![(":3000/v1/models", listing(4 * 1024 * 1024))]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(3000), |_| {})
+        .servers;
     assert!(found.is_empty(), "a cut-off listing is not a server");
     assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024);
 }
@@ -502,12 +615,16 @@ fn a_probe_stops_reading_a_body_past_one_mebibyte() {
 #[test]
 fn a_probe_reads_a_listing_of_one_mebibyte_but_not_one_byte_more() {
     let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024))]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(3000), |_| {})
+        .servers;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].base_url, "http://127.0.0.1:3000/v1");
 
     let net = StreamingNet::new(vec![(":3000/v1/models", listing(1024 * 1024 + 1))]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[3000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(3000), |_| {})
+        .servers;
     assert!(found.is_empty());
 }
 
@@ -517,7 +634,9 @@ fn a_huge_metrics_page_does_not_hide_vllm_on_port_8000() {
         (":8000/metrics", vec![b'#'; 2 * 1024 * 1024]),
         (":8000/version", br#"{"version":"0.11.0"}"#.to_vec()),
     ]);
-    let found = Discovery::new(&net).scan(&Catalog::bundled(), &[8000], |_| {});
+    let found = Discovery::new(&net)
+        .scan(&Catalog::bundled(), &port(8000), |_| {})
+        .servers;
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].server_type, "vllm");
     assert!(net.read.load(Ordering::SeqCst) <= 1024 * 1024 + 64 * 1024 + 64);
@@ -614,6 +733,70 @@ fn a_signed_file_is_fetched_once_a_day_and_then_asked_with_its_etag() {
 }
 
 #[test]
+fn a_provider_the_list_drops_stays_over_restarts_and_may_come_back() {
+    let (pair, pem) = signing_key();
+    let kv = Kv::default();
+    let net = FakeNet::default();
+    let serve = |provider: Value| {
+        let body = signed_file(provider);
+        net.answer(URL_JSON, 200, &body);
+        net.answer(&format!("{URL_JSON}.sig"), 200, &signed(&pair, &body));
+    };
+    let day = |count: u64| 1_000_000_000_000 + count * 24 * 60 * 60 * 1000;
+    let mut in_use = cloud_enabled();
+    in_use.push(InstanceUse {
+        provider_type: "newcloud".to_owned(),
+        kind: "cloud".to_owned(),
+        enabled: true,
+    });
+    // Every step is a start of its own: only what is stored carries over.
+    let start = || RemoteCatalog::new(kv.clone(), net.clone(), pem.clone());
+    let address = |catalog: Option<Catalog>| Some(catalog?.find("newcloud")?.base_url.clone());
+    let own = newcloud()["baseUrl"].as_str().map(str::to_owned);
+    let mut other = newcloud();
+    other["id"] = json!("othercloud");
+
+    serve(newcloud());
+    let added = start().refresh(day(0), &cloud_enabled());
+    assert!(matches!(added, Refresh::Updated(_)));
+    for (count, models) in [(1, "first"), (2, "second")] {
+        other["defaultModels"] = json!([models]);
+        serve(other.clone());
+        let dropped = start().refresh(day(count), &in_use);
+        assert!(matches!(dropped, Refresh::Updated(_)), "{dropped:?}");
+        assert_eq!(address(start().load(&in_use)), own, "after file {count}");
+    }
+
+    let mut moved = newcloud();
+    moved["baseUrl"] = json!("https://api.elsewhere.example/v1");
+    serve(moved);
+    assert_eq!(
+        start().refresh(day(3), &in_use),
+        Refresh::Failed("newcloud is in use and changes its address".to_owned())
+    );
+
+    let stored = kv.get(STORE).expect("read").expect("stored");
+    kv.clone()
+        .set(STORE, &stored.replace("api.newcloud", "api.evil"));
+    assert_eq!(address(start().load(&in_use)), None, "an edit on disk");
+    other["defaultModels"] = json!(["third"]);
+    serve(other);
+    let Refresh::Updated(catalog) = start().refresh(day(4), &in_use) else {
+        panic!("the new list is accepted");
+    };
+    assert_eq!(address(Some(catalog)), None, "an edit on disk, refreshed");
+    kv.clone().set(STORE, &stored);
+
+    serve(newcloud());
+    let back = start().refresh(day(4), &in_use);
+    assert!(matches!(back, Refresh::Updated(_)), "{back:?}");
+    assert_eq!(address(start().load(&in_use)), own);
+    let stored: Value =
+        serde_json::from_str(&kv.get(STORE).expect("read").expect("stored")).expect("JSON");
+    assert_eq!(stored["earlier"], json!([]), "nothing is kept without need");
+}
+
+#[test]
 fn a_tampered_file_is_refused_and_the_bundled_catalog_stays() {
     let (pair, pem) = signing_key();
     let good = signed_file(newcloud());
@@ -629,7 +812,9 @@ fn a_tampered_file_is_refused_and_the_bundled_catalog_stays() {
         Refresh::Failed("bad signature".to_owned())
     );
     assert!(
-        kv.get(STORE).is_some_and(|text| !text.contains("body")),
+        kv.get(STORE)
+            .expect("read")
+            .is_some_and(|text| !text.contains("body")),
         "the failed copy is not stored"
     );
     assert!(remote.load(&cloud_enabled()).is_none());
@@ -690,8 +875,9 @@ fn a_stored_copy_is_checked_again_at_start_so_an_edit_on_disk_is_not_trusted() {
             .is_some()
     );
 
-    let mut saved: Value = serde_json::from_str(&kv.get(STORE).expect("the copy is stored"))
-        .expect("the stored copy is JSON");
+    let mut saved: Value =
+        serde_json::from_str(&kv.get(STORE).expect("read").expect("the copy is stored"))
+            .expect("the stored copy is JSON");
     saved["body"] = json!(
         saved["body"]
             .as_str()
@@ -870,7 +1056,7 @@ fn an_answer_is_timed_from_the_first_token_to_the_last() {
 fn a_key_is_never_in_the_listed_view_of_the_registry() {
     let vault = Vault::default();
     let registry = openai_registry(&vault);
-    let text = serde_json::to_string(&registry.list()).expect("the view is JSON");
+    let text = serde_json::to_string(&registry.list().expect("read")).expect("the view is JSON");
     assert!(!text.contains("sk-test"));
     assert!(text.contains("\"keyHint\":\"test\""));
 }
@@ -954,4 +1140,206 @@ fn a_stored_record_this_build_cannot_read_survives_other_changes() {
     let after = store.0.borrow().get("providers").cloned().expect("stored");
     assert!(after.contains("future-thing"), "{after}");
     assert!(after.contains("openai"), "{after}");
+}
+
+const LISTED: &str = r#"{"data":[{"id":"a","context_length":10},{"id":"b"}]}"#;
+const A_CHANGED: &str = r#"{"data":[{"id":"a","context_length":20},{"id":"b"}]}"#;
+const OPENAI: &str = "https://api.openai.com/v1";
+
+/// A registry where both listed models have been seen thinking, and the net that lists them.
+fn both_think() -> (Registry<Kv, Vault>, FakeNet) {
+    let mut registry = openai_registry(&Vault::default());
+    let learned = ["a", "b"].map(|model| Learned {
+        base_url: OPENAI.to_owned(),
+        model: model.to_owned(),
+        lesson: Lesson::Thinks,
+    });
+    registry.learn(learned.to_vec(), 0);
+    (registry, openai_net(200, LISTED))
+}
+
+fn lister_on(net: &FakeNet) -> ModelLister<FakeNet> {
+    ModelLister::new(FakeNet {
+        answers: Rc::clone(&net.answers),
+        ..FakeNet::default()
+    })
+}
+
+#[test]
+fn a_changed_listing_entry_forgets_what_the_model_taught() {
+    let (mut registry, net) = both_think();
+    let mut lister = lister_on(&net);
+    for _ in 0..2 {
+        lister
+            .list(&mut registry, "openai", true, 0)
+            .expect("the listing answers");
+        assert!(registry.facts_of(OPENAI, "a").thinks);
+    }
+    net.answer(OPENAI_MODELS, 200, A_CHANGED);
+    lister
+        .list(&mut registry, "openai", true, 0)
+        .expect("the listing answers");
+    assert!(!registry.facts_of(OPENAI, "a").thinks);
+    assert!(registry.facts_of(OPENAI, "b").thinks);
+}
+
+#[test]
+fn a_changed_entry_is_noticed_after_a_failed_listing_and_after_a_restart() {
+    for restarted in [false, true] {
+        let (mut registry, net) = both_think();
+        let mut lister = lister_on(&net);
+        lister
+            .list(&mut registry, "openai", true, 0)
+            .expect("the listing answers");
+        net.answer(OPENAI_MODELS, 503, "{}");
+        assert!(lister.list(&mut registry, "openai", true, 0).is_err());
+        assert!(registry.facts_of(OPENAI, "a").thinks);
+        net.answer(OPENAI_MODELS, 200, A_CHANGED);
+        if restarted {
+            lister = lister_on(&net);
+        }
+        lister
+            .list(&mut registry, "openai", true, 0)
+            .expect("the listing answers");
+        assert!(!registry.facts_of(OPENAI, "a").thinks, "{restarted}");
+        assert!(registry.facts_of(OPENAI, "b").thinks, "{restarted}");
+    }
+}
+
+#[test]
+fn a_model_that_thinks_only_without_tools_says_so_for_the_gauge() {
+    let (mut registry, net) = both_think();
+    let lesson = Learned {
+        base_url: OPENAI.to_owned(),
+        model: "a".to_owned(),
+        lesson: Lesson::ToolsStopThinking,
+    };
+    registry.learn(vec![lesson], 0);
+    let models = lister_on(&net)
+        .list(&mut registry, "openai", true, 0)
+        .expect("the listing answers");
+    let says_so: Vec<bool> = models.iter().map(|m| m.tools_stop_auto).collect();
+    assert_eq!(says_so, [true, false]);
+}
+
+/// A keystore that cannot remove a key this many times. `usize::MAX` never can.
+struct Stuck {
+    vault: Vault,
+    refusals: Rc<Cell<usize>>,
+}
+
+impl Keystore for Stuck {
+    fn available(&self) -> bool {
+        true
+    }
+    fn get(&self, owner: &str) -> Option<String> {
+        self.vault.get(owner)
+    }
+    fn set(&mut self, owner: &str, key: Option<&str>) -> bool {
+        self.vault.set(owner, key)
+    }
+    fn remove(&mut self, owner: &str) -> bool {
+        match self.refusals.get() {
+            0 => self.vault.remove(owner),
+            left => {
+                self.refusals
+                    .set(left.saturating_sub(usize::from(left != usize::MAX)));
+                false
+            }
+        }
+    }
+}
+
+/// OpenAI with two keys, in a keystore that starts to refuse removals now.
+fn stuck_registry(refusals: usize) -> (Registry<Kv, Stuck>, Vault) {
+    let vault = Vault::default();
+    let stuck = Stuck {
+        vault: vault.clone(),
+        refusals: Rc::new(Cell::new(refusals)),
+    };
+    let mut registry = Registry::new(Kv::default(), stuck, Catalog::bundled());
+    let add = AddArgs {
+        provider_type: "openai".to_owned(),
+        ..AddArgs::default()
+    };
+    registry.add(add).expect("openai is in the catalog");
+    for key in ["sk-first", "sk-second"] {
+        registry
+            .add_key("openai", "", key)
+            .expect("a key is stored");
+    }
+    (registry, vault)
+}
+
+const STILL_STORED: &str = "Draggy could not remove the saved key. Try again.";
+
+#[test]
+fn a_provider_whose_keys_cannot_be_removed_stays_listed_with_them() {
+    let (mut registry, vault) = stuck_registry(usize::MAX);
+    let before = registry.list().expect("read");
+
+    for _ in 0..2 {
+        let refused = registry.remove("openai", |_| false).expect_err("refused");
+        assert_eq!(refused.0, STILL_STORED);
+        let refused = registry.remove_key("openai", "k2").expect_err("refused");
+        assert_eq!(refused.0, STILL_STORED);
+        let refused = registry.set_key("openai", "").expect_err("refused");
+        assert_eq!(refused.0, STILL_STORED);
+    }
+
+    assert_eq!(registry.list().expect("read"), before);
+    assert_eq!(vault.0.borrow().len(), 2);
+}
+
+#[test]
+fn a_removal_that_failed_once_works_when_it_is_asked_again() {
+    let (mut registry, vault) = stuck_registry(1);
+    assert!(registry.remove("openai", |_| false).is_err());
+
+    registry.remove("openai", |_| false).expect("removed");
+
+    assert!(registry.list().expect("read").is_empty());
+    assert!(vault.0.borrow().is_empty());
+}
+
+#[test]
+fn a_provider_can_go_without_its_keys_when_the_person_says_so() {
+    let (mut registry, vault) = stuck_registry(usize::MAX);
+    let left = RefCell::new(Vec::new());
+
+    // Not even then when the keys could not be noted.
+    assert!(registry.remove("openai", |_| false).is_err());
+    let leave = |owner: &str| {
+        left.borrow_mut().push(owner.to_owned());
+        true
+    };
+    registry.remove("openai", leave).expect("removed");
+
+    assert!(registry.list().expect("read").is_empty());
+    let mut kept: Vec<String> = vault.0.borrow().keys().cloned().collect();
+    kept.sort();
+    let mut left = left.into_inner();
+    left.sort();
+    assert_eq!(left, kept);
+}
+
+#[test]
+fn a_provider_that_takes_no_key_is_removed_while_the_keystore_is_closed() {
+    let (mut registry, _vault) = stuck_registry(usize::MAX);
+    for provider_type in ["ollama", "chatgpt", "custom"] {
+        let add = AddArgs {
+            provider_type: provider_type.to_owned(),
+            base_url: (provider_type == "custom").then(|| "http://localhost:9000/v1".to_owned()),
+            ..AddArgs::default()
+        };
+        registry.add(add).expect("added");
+    }
+
+    for id in ["ollama", "chatgpt"] {
+        assert!(!registry.may_have_key(id));
+        registry.remove(id, |_| false).expect("removed");
+    }
+    // A key is a choice for this one, so nobody can say that it has none.
+    assert!(registry.may_have_key("custom"));
+    assert!(registry.remove("custom", |_| false).is_err());
 }

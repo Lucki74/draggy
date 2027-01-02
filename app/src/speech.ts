@@ -177,7 +177,8 @@ export async function transcribeSamples(
   });
 }
 
-export async function startRecording(): Promise<Recorder> {
+/** Records the microphone. `onLost` hears that it was unplugged; `stop` still gives back what was said until then. */
+export async function startRecording(onLost?: () => void): Promise<Recorder> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const recorder = new MediaRecorder(stream);
   const chunks: Blob[] = [];
@@ -204,20 +205,27 @@ export async function startRecording(): Promise<Recorder> {
     void context?.close();
   };
 
+  let isWanted = true;
+  // The browser stops the recorder itself when the microphone goes, so this has to listen from the start.
+  const recorded = new Promise<Blob>((resolve) => {
+    recorder.onstop = () => {
+      releaseMicrophone();
+      resolve(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+      if (isWanted) onLost?.();
+    };
+  });
+  const finish = () => {
+    isWanted = false;
+    if (recorder.state !== "inactive") recorder.stop();
+  };
+
   return {
     analyser,
-    stop: () =>
-      new Promise<Blob>((resolve) => {
-        recorder.onstop = () => {
-          releaseMicrophone();
-          resolve(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
-        };
-        recorder.stop();
-      }),
-    cancel: () => {
-      recorder.onstop = releaseMicrophone;
-      recorder.stop();
+    stop: () => {
+      finish();
+      return recorded;
     },
+    cancel: finish,
   };
 }
 

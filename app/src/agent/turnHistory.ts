@@ -3,6 +3,9 @@ import type { Message, MessageVersion, TurnErrorKind } from "../types";
 /** Versions and branches of a conversation. A message's own fields are its newest version; older
  * ones sit in `versions`, each holding the conversation that followed it in `tail`. */
 
+/** The id of a message still being typed, which the context meter measures along with the chat. */
+export const DRAFT_ID = "draft";
+
 /** Which slot is on screen: an index into `versions`, or `versions.length` for the newest. */
 export function shownSlot(message: Message): number {
   const count = message.versions?.length ?? 0;

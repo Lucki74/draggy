@@ -79,6 +79,9 @@ describe("a change too big to line up", () => {
     render(<DiffBlock before={before} after={after} t={t} />);
 
     expect(screen.getByText("900 lines replaced with 900")).toBeTruthy();
+
+    render(<DiffBlock before={before} after={after} t={(key) => translations.fr[key]} />);
+    expect(screen.getByText("900 lignes remplacées par 900")).toBeTruthy();
   });
 });
 

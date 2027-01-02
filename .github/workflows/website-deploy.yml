@@ -1,18 +1,18 @@
 name: Website deploy
 
-# The draggy.org build reads the latest release from GitHub, so a finished Release run redeploys it.
+# The draggy.org build reads the latest release from GitHub, so the Release workflow calls this after a stable release.
 # Pushes deploy through Vercel's Git integration, which skips a site whose folder did not change.
 on:
-  workflow_run: # zizmor: ignore[dangerous-triggers] no checkout, no permissions, only calls the hook
-    workflows: [Release]
-    types: [completed]
+  workflow_call:
+    secrets:
+      VERCEL_DEPLOY_HOOK_WWW:
+        required: true
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   redeploy:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Call the Vercel deploy hook

@@ -100,9 +100,9 @@ fn a_deck_from_sections_reads_back_its_titles_and_bullets() {
 }
 
 #[test]
-fn a_document_without_tables_still_gets_one_sheet() {
-    let (_, sheets) = xlsx_from_html("<p>no tables here</p>").expect("writes");
-    assert_eq!(sheets, 1);
+fn a_document_without_tables_is_refused_as_a_workbook() {
+    let written = xlsx_from_html("<p>no tables here</p>");
+    assert!(matches!(written, Err(OfficeError::NoTable)));
 }
 
 #[test]

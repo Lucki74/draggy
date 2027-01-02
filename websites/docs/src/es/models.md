@@ -72,4 +72,4 @@ El botón de la papelera borra un modelo, incluso uno que usa un rol. Ese rol pa
 
 ## El modelo de voz
 
-El [modo de voz](doc:voice) responde con el modelo del chat. Para darle otro, elígelo en `Ajustes → Chat → [Hablar](doc:glossary#talk)`.
+El [modo de voz](doc:voice) responde con el modelo del chat. Para darle otro, elígelo en `Ajustes → [Hablar](doc:glossary#talk)`.

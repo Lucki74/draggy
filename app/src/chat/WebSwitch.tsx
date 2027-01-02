@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
-import { RAIL_BUTTON } from "./railButton";
+import { TOOL_BUTTON } from "./toolButton";
 
 /** Length of the switch-on sequence in index.css, ping included. */
 export const SWITCH_MS = 500;
@@ -14,7 +14,7 @@ export interface WebSwitchProps {
     onToggle: () => void;
 }
 
-/** The rail's web access toggle: a lit, filled globe when on, a muted globe struck through when off. */
+/** The composer's web access toggle: a lit, filled globe when on, a muted globe struck through when off. */
 export function WebSwitch({ on, unavailable, label, title, onToggle }: WebSwitchProps) {
     // Set by a click only, so a saved state never plays the switch animation on load.
     const [fresh, setFresh] = useState<"on" | "off" | null>(null);
@@ -36,7 +36,7 @@ export function WebSwitch({ on, unavailable, label, title, onToggle }: WebSwitch
                 if (!unavailable) setFresh(on ? "off" : "on");
                 onToggle();
             }}
-            className={`${RAIL_BUTTON} web-switch relative ${unavailable ? "opacity-40" : ""}`}
+            className={`${TOOL_BUTTON} web-switch relative ${unavailable ? "opacity-40" : ""}`}
         >
             <Icon name="globe-simple" size={20} filled={on} />
             <span aria-hidden="true" className="web-switch-pip" />

@@ -34,7 +34,7 @@ Chaque conversation de Chat a son propre dossier. Les fichiers que le modèle cr
 
 ## Vos propres documents
 
-Indiquez un dossier dans `Paramètres → Chat → Bibliothèque` et son contenu est indexé sur votre machine, puis cherché par le sens.
+Indiquez un dossier dans `Paramètres → Documents` et son contenu est indexé sur votre machine, puis cherché par le sens. Un [projet dans Chat](doc:chat-projects) peut avoir ses propres fichiers.
 
 **Documents**, dans les réglages d'un projet, ajoute des dossiers que seules les discussions de ce projet consultent. Le chat et les autres projets ne les voient jamais, et les réponses citent les sources utilisées. Les embeddings tournent par défaut sur le moteur de Draggy, ou passent par une API compatible OpenAI, et l'index peut vivre dans Qdrant ou Chroma.
 

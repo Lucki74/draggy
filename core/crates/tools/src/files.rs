@@ -4,9 +4,11 @@
 
 use std::cmp::Ordering;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Seek, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use base64::Engine;
@@ -15,7 +17,7 @@ use icu_collator::options::CollatorOptions;
 use icu_collator::{CollatorBorrowed, CollatorPreferences};
 use sha2::{Digest, Sha256};
 
-use crate::fs_guard::{self, Guard, MAX_READ_BYTES, ReadError, Refusal, ResolveOptions};
+use crate::fs_guard::{self, Guard, Lines, MAX_READ_BYTES, ReadError, Refusal, ResolveOptions};
 
 pub const MAX_LIST_ENTRIES: usize = 500;
 pub const MAX_SEARCH_FILES: usize = 4_000;
@@ -24,6 +26,8 @@ const MAX_SEARCHED_BYTES: u64 = 512 * 1024;
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// A search hit shows its line up to this many UTF-16 units, as the reference slices it.
 const MAX_LINE_UNITS: usize = 300;
+
+const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 
 /// Generated, vendored or someone else's. A search walks past all of these.
 pub const SKIPPED_DIRS: [&str; 17] = [
@@ -116,6 +120,8 @@ fn refused(message: impl Into<String>) -> FileError {
     FileError::Refused(Refusal(message.into()))
 }
 
+const NOT_STORED: &str = "The earlier version is no longer stored.";
+
 /// The store could not keep or find a checkpoint. The storage crate maps its own errors into this.
 #[derive(Debug, thiserror::Error)]
 #[error("checkpoint store failed: {0}")]
@@ -199,14 +205,53 @@ fn on_disk(path: &Path) -> OnDisk {
     }
 }
 
-/// The hash of a file's bytes before a change. None for anything that is not a regular file, or cannot be read.
-pub fn snapshot<S: CheckpointStore>(store: &S, file: &Path) -> Option<String> {
-    let meta = fs::metadata(file).ok()?;
-    if !meta.is_file() {
-        return None;
+/// Keeps a file's bytes before a change. None means that there is no file; anything that cannot be kept is an error,
+/// because undoing the change would then lose it.
+pub fn snapshot<S: CheckpointStore>(store: &S, file: &Path) -> Result<Option<String>, FileError> {
+    let bytes = match fs::metadata(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if meta.is_dir() => {
+            return Err(io::Error::from(io::ErrorKind::IsADirectory).into());
+        }
+        // Only a regular file is read, since opening a FIFO or a device would block the thread.
+        Ok(meta) if !meta.is_file() => return Err(refused("That is not a regular file.")),
+        _ => fs::read(file).map_err(no_copy)?,
+    };
+    keep_copy(store, &bytes).map(Some)
+}
+
+fn keep_copy<S: CheckpointStore>(store: &S, bytes: &[u8]) -> Result<String, FileError> {
+    store.keep(bytes).map_err(|error| no_copy(error.0))
+}
+
+fn no_copy(error: impl std::fmt::Display) -> FileError {
+    refused(format!(
+        "Draggy could not keep the copy that Undo needs, so it left the file as it was: {error}"
+    ))
+}
+
+/// The bytes of a new text for `file`. Refuses a text that would destroy letters the file has, and keeps its byte order mark.
+fn text_over(file: &Path, contents: &str, by_model: bool) -> Result<Vec<u8>, FileError> {
+    if !file.is_file() {
+        return Ok(contents.as_bytes().to_vec());
     }
-    let bytes = fs::read(file).ok()?;
-    store.keep(&bytes).ok()
+    let old = fs::read(file)?;
+    if !fs_guard::is_utf8_text(&old) {
+        return Err(refused(
+            "This file is not UTF-8 text, so Draggy will not write over it.",
+        ));
+    }
+    // A model may have read the file while it was in another encoding. A person can type this character on purpose.
+    let lost = char::REPLACEMENT_CHARACTER;
+    if by_model && contents.contains(lost) && !String::from_utf8_lossy(&old).contains(lost) {
+        return Err(refused(
+            "This text has lost letters of the file, so Draggy will not write it. Read the file again first.",
+        ));
+    }
+    let mark =
+        old.starts_with(BYTE_ORDER_MARK) && !contents.as_bytes().starts_with(BYTE_ORDER_MARK);
+    let mark = if mark { BYTE_ORDER_MARK } else { b"" };
+    Ok([mark, contents.as_bytes()].concat())
 }
 
 /// The payload of a `data:<type>;base64,<payload>` string, or None when the text is not one. Mirrors the JS pattern.
@@ -264,7 +309,7 @@ pub struct Applied {
 
 /// Replaces `find` with `replace`. `expected` is how many occurrences the caller accepts; zero means one.
 /// Exact text first; then a CRLF file matches LF text; then whole lines match ignoring whitespace at their ends, and at
-/// last at both ends. A file with CRLF endings keeps them.
+/// last at both ends. New lines end as most lines of the file do.
 pub fn apply_edit(
     text: &str,
     find: &str,
@@ -290,29 +335,60 @@ pub fn apply_edit(
     }
 }
 
-/// The new text when exactly `wanted` places matched, and how many matched.
+/// The new text when exactly `wanted` places matched, and how many matched. Only those places change: new lines end as
+/// most lines of the file do, and a file with both kinds of line ends keeps the rest as they are.
 fn match_edit(text: &str, find: &str, replace: &str, wanted: i64) -> (Option<String>, usize) {
-    let exact = text.matches(find).count();
-    if exact as i64 == wanted {
-        return (Some(text.replace(find, replace)), exact);
+    let mut places: Vec<Range<usize>> = text
+        .match_indices(find)
+        .map(|(at, hit)| at..at + hit.len())
+        .collect();
+    let mut new = replace.to_owned();
+    if places.is_empty() {
+        (places, new) = loose_places(text, find, &replace.replace("\r\n", "\n"));
     }
-    if exact != 0 {
-        return (None, exact);
+    if places.len() as i64 != wanted {
+        return (None, places.len());
     }
 
-    let crlf = text.contains("\r\n");
+    let ends = text.matches('\n').count();
+    let crlf = text.matches("\r\n").count() * 2 > ends;
+    if crlf {
+        new = new.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    let mut next = String::with_capacity(text.len() + new.len() * places.len());
+    let mut done = 0;
+    for place in &places {
+        let mut before = &text[done..place.start];
+        // Found from the middle of a CRLF on, whose first half goes with it.
+        if crlf && text[place.start..].starts_with('\n') {
+            before = before.strip_suffix('\r').unwrap_or(before);
+        }
+        next.push_str(before);
+        next.push_str(&new);
+        done = place.end;
+    }
+    next.push_str(&text[done..]);
+    (Some(next), places.len())
+}
+
+/// Where `find` is when the kind of line end does not count, or else the space around whole lines, and what goes there.
+fn loose_places(text: &str, find: &str, replace: &str) -> (Vec<Range<usize>>, String) {
     let lf_text = text.replace("\r\n", "\n");
     let lf_find = find.replace("\r\n", "\n");
-    let lf_replace = replace.replace("\r\n", "\n");
-    let loose = lf_text.matches(lf_find.as_str()).count();
-    if loose as i64 == wanted {
-        return (
-            Some(restore_crlf(lf_text.replace(&lf_find, &lf_replace), crlf)),
-            loose,
-        );
-    }
-    if loose != 0 {
-        return (None, loose);
+    // Each CRLF before a place moved it one byte forward.
+    let crlfs: Vec<usize> = text
+        .match_indices("\r\n")
+        .enumerate()
+        .map(|(nth, (at, _))| at - nth)
+        .collect();
+    let in_text = |at: usize| at + crlfs.partition_point(|crlf| *crlf < at);
+
+    let places: Vec<_> = lf_text
+        .match_indices(&lf_find)
+        .map(|(at, hit)| in_text(at)..in_text(at + hit.len()))
+        .collect();
+    if !places.is_empty() {
+        return (places, replace.to_owned());
     }
 
     let file_lines: Vec<&str> = lf_text.split('\n').collect();
@@ -321,20 +397,22 @@ fn match_edit(text: &str, find: &str, replace: &str, wanted: i64) -> (Option<Str
     if hits.is_empty() && needle_lines.iter().any(|line| !line.trim().is_empty()) {
         hits = line_hits(&file_lines, &needle_lines, str::trim);
     }
-    if hits.len() as i64 != wanted {
-        return (None, hits.len());
-    }
-
-    let replacement = lines_of(&lf_replace);
-    let mut out: Vec<&str> = Vec::with_capacity(file_lines.len());
-    let mut i = 0;
-    for &start in &hits {
-        out.extend_from_slice(&file_lines[i..start]);
-        out.extend_from_slice(&replacement);
-        i = start + needle_lines.len();
-    }
-    out.extend_from_slice(&file_lines[i..]);
-    (Some(restore_crlf(out.join("\n"), crlf)), hits.len())
+    // Lines that are only taken out take their last line end with them.
+    let whole = replace.is_empty() && lf_find.ends_with('\n');
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(lf_text.match_indices('\n').map(|(at, _)| at + 1))
+        .chain([lf_text.len() + 1])
+        .collect();
+    let places = hits
+        .into_iter()
+        .map(|hit| {
+            let after = starts[hit + needle_lines.len()];
+            let end = if whole { after } else { after - 1 };
+            in_text(starts[hit])..in_text(end.min(lf_text.len()))
+        })
+        .collect();
+    let new = replace.strip_suffix('\n').unwrap_or(replace);
+    (places, new.to_owned())
 }
 
 /// A trailing newline ends the last line rather than starting an empty one.
@@ -362,14 +440,6 @@ fn line_hits(file: &[&str], needle: &[&str], norm: fn(&str) -> &str) -> Vec<usiz
         }
     }
     hits
-}
-
-fn restore_crlf(text: String, crlf: bool) -> String {
-    if crlf {
-        text.replace('\n', "\r\n")
-    } else {
-        text
-    }
 }
 
 /// One entry of a folder listing.
@@ -406,6 +476,8 @@ pub struct Opened {
     pub data_url: Option<String>,
     pub text: String,
     pub bytes: u64,
+    /// Whether `text` is the file's own text, not one read with losses.
+    pub utf8: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,7 +621,7 @@ where
             .map_err(FileError::from)
     }
 
-    fn record(&self, entry: NewCheckpoint, bytes: u64) -> Result<i64, FileError> {
+    fn record(&self, entry: NewCheckpoint, bytes: u64) -> Result<i64, StoreError> {
         let id = self.store.add(&entry)?;
         tracing::info!(target: "files", files = 1, bytes, "checkpoint created");
         Ok(id)
@@ -585,6 +657,31 @@ where
             |opened| Shown {
                 path: Some(opened.path.clone()),
                 bytes: Some(opened.bytes),
+                ..Shown::default()
+            },
+        )
+    }
+
+    /// Reads some lines of a text file, which may be over the limit for a whole read.
+    pub fn read_lines(
+        &self,
+        workspace: &str,
+        requested: &str,
+        start: u64,
+        count: Option<u64>,
+    ) -> Result<(PathBuf, Lines), FileError> {
+        self.observe(
+            "read",
+            Some(workspace),
+            Some(requested),
+            || {
+                let path = self.resolve(workspace, requested, with_op(MUST_EXIST, "read"))?;
+                let lines = fs_guard::read_lines(&path, start, count, MAX_READ_BYTES, "read")?;
+                Ok((path, lines))
+            },
+            |(path, lines)| Shown {
+                path: Some(path.clone()),
+                bytes: Some(lines.text.len() as u64),
                 ..Shown::default()
             },
         )
@@ -741,14 +838,14 @@ where
             self.resolve(workspace, back, with_op(MAY_CREATE, "revert"))?;
         } else if let Some(hash) = entry.before_hash.as_deref().filter(|hash| !hash.is_empty()) {
             self.earlier(hash)?;
+        } else if entry.action == Action::Delete {
+            return Err(refused(NOT_STORED));
         }
         Ok(())
     }
 
     fn earlier(&self, hash: &str) -> Result<Vec<u8>, FileError> {
-        self.store
-            .read(hash)
-            .ok_or_else(|| refused("The earlier version is no longer stored."))
+        self.store.read(hash).ok_or_else(|| refused(NOT_STORED))
     }
 
     /// The full path of an existing file or folder, for handing to the system shell.
@@ -882,14 +979,12 @@ where
                 data_url: None,
                 text: text.text,
                 bytes: text.bytes,
+                utf8: text.utf8,
             });
         };
 
         let is_media = lookup(&MEDIA_MIME, &ext).is_some();
-        let meta = fs::metadata(&resolved)?;
-        if meta.is_dir() {
-            return Err(refused("That is a folder, not a file."));
-        }
+        let meta = fs_guard::readable(&resolved, "read")?;
         if meta.len() > MAX_IMAGE_BYTES {
             let mb = ((meta.len() as f64) / 1_048_576.0).round() as u64;
             let what = if is_media { "file" } else { "image" };
@@ -899,7 +994,8 @@ where
         }
 
         let bytes = fs::read(&resolved)?;
-        let text = if ext == ".svg" {
+        let is_svg = ext == ".svg";
+        let text = if is_svg {
             String::from_utf8_lossy(&bytes).into_owned()
         } else {
             String::new()
@@ -915,6 +1011,7 @@ where
             data_url: Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes))),
             text,
             bytes: meta.len(),
+            utf8: !is_svg || fs_guard::is_utf8_text(&bytes),
         })
     }
 
@@ -929,32 +1026,57 @@ where
         let resolved = self.resolve(workspace, requested, with_op(MAY_CREATE, "write"))?;
         let data = match data_url_payload(contents) {
             Some(payload) => node_base64(payload),
-            None => contents.as_bytes().to_vec(),
+            None => text_over(&resolved, contents, chat.is_some())?,
         };
 
-        let before = snapshot(&self.store, &resolved);
-        make_parent(&resolved)?;
-        write_whole(&resolved, &data)?;
-
-        let bytes = data.len() as u64;
-        let after_hash = self.store.keep(&data)?;
-        let checkpoint_id = self.record(
-            NewCheckpoint {
-                workspace_id: workspace.to_owned(),
-                chat_id: chat.map(str::to_owned),
-                path: resolved.clone(),
-                action: Action::Write,
-                detail: None,
-                before_hash: before.clone(),
-                after_hash: Some(after_hash),
-            },
-            bytes,
-        )?;
+        let before = snapshot(&self.store, &resolved)?;
+        let created = before.is_none();
+        let checkpoint_id = self.change(workspace, &resolved, before, &data, chat)?;
         Ok(Written {
             path: resolved,
             checkpoint_id,
-            created: before.is_none(),
-            bytes,
+            created,
+            bytes: data.len() as u64,
+        })
+    }
+
+    /// Writes a file's new bytes and records the change. Both copies are kept first, so an error means that the file is
+    /// as it was.
+    fn change(
+        &self,
+        workspace: &str,
+        path: &Path,
+        before_hash: Option<String>,
+        data: &[u8],
+        chat: Option<&str>,
+    ) -> Result<i64, FileError> {
+        let after_hash = keep_copy(&self.store, data)?;
+        make_parent(path)?;
+        write_whole(path, data)?;
+        let recorded = self.record(
+            NewCheckpoint {
+                workspace_id: workspace.to_owned(),
+                chat_id: chat.map(str::to_owned),
+                path: path.to_owned(),
+                action: Action::Write,
+                detail: None,
+                before_hash: before_hash.clone(),
+                after_hash: Some(after_hash),
+            },
+            data.len() as u64,
+        );
+        recorded.map_err(|error| {
+            // Without its row the change could not be undone, so it is taken back.
+            let taken_back = match before_hash {
+                Some(hash) => self
+                    .earlier(&hash)
+                    .and_then(|old| Ok(write_whole(path, &old)?)),
+                None => fs::remove_file(path).map_err(FileError::from),
+            };
+            match taken_back {
+                Ok(()) => no_copy(error.0),
+                Err(_) => error.into(),
+            }
         })
     }
 
@@ -972,23 +1094,10 @@ where
         let current = fs_guard::read_editable(&resolved, MAX_READ_BYTES, "edit")?;
         let applied = apply_edit(&current.text, find, replace, expected)?;
 
-        let before_hash = self.store.keep(current.text.as_bytes())?;
-        write_whole(&resolved, applied.next.as_bytes())?;
-        let after_hash = self.store.keep(applied.next.as_bytes())?;
-
-        let bytes = applied.next.len() as u64;
-        let checkpoint_id = self.record(
-            NewCheckpoint {
-                workspace_id: workspace.to_owned(),
-                chat_id: chat.map(str::to_owned),
-                path: resolved.clone(),
-                action: Action::Write,
-                detail: None,
-                before_hash: Some(before_hash),
-                after_hash: Some(after_hash),
-            },
-            bytes,
-        )?;
+        let before_hash = keep_copy(&self.store, current.text.as_bytes())?;
+        let next = applied.next.as_bytes();
+        let checkpoint_id = self.change(workspace, &resolved, Some(before_hash), next, chat)?;
+        let bytes = next.len() as u64;
         Ok(Edited {
             path: resolved,
             checkpoint_id,
@@ -1052,7 +1161,7 @@ where
             ));
         }
 
-        let before = snapshot(&self.store, &resolved);
+        let before = snapshot(&self.store, &resolved)?;
         self.recycler.recycle(&resolved)?;
 
         let checkpoint_id = self.record(
@@ -1140,8 +1249,10 @@ where
             Some(hash) => {
                 let previous = self.earlier(hash)?;
                 make_parent(&resolved)?;
-                fs::write(&resolved, previous)?;
+                write_whole(&resolved, &previous)?;
             }
+            // A file at this place now is a newer one, not the one that was deleted.
+            None if entry.action == Action::Delete => return Err(refused(NOT_STORED)),
             // Nothing was there before, so undoing means taking the new file away again.
             None if resolved.exists() => self.recycler.recycle(&resolved)?,
             None => {}
@@ -1300,31 +1411,186 @@ fn lookup(table: &[(&'static str, &'static str)], ext: &str) -> Option<&'static 
         .map(|(_, mime)| *mime)
 }
 
-/// Writes the whole file beside the target, then renames it over, so a crash mid-write never leaves the user's file
-/// cut short. Falls back to a plain write when the rename is refused, for example while another program holds the
-/// file open on Windows.
-fn write_whole(path: &Path, data: &[u8]) -> io::Result<()> {
-    let Some(name) = path.file_name() else {
-        return fs::write(path, data);
+/// Puts `data` in place of a file's contents. It is written beside the file and renamed over it, so a full disk or a
+/// crash leaves the old contents. Only a file that has to stay the same one, or has no room beside it, is written into.
+pub fn write_whole(path: &Path, data: &[u8]) -> io::Result<()> {
+    let old = match fs::metadata(path) {
+        Ok(meta) => Some(meta),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
     };
-    let mut temp_name = std::ffi::OsString::from(".");
-    temp_name.push(name);
-    temp_name.push(format!(".draggy-{}.tmp", crate::spawn::current_pid()));
-    let temp = path.with_file_name(temp_name);
-    if fs::write(&temp, data).is_err() {
-        let _ = fs::remove_file(&temp);
-        return fs::write(path, data);
-    }
-    if let Ok(meta) = fs::metadata(path) {
-        let _ = fs::set_permissions(&temp, meta.permissions());
-    }
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let _ = fs::remove_file(&temp);
-            fs::write(path, data)
+    if let Some(old) = &old {
+        // Opening a FIFO would block the thread.
+        if !old.is_file() {
+            return Err(io::Error::other("it is not a regular file"));
+        }
+        // A rename would get past a file that is marked read-only.
+        match fs::OpenOptions::new().write(true).open(path) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
+            _ => {}
         }
     }
+    let (temp, mut file) = match create_beside(path, old.is_some()) {
+        Ok(created) => created,
+        Err(error) if out_of_space(&error) => return Err(error),
+        Err(_) => return write_into(path, data),
+    };
+    if let Some(old) = &old
+        && !can_stand_in(&file, old)
+    {
+        drop(file);
+        fs::remove_file(&temp)?;
+        return write_into(path, data);
+    }
+
+    let written = file.write_all(data).and_then(|()| flush(&file));
+    if let Some(old) = &old {
+        // Not every file system keeps permissions, so a refusal here is no reason to stop.
+        let _ = file.set_permissions(old.permissions());
+    }
+    drop(file);
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    let Err(error) = fs::rename(&temp, path) else {
+        return Ok(());
+    };
+    let _ = fs::remove_file(&temp);
+    if out_of_space(&error) {
+        return Err(error);
+    }
+    // Refused, for example while another program holds the file open on Windows.
+    write_into(path, data)
+}
+
+/// Keeps `bytes` as the copy at `target` that Undo reads. They are on the disk before the copy gets its name, so no
+/// change can outlast the text it replaced. A copy of another length is damaged and written again.
+pub fn keep_blob(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    // One at a time: on Windows nobody can read a copy in the moment another one takes its place.
+    static KEEPING: Mutex<()> = Mutex::new(());
+    let is_kept = || fs::metadata(target).is_ok_and(|kept| kept.len() == bytes.len() as u64);
+    if is_kept() {
+        return Ok(());
+    }
+    let _turn = KEEPING.lock().unwrap_or_else(PoisonError::into_inner);
+    if is_kept() {
+        return Ok(());
+    }
+    make_parent(target)?;
+    let (temp, mut file) = create_beside(target, false)?;
+    let written = file.write_all(bytes).and_then(|()| flush(&file));
+    drop(file);
+    let kept = written.and_then(|()| fs::rename(&temp, target));
+    if kept.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    // The name has to last too. Only Unix can wait for that.
+    #[cfg(unix)]
+    if let (Ok(()), Some(folder)) = (&kept, target.parent()) {
+        flush(&fs::File::open(folder)?)?;
+    }
+    kept
+}
+
+/// A new, empty file beside `path`. One left over from a crash is never opened. `private` keeps it from other users
+/// until it gets the permissions of the file it stands in for.
+fn create_beside(path: &Path, private: bool) -> io::Result<(PathBuf, fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidFilename)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    loop {
+        let (pid, next) = (crate::spawn::current_pid(), NEXT.fetch_add(1, Relaxed));
+        let mut temp_name = std::ffi::OsString::from(".");
+        temp_name.push(name);
+        temp_name.push(format!(".draggy-{pid}-{next}.tmp"));
+        let temp = path.with_file_name(temp_name);
+        match options.open(&temp) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            opened => return opened.map(|file| (temp, file)),
+        }
+    }
+}
+
+/// Whether a new file may take the old one's place: not when the old one has another name too, or another owner.
+#[cfg(unix)]
+fn can_stand_in(new: &fs::File, old: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    old.nlink() == 1
+        && new
+            .metadata()
+            .is_ok_and(|new| (new.uid(), new.gid()) == (old.uid(), old.gid()))
+}
+
+#[cfg(not(unix))]
+fn can_stand_in(_: &fs::File, _: &fs::Metadata) -> bool {
+    true
+}
+
+/// Writes into the file itself. What reaches past its old end goes first, because only that needs more room on the
+/// disk, and after a failure the old contents are put back.
+fn write_into(path: &Path, data: &[u8]) -> io::Result<()> {
+    let is_new = !path.exists();
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(is_new)
+        .open(path)?;
+    let mut old = Vec::new();
+    file.read_to_end(&mut old)?;
+
+    let (front, end) = data.split_at(old.len().min(data.len()));
+    let written = write_at(&mut file, front.len(), end)
+        .inspect_err(|_| drop(file.set_len(old.len() as u64)))
+        .and_then(|()| {
+            write_at(&mut file, 0, front)
+                .and_then(|()| file.set_len(data.len() as u64))
+                .and_then(|()| flush(&file))
+                .inspect_err(|_| {
+                    drop(write_at(&mut file, 0, &old));
+                    drop(file.set_len(old.len() as u64));
+                })
+        });
+    if written.is_err() && is_new {
+        drop(file);
+        let _ = fs::remove_file(path);
+    }
+    written
+}
+
+fn write_at(file: &mut fs::File, start: usize, bytes: &[u8]) -> io::Result<()> {
+    file.seek(io::SeekFrom::Start(start as u64))?;
+    file.write_all(bytes)?;
+    flush(file)
+}
+
+/// Waits until the bytes are on the disk. Some network and mounted folders cannot do that, which is no failed write.
+fn flush(file: &fs::File) -> io::Result<()> {
+    match file.sync_all() {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(())
+        }
+        synced => synced,
+    }
+}
+
+fn out_of_space(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 fn make_parent(path: &Path) -> io::Result<()> {

@@ -33,6 +33,36 @@ const mockSessions: ChatSession[] = [
 ];
 
 describe("Sidebar", () => {
+  it("fades a name that changes on screen, once, and leaves the others still", () => {
+    const list = (sessions: ChatSession[]) => (
+      <Sidebar
+        mode="chat"
+        codeHome={false}
+        activeWorkspaceId="w1"
+        projects={[mockWorkspace]}
+        runningSessionIds={[]}
+        sessions={sessions}
+        t={(k) => translations.en[k] || k}
+        onSwitchMode={() => {}}
+        onNewChat={() => {}}
+        onNewProject={() => {}}
+        onSelectChat={() => {}}
+        onDeleteChat={() => {}}
+        onOpenSettings={() => {}}
+        onSelectWorkspace={() => {}}
+        onRemoveWorkspace={() => {}}
+        open={true}
+        onToggleOpen={() => {}}
+      />
+    );
+    const { rerender } = render(list(mockSessions));
+    expect(document.querySelector(".step-fade")).toBeNull();
+    rerender(list([{ ...mockSessions[0], title: "Boot crash fix" }, mockSessions[1]]));
+    expect(screen.getByText("Boot crash fix").className).toContain("step-fade");
+    expect(screen.getByText("Old exploration").className).not.toContain("step-fade");
+    expect(screen.queryByText("Fix crash on boot")).toBeNull();
+  });
+
   it("renders Chat mode sessions grouped by time", () => {
     render(
       <Sidebar

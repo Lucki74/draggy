@@ -29,6 +29,14 @@ En anglais, **Naturelle** utilise un pack vocal d'environ 630 Mo. Parler demande
 
 L'écoute tourne sur votre machine. En anglais, le pack vocal écoute avec Cohere Transcribe Nano, et les autres voix utilisent Moonshine base. Les autres langues utilisent Whisper base. Votre audio n'est pas envoyé.
 
+## Lecture à voix haute
+
+Chaque réponse a un bouton **Lire à voix haute** et un bouton **Enregistrer en audio**. Sur la page Fichiers créés, l'aperçu d'un fichier Markdown, texte ou Word les a aussi. Les blocs de code ne sont pas lus.
+
+**Lire à voix haute** utilise la voix **Naturelle** si vous l'avez choisie, et sinon la voix de votre système, y compris quand Parler est réglé sur **Cloud**.
+
+**Enregistrer en audio** écrit un fichier WAV avec la voix Naturelle. Le bouton est donc présent quand l'application est en anglais, français, espagnol ou russe. Un enregistrement peut durer environ 19 minutes. La première utilisation de la voix Naturelle ici la télécharge depuis Hugging Face. En anglais, ce téléchargement est distinct du pack vocal utilisé par Parler.
+
 ## Quand ça se passe mal
 
 - **Il se coupe lui-même.** Sa propre voix revient dans le micro. Mettez un casque. En anglais, Draggy s'en aperçoit et termine sa réponse. Si cela se répète, vous ne pouvez plus lui couper la parole avant d'avoir rouvert Parler.

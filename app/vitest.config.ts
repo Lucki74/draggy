@@ -1,14 +1,19 @@
 import { defineConfig } from "vitest/config";
+import { pageScript } from "./scripts/pageScriptPlugin.ts";
 import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
 // These replace `window`, or need the Float32Array, Error or module loader that a VM context does not share.
 // The denoise tests pass in one, but take about five times as long. liveContext needs a clock that is already past
 // its first 250 ms, and a VM context starts a new one for each file.
+// mermaid and mermaidBars run the real library, whose colour package a VM context looks for in the wrong folder.
 const isolatedTests = [
   "src/__tests__/denoise.test.ts",
   "src/__tests__/extensions.test.tsx",
+  "src/__tests__/framePageStart.test.ts",
   "src/__tests__/importTab.test.tsx",
   "src/__tests__/liveContext.test.ts",
+  "src/__tests__/mermaidBars.test.ts",
+  "src/__tests__/mermaid.test.ts",
   "src/__tests__/replyLoadsNothing.test.tsx",
   "src/__tests__/researchFollowUp.test.tsx",
   "src/__tests__/retry.test.ts",
@@ -16,7 +21,7 @@ const isolatedTests = [
 ];
 
 export default defineConfig({
-  plugins: [settingsRows()],
+  plugins: [settingsRows(), pageScript()],
   test: {
     // Component tests carry their own `@vitest-environment jsdom` docblock,
     // so the logic suite keeps running in plain Node with nothing stubbed.

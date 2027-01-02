@@ -2,6 +2,7 @@ import { logSwallow } from "../logger";
 import { registerTools } from "./registry";
 import type { ToolSpec } from "./registry";
 import { renderSkill, renderSkillFile } from "../skills/skills";
+import { recordSkillUsage } from "../skills/skillDoctor";
 import { toolFlags } from "../agent/permissions";
 
 /** Fetches a skill's instructions by id, once the model has picked one from the names and
@@ -57,6 +58,8 @@ const useSkill: ToolSpec = {
       ctx.syncSteps();
       return `TOOL RESULT (use_skill): ${result?.error || (thrown ? `Skills are not available: ${thrown}` : window.draggy?.skills ? "The skill could not be read." : "Skills are not available in this build: the skills bridge is missing.")}`;
     }
+
+    if (!file) recordSkillUsage(result.skill.id);
 
     ctx.patchStep(stepId, {
       isComplete: true,

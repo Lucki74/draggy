@@ -1,0 +1,169 @@
+{
+  "area": "providers",
+  "description": "The listening TCP sockets in each system's own output: Linux's /proc/net/tcp and tcp6, `netstat -anW -p tcp` or `lsof -nP -iTCP -sTCP:LISTEN -F tn` on macOS, and `netstat -an` on Windows. Connections, UDP and rows that do not parse are left out.",
+  "cases": [
+    {
+      "name": "Linux, IPv4",
+      "input": {
+        "system": "linux",
+        "output": [
+          "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+          "   0: 0100007F:1F40 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 19125 1 0000000000000000 100 0 0 10 0",
+          "   1: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7053 1 0000000000000000 100 0 0 10 5",
+          "   2: 1401A8C0:4650 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 7054 1 0000000000000000 100 0 0 10 5",
+          "   3: 0100007F:A1B2 0100007F:1F40 01 00000000:00000000 00:00000000 00000000  1000        0 20111 1 0000000000000000 20 4 30 10 -1"
+        ]
+      },
+      "expected": [
+        "127.0.0.1:8000",
+        "0.0.0.0:22",
+        "192.168.1.20:18000"
+      ]
+    },
+    {
+      "name": "Linux, IPv6 and a mapped IPv4 address",
+      "input": {
+        "system": "linux",
+        "output": [
+          "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+          "   0: 00000000000000000000000000000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 26896 1 0000000000000000 100 0 0 10 0",
+          "   1: 00000000000000000000000001000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 20444 1 0000000000000000 100 0 0 10 0",
+          "   2: 0000000000000000FFFF00000100007F:2CAA 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 20445 1 0000000000000000 100 0 0 10 0",
+          "   3: 000080FE00000000FF005450B6AD1DFE:1F91 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 20446 1 0000000000000000 100 0 0 10 0"
+        ]
+      },
+      "expected": [
+        "[::]:3000",
+        "[::1]:8080",
+        "127.0.0.1:11434",
+        "[fe80::5054:ff:fe1d:adb6]:8081"
+      ]
+    },
+    {
+      "name": "macOS",
+      "input": {
+        "system": "macos",
+        "output": [
+          "Active Internet connections (including servers)",
+          "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)",
+          "tcp4       0      0  127.0.0.1.8000         *.*                    LISTEN",
+          "tcp46      0      0  *.3000                 *.*                    LISTEN",
+          "tcp4       0      0  *.5000                 *.*                    LISTEN",
+          "tcp6       0      0  *.5000                 *.*                    LISTEN",
+          "tcp6       0      0  ::1.11434              *.*                    LISTEN",
+          "tcp6       0      0  fe80::1%lo0.49152      *.*                    LISTEN",
+          "tcp4       0      0  192.168.1.20.18432     *.*                    LISTEN",
+          "tcp4       0      0  192.168.1.20.52011     17.57.146.20.5223      ESTABLISHED",
+          "tcp4       0      0  127.0.0.1.52100        127.0.0.1.8000         CLOSE_WAIT"
+        ]
+      },
+      "expected": [
+        "127.0.0.1:8000",
+        "[::]:3000",
+        "0.0.0.0:5000",
+        "[::]:5000",
+        "[::1]:11434",
+        "[fe80::1]:49152",
+        "192.168.1.20:18432"
+      ]
+    },
+    {
+      "name": "Windows",
+      "input": {
+        "system": "windows",
+        "output": [
+          "",
+          "Active Connections",
+          "",
+          "  Proto  Local Address          Foreign Address        State",
+          "  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING",
+          "  TCP    127.0.0.1:8000         0.0.0.0:0              LISTENING",
+          "  TCP    192.168.1.20:18432     0.0.0.0:0              LISTENING",
+          "  TCP    127.0.0.1:52100        127.0.0.1:8000         ESTABLISHED",
+          "  TCP    [::]:3000              [::]:0                 LISTENING",
+          "  TCP    [::1]:11434            [::]:0                 LISTENING",
+          "  TCP    [fe80::5054:ff%7]:139  [::]:0                 LISTENING",
+          "  UDP    0.0.0.0:5353           *:*"
+        ]
+      },
+      "expected": [
+        "0.0.0.0:135",
+        "127.0.0.1:8000",
+        "192.168.1.20:18432",
+        "[::]:3000",
+        "[::1]:11434",
+        "[fe80::5054:ff]:139"
+      ]
+    },
+    {
+      "name": "Windows in German, where the state is a translated word",
+      "input": {
+        "system": "windows",
+        "output": [
+          "",
+          "Aktive Verbindungen",
+          "",
+          "  Proto  Lokale Adresse         Remoteadresse          Status",
+          "  TCP    0.0.0.0:445            0.0.0.0:0              ABH�REN",
+          "  TCP    127.0.0.1:8000         0.0.0.0:0              ABH�REN",
+          "  TCP    127.0.0.1:52100        127.0.0.1:8000         HERGESTELLT"
+        ]
+      },
+      "expected": [
+        "0.0.0.0:445",
+        "127.0.0.1:8000"
+      ]
+    },
+    {
+      "name": "macOS, an answer that is not the table",
+      "input": {
+        "system": "macos",
+        "output": [
+          "netstat: sysctl: net.inet.tcp.pcblist: Operation not permitted"
+        ]
+      },
+      "expected": []
+    },
+    {
+      "name": "macOS, the user's own programs as lsof names them",
+      "input": {
+        "system": "macos-lsof",
+        "output": [
+          "p3807",
+          "f3",
+          "tIPv4",
+          "n127.0.0.1:1234",
+          "f4",
+          "tIPv6",
+          "n[::1]:8000",
+          "p612",
+          "f9",
+          "tIPv4",
+          "n*:5000",
+          "f10",
+          "tIPv6",
+          "n*:5000",
+          "f11",
+          "tIPv6",
+          "n[fe80::1%lo0]:49152"
+        ]
+      },
+      "expected": ["127.0.0.1:1234", "[::1]:8000", "0.0.0.0:5000", "[::]:5000", "[fe80::1]:49152"]
+    },
+    {
+      "name": "macOS, an answer that is not lsof's list",
+      "input": { "system": "macos-lsof", "output": ["lsof: no pwd entry for UID 501", "network is down"] },
+      "expected": []
+    },
+    {
+      "name": "Windows, an empty answer",
+      "input": {
+        "system": "windows",
+        "output": [
+          ""
+        ]
+      },
+      "expected": []
+    }
+  ]
+}

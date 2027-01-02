@@ -179,40 +179,57 @@ fn failures_read_as_the_window_words_them() {
 }
 
 #[test]
-fn results_are_the_reference_sentences() {
-    let saved = json!({ "success": true, "path": "/p/fox.png", "width": 512, "height": 768, "seed": 9, "referenceDropped": true });
-    assert_eq!(
-        image_result(&saved, "img_2", None, Some("img_1"), None),
-        format!(
-            "TOOL RESULT (generate_image): Saved /p/fox.png as img_2 (512x768, seed 9). The user can already see the picture; do not describe it as if they cannot. To show it in your answer, put {{image}}img_2|A short title{{image}} on a line of its own.{}",
-            dropped_notice("img_1")
-        )
-    );
-    let exists = json!({ "success": false, "code": "E_EXISTS", "error": "fox.png already exists" });
-    assert_eq!(
-        image_result(&exists, "img_1", None, None, Some("art/fox.png")),
-        "TOOL RESULT (generate_image): art/fox.png already exists. Choose another path, or set overwrite to true only if the user asked to replace it."
-    );
-    assert_eq!(
-        image_result(
-            &json!({ "success": false, "code": "E_BUSY" }),
-            "img_1",
-            None,
-            None,
-            None
-        ),
-        "TOOL RESULT (generate_image): Failed - E_BUSY"
-    );
-    assert_eq!(
-        image_result(
-            &json!({ "success": false, "code": "E_CANCELLED" }),
-            "img_1",
-            None,
-            None,
-            None
-        ),
-        "TOOL RESULT (generate_image): The user stopped the image before it was finished."
-    );
+fn a_cloud_models_failure_reads_as_the_shared_fixture_says() {
+    struct Slots;
+    impl TextLookup for Slots {
+        fn text(&self, key: &str) -> String {
+            match key {
+                "engineErrorLink" => "More".to_owned(),
+                key => format!("{key} {{provider}}: {{text}}"),
+            }
+        }
+    }
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../shared/fixtures/tools/image-cloud-failure.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let expected = &case["expected"];
+        let said = |field: &str| expected["params"][field].as_str().unwrap();
+        let wanted = format!(
+            "{} {}: {} [More](https://docs.draggy.org/error#{})",
+            expected["key"].as_str().unwrap(),
+            said("provider"),
+            said("text"),
+            expected["article"].as_str().unwrap(),
+        );
+        let input = &case["input"];
+        assert_eq!(image_failure(input, &Slots), wanted, "{}", case["name"]);
+    }
+}
+
+/// What the model reads after a picture, as `imageTool.test.ts` reads it from the TypeScript `generate_image`.
+#[test]
+fn results_read_as_the_shared_fixture_says() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../shared/fixtures/tools/image-result.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let input = &case["input"];
+        assert_eq!(
+            image_result(
+                &input["result"],
+                input["imageId"].as_str().unwrap(),
+                input["title"].as_str(),
+                input["reference"].as_str(),
+                input["target"].as_str(),
+            ),
+            case["expected"]["text"].as_str().unwrap(),
+            "{}",
+            case["name"]
+        );
+    }
 }
 
 #[test]

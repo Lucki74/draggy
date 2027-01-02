@@ -21,12 +21,20 @@ function useKeyring() {
 
   useEffect(() => {
     let current = true;
-    window.draggy?.keyring
-      ?.status()
-      .then((answer) => current && setStatus(answer))
-      .catch(swallowed("settings", "the main process already logged this call"));
+    const read = () =>
+      window.draggy?.keyring
+        ?.status()
+        .then((answer) => current && setStatus(answer))
+        .catch(swallowed("settings", "the main process already logged this call"));
+    void read();
+    // Removing a key can open them too, from another page.
+    const stop = window.draggy?.keyring?.onOpened?.(() => {
+      void read();
+      savedKeysOpened();
+    });
     return () => {
       current = false;
+      stop?.();
     };
   }, []);
 

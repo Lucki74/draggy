@@ -5,10 +5,10 @@ export type ModelRef =
   | { kind: "builtin"; file: string }
   | { kind: "remote"; instanceId: string; modelId: string; valid: boolean };
 
-import type { Message, ProviderInstance, ProviderModel } from "../types";
+import type { EffortLevel, Message, ProviderCapability, ProviderInstance, ProviderModel } from "../types";
 import type { PromptProfile } from "../prompts";
 import { logSwallow, swallowed } from "../logger";
-import { invoke } from "@tauri-apps/api/core";
+import { callAsPage } from "../platform/page";
 
 /** What a provider hands back to be sent again later, tagged with the instance it belongs to. */
 export interface ProviderState {
@@ -54,8 +54,15 @@ export function chatEndpoint(_model: string): string {
   return CHAT_ENDPOINT;
 }
 
+const PROVIDER_CAPABILITIES: ProviderCapability[] = ["tools", "vision", "thinking"];
+
+/** What nobody has settled about a model. A list saved before Draggy asked that question settles only its yeses. */
+export function unsettledCapabilities(model: Pick<ProviderModel, "capabilities" | "unknown">): string[] {
+  return model.unknown ?? PROVIDER_CAPABILITIES.filter((flag) => !model.capabilities.includes(flag));
+}
+
 /** A provider's model as its provider lists it; null when the provider is gone, off or unreachable. */
-export async function remoteModelInfo(model: string): Promise<(ProviderModel & { promptProfile: PromptProfile }) | null> {
+export async function remoteModelInfo(model: string): Promise<(ProviderModel & { promptProfile: PromptProfile; sceneExample: boolean }) | null> {
   const ref = parseRef(model);
   if (ref.kind !== "remote" || !ref.valid || typeof window === "undefined") return null;
   try {
@@ -64,11 +71,17 @@ export async function remoteModelInfo(model: string): Promise<(ProviderModel & {
     const [answer, instances] = await Promise.all([api?.models(ref.instanceId), api?.list?.().catch(swallowed("ai", "the prompt is built without instance info", []))]);
     const found = answer?.success ? answer.models.find((m) => m.id === ref.modelId) : undefined;
     const instance = instances?.find((item) => item.id === ref.instanceId);
-    return found ? { ...found, promptProfile: promptProfileFor(model, instance, found) } : null;
+    return found ? { ...found, promptProfile: promptProfileFor(model, instance, found), sceneExample: needsSceneExample(found.id, instance) } : null;
   } catch (error) {
     logSwallow("ai", error, "prompt profile lookup failed, default profile used");
     return null;
   }
+}
+
+/** The user picked a level: it is sent again even if the model refused it lately. */
+export function levelPicked(model: string, level: EffortLevel): void {
+  if (!isRemote(model)) return;
+  void window.draggy?.providers?.levelPicked?.(model, level).catch(swallowed("ai", "a refused level stays left out for a day"));
 }
 
 const LARGE_CONTEXT = 65536;
@@ -84,8 +97,20 @@ export function promptProfileFor(
   if (!isRemote(model) || !instance) return "compact";
   if (instance.promptProfile && instance.promptProfile !== "auto") return instance.promptProfile;
   if (instance.kind !== "local") return "full";
-  const billions = Number(/(\d+(?:\.\d+)?)b(?![a-z])/i.exec(listed?.id ?? model)?.[1] ?? 0);
-  return (listed?.contextLength ?? 0) >= LARGE_CONTEXT || billions >= LARGE_PARAMETERS_B ? "full" : "compact";
+  return (listed?.contextLength ?? 0) >= LARGE_CONTEXT || billionsIn(listed?.id ?? model) >= LARGE_PARAMETERS_B ? "full" : "compact";
+}
+
+/** The size a model's name tells, as in `qwen3:32b`, or 0. */
+function billionsIn(name: string): number {
+  return Number(/(\d+(?:\.\d+)?)b(?![a-z])/i.exec(name)?.[1] ?? 0);
+}
+
+/** Whether a model is shown a whole 3D scene to draw from, however large its window is. Only a cloud's own models
+ * know A-Frame well enough without, and of those not the ones whose name says they are small. */
+export function needsSceneExample(modelId: string, instance: Pick<ProviderInstance, "kind" | "type"> | null | undefined): boolean {
+  if (!instance || instance.kind === "local" || instance.type === "custom") return true;
+  const billions = billionsIn(modelId);
+  return billions > 0 && billions < LARGE_PARAMETERS_B;
 }
 
 export interface ModelGroup {
@@ -94,12 +119,14 @@ export interface ModelGroup {
   kind: ProviderInstance["kind"];
   /** The catalog id, which names its logo. */
   type: string;
+  /** It answered just now and has the key it needs, so a message to it would get through. */
+  ready: boolean;
   models: ProviderModel[];
 }
 
 /** Every enabled provider's ticked models, under its label; the engine's own come from `listInstalledModels`.
  * A ticked model its listing lacks still shows, knowing nothing, so an offline provider keeps its place. */
-export async function listAllModels(options: { listedWhenNoneTicked?: boolean } = {}): Promise<ModelGroup[]> {
+export async function listAllModels(options: { listedOnly?: boolean } = {}): Promise<ModelGroup[]> {
   const api = typeof window === "undefined" ? undefined : window.draggy?.providers;
   if (!api) return [];
   const instances = (await api.list().catch(swallowed("ai", "no provider instances listed", []))).filter((instance) => instance.enabled);
@@ -107,10 +134,13 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
     instances.map(async (instance) => {
       const answer = await api.models(instance.id).catch(swallowed("ai", "the main process already logged this call", null));
       const listed = answer?.success ? answer.models : [];
-      // Setup offers a keyed provider's chat models before any is ticked, so its picker is never empty.
-      if (options.listedWhenNoneTicked && instance.pinnedModels.length === 0) {
-        const models = listed.filter((model) => !model.noise);
-        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+      const ready = Boolean(answer?.success) && (instance.hasKey || !instance.needsKey);
+      // Setup starts on the first model it offers, so once the provider has answered only listed ones count.
+      // With none ticked, or every ticked one gone, it offers the listed chat models.
+      if (options.listedOnly && (listed.length > 0 || instance.pinnedModels.length === 0)) {
+        const ticked = instance.pinnedModels.flatMap((id) => listed.find((model) => model.id === id) ?? []);
+        const models = ticked.length > 0 ? ticked : listed.filter((model) => !model.noise);
+        return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
       }
       const models = instance.pinnedModels.map(
         (id) =>
@@ -126,14 +156,15 @@ export async function listAllModels(options: { listedWhenNoneTicked?: boolean } 
             override: null,
           },
       );
-      return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, models };
+      return { instanceId: instance.id, label: instance.label, kind: instance.kind, type: instance.type, ready, models };
     }),
   );
 }
 
 /** The engine gets no provider fields, so its bodies stay byte-identical; a provider gets only the
- * states its own instance wrote, so a switch away and back sends the older ones again. */
-export function scopeToTarget<M extends { provider_state?: ProviderState; draggy_ref?: DraggyRef }>(
+ * states its own instance wrote, so a switch away and back sends the older ones again. The mark of a pinned message is
+ * for fitting the window and goes to neither. */
+export function scopeToTarget<M extends { provider_state?: ProviderState; draggy_ref?: DraggyRef; pinned?: boolean }>(
   messages: M[],
   model: string,
 ): M[] {
@@ -141,10 +172,11 @@ export function scopeToTarget<M extends { provider_state?: ProviderState; draggy
   return messages.map((message) => {
     const foreign = message.provider_state !== undefined && message.provider_state.instanceId !== instance;
     const engine = instance === null && message.draggy_ref !== undefined;
-    if (!foreign && !engine) return message;
+    if (!foreign && !engine && message.pinned === undefined) return message;
     const kept = { ...message };
     if (foreign) delete kept.provider_state;
     if (engine) delete kept.draggy_ref;
+    delete kept.pinned;
     return kept;
   });
 }
@@ -192,7 +224,7 @@ export function installChatGateway(): void {
   if (gatewayInstalled || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
   gatewayInstalled = true;
   const original = window.fetch.bind(window);
-  const info = invoke<GatewayInfo>("gateway_info");
+  const info = callAsPage<GatewayInfo>("gateway_info");
   info.catch(swallowed("gateway", "chat gateway address unavailable", null));
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const text = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;

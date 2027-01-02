@@ -5,8 +5,10 @@ import type { ImageStepInfo, SearchStep } from "../types";
 import { INLINE_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
 import { swallowed } from "../logger";
 import { StepLine } from "./StepLine";
+import { useRow } from "./transcriptView";
 import { NoiseThumb } from "./NoiseThumb";
 import { ImageViewer } from "./ImageViewer";
+import ErrorHelpButton from "./ErrorHelpButton";
 
 /** A picture from the local image engine as one step of the work: a line saying what it is doing, a small
  * placeholder while it draws, then the thumbnail that opens it full screen. */
@@ -59,7 +61,7 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
   const [reveal] = useState(() => Boolean(info && RUNNING.includes(info.status)));
   const [origin, setOrigin] = useState<HTMLElement | null>(null);
   // The answer shows the picture itself, so the step keeps its thumbnail folded away until asked.
-  const [open, setOpen] = useState(false);
+  const row = useRow("quiet");
 
   if (!info) return null;
 
@@ -101,13 +103,13 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
   return (
     <div className="img-step" data-testid="image-card">
       <StepLine
+        row={row}
         verb={verb}
         target={target}
         meta={meta}
         failed={unloadable}
         active={running}
-        open={open && Boolean(shownThumb)}
-        onToggle={shownThumb ? () => setOpen((value) => !value) : undefined}
+        whole
         details={shownThumb}
         actions={
           info.status === "generating" && info.requestId ? (
@@ -136,11 +138,12 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
           <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={INLINE_COMPONENTS}>
             {info.error}
           </ReactMarkdown>
+          <ErrorHelpButton text={info.error} t={t} />
         </div>
       )}
 
       {origin && src && (
-        <ImageViewer image={{ src, title, path: info.path }} origin={origin} onClose={() => setOrigin(null)} t={t} />
+        <ImageViewer image={{ src, title, path: info.path, recipe: { prompt: info.prompt, seed: info.seed, width: info.width, height: info.height } }} origin={origin} onClose={() => setOrigin(null)} t={t} />
       )}
     </div>
   );

@@ -1,8 +1,8 @@
-//! Smart approvals: after the permission rules, a command that would be asked about in the sandbox is split into its
+//! Smart mode: after the permission rules, a command that would be asked about in the sandbox is split into its
 //! parts, checked against a hard blocklist, then rated by the local risk model. Only a line whose every part rates low
 //! runs without a question. Anything the model cannot rate is asked about. Port of `src/agent/smart.ts`.
 
-use draggy_risk::{Band, MAX_COMMAND_BYTES, Rater, Shell};
+use draggy_risk::{Band, MAX_COMMAND_BYTES, Rater, RaterError, Rating, Shell};
 
 use crate::command_rules::{command_segments, dialect_for};
 use crate::js::{is_js_space, trim_js};
@@ -15,6 +15,16 @@ pub struct SharedRater(pub std::sync::Arc<dyn Rater>);
 impl PartialEq for SharedRater {
     fn eq(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Stands in while no risk model is installed: rates nothing, so every command is asked about.
+#[derive(Debug)]
+pub struct NoModel;
+
+impl Rater for NoModel {
+    fn rate(&self, _segment: &str, _shell: Shell) -> Result<Rating, RaterError> {
+        Err(RaterError::Missing)
     }
 }
 

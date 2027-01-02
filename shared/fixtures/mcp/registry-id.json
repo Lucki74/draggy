@@ -1,13 +1,13 @@
 {
   "area": "mcp",
-  "description": "idFor: the last segment of a registry name, reduced to a safe id. Each UTF-16 unit that is not ASCII becomes a dash, as the reference does.",
+  "description": "idFor: the whole name of a registry server, reduced to a safe id, so that two makers' servers of one name differ. Each UTF-16 unit that is not ASCII becomes a dash.",
   "cases": [
     {
-      "name": "takes the last part of a namespaced name",
+      "name": "takes the whole of a namespaced name",
       "input": {
         "name": "io.github.someone/weather-mcp"
       },
-      "expected": "weather-mcp"
+      "expected": "io-github-someone-weather-mcp"
     },
     {
       "name": "makes something usable out of anything",
@@ -47,7 +47,7 @@
     {
       "name": "gives server when only an emoji is left",
       "input": {
-        "name": "x/😀"
+        "name": "😀/😀"
       },
       "expected": "server"
     },
@@ -66,11 +66,18 @@
       "expected": "my_server"
     },
     {
-      "name": "keeps only the last segment",
+      "name": "keeps every segment",
       "input": {
         "name": "a/b/c"
       },
-      "expected": "c"
+      "expected": "a-b-c"
+    },
+    {
+      "name": "tells the servers of two makers apart",
+      "input": {
+        "name": "com.notion/mcp"
+      },
+      "expected": "com-notion-mcp"
     }
   ]
 }

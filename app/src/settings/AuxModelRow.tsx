@@ -31,7 +31,7 @@ export default function AuxModelRow({
   }, [value, chatModel]);
   const options = [
     { id: "", label: t("auxModelOff") },
-    ...selectableModels(installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
+    ...selectableModels(installed).map((entry) => ({ id: entry.name, label: entry.name, model: entry.name, hint: entry.parameterSize })),
   ];
   const placement = value && route?.placement;
   return (

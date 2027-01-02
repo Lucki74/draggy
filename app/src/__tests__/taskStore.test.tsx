@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskChip } from "../chat/TaskChip";
-import { applyTaskEvent, failedOf, forgetChatTasks, latestForeground, markForeground, resetTaskStore, runningOf, taskSnapshot, unmarkForeground } from "../tasks/taskStore";
+import { applyTaskEvent, failedOf, forgetChatTasks, latestForeground, markForeground, resetTaskStore, runningOf, taskSnapshot, unmarkForeground, watchTasks } from "../tasks/taskStore";
 import { currentTerminalView, resetTerminalBus } from "../terminal/terminalBus";
 import type { BackgroundTask, TaskEvent } from "../types";
 
@@ -55,7 +55,7 @@ afterEach(() => {
 describe("task store", () => {
   it("follows the events of a task", () => {
     applyTaskEvent({ type: "started", chatId: "chat", task: task() });
-    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "ready\n" });
+    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "ready\n", total: 6 });
     expect(taskSnapshot().tasks).toHaveLength(1);
     expect(taskSnapshot().tails["chat/t1"]).toBe("ready\n");
 
@@ -63,6 +63,15 @@ describe("task store", () => {
     expect(taskSnapshot().tasks).toHaveLength(1);
     expect(runningOf(taskSnapshot().tasks)).toHaveLength(0);
     expect(failedOf(taskSnapshot().tasks)).toHaveLength(1);
+  });
+
+  it("keeps a task ended when a list asked for earlier arrives after its end", async () => {
+    let answer!: (listed: unknown) => void;
+    (window.draggy!.tasks as unknown as Record<string, unknown>).list = () => new Promise((resolve) => (answer = resolve));
+    watchTasks("chat");
+    emit({ type: "ended", chatId: "chat", task: task({ status: "exited", exitCode: 0, endedAt: 5_000 }), wake: false });
+    await act(async () => answer({ success: true, tasks: [task(), task({ uid: "chat/t2", id: "t2" })] }));
+    expect(taskSnapshot().tasks.map(({ id, status }) => [id, status])).toEqual([["t1", "exited"], ["t2", "running"]]);
   });
 
   it("stops a deleted chat's running tasks before the main process forgets them", async () => {
@@ -92,7 +101,7 @@ describe("task store", () => {
 
   it("keeps only the end of a long output", () => {
     applyTaskEvent({ type: "started", chatId: "chat", task: task() });
-    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "x".repeat(9000) });
+    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "x".repeat(9000), total: 9000 });
     expect(taskSnapshot().tails["chat/t1"]).toHaveLength(4000);
   });
 

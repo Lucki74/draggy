@@ -7,10 +7,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use draggy_agent::agent_loop::{CancelToken, IdSource, ToolContext, ToolRuntime, WireMessage};
+use draggy_agent::agent_loop::{
+    CancelToken, Destination, IdSource, ToolContext, ToolRuntime, WireMessage,
+};
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_inbox::english_ended;
+use draggy_agent::tool_args::sent_args;
 use draggy_agent::tool_channel::ToolDefinition;
 use serde_json::{Value, json};
 
@@ -130,6 +133,10 @@ pub trait ToolGroup {
     fn hidden(&self) -> &[ToolSpec] {
         &[]
     }
+    /// What a call of one of this group's tools would write to a file, for the card that asks about it.
+    fn file_change(&self, _name: &str, _args: &Value) -> Option<Value> {
+        None
+    }
     /// Runs one of this group's tools. Required arguments are already checked.
     fn run(
         &mut self,
@@ -147,6 +154,10 @@ pub trait ToolGroup {
         text: &dyn TextLookup,
     ) -> ToolOutcome {
         ToolOutcome::read(self.run(name, args, ctx, text))
+    }
+    /// The place outside this computer a call of this group posts to, as [`ToolRuntime::destination`] gives it.
+    fn destination(&mut self, _name: &str, _args: &Value) -> Result<Option<Destination>, String> {
+        Ok(None)
     }
     /// Where this group's last command on this computer ended, when it runs commands.
     fn command_folder(&self) -> Option<PathBuf> {
@@ -313,11 +324,7 @@ impl ToolRegistry {
                 "TOOL RESULT ({name}): This tool is not available here."
             )));
         }
-        let missing: Vec<&str> = spec
-            .required_args()
-            .into_iter()
-            .filter(|key| matches!(args.get(*key), None | Some(Value::Null)) || args[*key] == "")
-            .collect();
+        let missing = spec.missing_args(args);
         if !missing.is_empty() {
             return Err(ToolOutcome::failed(format!(
                 "TOOL ERROR ({name}): missing required argument(s): {}.",
@@ -503,6 +510,11 @@ impl ToolRuntime for ToolRegistry {
         }
     }
 
+    fn file_change(&self, name: &str, args: &Value) -> Option<Value> {
+        let (at, _) = self.find(name)?;
+        self.groups[at].file_change(name, args)
+    }
+
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String {
         // By id: a row the tool shows mid-call takes the place of a live row above it, so positions move.
         let before: HashSet<String> = ctx
@@ -518,6 +530,23 @@ impl ToolRuntime for ToolRegistry {
         }
         self.sync_steps(ctx.steps);
         self.settle(name, outcome)
+    }
+
+    fn sent_args(&self, name: &str, args: &Value) -> Value {
+        match self.find(name) {
+            Some((_, spec)) if spec.annotations.server_hints => {
+                sent_args(args, &spec.definition.function.parameters)
+            }
+            _ => args.clone(),
+        }
+    }
+
+    /// A call that cannot run names no place; running it says why.
+    fn destination(&mut self, name: &str, args: &Value) -> Result<Option<Destination>, String> {
+        match self.prepare(name, args) {
+            Ok(at) => self.groups[at].destination(name, args),
+            Err(_) => Ok(None),
+        }
     }
 
     fn command_folder(&self) -> Option<PathBuf> {
@@ -645,7 +674,27 @@ mod tests {
                 read_only,
                 ..ToolAnnotations::default()
             },
+            may_be_empty: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_connected_call_is_checked_as_it_is_sent() {
+        let mut connected = spec("docs__send", false);
+        connected.annotations.server_hints = true;
+        connected.definition.function.parameters =
+            json!({"type": "object", "properties": {"options": {"type": "object"}}});
+        let mut own = connected.clone();
+        own.definition.function.name = "own".to_string();
+        own.annotations.server_hints = false;
+        let registry = ToolRegistry::new().with_group(Pair(vec![connected, own]));
+
+        let written = json!({"options": "{\"path\":\"a.txt\"}"});
+        assert_eq!(
+            registry.sent_args("docs__send", &written),
+            json!({"options": {"path": "a.txt"}})
+        );
+        assert_eq!(registry.sent_args("own", &written), written);
     }
 
     /// One tool that reads and one that writes; running either says which ran.

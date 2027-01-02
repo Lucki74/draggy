@@ -13,7 +13,7 @@ const WHOLE_EVERY: Duration = Duration::from_millis(100);
 
 /// Answers whether a pattern matches `clean_output` of everything printed so far. Finished lines are cleaned
 /// once. Lines keep counting after memory drops them.
-pub(crate) struct OutputSearch {
+pub struct OutputSearch {
     regex: Regex,
     single_line: bool,
     cleaned: LineFolder,
@@ -28,7 +28,7 @@ pub(crate) struct OutputSearch {
 }
 
 impl OutputSearch {
-    pub(crate) fn new(regex: Regex, pattern: &str) -> Self {
+    pub fn new(regex: Regex, pattern: &str) -> Self {
         Self {
             regex,
             single_line: stays_on_one_line(pattern),
@@ -42,7 +42,7 @@ impl OutputSearch {
 
     /// `raw` is the output in memory and `dropped` the bytes cut before it. `last` is set when no other call
     /// follows, so nothing is left for later.
-    pub(crate) fn matches(&mut self, raw: &str, dropped: usize, last: bool) -> bool {
+    pub fn matches(&mut self, raw: &str, dropped: usize, last: bool) -> bool {
         let end = dropped + raw.len();
         let whole_done = self.single_line || self.whole.is_some_and(|(_, offset)| offset == end);
         if self.seen == Some(end) && whole_done {

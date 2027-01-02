@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::html::is_html;
+use crate::html::html_document;
 use crate::office_docx::write_docx;
 use crate::office_error::OfficeError;
 use crate::office_html;
@@ -257,22 +257,22 @@ fn cut_to_limit(text: &str) -> DocumentText {
 /// ones, and other names get the text as it is.
 pub fn write_generated_file(path: &Path, content: &str) -> Result<(), OfficeError> {
     let name = path.to_string_lossy();
-    let html = is_html(Some(content));
+    let html = html_document(content);
     match extension_of(&name).as_str() {
-        ".docx" if html => {
-            let (bytes, blocks) = office_html::docx_from_html(content)?;
+        ".docx" if let Some(html) = html => {
+            let (bytes, blocks) = office_html::docx_from_html(html)?;
             std::fs::write(path, bytes)?;
             tracing::debug!(target: "files.documents", blocks, "html docx written");
             Ok(())
         }
-        ".pptx" if html => {
-            let (bytes, slides) = office_html::pptx_from_html(content)?;
+        ".pptx" if let Some(html) = html => {
+            let (bytes, slides) = office_html::pptx_from_html(html)?;
             std::fs::write(path, bytes)?;
             tracing::debug!(target: "files.documents", slides, "html pptx written");
             Ok(())
         }
-        ".xlsx" if html => {
-            let (bytes, sheets) = office_html::xlsx_from_html(content)?;
+        ".xlsx" if let Some(html) = html => {
+            let (bytes, sheets) = office_html::xlsx_from_html(html)?;
             std::fs::write(path, bytes)?;
             tracing::debug!(target: "files.documents", sheets, "html xlsx written");
             Ok(())

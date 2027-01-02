@@ -88,9 +88,11 @@ describe("checkBudget", () => {
     expect(checkBudget(rows, setting, "openai", NOW).state).toBe("ok");
   });
 
-  it("ignores a zero or negative limit", () => {
-    const setting = budgets({ global: { dailyMicros: 0, monthlyMicros: -1 } });
-    expect(checkBudget([row()], setting, "openai", NOW).state).toBe("ok");
+  it("blocks at once on a limit of zero and ignores a negative one", () => {
+    const zero = budgets({ global: { dailyMicros: 0, monthlyMicros: null } });
+    expect(checkBudget([], zero, "openai", NOW)).toMatchObject({ state: "blocked", scope: "global", period: "daily", spentMicros: 0, limitMicros: 0, ratio: 1 });
+    const negative = budgets({ global: { dailyMicros: -1, monthlyMicros: null } });
+    expect(checkBudget([row()], negative, "openai", NOW).state).toBe("ok");
   });
 });
 

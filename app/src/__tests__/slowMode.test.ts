@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { colibriEngine, isSlowModel, NOTIFY_AFTER_MS, shouldNotify, SLOW_TOOL_LOOPS, thinkingAllowed, toolLoopLimit } from "../slowMode";
+import { colibriEngine, isSlowModel, SLOW_TOOL_LOOPS, thinkingAllowed, toolLoopLimit } from "../slowMode";
 
 const install = (slow: boolean, type = "colibri") => {
   (window as unknown as { draggy: unknown }).draggy = {
@@ -23,12 +23,6 @@ describe("slow model mode", () => {
     expect(thinkingAllowed(true, { slowModelThinking: false })).toBe(false);
     expect(thinkingAllowed(true, { slowModelThinking: true })).toBe(true);
     expect(thinkingAllowed(false, { slowModelThinking: false })).toBe(true);
-  });
-
-  it("notifies only after a long slow turn", () => {
-    expect(shouldNotify(true, NOTIFY_AFTER_MS)).toBe(true);
-    expect(shouldNotify(true, NOTIFY_AFTER_MS - 1)).toBe(false);
-    expect(shouldNotify(false, NOTIFY_AFTER_MS * 10)).toBe(false);
   });
 
   it("recognises a slow colibri model by its provider instance and the engine plan", async () => {

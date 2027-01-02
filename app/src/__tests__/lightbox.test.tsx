@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { setUiLanguage } from "../i18n";
 import { Lightbox } from "../ui/Lightbox";
 import { escapeIsFree, registerOverlay, wholeWindow } from "../ui/overlays";
 
@@ -24,6 +25,13 @@ afterEach(() => {
 });
 
 describe("the image viewer", () => {
+  it("names a picture without a description in the language of the interface", () => {
+    setUiLanguage("es");
+    render(<Lightbox open src="x.png" onClose={vi.fn()} />);
+    setUiLanguage("en");
+    expect(screen.getByRole("dialog", { name: "Vista previa de la imagen" })).toBeTruthy();
+  });
+
   it("opens with the whole picture fitted", () => {
     open();
     expect(screen.getByLabelText("Toggle fit and actual size").textContent).toBe("40%");
@@ -55,6 +63,19 @@ describe("the image viewer", () => {
 
     fireEvent.doubleClick(document.body.querySelector(".cursor-grab") as HTMLElement);
     expect(screen.getByLabelText("Toggle fit and actual size").textContent).toBe("40%");
+  });
+
+  it("lets go of the picture when a drag is interrupted", () => {
+    const { img } = open();
+    fireEvent.keyDown(window, { key: "1" });
+    const stage = document.body.querySelector(".cursor-grab") as HTMLElement;
+    fireEvent.pointerDown(stage, { button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerCancel(stage);
+    const before = img.style.transform;
+    fireEvent.pointerMove(stage, { clientX: 200, clientY: 100 });
+    expect(img.style.transform).toBe(before);
+    expect(stage.className).toContain("cursor-grab");
+    expect(stage.className).not.toContain("cursor-grabbing");
   });
 
   it("zooms with the wheel and closes on Escape", () => {

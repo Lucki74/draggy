@@ -4,6 +4,7 @@
 use draggy_js::truthy;
 use std::future::Future;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::SearchStep;
@@ -25,6 +26,9 @@ const ACTIONS_ONLY: [&str; 7] = [
     "browser_history",
     "browser_tabs",
 ];
+
+/// How often a running step looks for a stop of its turn.
+const STOP_LOOK: Duration = Duration::from_millis(100);
 
 const ACTIONS_OFF: &str = "Failed: The extra browser actions are switched off. Use refs from browser_snapshot with browser_click, browser_type and browser_press_key, or ask the user to turn on Browser actions in Settings.";
 
@@ -49,16 +53,57 @@ impl BrowserGroup {
         }
     }
 
+    /// Who runs an acting step, its handler's last argument: the chat a question names, and an id a stop can name.
+    fn caller(&self, step: &str) -> Value {
+        json!({ "chatId": self.run.chat_id, "stepId": step })
+    }
+
     /// Runs one pane handler to the end. An error reads as no answer, as a rejected invoke does.
     fn call<F, Fut>(&self, handler: F, args: Vec<Value>) -> Option<Value>
     where
         F: FnOnce(AppHandle, Vec<Value>) -> Fut,
         Fut: Future<Output = Result<Value, IpcError>>,
     {
-        tauri::async_runtime::block_on(handler(self.app.clone(), args)).ok()
+        let step = args.last().and_then(|caller| caller.get("stepId"));
+        let step = step.and_then(Value::as_str).map(str::to_owned);
+        tauri::async_runtime::block_on(async {
+            let running = handler(self.app.clone(), args);
+            tokio::pin!(running);
+            loop {
+                tokio::select! {
+                    reply = &mut running => return reply.ok(),
+                    () = tokio::time::sleep(STOP_LOOK) => {}
+                }
+                if let Some(step) = &step
+                    && self.run.cancel.is_aborted()
+                {
+                    pane::stop_step(&self.app, step);
+                }
+            }
+        })
     }
 
-    /// One browser action as a step: running, then done or failed.
+    /// One acting step: running, then done or failed. Its handler hears last who runs it.
+    fn act<F, Fut>(
+        &self,
+        ctx: &mut ToolContext<'_>,
+        text: &dyn TextLookup,
+        done: &str,
+        handler: F,
+        mut args: Vec<Value>,
+    ) -> Option<Value>
+    where
+        F: FnOnce(AppHandle, Vec<Value>) -> Fut,
+        Fut: Future<Output = Result<Value, IpcError>>,
+    {
+        let id = push_step(ctx, "clicking", done.to_owned());
+        args.push(self.caller(&id));
+        let result = self.call(handler, args);
+        finish_step(ctx, &id, Done::Action(done), result.as_ref(), text);
+        result
+    }
+
+    /// Any other browser action as a step.
     fn action<F, Fut>(
         &self,
         ctx: &mut ToolContext<'_>,
@@ -358,6 +403,25 @@ fn page_content(text: &str) -> String {
     format!("<page_content>\n{text}\n</page_content>")
 }
 
+fn snapshot_options(args: &Value) -> Value {
+    options(vec![
+        ("scope", text_arg(args.get("scope")).map(Value::from)),
+        ("more", Some(json!(args.get("more") == Some(&json!(true))))),
+    ])
+}
+
+/// The listed elements, then the pane's own note on what it left out, outside the page's text.
+fn snapshot_text(result: Option<&Value>) -> String {
+    let Some(reply) = result.filter(|_| succeeded(result)) else {
+        return format!("Failed: {}", failure(result));
+    };
+    let listed = page_content(&js_text(reply.get("text")));
+    match reply.get("note").and_then(Value::as_str) {
+        Some(note) => format!("\n{listed}\n{note}"),
+        None => format!("\n{listed}"),
+    }
+}
+
 fn list(reply: Option<&Value>, key: &str) -> Vec<Value> {
     reply
         .and_then(|reply| reply.get(key))
@@ -399,13 +463,13 @@ impl ToolGroup for BrowserGroup {
                     label.push_str(&format!(" x{}", number_text(repeat)));
                     call[1] = json!({ "repeat": number_value(repeat) });
                 }
-                let result = self.action(ctx, text, &label, pane::press_key, call);
+                let result = self.act(ctx, text, &label, pane::press_key, call);
                 with_change(result.as_ref(), format!("Pressed \"{key}\"."))
             }
             "browser_hover" => match point_arg(args, "ref", "x", "y") {
                 None => "Failed: Give a ref, or x and y.".to_owned(),
                 Some(target) => {
-                    let result = self.action(
+                    let result = self.act(
                         ctx,
                         text,
                         &text.text("bsHovered"),
@@ -422,7 +486,7 @@ impl ToolGroup for BrowserGroup {
                     return "TOOL RESULT (browser_drag): Failed: Give a start and an end, each a ref or an x and y pair."
                         .to_owned();
                 };
-                let result = self.action(
+                let result = self.act(
                     ctx,
                     text,
                     &text.text("bsDragged"),
@@ -438,7 +502,7 @@ impl ToolGroup for BrowserGroup {
                     ("dy", number(args.get("dy")).map(number_value)),
                     ("to", text_arg(args.get("to")).map(Value::from)),
                 ]);
-                let result = self.action(
+                let result = self.act(
                     ctx,
                     text,
                     &scroll_words(args, text),
@@ -463,8 +527,7 @@ impl ToolGroup for BrowserGroup {
                     ("value", text_arg(args.get("value")).map(Value::from)),
                 ]);
                 let call = vec![json!(reference), choice];
-                let result =
-                    self.action(ctx, text, &text.text("bsChose"), pane::select_option, call);
+                let result = self.act(ctx, text, &text.text("bsChose"), pane::select_option, call);
                 let chosen = result.as_ref().map(|reply| js_text(reply.get("chosen")));
                 with_change(
                     result.as_ref(),
@@ -481,7 +544,7 @@ impl ToolGroup for BrowserGroup {
                         number(args.get("timeout_ms")).map(number_value),
                     ),
                 ]);
-                let result = self.action(ctx, text, &text.text("bsWaited"), pane::wait, vec![wait]);
+                let result = self.act(ctx, text, &text.text("bsWaited"), pane::wait, vec![wait]);
                 if succeeded(result.as_ref()) {
                     "Done waiting.".to_owned()
                 } else {
@@ -599,20 +662,9 @@ impl BrowserGroup {
 
     fn snapshot(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
         let id = push_step(ctx, "scanned", text.text("scanningPage"));
-        let max_items =
-            Some(js_number(args.get("maxItems"))).filter(|max| max.is_finite() && *max > 0.0);
-        let call = options(vec![
-            ("scope", text_arg(args.get("scope")).map(Value::from)),
-            ("maxItems", max_items.map(number_value)),
-        ]);
-        let result = self.call(pane::snapshot, vec![call]);
+        let result = self.call(pane::snapshot, vec![snapshot_options(args)]);
         finish_step(ctx, &id, Done::Snapshot, result.as_ref(), text);
-        match &result {
-            Some(reply) if succeeded(result.as_ref()) => {
-                format!("\n{}", page_content(&js_text(reply.get("text"))))
-            }
-            _ => format!("Failed: {}", failure(result.as_ref())),
-        }
+        snapshot_text(result.as_ref())
     }
 
     fn screenshot(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
@@ -700,7 +752,10 @@ impl BrowserGroup {
             ])
         });
         let id = push_step(ctx, "clicking", text.text("bsClicking"));
-        let result = self.call(pane::click, vec![target, click.unwrap_or(Value::Null)]);
+        let result = self.call(
+            pane::click,
+            vec![target, click.unwrap_or(Value::Null), self.caller(&id)],
+        );
         let clicked = text.text("bsClicked");
         finish_step(ctx, &id, Done::Action(&clicked), result.as_ref(), text);
         acted(result.as_ref(), "Clicked.")
@@ -716,7 +771,10 @@ impl BrowserGroup {
             "slowly": args.get("slowly") == Some(&json!(true)),
         });
         let id = push_step(ctx, "typing", text.text("bsTyping"));
-        let result = self.call(pane::type_text, vec![target, json!(typed), flags]);
+        let result = self.call(
+            pane::type_text,
+            vec![target, json!(typed), flags, self.caller(&id)],
+        );
         let done = text.text("bsTyped");
         finish_step(ctx, &id, Done::Action(&done), result.as_ref(), text);
         let Some(reply) = result.as_ref().filter(|_| succeeded(result.as_ref())) else {

@@ -5,29 +5,12 @@ import { fill } from "../onboarding/text";
 import { VENDOR_NAMES } from "./vendors";
 import { ProviderIcon } from "./ProviderIcon";
 import type { Providers } from "./useProviders";
-import type { ProviderCatalogEntry, ProviderInstance } from "../types";
-import { swallowed } from "../logger";
+import type { ProviderCatalogEntry } from "../types";
 import { composing } from "../ui/shortcuts";
-import { type Translate, GENERIC } from "./providerFacts";
+import { type Translate, GENERIC, hostOf } from "./providerFacts";
+import { useUnfinished } from "../reload/unfinished";
 
-const untouched = (instance: ProviderInstance | undefined, added: ProviderInstance) =>
-  instance !== undefined && !instance.enabled && instance.pinnedModels.length === 0 && instance.baseUrl === added.baseUrl;
-
-/** After an add, a provider with no key to wait for is switched on with the chat models it lists ticked,
- * unless the user switched it, ticked a model or changed its address while the listing was on its way. */
-async function switchOnListed(providers: Providers, added: ProviderInstance) {
-  if (!untouched(added, added) || (added.needsKey && !added.hasKey)) return;
-  const main = window.draggy?.providers;
-  const answer = await main?.models(added.id).catch(swallowed("providers", "the main process already logged this call", null));
-  const chat = answer?.success ? answer.models.filter((model) => !model.noise).map((model) => model.id) : [];
-  if (chat.length === 0) return;
-  const kept = await main?.list().catch(swallowed("providers", "the main process already logged this call", null));
-  if (untouched(kept?.find((instance) => instance.id === added.id), added)) {
-    await providers.update(added.id, { enabled: true, pinnedModels: chat });
-  }
-}
-
-/** The catalog, searchable; picking one adds it, and one that needs no key is switched on by `switchOnListed`. */
+/** The catalog, searchable; picking one adds it. */
 export function AddProvider({
   catalog,
   providers,
@@ -57,6 +40,7 @@ export function AddProvider({
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
   const [refused, setRefused] = useState(false);
+  useUnfinished("text", Boolean(addressing && (address.trim() || name.trim())));
   const searchRef = useRef<HTMLInputElement>(null);
   const refusalRef = useRef<HTMLParagraphElement>(null);
   // The panel ends the page, so the reason is scrolled to once rather than left below the fold.
@@ -105,13 +89,14 @@ export function AddProvider({
   const add = async (entry: ProviderCatalogEntry, baseUrl?: string, label?: string) => {
     setBusy(true);
     setRefused(false);
-    const added = await providers.add({ type: entry.id, label, baseUrl });
+    // A second one without a name goes by its address, or the two would read the same.
+    const isTwin = providers.instances.some((instance) => instance.label === entry.name);
+    const added = await providers.add({ type: entry.id, label: label ?? (isTwin && baseUrl ? hostOf(baseUrl) || baseUrl : undefined), baseUrl });
     setBusy(false);
     setConfirming(null);
     if (added.ok && added.instance) {
       close();
       onAdded(added.instance.id);
-      void switchOnListed(providers, added.instance);
     } else {
       setRefused(true);
     }

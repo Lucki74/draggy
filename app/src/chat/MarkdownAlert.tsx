@@ -1,15 +1,16 @@
 import React from "react";
+import { uiText } from "../i18n";
 import { Icon, type IconName } from "../ui";
 
 /** GitHub-style alert callouts rendered from blockquotes with [!NOTE], [!TIP], etc. */
 
 /** Only warning and caution report a state, so only they take a status color. */
 const ALERT_CONFIG: Record<string, { title: string; text: string; border: string; icon: IconName }> = {
-  warning: { title: "Warning", text: "text-warn", border: "border-warn", icon: "warning" },
-  note: { title: "Note", text: "text-text-primary", border: "border-rule-strong", icon: "info" },
-  tip: { title: "Tip", text: "text-text-primary", border: "border-rule-strong", icon: "lightbulb" },
-  important: { title: "Important", text: "text-text-primary", border: "border-rule-strong", icon: "warning-circle" },
-  caution: { title: "Caution", text: "text-danger", border: "border-danger", icon: "warning-octagon" },
+  warning: { title: "alertWarning", text: "text-warn", border: "border-warn", icon: "warning" },
+  note: { title: "alertNote", text: "text-text-primary", border: "border-rule-strong", icon: "info" },
+  tip: { title: "alertTip", text: "text-text-primary", border: "border-rule-strong", icon: "lightbulb" },
+  important: { title: "alertImportant", text: "text-text-primary", border: "border-rule-strong", icon: "warning-circle" },
+  caution: { title: "alertCaution", text: "text-danger", border: "border-danger", icon: "warning-octagon" },
 };
 
 function processAlertChildren(children: React.ReactNode) {
@@ -55,7 +56,7 @@ export function MarkdownBlockquote({ children, ...props }: React.ComponentPropsW
       <div className={`my-4 ps-4 py-0.5 border-s-2 ${config.border}`}>
         <div className={`flex items-center gap-2 mb-1 text-[0.8125rem] font-semibold ${config.text}`}>
           <Icon name={config.icon} size={16} className="flex-shrink-0" />
-          <span>{config.title}</span>
+          <span>{uiText(config.title)}</span>
         </div>
         <div className="text-text-primary [&>p:last-child]:mb-0 [&>p]:mb-2">{alert.newChildren}</div>
       </div>
