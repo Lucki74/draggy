@@ -56,6 +56,17 @@ mod buttons {
         for window in [&first, &second] {
             failures.extend(expect_centered(window, "at the start"));
         }
+        for (width, height) in [(760.0, 480.0), (1100.0, 700.0)] {
+            let size = tauri::LogicalSize::new(width, height);
+            first.set_size(size).expect("the size changes");
+            sleep(Duration::from_millis(500));
+            failures.extend(expect_centered(&first, "after a new size"));
+        }
+        for theme in [tauri::Theme::Dark, tauri::Theme::Light] {
+            first.set_theme(Some(theme)).expect("the theme changes");
+            sleep(Duration::from_millis(500));
+            failures.extend(expect_centered(&first, "after a new theme"));
+        }
         failures.extend(through_full_screen(&first));
         failures.extend(expect_centered(&second, "after the other's full screen"));
         first.destroy().expect("the window closes");

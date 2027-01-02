@@ -15,6 +15,7 @@ import { SETTINGS_KEY } from "./storage";
 import { safeJsonParse } from "./utils";
 import { paintAppearance } from "./app/themePacks";
 import { ReadySignal } from "./app/ReadySignal";
+import { followPageZoom } from "./app/windowChrome";
 import { ReloadGuard } from "./reload/ReloadGuard";
 import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
@@ -55,7 +56,10 @@ if (isBrowserBar) {
   document.body.classList.add("browser-bar");
 }
 
-if (!isBrowserBar) watchModelLoads();
+if (!isBrowserBar) {
+  watchModelLoads();
+  followPageZoom();
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

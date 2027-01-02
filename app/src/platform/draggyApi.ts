@@ -731,5 +731,6 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     },
     saveAll,
     onReloadKey: (callback) => subscribe("app:reload-key", callback),
+    pageZoom: () => ipc.invoke("window:page-zoom"),
   };
 }
