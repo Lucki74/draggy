@@ -342,10 +342,22 @@ fn prepare_data_dir(appdata: Option<OsString>) -> Result<(PathBuf, Vec<String>),
 }
 
 /// WebKit's heap spins on its locks from a realtime IPC thread, so under load the kernel's RT limit kills Draggy.
-/// `Malloc` set to anything makes WebKit use the system heap, whose locks sleep; a user's own value is kept.
+/// `Malloc` set to anything makes WebKit use the system heap, whose locks sleep.
 #[cfg(target_os = "linux")]
-fn needs_system_heap(current: Option<std::ffi::OsString>) -> bool {
-    current.is_none()
+const SYSTEM_HEAP: (&str, &str) = ("Malloc", "1");
+
+/// Without it, WebKit's last optimiser of WebAssembly takes over 14 GB for speech recognition, and the words come later.
+#[cfg(target_os = "linux")]
+const FEWER_OPTIMISERS: (&str, &str) = ("JSC_useOMGJIT", "0");
+
+/// The settings WebKit still needs in its environment. One the user chose is kept.
+#[cfg(target_os = "linux")]
+fn webkit_settings(
+    chosen: impl Fn(&str) -> bool,
+) -> impl Iterator<Item = (&'static str, &'static str)> {
+    [SYSTEM_HEAP, FEWER_OPTIMISERS]
+        .into_iter()
+        .filter(move |(name, _)| !chosen(name))
 }
 
 /// The app's Tauri context, made in one place because a binary may embed it only once.
@@ -355,10 +367,10 @@ pub fn context() -> tauri::Context {
 
 pub fn run() {
     #[cfg(target_os = "linux")]
-    if needs_system_heap(std::env::var_os("Malloc")) {
+    for (name, value) in webkit_settings(|name| std::env::var_os(name).is_some()) {
         // SAFETY: runs first in run(), before any thread starts or WebKit reads the environment.
-        unsafe { std::env::set_var("Malloc", "1") };
-        draggy_tools::spawn::withhold_from_children("Malloc");
+        unsafe { std::env::set_var(name, value) };
+        draggy_tools::spawn::withhold_from_children(name);
     }
     #[cfg(unix)]
     login_path::adopt();
@@ -693,9 +705,10 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "linux")]
-    fn webkit_uses_the_system_heap_unless_the_user_chose() {
-        assert!(needs_system_heap(None));
-        assert!(!needs_system_heap(Some("0".into())));
+    fn webkit_gets_its_settings_unless_the_user_chose() {
+        assert_eq!(webkit_settings(|_| false).count(), 2);
+        let left: Vec<_> = webkit_settings(|name| name == "Malloc").collect();
+        assert_eq!(left, [FEWER_OPTIMISERS]);
     }
 
     #[cfg(unix)]
