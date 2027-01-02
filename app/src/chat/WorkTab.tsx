@@ -14,7 +14,7 @@ interface WorkTabProps {
 }
 
 const TAB =
-    "inline-flex max-w-full min-w-0 items-center gap-1.5 h-7 px-2.5 -mb-px rounded-t-[10px] border border-b-0 border-rule bg-surface-base font-mono text-[0.75rem] leading-none transition-colors duration-120 hover:bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary aria-expanded:bg-surface-raised";
+    "inline-flex max-w-full min-w-0 items-center gap-1.5 h-7 px-2.5 -mb-px rounded-t-[10px] border border-b-0 border-rule bg-surface-base font-mono text-[0.75rem] leading-none transition-colors duration-120 hover:bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus aria-expanded:bg-surface-raised";
 
 /** The Code composer's tab on the card's top edge: folder, branch and context, or what needs attention. */
 export function WorkTab({ work, percent, warnings, yolo, t }: WorkTabProps) {

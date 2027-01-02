@@ -31,9 +31,10 @@ function processAlertChildren(children: React.ReactNode) {
   const type = match[1].toLowerCase();
   const remainder = match[2];
 
-  const newPChildren = remainder
-    ? [remainder, ...pChildren.slice(1)]
-    : pChildren.slice(1);
+  // The line break after the marker belongs to the marker, or the text starts under an empty line.
+  const rest = pChildren.slice(1);
+  if (!remainder && React.isValidElement(rest[0]) && rest[0].type === "br") rest.shift();
+  const newPChildren = remainder ? [remainder, ...rest] : rest;
 
   const newFirstElem = newPChildren.length > 0
     ? React.cloneElement(firstElem, {}, ...newPChildren)

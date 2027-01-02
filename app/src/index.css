@@ -217,9 +217,13 @@ body.dark,
     }
 
 
-    code, kbd, samp, pre {
+    code, kbd, samp, pre, .font-mono {
         font-family: var(--font-mono);
         font-variant-ligatures: none;
+    }
+
+    :focus-visible {
+        outline-color: var(--focus);
     }
 
     /* WebKitGTK loads the system's icons for this cross before it shows the field, and the window stands still for
@@ -596,10 +600,10 @@ pre:has([data-arriving]) + .ember-caret {
 .code-editor-textarea {
     color: transparent;
     -webkit-text-fill-color: transparent;
-    caret-color: #ffffff;
+    caret-color: var(--text-primary);
 }
 .code-editor-textarea::selection {
-    background-color: rgba(59, 130, 246, 0.45);
+    background-color: color-mix(in srgb, var(--accent) 35%, transparent);
     color: transparent;
     -webkit-text-fill-color: transparent;
 }
@@ -807,15 +811,15 @@ main h2:focus {
     padding: 4px;
     padding-inline: 10px 4px;
     font-size: 0.75rem;
-    font-family: ui-monospace, Consolas, monospace;
+    font-family: var(--font-mono);
 }
 .terminal-tab-close,
 .terminal-tab-new {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    inline-size: 22px;
-    block-size: 22px;
+    inline-size: 24px;
+    block-size: 24px;
     border-radius: 4px;
     color: var(--text-tertiary);
 }
@@ -843,7 +847,7 @@ main h2:focus {
 }
 .terminal-agent-block {
     margin-block-end: 8px;
-    font-family: ui-monospace, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 0.75rem;
 }
 .terminal-agent-command {
@@ -897,7 +901,7 @@ main h2:focus {
 .terminal-task {
     padding-block: 8px;
     border-block-end: 1px solid var(--rule);
-    font-family: ui-monospace, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 0.75rem;
 }
 .terminal-task-row {
@@ -1608,7 +1612,7 @@ main h2:focus {
     cursor: pointer;
 }
 .effort-control:focus-visible {
-    outline: 2px solid var(--text-primary);
+    outline: 2px solid var(--focus);
     outline-offset: -1px;
 }
 @media (hover: hover) and (pointer: fine) {

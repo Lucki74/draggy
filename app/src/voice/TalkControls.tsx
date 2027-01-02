@@ -137,7 +137,7 @@ function Round({
       onPointerUp={letGo}
       onPointerCancel={letGo}
       onLostPointerCapture={letGo}
-      className={`inline-flex items-center justify-center rounded-pill border transition-colors duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`inline-flex items-center justify-center rounded-pill border transition-colors duration-120 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
         small ? "h-9 w-9" : "h-12 w-12"
       } ${onHold ? "touch-none select-none" : ""} ${tone}`}
     >

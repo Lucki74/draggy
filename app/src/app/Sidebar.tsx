@@ -127,10 +127,10 @@ function NavRow({
 }
 
 /** A chat's name in its row. One that changes while the row is on screen fades in, in the same place. */
-function ChatTitle({ title }: { title: string }) {
+function ChatTitle({ title, className }: { title: string; className: string }) {
   const [first] = useState(title);
   return (
-    <span key={title} className={`truncate flex-1 min-w-0 ${title === first ? "" : "step-fade"}`}>
+    <span key={title} className={`truncate flex-1 min-w-0 ${title === first ? "" : "step-fade"} ${className}`}>
       {title}
     </span>
   );
@@ -510,7 +510,7 @@ export function Sidebar({
 
   const statusMark = (status: ReturnType<typeof statusOf>, className: string) => (
     <span
-      className={`w-3.5 h-3.5 shrink-0 flex items-center justify-center ${className}`}
+      className={`w-4 h-4 shrink-0 flex items-center justify-center ${className}`}
       title={status?.label}
       role={status ? "img" : undefined}
       aria-label={status?.label}
@@ -612,7 +612,7 @@ export function Sidebar({
           setMenuFor(session.id);
         }}
         className={`group relative flex items-center h-8 rounded-sm text-[0.8125rem] select-none transition-colors duration-120 ${
-          isSelected ? "bg-surface-raised text-text-primary" : "text-text-primary hover: hover:bg-surface-raised/60"
+          isSelected ? "bg-surface-raised text-text-primary" : "text-text-primary hover:bg-surface-raised/60"
         }`}
       >
         {isEditing ? (
@@ -634,7 +634,7 @@ export function Sidebar({
               }
             }}
             onBlur={() => saveRename(session.id)}
-            className="flex-1 min-w-0 mx-1.5 bg-surface-base border border-rule-control rounded-xs px-1 text-xs text-text-primary outline-none"
+            className="flex-1 min-w-0 ms-1.5 me-8 bg-surface-base border border-rule-control rounded-xs px-1 text-xs text-text-primary outline-none"
           />
         ) : (
           <button
@@ -645,36 +645,39 @@ export function Sidebar({
             onClick={() => onSelectChat(session.id)}
             onFocus={() => setFocusedId(session.id)}
             onKeyDown={rowKeys(session)}
-            className="flex-1 min-w-0 h-full flex items-center ps-2.5 pe-1 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+            className="flex-1 min-w-0 h-full flex items-center ps-2 pe-1 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
           >
-            {statusMark(statusOf(session), "me-2")}
-            <ChatTitle title={session.title || t("newDiscussion")} />
+            {statusMark(statusOf(session), "me-2.5")}
+            <ChatTitle title={session.title || t("newDiscussion")} className={menuFor === session.id ? "me-6" : "group-hover:me-6 group-has-[[aria-haspopup]:focus-visible]:me-6"} />
           </button>
         )}
 
-        <Menu
-          label={t("sessionActions")}
-          align="end"
-          fitWindow
-          items={items}
-          open={menuFor === session.id}
-          onOpenChange={(next) => setMenuFor(next ? session.id : null)}
-          trigger={(props) => (
-            <button
-              {...props}
-              type="button"
-              tabIndex={-1}
-              onKeyDown={rowKeys(session)}
-              aria-label={t("sessionActions")}
-              title={t("sessionActions")}
-              className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
-                menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-              }`}
-            >
-              <Icon name="dots-three" size={14} />
-            </button>
-          )}
-        />
+        {/* Over the end of the title, which steps aside only while the button shows. */}
+        <div className="absolute inset-y-0 end-0 flex items-center">
+          <Menu
+            label={t("sessionActions")}
+            align="end"
+            fitWindow
+            items={items}
+            open={menuFor === session.id}
+            onOpenChange={(next) => setMenuFor(next ? session.id : null)}
+            trigger={(props) => (
+              <button
+                {...props}
+                type="button"
+                tabIndex={-1}
+                onKeyDown={rowKeys(session)}
+                aria-label={t("sessionActions")}
+                title={t("sessionActions")}
+                className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                  menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                }`}
+              >
+                <Icon name="dots-three" size={14} />
+              </button>
+            )}
+          />
+        </div>
       </div>
     );
   };
@@ -727,7 +730,7 @@ export function Sidebar({
       >
         <div style={{ width: `${width}px` }} className="h-full flex flex-col min-w-0">
           {/* Mode switch, then flat navigation rows */}
-          <div className="px-3 pt-3 pb-1 space-y-2 shrink-0">
+          <div className="px-2 pt-2 pb-1 space-y-2 shrink-0">
             <SegmentedControl
               fill
               options={[
@@ -783,7 +786,7 @@ export function Sidebar({
                 onToggle={(id) => setUnfolded((before) => ({ ...before, [foldKey(id)]: !isUnfolded(id) }))}
                 rowsOf={(id) => {
                   const chats = chatsShownIn(id);
-                  if (chats.length === 0) return <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{emptyText}</div>;
+                  if (chats.length === 0) return <div className="ps-[34px] pe-2 py-1 text-[0.6875rem] text-text-tertiary">{emptyText}</div>;
                   return chats.map(renderSessionRow);
                 }}
                 markOf={(id) => {
@@ -853,7 +856,7 @@ export function Sidebar({
                       </div>
                     )}
                     {section.sessions.length === 0 ? (
-                      <div className="px-2 py-1 text-[0.6875rem] text-text-tertiary">{emptyText}</div>
+                      <div className="ps-[34px] pe-2 py-1 text-[0.6875rem] text-text-tertiary">{emptyText}</div>
                     ) : (
                       section.sessions.map(renderSessionRow)
                     )}
@@ -888,7 +891,7 @@ export function Sidebar({
                   return (
                     <div key={project.id} className="space-y-1">
                       <div
-                        className={`group flex items-center justify-between h-7 rounded-sm text-xs font-semibold hover:text-text-primary hover:bg-surface-raised/40 select-none ${
+                        className={`group relative flex items-center h-7 rounded-sm text-xs font-semibold hover:text-text-primary hover:bg-surface-raised/40 select-none ${
                           project.id === activeWorkspaceId ? "text-text-primary" : "text-text-secondary"
                         }`}
                       >
@@ -896,7 +899,9 @@ export function Sidebar({
                           type="button"
                           aria-expanded={!isCollapsed}
                           onClick={() => toggleProject(project.id)}
-                          className="flex-1 h-full flex items-center gap-1.5 min-w-0 px-1.5 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                          className={`flex-1 h-full flex items-center gap-1.5 min-w-0 px-2 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                            isDefault(project) ? "group-hover:pe-7 group-has-[div_:focus-visible]:pe-7" : "group-hover:pe-[52px] group-has-[div_:focus-visible]:pe-[52px]"
+                          }`}
                         >
                           <Icon
                             name={isCollapsed ? "caret-right" : "caret-down"}
@@ -907,7 +912,7 @@ export function Sidebar({
                           <span className="truncate">{workspaceLabel(project, t)}</span>
                         </button>
 
-                        <div className="flex items-center gap-1 pe-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                        <div className="absolute inset-y-0 end-0 flex items-center pe-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -916,7 +921,7 @@ export function Sidebar({
                             }}
                             title={t("newSessionInProject")}
                             aria-label={t("newSessionInProject")}
-                            className="p-1 hover:text-text-primary"
+                            className="grid size-6 place-items-center rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
                           >
                             <Icon name="plus" size={12} />
                           </button>
@@ -968,7 +973,7 @@ export function Sidebar({
                                   type="button"
                                   title={t("projectActions")}
                                   aria-label={t("projectActions")}
-                                  className="p-1 hover:text-text-primary cursor-pointer"
+                                  className="grid size-6 place-items-center rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
                                 >
                                   <Icon name="dots-three" size={12} />
                                 </button>
@@ -979,9 +984,9 @@ export function Sidebar({
                       </div>
 
                       {!isCollapsed && (
-                        <div className="ps-3 space-y-0.5 border-s border-rule ms-2">
+                        <div className="ps-1.5 space-y-0.5 border-s border-rule ms-3.5">
                           {projectSessions.length === 0 ? (
-                            <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{emptyText}</div>
+                            <div className="ps-[34px] pe-2 py-1 text-[0.6875rem] text-text-tertiary">{emptyText}</div>
                           ) : (
                             projectSessions.map(renderSessionRow)
                           )}
@@ -1001,7 +1006,7 @@ export function Sidebar({
               onClick={() => onOpenSettings("general")}
               aria-label={t("settings")}
               title={`${t("settings")} (${keyLabel("Mod+,")})`}
-              className="w-full flex items-center justify-between p-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer"
+              className="w-full flex items-center justify-between h-8 px-2 rounded-sm text-[0.8125rem] text-text-primary hover:bg-surface-raised transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
             >
               <div className="flex items-center gap-2.5">
                 <Icon name="gear-six" size={16} className="text-text-secondary" />
