@@ -690,11 +690,16 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
             tauri::async_runtime::spawn(async move { emit_user_tabs(&app).await });
         })
     };
+    let inner = window.inner_size().map_err(|error| error.to_string())?;
+    let (width, height) = panes
+        .lock()
+        .new_tab_size((f64::from(inner.width), f64::from(inner.height)));
     let webview = window
         .add_child(
             builder,
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(1.0, 1.0),
+            // Beside the window, because it is only hidden after this.
+            PhysicalPosition::new(-width, -height),
+            PhysicalSize::new(width, height),
         )
         .map_err(|error| error.to_string())?;
     webview.hide().map_err(|error| error.to_string())?;

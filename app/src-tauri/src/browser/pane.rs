@@ -257,6 +257,16 @@ impl<T> Default for OwnedTabs<T> {
 }
 
 impl<T> OwnedTabs<T> {
+    /// How large a new tab is made: as the pane was last, or as the window while the pane has no size yet. WebKitGTK
+    /// keeps wrong heights for a page that it once laid out in a tab of no size.
+    pub fn new_tab_size(&self, window: (f64, f64)) -> (f64, f64) {
+        self.user
+            .bounds
+            .map(|bounds| (bounds.width, bounds.height))
+            .filter(|(width, height)| *width > 0.0 && *height > 0.0)
+            .unwrap_or(window)
+    }
+
     pub fn of(&self, owner: TabOwner) -> &Tabs<T> {
         match owner {
             TabOwner::User => &self.user,
@@ -384,6 +394,20 @@ mod tests {
             width: 900.0,
             height: 600.0,
         }
+    }
+
+    #[test]
+    fn a_new_tab_is_as_large_as_the_pane_was_last() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        assert_eq!(tabs.new_tab_size(LIMIT), LIMIT);
+        tabs.set_bounds(rect(), None);
+        assert_eq!(tabs.new_tab_size(LIMIT), (900.0, 600.0));
+        let empty = Bounds {
+            width: 0.0,
+            ..rect()
+        };
+        tabs.set_bounds(empty, None);
+        assert_eq!(tabs.new_tab_size(LIMIT), LIMIT);
     }
 
     #[test]
