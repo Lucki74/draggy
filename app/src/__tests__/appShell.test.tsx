@@ -347,7 +347,7 @@ describe("the update indicator in the title bar", () => {
       fireEvent.change(await screen.findByRole("combobox", { name: translations.en.commandPalettePlaceholder }), { target: { value: `${translations.en.settings}: ${translations.en.settingsUpdates}` } });
       await act(async () => screen.getAllByRole("option")[0].click());
       await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe("Updates"));
-      expect(screen.getByText(/40/)).toBeTruthy();
+      expect(screen.getByText(/40%/)).toBeTruthy();
     }
   });
 
