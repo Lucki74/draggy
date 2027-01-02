@@ -15,12 +15,13 @@ export interface ComposerQueue {
   /** Takes back an unread note; false once the turn has read it. */
   unsteer?: (index: number) => boolean;
   sendNow: (content: string, attachments?: Attachment[], typedText?: string) => void;
-  editQueued: (id: string, content: string, typedText?: string) => void;
+  /** This and the two below are missing on a paired device, whose page can only add and remove. */
+  editQueued?: (id: string, content: string, typedText?: string) => void;
   removeQueued: (id: string) => void;
   /** Offers to put back what Clear just removed: the queue and the notes for the running turn. */
   onCleared?: (items: QueuedMessage[], notes: string[]) => void;
-  moveQueued: (id: string, offset: number) => void;
-  sendQueuedNow: (id: string) => void;
+  moveQueued?: (id: string, offset: number) => void;
+  sendQueuedNow?: (id: string) => void;
 }
 
 /** What the user typed for a queued message; its content may be the prompt a command stands for. */

@@ -10,6 +10,8 @@ export interface RemoteTools {
   models: RemoteModelGroup[] | null;
   setModels: (models: RemoteModelGroup[]) => void;
   modelsFailed: boolean;
+  /** Goes to the page with all models or all extensions. */
+  openPage: (page: "models" | "extensions") => void;
   t: (key: string) => string;
   fail: (error: unknown) => void;
 }

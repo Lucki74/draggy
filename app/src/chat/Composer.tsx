@@ -10,7 +10,7 @@ import ContextWheel from "./ContextWheel";
 import PermissionPicker from "./PermissionPicker";
 import PersonaPicker from "./PersonaPicker";
 import { personaIdOf, usePendingPersonas } from "./personas";
-import ModelChoices from "../providers/ModelChoices";
+import ModelChoices, { type GivenModels } from "../providers/ModelChoices";
 import { toggleFavoriteModel } from "../providers/favoriteModels";
 import RemoteFilesNotice from "../providers/RemoteFilesNotice";
 import StarNotice from "./StarNotice";
@@ -33,6 +33,7 @@ import { ImagePreview, ReadingTile } from "../ui/ImagePreview";
 import { Chip, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard, type SendMode } from "./QueueCard";
 import { ComposerQueueContext, typedLine } from "./composerQueue";
+import { EnterSendsContext } from "./enterSendsContext";
 import { canSee } from "../modelKinds";
 import { UnseenPhotos } from "./UnseenPhotos";
 import { VideoTile } from "./VideoAttachment";
@@ -50,6 +51,7 @@ import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
 import type { CompactOutcome } from "../agent/taskManager";
 import type { OpenSettings } from "../settings/pages";
+import type { SmartState } from "../app/riskModel";
 import { MicWave } from "./MicWave";
 import type {
     AppSettings,
@@ -98,6 +100,16 @@ interface ForceRequest {
     model: string;
     capability: ForcedCapability;
     carryOn: () => void;
+}
+
+/** What the box is told on the page of a paired device, where there is no app to ask and no settings to open. */
+export interface ComposerRemote {
+    /** The models the computer listed. */
+    models: GivenModels;
+    /** Turns a capability on or off there, then carries on with what waited for it. */
+    force: (model: string, capability: ForcedCapability, on: boolean, carryOn?: () => void) => void;
+    commandsOutside: boolean;
+    smart: SmartState;
 }
 
 export interface ComposerProps {
@@ -178,6 +190,7 @@ export interface ComposerProps {
     stopReading: (file: FileBeingRead) => void;
     /** Code mode: the project folder and branch the turn works in. */
     workContext?: WorkContext;
+    remote?: ComposerRemote;
 }
 
 export interface WorkContext {
@@ -290,7 +303,9 @@ export function Composer({
     setCompactLimit,
     clearAttachments,
     workContext,
+    remote,
 }: ComposerProps) {
+    const enterSends = useContext(EnterSendsContext);
     const inputRef = useRef<HTMLTextAreaElement>(null);
     useTypeAnywhere(inputRef);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -468,16 +483,22 @@ export function Composer({
 
     // With no model loaded there is nothing to send to, so the composer says why and where to get one.
     // A provider with models means one only needs picking, so the load banner would mislead.
-    const cloudModels = useProviderGroups().length > 0;
+    const providerGroups = useProviderGroups();
+    const cloudModels = (remote?.models.groups ?? providerGroups).length > 0;
     const noModel = !model && !downloading;
     const slowModel = useSlowModel(model);
     const unavailable = downloading ?? (noModel ? t(cloudModels ? "composerPickModel" : "composerNoModel") : undefined);
+
+    const hasMessages = chat.messages.length > 0 || Boolean(chat.unloaded);
+    const placeholder = workContext?.searchFiles
+        ? remote ? "remoteAskMention" : "composerPlaceholderCode"
+        : hasMessages ? "composerReply" : remote ? "remoteAskAnything" : "composerPlaceholder";
 
     // Said while /image is typed; the text stays in the box until a model can draw it.
     const needsImageModel = !imageReady && /^\/image(\s|$)/i.test(input.trimStart());
 
     // Held back until a model that sees is chosen, or the photo is removed.
-    const photosUnseen = modelInfo !== null && !canSee(modelInfo.capabilities) && attachedFiles.some((file) => file.type.startsWith("image/"));
+    const photosUnseen = !remote && modelInfo !== null && !canSee(modelInfo.capabilities) && attachedFiles.some((file) => file.type.startsWith("image/"));
 
     /** What a typed line is sent as, idle or during a reply: a custom command's prompt with the line as typed, or the line itself. */
     const expandTyped = (line: string): { content: string; typedText?: string } => {
@@ -491,11 +512,13 @@ export function Composer({
     /** Runs a line that is a command of the app, idle or during a reply. False leaves it to be sent. */
     const ranCommand = (line: string): boolean => {
         const command = parseSlashArgument(line);
-        if (command?.id === "compact-limit") {
+        if (command?.id === "compact-limit" && !remote) {
             if (setCompactLimit(command.argument)) setInput("");
             return true;
         }
-        const bare = bareCommand(line, surface);
+        const named = bareCommand(line, surface);
+        // The session on the computer runs the other commands, and the page has no way to ask for them.
+        const bare = remote && named && !controlCommands[named] ? null : named;
         if (bare) pickSlash(bare);
         return bare !== null;
     };
@@ -585,7 +608,7 @@ export function Composer({
         const item = queue.find((one) => one.id === editing.id);
         if (line && item && line !== typedLine(item)) {
             const { content, typedText } = expandTyped(line);
-            queued?.editQueued(editing.id, content, typedText);
+            queued?.editQueued?.(editing.id, content, typedText);
         }
         setEditing(null);
         inputRef.current?.focus();
@@ -621,7 +644,7 @@ export function Composer({
     }, [goesNow]);
 
     const webMode = toolsUnavailable || webOffByPersona ? "off" : settings.webMode;
-    const showContext = surface === "code" || contextView.percent > CHAT_CONTEXT_SHOWN_AT;
+    const showContext = !remote && (surface === "code" || contextView.percent > CHAT_CONTEXT_SHOWN_AT);
     const micBusy = micState === "starting" || micState === "loading" || micState === "transcribing";
     const micLabel =
         micState === "recording"
@@ -640,17 +663,21 @@ export function Composer({
     const plusItems: MenuEntry[] = [
         {
             id: "attach",
-            label: t("addFiles"),
-            icon: <Icon name="file-arrow-up" size={16} />,
+            label: t(remote ? "remoteAddPhoto" : "addFiles"),
+            icon: <Icon name={remote ? "image" : "file-arrow-up"} size={16} />,
             onSelect: chooseFiles,
         },
-        {
-            id: "folder",
-            label: t("addFolder"),
-            icon: <Icon name="folder-simple-plus" size={16} />,
-            onSelect: () => onOpenSettings("library"),
-        },
-        ...(surface === "code"
+        ...(remote
+            ? []
+            : [
+                  {
+                      id: "folder",
+                      label: t("addFolder"),
+                      icon: <Icon name="folder-simple-plus" size={16} />,
+                      onSelect: () => onOpenSettings("library"),
+                  } satisfies MenuEntry,
+              ]),
+        ...(remote || surface === "code"
             ? []
             : [
                   {
@@ -702,7 +729,7 @@ export function Composer({
                     icon: <Icon name="warning" size={16} />,
                     checked: true,
                     toggle: true,
-                    onSelect: () => void forceCapability(model, capability, false),
+                    onSelect: () => (remote ? remote.force(model, capability, false) : void forceCapability(model, capability, false)),
                 }) satisfies MenuEntry,
         ),
         ...(tightToolbar && showContext
@@ -751,7 +778,7 @@ export function Composer({
         unavailable: thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined,
         onEnableThinking: askForThinking,
         onChange: (effort: AppSettings["effort"]) => onPatchSettings({ effort }),
-        onAllowMax: () => onOpenSettings("chat", { setting: "allowMaxInChat" }),
+        onAllowMax: remote ? undefined : () => onOpenSettings("chat", { setting: "allowMaxInChat" }),
         t,
     };
 
@@ -767,7 +794,7 @@ export function Composer({
     const canSend = hasDraft && !unavailable && !photosUnseen;
 
     // Files never go along with a note for the running reply, so Enter then waits for its end.
-    const waysToSend = [
+    const waysToSend = !queued?.sendQueuedNow ? t("queueAdd") : [
         ...(fileCount > 0 ? [["Enter", "queueAdd"]] : [["Enter", "queueSendNext"], ["Mod+Enter", "queueAdd"]]),
         ["Mod+Shift+Enter", "queueSendInstead"],
     ]
@@ -806,7 +833,8 @@ export function Composer({
                         className="absolute bottom-full mb-2 start-0 end-0 z-40 py-1 max-h-80 overflow-y-auto rounded-sm bg-surface-base shadow-elev-1 float-in"
                     >
                         {mentionHits.map((path, index) => {
-                            const cut = path.lastIndexOf("/") + 1;
+                            const isFolder = path.endsWith("/");
+                            const cut = path.replace(/\/$/, "").lastIndexOf("/") + 1;
                             return (
                                 <button
                                     key={path}
@@ -822,7 +850,7 @@ export function Composer({
                                         index === mentionIndex ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:bg-surface-raised"
                                     }`}
                                 >
-                                    <Icon name="file" size={16} className="flex-shrink-0 text-text-tertiary" />
+                                    <Icon name={isFolder ? "folder-simple" : "file"} size={16} className="flex-shrink-0 text-text-tertiary" />
                                     <span className="font-mono text-[0.75rem] text-text-primary flex-shrink-0">{path.slice(cut)}</span>
                                     {cut > 0 && (
                                         <span dir="ltr" className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
@@ -908,7 +936,7 @@ export function Composer({
 
                 {workContext && (
                     <div className="relative z-[1] flex min-w-0 ps-6 pe-12">
-                        <WorkTab work={workContext} percent={contextView.percent} warnings={tabWarnings} yolo={permissionMode === "auto"} t={t} />
+                        <WorkTab work={workContext} percent={remote ? undefined : contextView.percent} warnings={tabWarnings} yolo={permissionMode === "auto"} t={t} />
                     </div>
                 )}
 
@@ -934,7 +962,7 @@ export function Composer({
                                 t={t}
                             />
                             {/* Keyed, so leaving a chat that is still writing is not taken for a finished answer. */}
-                            <StarNotice key={chat.id} generating={chat.isGenerating} messages={chat.messages} t={t} />
+                            {!remote && <StarNotice key={chat.id} generating={chat.isGenerating} messages={chat.messages} t={t} />}
                         </div>
 
                         {queued && (queue.length > 0 || steers.length > 0) && (
@@ -942,7 +970,7 @@ export function Composer({
                                 queue={queue}
                                 editing={editing}
                                 setEditing={setEditing}
-                                saveEdit={saveEdit}
+                                saveEdit={queued.editQueued && saveEdit}
                                 onMove={queued.moveQueued}
                                 onSendNow={queued.sendQueuedNow}
                                 onRemove={queued.removeQueued}
@@ -1105,6 +1133,7 @@ export function Composer({
                                 data-chat-box
                                 value={input}
                                 aria-label={t("messageModel")}
+                                enterKeyHint={enterSends ? "send" : "enter"}
                                 aria-describedby={photosUnseen ? unseenId : undefined}
                                 aria-controls={openList?.id}
                                 aria-activedescendant={openList && `${openList.id}-${openList.index}`}
@@ -1165,7 +1194,7 @@ export function Composer({
                                             return;
                                         }
                                     }
-                                    if (e.key === "ArrowUp" && !e.altKey && !input && queue.length > 0) {
+                                    if (e.key === "ArrowUp" && !e.altKey && !input && queue.length > 0 && queued?.editQueued) {
                                         e.preventDefault();
                                         const last = queue[queue.length - 1];
                                         setEditing({ id: last.id, text: typedLine(last) });
@@ -1178,13 +1207,13 @@ export function Composer({
                                         return;
                                     }
                                     // On macOS Ctrl stays with the system, so Ctrl+Enter is not a send there.
-                                    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey) {
+                                    if (e.key === "Enter" && enterSends && !e.shiftKey && !e.ctrlKey) {
                                         e.preventDefault();
                                         if (chat.isGenerating) sendWhileGenerating("steer");
                                         else handleSubmit();
                                     }
                                 }}
-                                placeholder={unavailable ?? t(workContext?.searchFiles ? "composerPlaceholderCode" : chat.messages.length > 0 || chat.unloaded ? "composerReply" : "composerPlaceholder")}
+                                placeholder={unavailable ?? t(placeholder)}
                                 className="block w-full bg-transparent px-4 pt-3.5 pb-1 text-[0.9375rem] leading-6 text-text-primary placeholder:text-text-secondary resize-none overflow-x-hidden overflow-y-auto focus:outline-none"
                                 rows={1}
                                 style={{ minHeight: "42px", maxHeight: `min(${MAX_INPUT_HEIGHT}px, 25vh)` }}
@@ -1221,6 +1250,8 @@ export function Composer({
                                         onPick={onPermissionMode!}
                                         toolsUnavailable={toolsUnavailable}
                                         onEnableTools={(carryOn) => askToForce("tools", carryOn)}
+                                        commandsOutside={remote?.commandsOutside}
+                                        smartThere={remote?.smart}
                                         t={t}
                                     />
                                 )}
@@ -1262,15 +1293,18 @@ export function Composer({
                                                 close();
                                             }}
                                             favorites={settings.favoriteModels}
-                                            onToggleFavorite={(name) =>
-                                                onPatchSettings({ favoriteModels: toggleFavoriteModel(settings.favoriteModels, name) })
+                                            onToggleFavorite={
+                                                remote
+                                                    ? undefined
+                                                    : (name) => onPatchSettings({ favoriteModels: toggleFavoriteModel(settings.favoriteModels, name) })
                                             }
+                                            given={remote?.models}
                                             t={t}
                                         />
                                         {modelProvider?.type === ROUTED_PROVIDER && <RoutingModes instance={modelProvider} model={model} t={t} />}
                                         <div className="border-t border-rule -mx-2" />
                                         <div className="flex flex-wrap items-center gap-x-1">
-                                            {(["models", "providers"] as const).map((tab) => (
+                                            {(remote ? (["models"] as const) : (["models", "providers"] as const)).map((tab) => (
                                                 <button
                                                     key={tab}
                                                     type="button"
@@ -1386,6 +1420,7 @@ export function Composer({
                     onCancel={() => setForceRequest(null)}
                     onConfirm={() => {
                         setForceRequest(null);
+                        if (remote) return remote.force(forceRequest.model, forceRequest.capability, true, forceRequest.carryOn);
                         void forceCapability(forceRequest.model, forceRequest.capability, true);
                         forceRequest.carryOn();
                     }}

@@ -27,7 +27,8 @@ export interface EffortControlProps {
     onEnableThinking?: (level: EffortLevel) => void;
     onChange: (level: EffortLevel) => void;
     /** Opens the setting that allows Max in Chat. */
-    onAllowMax: () => void;
+    /** Opens the setting that allows Max in Chat, where there are settings to open. */
+    onAllowMax?: () => void;
     t: (key: string) => string;
     /** The row is narrow: less room round the figure. */
     tight: boolean;

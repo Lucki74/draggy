@@ -17,7 +17,7 @@ import type { Draft } from "./draft";
 import { RemoteComposer, type RemoteComposerProps } from "./RemoteComposer";
 import { ProjectNameContext, useRemoteTools } from "./remoteContext";
 import { Segments } from "./Segments";
-import { useGit } from "./useGit";
+import type { ProjectGit } from "./useGit";
 import { MOUSE, useMedia } from "./useScreen";
 import type { OpenChat } from "./useRemote";
 import { type Panel, Workspace } from "./Workspace";
@@ -35,11 +35,14 @@ interface SessionProps {
   onRetry: () => void;
   summary: RemoteChatSummary | undefined;
   draft: Draft;
-  /** Beside the sidebar, and with room for the project's own column. */
+  git: ProjectGit;
+  /** Beside the app's sidebar and under its title bar, as in the window on the computer. */
   wide: boolean;
-  widest: boolean;
+  /** The project's column is open at the end of a wide page. */
+  dockOpen: boolean;
+  onShowDock: () => void;
   onDraft: RemoteComposerProps["onDraft"];
-  onSend: () => void;
+  onSend: RemoteComposerProps["onSend"];
   onBack: () => void;
 }
 
@@ -127,7 +130,7 @@ function SessionMenu({ summary, onGone }: { summary: RemoteChatSummary; onGone: 
 
 /** One chat or code session, with the project it works in when there is one. */
 export function Session(props: SessionProps) {
-  const { mode, chatId, workspaceId, chat, summary, chatFailed, onRetry, draft, wide, widest, onDraft, onSend, onBack } = props;
+  const { mode, chatId, workspaceId, chat, summary, chatFailed, onRetry, draft, git, wide, dockOpen, onShowDock, onDraft, onSend, onBack } = props;
   const { connection, state, t, fail } = useRemoteTools();
   const [copied, setCopied] = useState<number | null>(null);
   const [picked, setPicked] = useState<{ chatId: string | null; view: View }>({ chatId, view: "session" });
@@ -135,8 +138,7 @@ export function Session(props: SessionProps) {
   const project = state.projects.find((candidate) => candidate.id === workspaceId);
   const running = chat?.running ?? false;
   const enterSends = useMedia(MOUSE);
-  const git = useGit(project?.id ?? null, running);
-  const view: View = project && !widest && picked.chatId === chatId ? picked.view : "session";
+  const view: View = project && !wide && picked.chatId === chatId ? picked.view : "session";
 
   const { language, showMetrics } = state;
   const settings = useMemo(() => ({ ...defaultSettings, language, showMetrics }) as typeof defaultSettings, [language, showMetrics]);
@@ -185,10 +187,14 @@ export function Session(props: SessionProps) {
     { value: "terminal", label: t("terminal") },
   ];
 
-  const thread = !chatId ? (
+  const greeting = project ? t("remoteEmptyCode").replace("{project}", project.name) : t("remoteEmptyChat");
+  const isHome = wide && !chatId;
+  const thread = isHome ? (
+    <h1 className="mb-6 max-w-[720px] text-center display-line text-[2rem] leading-10 font-semibold tracking-[-0.01em] text-balance">{greeting}</h1>
+  ) : !chatId ? (
     <div className="r-empty">
       <Logo className="r-dragon" />
-      <p>{project ? t("remoteEmptyCode").replace("{project}", project.name) : t("remoteEmptyChat")}</p>
+      <p>{greeting}</p>
     </div>
   ) : shown ? (
     <Transcript
@@ -217,22 +223,22 @@ export function Session(props: SessionProps) {
   return (
     <>
       <main className="r-session">
-        <header className="r-bar">
-          {!wide && (
+        {!wide && (
+          <header className="r-bar">
             <button type="button" className="r-ib" aria-label={t("browserBack")} onClick={onBack}>
               <Icon name="caret-left" size={24} />
             </button>
-          )}
-          <div className="r-title">
-            <h1>{title}</h1>
-            <p>
-              {project && <Icon name="git-branch" size={14} />}
-              <span>{place}</span>
-            </p>
-          </div>
-          {summary && <SessionMenu summary={summary} onGone={onBack} />}
-        </header>
-        {project && !widest && (
+            <div className="r-title">
+              <h1>{title}</h1>
+              <p>
+                {project && <Icon name="git-branch" size={14} />}
+                <span>{place}</span>
+              </p>
+            </div>
+            {summary && <SessionMenu summary={summary} onGone={onBack} />}
+          </header>
+        )}
+        {project && !wide && (
           <div className="r-sub">
             <Segments<View>
               label={project.name}
@@ -242,7 +248,7 @@ export function Session(props: SessionProps) {
             />
           </div>
         )}
-        <div className="r-thread" hidden={view !== "session"}>
+        <div className={isHome ? "r-thread items-center justify-center px-4 pb-[10vh]" : "r-thread"} hidden={view !== "session"}>
           <ProjectNameContext value={project?.name ?? ""}>
             <ApprovalCardContext value={drawApproval}>
               <AnswerQuestionContext value={answer}>
@@ -256,19 +262,27 @@ export function Session(props: SessionProps) {
             key={chatId ?? workspaceId}
             mode={mode}
             workspaceId={workspaceId}
+            chatId={chatId}
+            empty={!chat?.messages.length}
             draft={draft}
             running={running}
             queue={chat?.queue ?? []}
-            wide={wide}
+            branch={git.status?.branch}
+            variant={isHome ? "home" : "dock"}
+            onShowFiles={() => {
+              if (!wide) return setPicked({ chatId, view: "files" });
+              setSide("files");
+              onShowDock();
+            }}
             onDraft={onDraft}
             onSend={onSend}
             onStop={() => chatId && connection.call("chats.stop", { chatId }).catch(fail)}
             onUnqueue={(itemId) => chatId && connection.call("chats.unqueue", { chatId, itemId }).catch(fail)}
           />
         </div>
-        {project && !widest && <Workspace key={project.id} workspaceId={project.id} git={git} panel={view === "session" ? null : view} />}
+        {project && !wide && <Workspace key={project.id} workspaceId={project.id} git={git} panel={view === "session" ? null : view} />}
       </main>
-      {project && widest && (
+      {project && wide && dockOpen && (
         <aside className="r-aside" aria-label={project.name}>
           <div className="r-sub">
             <Segments label={project.name} value={side} onChange={setSide} options={panels} />

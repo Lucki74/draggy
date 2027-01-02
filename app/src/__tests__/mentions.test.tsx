@@ -28,6 +28,12 @@ describe("insertMention", () => {
     expect(result.text).toBe("fix @src/chat/Composer.tsx now");
     expect(result.caret).toBe("fix @src/chat/Composer.tsx ".length);
   });
+
+  it("leaves a folder open for the next name", () => {
+    const result = insertMention("fix @sr", { start: 4, query: "sr" }, 7, "src/");
+
+    expect(mentionAt(result.text, result.caret)).toEqual({ start: 4, query: "src/" });
+  });
 });
 
 describe("relativePaths", () => {
