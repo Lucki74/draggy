@@ -8,9 +8,10 @@ use draggy_agent::agent_loop::{ToolContext, ToolRuntime};
 use draggy_agent::prompts::PromptTool;
 use draggy_agent::resume::{SearchStep, StepQuestion};
 use draggy_agent::task_manager::CancelSignal;
-use draggy_agent::tool_channel::ToolDefinition;
+use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use draggy_agent_tools::files::FilesGroup;
 use draggy_agent_tools::git::GitGroup;
+use draggy_agent_tools::mcp_schema::short_form;
 use draggy_agent_tools::memory::{MemoryGroup, SaveMemory, StorageChatSearch, StorageMemoryStore};
 use draggy_agent_tools::plan::PlanGroup;
 use draggy_agent_tools::repomap::RepoMapGroup;
@@ -359,7 +360,7 @@ pub fn listed(registry: &ToolRegistry) -> (Vec<ToolDefinition>, Vec<PromptTool>)
         .map(|spec| PromptTool {
             name: spec.name().to_owned(),
             group: registry.group(spec.name()).unwrap_or_default().to_owned(),
-            usage: spec.definition.function.description.clone(),
+            usage: usage(registry, spec),
             required: spec
                 .required_args()
                 .into_iter()
@@ -368,6 +369,20 @@ pub fn listed(registry: &ToolRegistry) -> (Vec<ToolDefinition>, Vec<PromptTool>)
         })
         .collect();
     (registry.definitions(), prompt_tools)
+}
+
+/// What a text-mode prompt says of a tool. No list shows a connected tool's arguments there, so they come first.
+fn usage(registry: &ToolRegistry, spec: &ToolSpec) -> String {
+    let FunctionDefinition {
+        description,
+        parameters,
+        ..
+    } = &spec.definition.function;
+    if registry.group(spec.name()) == Some("external") {
+        format!("{} → {description}", short_form(parameters))
+    } else {
+        description.clone()
+    }
 }
 
 /// `run_subagent`, offered from the shared spec. The loop runs it with the turn's subagent host, never through here.
@@ -754,6 +769,52 @@ impl ToolGroup for AskUserGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One tool of a connected server.
+    struct Connected(Vec<ToolSpec>);
+
+    impl ToolGroup for Connected {
+        fn group(&self) -> &'static str {
+            "external"
+        }
+
+        fn specs(&self) -> &[ToolSpec] {
+            &self.0
+        }
+
+        fn run(
+            &mut self,
+            _name: &str,
+            _args: &Value,
+            _ctx: &mut ToolContext<'_>,
+            _text: &dyn TextLookup,
+        ) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn a_text_prompt_shows_the_arguments_of_a_connected_tool() {
+        let definition = json!({
+            "type": "function",
+            "function": {
+                "name": "docs__search",
+                "description": "Searches.",
+                "parameters": { "type": "object", "properties": { "limit": { "type": "integer" } }, "required": [] },
+            },
+        });
+        let spec = ToolSpec {
+            definition: serde_json::from_value(definition).unwrap(),
+            annotations: Default::default(),
+            may_be_empty: Vec::new(),
+        };
+        let registry = ToolRegistry::new().with_group(Connected(vec![spec]));
+        let (_, prompt_tools) = listed(&registry);
+        assert_eq!(
+            prompt_tools[0].usage,
+            r#"{"limit": integer (optional)} → Searches."#
+        );
+    }
 
     #[test]
     fn options_lose_their_bullets_and_stop_at_eight() {

@@ -16,6 +16,7 @@ use crate::command_rules::{
 };
 use crate::commands::TASK_INPUT;
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space, trim_js};
+use crate::json::stringify;
 use crate::smart::{Concern, smart_check};
 use crate::subagent::RUN_SUBAGENT;
 use draggy_risk::Rater;
@@ -1367,20 +1368,56 @@ const PATH_KEYS: [&str; 11] = [
     "paths",
 ];
 
-/// Every path a call names, for "Never allow" path rules. A list of paths may come one per line.
+/// Every path a call names, for path rules. A list of paths may come one per line, as a list, or as a list written as
+/// text, which reaches a connected tool as a list.
 pub fn paths_from_args(args: &Value) -> Vec<String> {
-    PATH_KEYS
-        .iter()
-        .filter_map(|key| args.get(*key).and_then(Value::as_str))
-        .flat_map(|value| {
-            value
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
+    let mut paths = Vec::new();
+    for value in PATH_KEYS.iter().filter_map(|key| args.get(*key)) {
+        match value {
+            Value::String(text) => paths.extend(paths_in_text(text)),
+            Value::Array(list) => paths.extend(list.iter().filter_map(path_in)),
+            _ => {}
+        }
+    }
+    paths
+}
+
+/// Every path in the arguments a connected tool's server gets, however deep, for path rules. Draggy's own tools take only
+/// the paths above, so a file whose text is JSON with a "path" in it is not one.
+pub fn paths_sent(sent: &Value) -> Vec<String> {
+    let mut paths = Vec::new();
+    // A list of what is left to read and no recursion, so no depth hides a path.
+    let mut left = vec![(sent, false)];
+    while let Some((value, is_path)) = left.pop() {
+        match value {
+            Value::String(text) if is_path => paths.extend(paths_in_text(text)),
+            Value::Array(list) => left.extend(list.iter().map(|item| (item, is_path))),
+            Value::Object(fields) => left.extend(
+                fields
+                    .iter()
+                    .map(|(key, item)| (item, PATH_KEYS.contains(&key.as_str()))),
+            ),
+            _ => {}
+        }
+    }
+    paths
+}
+
+fn paths_in_text(text: &str) -> Vec<String> {
+    let listed = Some(text)
+        .filter(|text| text.trim_start().starts_with('['))
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(text).ok())
+        .unwrap_or_default();
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines
+        .map(str::to_string)
+        .chain(listed.iter().filter_map(path_in))
         .collect()
+}
+
+fn path_in(item: &Value) -> Option<String> {
+    let path = item.as_str()?.trim();
+    (!path.is_empty()).then(|| path.to_string())
 }
 
 /// Compares paths and addresses the way the file system does on this platform: separators unified, trailing
@@ -1489,18 +1526,27 @@ const TARGET_KEYS: [&str; 10] = [
     "command",
 ];
 
+/// The words of an argument that names something. A connected tool may take a list or an object there, which is named by
+/// its JSON, so that "Always" never covers more than the call that was shown.
+fn named(value: Option<&Value>) -> Option<String> {
+    let words = match value? {
+        Value::String(text) => trim_js(text).to_string(),
+        value @ (Value::Array(_) | Value::Object(_)) => stringify(value),
+        _ => return None,
+    };
+    Some(words).filter(|words| !words.is_empty())
+}
+
 /// The argument a call must have to be about anything, when it is missing: "Always" on such a call would cover every
 /// file or address. `None` for a complete call and for a tool that is about nothing in particular.
-pub fn missing_target<'a>(args: &Value, required: &[&'a str]) -> Option<&'a str> {
-    // The tools here run a command only as text, so any other kind is missing too.
-    let blank = |key: &str| {
-        !args
-            .get(key)
-            .and_then(Value::as_str)
-            .is_some_and(|value| !trim_js(value).is_empty())
+pub fn missing_target<'a>(args: &Value, required: &[&'a str], executes: bool) -> Option<&'a str> {
+    // The command tools here run a command only as text, so any other kind is missing too.
+    let given = |key: &str| {
+        let value = args.get(key);
+        value.is_some_and(|value| !executes || value.is_string()) && named(value).is_some()
     };
     if let Some(command) = required.iter().find(|key| **key == "command")
-        && blank(command)
+        && !given(command)
     {
         return Some(command);
     }
@@ -1508,18 +1554,12 @@ pub fn missing_target<'a>(args: &Value, required: &[&'a str]) -> Option<&'a str>
         .iter()
         .filter(|key| **key != "command" && TARGET_KEYS.contains(key));
     let first = names.clone().next()?;
-    (!names.any(|key| !blank(key))).then_some(first)
+    (!names.any(|key| given(key))).then_some(first)
 }
 
 /// The path, file or address a call is about, trimmed. `None` when the call is about nothing in particular.
 pub fn target_from_args(args: &Value) -> Option<String> {
-    TARGET_KEYS.iter().find_map(|key| {
-        args.get(*key)
-            .and_then(Value::as_str)
-            .map(trim_js)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    })
+    TARGET_KEYS.iter().find_map(|key| named(args.get(*key)))
 }
 
 fn mode_name(mode: &str) -> &str {

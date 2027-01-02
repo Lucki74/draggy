@@ -22,10 +22,16 @@ export type ToolGroup =
   | "external"
   | "memory";
 
+/** Draggy's own tools use only the first three. The rest is for connected tools, as JSON schema means it. */
 export interface ToolParameter {
-  type: "string" | "integer" | "number" | "boolean";
+  type?: "string" | "integer" | "number" | "boolean" | "array" | "object";
   description: string;
-  enum?: string[];
+  enum?: (string | number | boolean)[];
+  anyOf?: ToolParameter[];
+  items?: ToolParameter;
+  properties?: Record<string, ToolParameter>;
+  required?: string[];
+  additionalProperties?: ToolParameter;
 }
 
 /** `vm` runs in the sandbox and `settingUp` waits for its setup. `notSetUp`, `failed` and `unavailable` ask for each

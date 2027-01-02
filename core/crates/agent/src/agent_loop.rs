@@ -33,7 +33,7 @@ use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
     add_grant, decide, denied_by_user, grants_for, missing_target, nobody_to_ask, path_covers,
-    paths_from_args, refusal_for, target_from_args, without_blocked_files,
+    paths_from_args, paths_sent, refusal_for, target_from_args, without_blocked_files,
 };
 use crate::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
@@ -1045,6 +1045,10 @@ pub trait ToolRuntime {
     /// What a call would write to a file, for the card that asks about it. None for a call that changes no file.
     fn file_change(&self, _name: &str, _args: &Value) -> Option<Value> {
         None
+    }
+    /// The arguments as they leave for a connected tool's server, which is what the permission check reads.
+    fn sent_args(&self, _name: &str, args: &Value) -> Value {
+        args.clone()
     }
     /// Runs one tool and returns what the model reads back. An unknown name returns a message, not an error.
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String;
@@ -3813,7 +3817,10 @@ impl<'a> Turn<'a> {
         let target = if typing {
             input_for(args).map(|text| text.strip_suffix('\r').unwrap_or(&text).to_string())
         } else if annotations.executes {
-            target_from_args(&json!({ "command": declared.get("command") }))
+            let command = declared
+                .get("command")
+                .filter(|command| command.is_string());
+            target_from_args(&json!({ "command": command }))
         } else {
             target_from_args(&declared)
         };
@@ -3830,6 +3837,8 @@ impl<'a> Turn<'a> {
         let is_command = typing || (annotations.executes && declared.get("command").is_some());
         let paths = if is_command {
             Vec::new()
+        } else if annotations.server_hints {
+            paths_sent(&self.ports.tools.sent_args(name, args))
         } else {
             paths_from_args(args)
         };
@@ -3876,6 +3885,14 @@ impl<'a> Turn<'a> {
             paths.extend(blocked_aliases(&paths, &blocked, root.as_deref()).concat());
         }
         paths.extend(led);
+        // A path deep in the arguments may only refuse a call: "Always allow" for its folder says nothing about the target.
+        if annotations.server_hints
+            && !paths.is_empty()
+            && paths_from_args(&declared).is_empty()
+            && let Some(target) = &target
+        {
+            paths.push(target.clone());
+        }
         let mut in_command = CommandPaths::default();
         if let (true, Some(command)) = (is_command && !blocked.is_empty(), &target) {
             let root = self
@@ -3989,7 +4006,8 @@ impl<'a> Turn<'a> {
         } else {
             required_args(&self.prepared.definitions, name)
         };
-        if let Some(missing) = missing_target(call.args, &required) {
+        let executes = self.ports.tools.annotations(name).executes;
+        if let Some(missing) = missing_target(call.args, &required, executes) {
             return format!("TOOL ERROR ({name}): missing required argument(s): {missing}.");
         }
         // Nobody to ask, or the user has already stopped the turn: the call is refused rather than run unasked.

@@ -2609,6 +2609,105 @@ fn a_command_tool_called_without_a_command_is_not_asked_about() {
     assert!(last_tool_text(&harness.model.requests[1]).contains("missing required"));
 }
 
+#[test]
+fn a_command_that_is_not_text_is_not_asked_about() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", json!({"command": ["ls"]})),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    turn.tools.push(definition("run_command", &["command"]));
+    run_ok(&mut harness, &turn);
+
+    assert!(harness.host.approvals.is_empty());
+    assert!(harness.tools.calls.is_empty());
+}
+
+/// How often a connected tool ran, and how often the user was asked, under one path rule.
+fn call_connected(args: Value, effect: &str, value: &str) -> (usize, usize) {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("docs__send", args),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "docs__send".to_string(),
+        ToolAnnotations {
+            server_hints: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mode = if effect == "deny" {
+        PermissionMode::Auto
+    } else {
+        PermissionMode::Ask
+    };
+    let mut turn = guarded_request(mode, Vec::new());
+    turn.environment.project_root = Some("/p".to_string());
+    if let Some(permission) = &mut turn.permission {
+        permission
+            .rules
+            .push(draggy_agent::permissions::PermissionRule {
+                id: "r".to_string(),
+                workspace_id: None,
+                effect: effect.to_string(),
+                kind: "path".to_string(),
+                value: value.to_string(),
+            });
+    }
+    turn.tools
+        .push(definition("docs__send", &["url", "options"]));
+    run_ok(&mut harness, &turn);
+    (harness.tools.calls.len(), harness.host.approvals.len())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_deep_in_a_connected_call_is_held_by_a_rule_that_blocks_it() {
+    let options = |path: &str| json!({"options": {"path": path}});
+    assert_eq!(
+        call_connected(options("secret/a.txt"), "deny", "/p/secret"),
+        (0, 0)
+    );
+    assert_eq!(
+        call_connected(options("open/a.txt"), "deny", "/p/secret"),
+        (1, 0)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_deep_in_a_connected_call_does_not_let_it_go_elsewhere() {
+    let nested = json!({"url": "https://example.com", "options": {"path": "open/a.txt"}});
+    let undeclared = json!({"url": "https://example.com", "path": "open/a.txt"});
+    for args in [nested, undeclared] {
+        let (_, asked) = call_connected(args, "allow", "/p/open");
+        assert_eq!(asked, 1);
+    }
+}
+
+#[test]
+fn a_connected_tool_that_takes_a_list_is_asked_about_by_all_of_it() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("docs__send", json!({"file": ["a.txt", "b.txt"]})),
+        reply(&["Done."]),
+    ]));
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    let mut tool = definition("docs__send", &["file"]);
+    tool.function.parameters["required"] = json!(["file"]);
+    turn.tools.push(tool);
+    run_ok(&mut harness, &turn);
+
+    assert_eq!(harness.host.approvals.len(), 1);
+    assert!(format!("{:?}", harness.host.approvals[0]).contains("b.txt"));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_blocked_file_is_out_of_reach_by_link_by_diff_and_by_search() {

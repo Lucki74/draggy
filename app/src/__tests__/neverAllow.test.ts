@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { withoutBlockedFiles } from "../agent/permissionRules";
-import { decide, declaredArgs, pathsFromArgs, targetFromArgs } from "../agent/permissions";
+import { decide, declaredArgs, pathsFromArgs, pathsSent, targetFromArgs } from "../agent/permissions";
 import { registerCommandTools } from "../tools/commands";
 import { annotationsFor } from "../tools/registry";
 
@@ -53,6 +53,12 @@ describe("what a call is judged by", () => {
     expect(paths).toEqual(["/ok/a.txt", "/secret/b.mp4", "/ok/c", "/secret/d"]);
     const verdict = decide({ mode: "auto", tool: "edit_video", target: "/ok/a.txt", paths, rules });
     expect(verdict.decision).toBe("deny");
+  });
+
+  it("finds a path however deep it lies", () => {
+    let args: Record<string, unknown> = { path: "/secret/a.txt" };
+    for (let depth = 0; depth < 100_000; depth++) args = { next: [args] };
+    expect(pathsSent(args)).toEqual(["/secret/a.txt"]);
   });
 
   it.each(["private/a.txt", "./src/../private/a.txt", "~/../private/a.txt", "PRIVATE/a.txt", "/p/private/a.txt"])(

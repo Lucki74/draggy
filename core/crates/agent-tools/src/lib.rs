@@ -10,6 +10,7 @@ pub mod git;
 pub mod github;
 mod js;
 pub mod mcp;
+pub mod mcp_schema;
 pub mod memory;
 pub mod plan;
 pub mod registry;

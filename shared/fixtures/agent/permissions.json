@@ -1172,6 +1172,309 @@
       "expected": "notes/\u65e5\u8a18.md"
     },
     {
+      "name": "a list of paths is named by its JSON",
+      "input": {
+        "op": "targetFromArgs",
+        "args": {
+          "file": [
+            "a.txt",
+            "b.txt"
+          ]
+        }
+      },
+      "expected": "[\"a.txt\",\"b.txt\"]"
+    },
+    {
+      "name": "an object is named by its JSON",
+      "input": {
+        "op": "targetFromArgs",
+        "args": {
+          "source": {
+            "url": "https://example.com"
+          }
+        }
+      },
+      "expected": "{\"url\":\"https://example.com\"}"
+    },
+    {
+      "name": "a number names nothing",
+      "input": {
+        "op": "targetFromArgs",
+        "args": {
+          "source": 7,
+          "url": "https://example.com"
+        }
+      },
+      "expected": "https://example.com"
+    },
+    {
+      "name": "a list of paths is read whole",
+      "input": {
+        "op": "pathsFromArgs",
+        "args": {
+          "paths": [
+            "/a.txt",
+            " /b.txt "
+          ]
+        }
+      },
+      "expected": [
+        "/a.txt",
+        "/b.txt"
+      ]
+    },
+    {
+      "name": "a list of paths written as text is read as a list too",
+      "input": {
+        "op": "pathsFromArgs",
+        "args": {
+          "paths": "[\"/a.txt\", \"/b.txt\"]"
+        }
+      },
+      "expected": [
+        "[\"/a.txt\", \"/b.txt\"]",
+        "/a.txt",
+        "/b.txt"
+      ]
+    },
+    {
+      "name": "a file name that begins with a bracket is one path",
+      "input": {
+        "op": "pathsFromArgs",
+        "args": {
+          "path": "[id].tsx"
+        }
+      },
+      "expected": [
+        "[id].tsx"
+      ]
+    },
+    {
+      "name": "a list given for a needed file is not missing",
+      "input": {
+        "op": "missingTarget",
+        "args": {
+          "file": [
+            "a.txt"
+          ]
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a command given as a list is not missing",
+      "input": {
+        "op": "missingTarget",
+        "args": {
+          "command": [
+            "ls",
+            "-l"
+          ]
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "a needed file left out is missing",
+      "input": {
+        "op": "missingTarget",
+        "args": {
+          "text": "a"
+        },
+        "required": [
+          "file"
+        ]
+      },
+      "expected": "file"
+    },
+    {
+      "name": "a path rule reads a path inside an object",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "path": "/secret/a.txt"
+          }
+        },
+        "parameters": {
+          "options": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads the paths in a list of objects",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            {
+              "path": "/open/a.txt"
+            },
+            {
+              "path": "/secret/b.txt"
+            }
+          ]
+        },
+        "parameters": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads an object written as text",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": "{\"path\":\"/secret/a.txt\"}"
+        },
+        "parameters": {
+          "options": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a list of paths deep in a call",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "a": [
+            {
+              "b": {
+                "paths": [
+                  "/open/a.txt",
+                  "/secret/b.txt"
+                ]
+              }
+            }
+          ]
+        },
+        "parameters": {
+          "a": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads every argument of a tool whose arguments are not listed",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "path": "/secret/a.txt"
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads an argument the tool did not list",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "q": "x",
+          "more": {
+            "file": "/secret/a.txt"
+          }
+        },
+        "parameters": {
+          "q": {
+            "type": "string"
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path inside an object that no rule names stays allowed",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "path": "/open/a.txt"
+          },
+          "note": "/secret/a.txt"
+        },
+        "parameters": {
+          "options": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "the text of a file is not read for paths",
+      "input": {
+        "op": "pathRule",
+        "connected": false,
+        "args": {
+          "path": "/open/a.json",
+          "content": "{\"path\":\"/secret/a.txt\"}"
+        },
+        "parameters": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
       "name": "no target when the call is about nothing",
       "input": {
         "op": "targetFromArgs",

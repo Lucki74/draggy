@@ -31,8 +31,8 @@ use draggy_agent::parsing::{
 use draggy_agent::partial_args::{PartialArgs, PartialArgsScanner, parse_partial_args};
 use draggy_agent::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant,
-    command_read_only, decide, denied_by_user, grant_covers, grants_for, mode_change_note,
-    refusal_for, target_from_args,
+    command_read_only, decide, denied_by_user, grant_covers, grants_for, missing_target,
+    mode_change_note, path_covers, paths_from_args, paths_sent, refusal_for, target_from_args,
 };
 use draggy_agent::pricing::{TurnCost, cost_fields, price_provider_of, with_child_costs};
 use draggy_agent::prompts::{
@@ -44,6 +44,7 @@ use draggy_agent::prompts::{
 use draggy_agent::repetition::detect_repetition;
 use draggy_agent::retry::{TurnErrorKind, classify_turn_error, is_transient};
 use draggy_agent::task_manager::Message;
+use draggy_agent::tool_args::sent_args;
 use draggy_agent::tool_channel::ToolDefinition;
 use draggy_agent::tool_grammar::tool_grammar;
 use draggy_agent::video_handle::{
@@ -485,6 +486,31 @@ fn permissions(input: &Value) -> Value {
             Some(input["shell"].as_str().unwrap_or("bash")),
         )),
         "targetFromArgs" => json!(target_from_args(&input["args"])),
+        "pathsFromArgs" => json!(paths_from_args(&input["args"])),
+        "pathRule" => {
+            let args = &input["args"];
+            let parameters = json!({ "properties": input["parameters"] });
+            let paths = if input["connected"] == true {
+                paths_sent(&sent_args(args, &parameters))
+            } else {
+                paths_from_args(args)
+            };
+            let rule = input["rule"].as_str().unwrap_or_default();
+            json!(if paths.iter().any(|path| path_covers(rule, path)) {
+                "deny"
+            } else {
+                "allow"
+            })
+        }
+        "missingTarget" => {
+            let required: Vec<&str> = input["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            json!(missing_target(&input["args"], &required, false))
+        }
         "refusal" => {
             let verdict = Verdict {
                 decision: Decision::Deny,

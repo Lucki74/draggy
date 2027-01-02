@@ -598,16 +598,55 @@ const PATH_KEYS = [
   "paths",
 ];
 
+/** A list a model wrote as text, which reaches a connected tool as a list. */
+function listInText(value: string): unknown[] {
+  if (!value.trimStart().startsWith("[")) return [];
+  try {
+    const list: unknown = JSON.parse(value);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Every path a call names, for "Never allow" path rules; "Always" still remembers only the first. With a folder, a
  * relative path is read from it. One starting with "~" counts both ways: the file tools read it as a folder name. */
 export function pathsFromArgs(args: Record<string, unknown>, folder?: string): string[] {
   const named = PATH_KEYS.flatMap((key) => {
     const value = args[key];
-    const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/\r?\n/) : [];
+    const list = Array.isArray(value) ? value : typeof value === "string" ? pathsInText(value) : [];
     return list.map((path) => String(path).trim()).filter(Boolean);
   });
+  return fromFolder(named, folder);
+}
+
+/** Every path in the arguments a connected tool's server gets, however deep, for path rules. Draggy's own tools take only
+ * the paths above, so a file whose text is JSON with a "path" in it is not one. */
+export function pathsSent(sent: Record<string, unknown>, folder?: string): string[] {
+  const named: string[] = [];
+  // A list of what is left to read and no recursion, so no depth hides a path.
+  const left: { value: unknown; isPath: boolean }[] = [{ value: sent, isPath: false }];
+  for (let next = left.pop(); next; next = left.pop()) {
+    const { value, isPath } = next;
+    if (typeof value === "string" && isPath) named.push(...pathsInText(value).flatMap((path) => (typeof path === "string" ? path.trim() : [])));
+    else if (Array.isArray(value)) for (const item of value) left.push({ value: item, isPath });
+    else if (typeof value === "object" && value !== null) for (const [key, item] of Object.entries(value)) left.push({ value: item, isPath: PATH_KEYS.includes(key) });
+  }
+  return fromFolder(named.filter(Boolean), folder);
+}
+
+const pathsInText = (value: string): unknown[] => [...value.split(/\r?\n/), ...listInText(value)];
+
+function fromFolder(named: string[], folder?: string): string[] {
   if (!folder) return named;
   return named.flatMap((path) => (path.startsWith("~") ? [path, inFolder(folder, `./${path}`)] : [inFolder(folder, path)]));
+}
+
+/** The words of an argument that names something. A connected tool may take a list or an object there, which is named
+ * by its JSON, so that "Always" never covers more than the call that was shown. */
+function named(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  return typeof value === "object" && value !== null ? JSON.stringify(value) : "";
 }
 
 /** What the call is about. A command is judged by its command alone, whatever else the call carries. */
@@ -615,8 +654,8 @@ export function targetFromArgs(args: Record<string, unknown>, executes = false):
   // The text the command tools run, whatever type the model sent.
   if (executes) return args.command == null ? null : String(args.command).trim() || null;
   for (const key of TARGET_KEYS) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
+    const target = named(args[key]);
+    if (target) return target;
   }
   return null;
 }
@@ -627,7 +666,7 @@ export function missingTarget(args: Record<string, unknown>, required: string[])
   // A command sent as a list is asked about by the text it runs, so only an empty one is missing.
   if (required.includes("command") && !String(args.command ?? "").trim()) return "command";
   const names = required.filter((key) => key !== "command" && TARGET_KEYS.includes(key));
-  const given = (key: string) => typeof args[key] === "string" && !!args[key].trim();
+  const given = (key: string) => !!named(args[key]);
   return names.length > 0 && !names.some(given) ? names[0] : null;
 }
 

@@ -41,6 +41,7 @@ pub mod subagent;
 pub mod task_inbox;
 pub mod task_manager;
 pub mod token_count;
+pub mod tool_args;
 pub mod tool_channel;
 pub mod tool_grammar;
 pub mod turn_history;

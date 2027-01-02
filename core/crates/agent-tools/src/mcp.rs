@@ -8,6 +8,7 @@ use std::sync::Arc;
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_args::from_text;
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use draggy_mcp::child_process::StdioLauncher;
 use draggy_mcp::definition::ServerConfig;
@@ -16,9 +17,10 @@ use draggy_mcp::ports::{BoxFuture, MemoryVault, Ports, Provisioner, SystemClock}
 use draggy_mcp::provision::InstallCommand;
 use draggy_mcp::reqwest_net::ReqwestHttp;
 use draggy_mcp::server::{CallOptions, Servers, ToolState};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use tokio::runtime::Handle;
 
+use crate::mcp_schema::tool_arguments;
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::ToolSpec;
 use crate::web::block_on;
@@ -135,13 +137,14 @@ impl McpSession {
         } else {
             tool.description.clone()
         };
+        let arguments = tool_arguments(&tool.input_schema);
         let spec = ToolSpec {
             definition: ToolDefinition {
                 kind: "function".to_owned(),
                 function: FunctionDefinition {
                     name,
-                    description,
-                    parameters: parameters(&tool.input_schema),
+                    description: with_note(description, arguments.note),
+                    parameters: arguments.parameters,
                 },
             },
             annotations: to_annotations(tool.annotations.as_ref()),
@@ -160,11 +163,8 @@ impl McpSession {
             return Err(format!("TOOL ERROR: There is no tool called \"{shown}\"."));
         };
         let ServerTool { server, raw } = &self.tools[at];
-        let args = if args.is_object() {
-            args.clone()
-        } else {
-            json!({})
-        };
+        let args = from_text(args, &self.specs[at].definition.function.parameters)
+            .map_err(|error| format!("TOOL RESULT ({shown}): Failed - {error}"))?;
         let stop = cancel.clone();
         let outcome = block_on(&self.runtime, async move {
             let options = CallOptions {
@@ -312,15 +312,13 @@ pub fn to_annotations(hints: Option<&Value>) -> ToolAnnotations {
     }
 }
 
-/// The server's input schema, as an object schema with properties, which every provider takes.
-fn parameters(schema: &Value) -> Value {
-    let mut schema = match schema {
-        Value::Object(schema) => schema.clone(),
-        _ => Map::new(),
-    };
-    schema.insert("type".to_owned(), json!("object"));
-    schema.entry("properties").or_insert_with(|| json!({}));
-    Value::Object(schema)
+/// The tool's description, with what its arguments leave out.
+pub fn with_note(description: String, note: &str) -> String {
+    if note.is_empty() {
+        description
+    } else {
+        format!("{description} {note}")
+    }
 }
 
 /// Every env and header value of `config` blanked out of `text`, since a server's own error can repeat one.
@@ -361,6 +359,8 @@ impl Provisioner for NoPackages {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -415,18 +415,6 @@ mod tests {
         assert_eq!(
             redact("bad env-secret and header-secret", &config),
             "bad [hidden] and [hidden]"
-        );
-    }
-
-    #[test]
-    fn a_schema_is_always_an_object_with_properties() {
-        assert_eq!(
-            parameters(&json!({"type": "object", "required": ["q"]})),
-            json!({"type": "object", "required": ["q"], "properties": {}})
-        );
-        assert_eq!(
-            parameters(&Value::Null),
-            json!({"type": "object", "properties": {}})
         );
     }
 }
