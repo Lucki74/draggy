@@ -27,6 +27,7 @@ mod history;
 mod line;
 mod queue;
 
+pub use finish::mark_failed;
 use finish::settled_steps;
 use line::Line;
 pub use line::{ChatContext, ChildRunId, HostView, Outgoing};

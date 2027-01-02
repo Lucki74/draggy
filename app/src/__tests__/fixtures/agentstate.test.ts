@@ -271,9 +271,48 @@ function compactionCase(input: Json): unknown {
       return readSummaryReply(input.ok !== false, input.response as string);
     case "requestBody":
       return requestBody(input);
+    case "runCompaction":
+      return foldCase(input);
     default:
       throw new Error(`no compaction op ${String(input.op)}`);
   }
+}
+
+/** What the model does with one summary request: a reply, an HTTP error, a broken connection, or the user's stop. */
+type ScriptedReply = { content?: string; reasoning?: string; status?: number; breaks?: boolean; stops?: boolean };
+
+/** Runs a fold against scripted replies. Requests are told by their size and both ends, since the texts are long. */
+async function foldCase(input: Json): Promise<unknown> {
+  const replies = [...(input.replies as ScriptedReply[])];
+  const requests: { maxTokens: number; chars: number; starts: string; ends: string }[] = [];
+  const stop = new AbortController();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { max_tokens: number; messages: { content: string }[] };
+      const asked = body.messages[1].content;
+      requests.push({ maxTokens: body.max_tokens, chars: asked.length, starts: asked.slice(0, 40), ends: asked.slice(-40) });
+      const reply = replies.shift();
+      if (!reply) throw new Error("no reply is scripted for this request");
+      if (reply.stops) stop.abort();
+      if (reply.stops || reply.breaks) throw new Error("fetch failed");
+      const message = { content: reply.content ?? "", reasoning_content: reply.reasoning ?? "" };
+      return new Response(JSON.stringify({ choices: [{ message }] }), { status: reply.status ?? 200 });
+    }),
+  );
+  const state = await runCompaction({
+    model: "@openai/m",
+    windowTokens: (input.windowTokens ?? null) as number | null,
+    messages: input.messages as Message[],
+    plan: input.plan as CompactionPlan,
+    existing: (input.existing ?? null) as CompactionPyState | null,
+    signal: stop.signal,
+  }).catch(() => null);
+  return {
+    notes: state && { throughIndex: state.throughIndex, summary: state.summary },
+    requests,
+    unused: replies.length,
+  };
 }
 
 type CompactionPyState = { throughIndex: number; summary: string; updatedAt: number };

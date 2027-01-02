@@ -1,6 +1,7 @@
 //! The `ModelClient` of a headless run: the loop's request goes to a catalog provider over HTTP, and the
 //! provider's stream comes back as the loop's chunks, with each delta also written to the event log.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::rc::Rc;
@@ -11,6 +12,10 @@ use draggy_agent::agent_loop::{
     ChatRequest, ChunkStream, FinalCounts, ModelChunk, ModelClient, ProviderState, RepairRequest,
     ToolCall, ToolCallDelta, TurnError, WireMessage,
 };
+use draggy_agent::compaction::{
+    SummaryMessage, SummaryReply, read_summary_reply, summary_request_body,
+};
+use draggy_agent::fold::NoReply;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_agent::tool_channel::read_arguments;
 use draggy_providers::adapters::common::{Connection, Stream};
@@ -21,6 +26,7 @@ use draggy_providers::types::{
     self, ChatMessage, Content, ContentPart, ErrorKind, FinishReason, FunctionSpec, ImageUrl,
     ProviderError, StreamEvent, ToolCallFunction, ToolSpec,
 };
+use serde_json::json;
 
 use crate::host::STOP_POLL;
 use crate::stream::{Event, Sink};
@@ -84,19 +90,89 @@ pub struct HttpModel {
     pub client: reqwest::blocking::Client,
     pub cancel: CancelSignal,
     pub sink: Rc<Sink>,
+    /// The provider's own error, when the latest request ended in one. The loop only hears its text.
+    pub refusal: Refusal,
 }
 
-impl ModelClient for HttpModel {
-    fn stream(&mut self, request: ChatRequest) -> Result<ChunkStream, TurnError> {
-        let body = provider_request(&request, self.sampling);
-        let http = http_request(&self.target, &self.model, &body);
+pub type Refusal = Rc<RefCell<Option<ProviderError>>>;
+
+impl HttpModel {
+    /// Asks for a fold's notes and reads the whole reply. A server that refuses the thinking switch is asked once more
+    /// without it, as the app's gateway asks.
+    pub fn summarize(
+        &self,
+        messages: &[SummaryMessage],
+        reply_tokens: u64,
+    ) -> Result<SummaryReply, NoReply> {
+        let body = summary_request_body(&self.model, messages, reply_tokens);
+        let asked: types::ChatRequest =
+            serde_json::from_value(body).map_err(|error| NoReply::Failed(error.to_string()))?;
+        let asked = types::ChatRequest {
+            stream: true,
+            ..asked
+        };
+        let plain = types::ChatRequest {
+            think: None,
+            chat_template_kwargs: None,
+            ..asked.clone()
+        };
+        let reply = self.read_notes(&asked)?;
+        let about_a_field = |error: &ProviderError| {
+            !matches!(error.kind, ErrorKind::ContextTooLong | ErrorKind::Refused)
+        };
+        if reply == SummaryReply::Failed
+            && self.refusal.borrow().as_ref().is_some_and(about_a_field)
+            && self.http(&asked).body != self.http(&plain).body
+        {
+            return self.read_notes(&plain);
+        }
+        Ok(reply)
+    }
+
+    fn http(&self, body: &types::ChatRequest) -> HttpRequest {
+        http_request(&self.target, &self.model, body)
+    }
+
+    /// One summary request. Only a refusal of the request itself is worth asking again in another shape.
+    fn read_notes(&self, request: &types::ChatRequest) -> Result<SummaryReply, NoReply> {
+        let mut content = String::new();
+        let mut thinking = String::new();
+        let mut failed = None;
+        for item in self.send(request) {
+            match item {
+                Ok(chunk) => {
+                    content += &chunk.content;
+                    thinking += &chunk.thinking;
+                    failed = failed.or(chunk.error);
+                }
+                Err(error) => failed = Some(error.to_string()),
+            }
+        }
+        if self.cancel.is_aborted() {
+            return Err(NoReply::Stopped);
+        }
+        match failed {
+            Some(_) if self.refusal.borrow().as_ref().is_some_and(refuses_request) => {
+                Ok(SummaryReply::Failed)
+            }
+            Some(error) => Err(NoReply::Failed(error)),
+            None => {
+                let message = json!({"content": content, "reasoning_content": thinking});
+                let body = json!({"choices": [{"message": message}]});
+                Ok(read_summary_reply(true, &body.to_string()))
+            }
+        }
+    }
+
+    fn send(&self, body: &types::ChatRequest) -> Chunks {
+        self.refusal.take();
+        let http = self.http(body);
         let (sender, pieces) = mpsc::channel();
         let client = self.client.clone();
-        let provider = self.target.provider().to_owned();
         let base_url = self.target.connection.base_url.clone();
-        std::thread::spawn(move || fetch(&client, &http, &provider, &base_url, &sender));
+        std::thread::spawn(move || fetch(&client, &http, &base_url, &sender));
         self.sink.start_pass();
-        Ok(Box::new(Chunks {
+        Chunks {
             pieces,
             decoding: Decoding::new(&self.target.protocol, self.target.provider()),
             calls: BTreeMap::new(),
@@ -105,7 +181,22 @@ impl ModelClient for HttpModel {
             cancel: self.cancel.clone(),
             sink: Rc::clone(&self.sink),
             provider: self.target.provider().to_owned(),
-        }))
+            refusal: Rc::clone(&self.refusal),
+        }
+    }
+}
+
+/// Whether the provider refused what was in the request, and not the key, the account or the load.
+pub fn refuses_request(error: &ProviderError) -> bool {
+    matches!(error.kind, ErrorKind::ContextTooLong | ErrorKind::Refused)
+        || matches!(error.status, Some(400 | 413 | 415 | 422))
+}
+
+impl ModelClient for HttpModel {
+    fn stream(&mut self, request: ChatRequest) -> Result<ChunkStream, TurnError> {
+        Ok(Box::new(
+            self.send(&provider_request(&request, self.sampling)),
+        ))
     }
 
     /// Repairs are for text-mode calls on the built-in engine; a provider's model calls tools natively.
@@ -208,6 +299,7 @@ fn http_request(target: &Target, model: &str, request: &types::ChatRequest) -> H
 /// What the network thread hands the stream: body bytes, or the failure that ends it. The end is a hang-up.
 enum Piece {
     Bytes(Vec<u8>),
+    Refused(ProviderError),
     Failed(String),
 }
 
@@ -215,7 +307,6 @@ enum Piece {
 fn fetch(
     client: &reqwest::blocking::Client,
     request: &HttpRequest,
-    provider: &str,
     base_url: &str,
     sender: &Sender<Piece>,
 ) {
@@ -251,7 +342,7 @@ fn fetch(
         let mut text = String::new();
         let _ = response.read_to_string(&mut text);
         let error = from_response_text(status, &text, &headers, now_ms());
-        let _ = sender.send(Piece::Failed(error_text(&error, provider)));
+        let _ = sender.send(Piece::Refused(error));
         return;
     }
     let mut buffer = [0u8; 8192];
@@ -346,6 +437,7 @@ struct Chunks {
     cancel: CancelSignal,
     sink: Rc<Sink>,
     provider: String,
+    refusal: Refusal,
 }
 
 impl Iterator for Chunks {
@@ -363,6 +455,12 @@ impl Iterator for Chunks {
                 Ok(Piece::Bytes(bytes)) => {
                     let events = self.decoding.push(&bytes);
                     self.take(events);
+                }
+                Ok(Piece::Refused(error)) => {
+                    self.done = true;
+                    let text = error_text(&error, &self.provider);
+                    self.refusal.replace(Some(error));
+                    return Some(Err(TurnError::Model(text)));
                 }
                 Ok(Piece::Failed(message)) => {
                     self.done = true;
@@ -447,8 +545,10 @@ impl Chunks {
                 }
                 StreamEvent::Error { error } => {
                     self.done = true;
+                    let text = error_text(&error, &self.provider);
+                    self.refusal.replace(Some(error));
                     ModelChunk {
-                        error: Some(error_text(&error, &self.provider)),
+                        error: Some(text),
                         ..ModelChunk::default()
                     }
                 }

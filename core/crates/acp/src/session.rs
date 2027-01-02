@@ -13,15 +13,18 @@ use draggy_agent::agent_loop::{
     AgentResult, ModelProfile, Permission, Ports, TailNotes, ToolAccess, TurnError, TurnRequest,
     run_turn,
 };
+use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::hook_runner::HookRunner;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
+use draggy_agent::retry::{TurnErrorKind, classify_turn_error};
 use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_agent::turn_history::model_history;
 use draggy_agent_tools::commands::CommandsGroup;
 use draggy_agent_tools::documents::DocumentsGroup;
 use draggy_agent_tools::files::FilesGroup;
@@ -41,7 +44,7 @@ use draggy_agent_tools::{
     ToolSpec, WorkspaceContext,
 };
 use draggy_media::{FfmpegPaths, VideoIndex};
-use draggy_providers::types::FinishReason;
+use draggy_providers::types::{ErrorKind, FinishReason, ProviderError};
 use draggy_storage::Storage;
 use draggy_tools::fs_guard::Guard;
 use draggy_tools::skills::{self as skill_files, Roots, Skills};
@@ -55,11 +58,15 @@ use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError, Connected};
 use crate::hooks::{Guards, Hooks, guards, unreadable_notice};
-use crate::host::{Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs};
+use crate::host::{
+    Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs, STOP_POLL, SoFar,
+};
 use crate::mcp;
-use crate::model::{self, HttpModel, Sampling};
+use crate::model::{self, HttpModel, Refusal, Sampling, refuses_request};
 use crate::stream::{Outcome, Sink, Summary, printable};
 use crate::{Options, sandbox};
+
+mod fold;
 
 /// Told to the model whenever it may run commands, since the shared tool description does not say where commands run.
 const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder. You are not told when a background task ends; check with task_wait or task_output. A command past its time limit is stopped.";
@@ -80,6 +87,15 @@ static SESSIONS: AtomicU64 = AtomicU64::new(0);
 pub struct Halt {
     pub cancel: CancelSignal,
     reason: Mutex<Option<Outcome>>,
+    started: Instant,
+    asked: Mutex<Asked>,
+}
+
+/// The time a turn waited for the user's answers.
+#[derive(Default)]
+struct Asked {
+    answered: Duration,
+    open_since: Option<Instant>,
 }
 
 impl Halt {
@@ -87,6 +103,8 @@ impl Halt {
         Self {
             cancel: CancelSignal::new(),
             reason: Mutex::new(None),
+            started: Instant::now(),
+            asked: Mutex::default(),
         }
     }
 
@@ -99,6 +117,41 @@ impl Halt {
 
     pub fn reason(&self) -> Option<Outcome> {
         self.reason.lock().ok().and_then(|reason| *reason)
+    }
+
+    /// Runs `ask`, which waits for the user. That time does not count towards the turn's limit.
+    pub fn while_asking<T>(&self, ask: impl FnOnce() -> T) -> T {
+        let since = Instant::now();
+        self.asked().open_since = Some(since);
+        let answer = ask();
+        let mut asked = self.asked();
+        asked.open_since = None;
+        asked.answered += since.elapsed();
+        answer
+    }
+
+    /// Stops the turn once it worked for `limit`.
+    pub async fn stop_after(&self, limit: Duration) {
+        loop {
+            let left = limit.saturating_sub(self.worked());
+            if left.is_zero() {
+                return self.stop(Outcome::Timeout);
+            }
+            // A question opened meanwhile leaves some time over, so the clock is read again after the wait.
+            tokio::time::sleep(left.max(STOP_POLL)).await;
+        }
+    }
+
+    fn worked(&self) -> Duration {
+        let asked = self.asked();
+        let open = asked
+            .open_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        self.started.elapsed().saturating_sub(asked.answered + open)
+    }
+
+    fn asked(&self) -> std::sync::MutexGuard<'_, Asked> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -361,6 +414,8 @@ fn owes_session_start(history: &[Message]) -> bool {
 pub struct Turn {
     pub session_id: String,
     pub history: Vec<Message>,
+    /// The notes that stand for the oldest messages, once the session was folded.
+    pub compaction: Option<CompactionState>,
     pub prompt: Message,
     pub model: String,
     pub mode: PermissionMode,
@@ -624,27 +679,14 @@ impl Session {
             &self.options,
             &format!("@{}/{}", self.connected.provider, turn.model),
             native_vision,
-            turn.mode,
             &offered,
             skills,
             &self.cwd,
-            &turn.history,
-            &turn.prompt,
-            turn.grants.clone(),
+            turn,
             rules,
             self.vm.as_ref().map(sandbox::Vm::tools),
         );
-        let mut client = HttpModel {
-            target: self.connected.target.clone(),
-            model: turn.model.clone(),
-            sampling: Sampling {
-                max_tokens: self.options.max_tokens,
-                temperature: self.options.temperature,
-            },
-            client: self.client.clone(),
-            cancel: halt.cancel.clone(),
-            sink: Rc::clone(&sink),
-        };
+        let mut client = self.model_client(&turn.model, halt, Rc::clone(&sink));
         let named = |wanted: fn(&ToolSpec) -> bool| {
             offered
                 .iter()
@@ -690,6 +732,7 @@ impl Session {
             sink: Rc::clone(&sink),
             failed,
             start_context,
+            so_far: SoFar::default(),
         };
         let mut skills = FsSkillReader(self.skills.source());
         let clock = Elapsed(Instant::now());
@@ -713,7 +756,29 @@ impl Session {
         Summary {
             start_context: observer.start_context,
             hooks_unread,
-            ..summarize(result, halt, &sink)
+            ..summarize(
+                result,
+                observer.so_far,
+                client.refusal.take().as_ref(),
+                halt,
+                &sink,
+            )
+        }
+    }
+
+    /// The session's provider, asked as `model` and reporting to `sink`.
+    fn model_client(&self, model: &str, halt: &Halt, sink: Rc<Sink>) -> HttpModel {
+        HttpModel {
+            target: self.connected.target.clone(),
+            model: model.to_owned(),
+            sampling: Sampling {
+                max_tokens: self.options.max_tokens,
+                temperature: self.options.temperature,
+            },
+            client: self.client.clone(),
+            cancel: halt.cancel.clone(),
+            sink,
+            refusal: Refusal::default(),
         }
     }
 }
@@ -816,13 +881,10 @@ fn turn_request(
     options: &Options,
     model: &str,
     native_vision: bool,
-    mode: PermissionMode,
     offered: &[ToolSpec],
     skills: Vec<InstalledSkill>,
     cwd: &Path,
-    history: &[Message],
-    prompt: &Message,
-    grants: Vec<Grant>,
+    turn: &Turn,
     rules: Vec<PermissionRule>,
     vm_tools: Option<&[String]>,
 ) -> TurnRequest {
@@ -888,13 +950,16 @@ fn turn_request(
         skills,
         date,
         now,
-        messages: history.iter().chain([prompt]).cloned().collect(),
+        messages: model_history(&turn.history)
+            .into_iter()
+            .chain([turn.prompt.clone()])
+            .collect(),
         is_continuation: false,
         seed: None,
-        compaction: None,
+        compaction: turn.compaction.clone(),
         permission: Some(Permission {
-            mode,
-            grants,
+            mode: turn.mode,
+            grants: turn.grants.clone(),
             rules,
             host_commands: !in_vm,
             rater: None,
@@ -948,20 +1013,39 @@ fn utc_now() -> (String, String) {
     )
 }
 
-/// How the turn ended, with its answer or its error.
-fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -> Summary {
+/// How the turn ended, with its answer, or with its error and what it got done before that.
+fn summarize(
+    result: Result<AgentResult, TurnError>,
+    so_far: SoFar,
+    refusal: Option<&ProviderError>,
+    halt: &Halt,
+    sink: &Sink,
+) -> Summary {
     // A closed stdout stops the turn too, and that is a failure rather than a cancel.
     let stopped = halt
         .reason()
         .or_else(|| sink.is_broken().then_some(Outcome::Failed));
-    let (stop_reason, text, error, steps, tool_results) = match result {
-        Err(error) => (
-            stopped.unwrap_or(Outcome::Failed),
-            String::new(),
-            Some(error.to_string()),
-            Vec::new(),
-            Vec::new(),
-        ),
+    match result {
+        Err(error) => {
+            let error = error.to_string();
+            let stop_reason = stopped.unwrap_or(Outcome::Failed);
+            let too_long = refusal.is_some_and(|error| error.kind == ErrorKind::ContextTooLong);
+            Summary {
+                text: so_far.text,
+                error_kind: if too_long {
+                    TurnErrorKind::Context
+                } else {
+                    classify_turn_error(&error)
+                },
+                prompt_refused: refusal
+                    .filter(|error| so_far.tool_results.is_empty() && refuses_request(error))
+                    .map(|error| error.kind),
+                error: (stop_reason == Outcome::Failed).then_some(error),
+                steps: so_far.steps,
+                tool_results: so_far.tool_results,
+                ..Summary::of(stop_reason)
+            }
+        }
         Ok(result) => {
             let outcome = if result.aborted {
                 stopped.unwrap_or(Outcome::Cancelled)
@@ -972,23 +1056,14 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
             } else {
                 Outcome::Done
             };
-            (
-                outcome,
-                result.text_content,
-                None,
-                result.steps,
-                result.tool_results,
-            )
+            Summary {
+                text: result.text_content,
+                steps: result.steps,
+                tool_results: result.tool_results,
+                metrics: result.metrics,
+                ..Summary::of(outcome)
+            }
         }
-    };
-    Summary {
-        stop_reason,
-        text,
-        error: error.filter(|_| stop_reason == Outcome::Failed),
-        start_context: None,
-        hooks_unread: false,
-        steps,
-        tool_results,
     }
 }
 

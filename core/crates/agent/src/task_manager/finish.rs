@@ -2,7 +2,7 @@
 //! move, send its queue, or ask for a fold.
 
 use super::{
-    CompactGate, FoldRequest, MetricRow, OutOfContextInfo, SearchStep, TaskManager, Turn,
+    CompactGate, FoldRequest, Message, MetricRow, OutOfContextInfo, SearchStep, TaskManager, Turn,
     TurnMetrics, TurnOptions, TurnOutcome, TurnResult, reply_of,
 };
 use crate::agent_loop::{ReplyEnding, is_remote};
@@ -178,14 +178,7 @@ impl TaskManager {
             .as_deref()
             .and_then(|id| session.messages.iter_mut().find(|message| message.id == id))
         {
-            let kept = keep_tool_results(&gathered);
-            reply.failed = Some(true);
-            reply.error = Some(error);
-            reply.error_kind = Some(kind.name().to_string());
-            if !kept.is_empty() {
-                reply.tool_results = Some(kept);
-            }
-            reply.steps = settled_steps(reply.steps.take()).filter(|steps| !steps.is_empty());
+            mark_failed(reply, error, kind, &gathered);
         }
         kind
     }
@@ -252,6 +245,18 @@ impl TaskManager {
             aborted: result.aborted,
         }
     }
+}
+
+/// Marks a reply failed, with its steps settled and the tool output its turn gathered.
+pub fn mark_failed(reply: &mut Message, error: String, kind: TurnErrorKind, gathered: &[String]) {
+    let kept = keep_tool_results(gathered);
+    reply.failed = Some(true);
+    reply.error = Some(error);
+    reply.error_kind = Some(kind.name().to_string());
+    if !kept.is_empty() {
+        reply.tool_results = Some(kept);
+    }
+    reply.steps = settled_steps(reply.steps.take()).filter(|steps| !steps.is_empty());
 }
 
 /// Steps left spinning by a turn that ended without finishing them: a loading step goes, the rest read as done.

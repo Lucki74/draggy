@@ -32,7 +32,7 @@ pub const SUMMARY_CHAR_BUDGET: usize = 3000;
 pub const SUMMARY_NUM_PREDICT: u64 = 1024;
 
 /// Per message, in the transcript handed to the summariser: its words, its files together, its tool output together.
-const TRANSCRIPT_MESSAGE_LIMIT: usize = 4000;
+pub(crate) const TRANSCRIPT_MESSAGE_LIMIT: usize = 4000;
 const TRANSCRIPT_FILES_LIMIT: usize = 3000;
 const TRANSCRIPT_RESULTS_LIMIT: usize = 3000;
 
@@ -45,7 +45,7 @@ const CONDENSED_NOTES_CHARS: usize = 1200;
 /// Heads notes that lost their oldest part, so the model does not take them for the whole record.
 const NOTES_LEFT_OUT: &str = "[The oldest notes no longer fit and were left out.]";
 
-const SUMMARY_SYSTEM: &str = "You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
+pub(crate) const SUMMARY_SYSTEM: &str = "You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.
 
 Write facts, not narration. That something was discussed or asked is worthless.
 
@@ -113,13 +113,40 @@ pub(crate) fn utf16_prefix(text: &str, units: usize) -> &str {
     &text[..end]
 }
 
+/// The most a reply's work recap adds on the wire, as `HISTORY_WORK_BUDGET` in the agent loop.
+const WORK_RECAP_CHARS: usize = 800;
+
 /// What one message costs on the wire, near enough for a budget.
 pub fn message_chars(message: &Message) -> i64 {
     let mut total = utf16_len(&message.content) as i64;
     for attachment in message.attachments.iter().flatten() {
         total += attachment_chars(attachment);
     }
+    if message.role == "assistant" {
+        total += reply_work_chars(message);
+    }
     total + start_context_chars(message)
+}
+
+/// A reply goes back with its reasoning, a recap of its tool work and its tool results, which the fold has to count.
+fn reply_work_chars(message: &Message) -> i64 {
+    let mut thinking = 0;
+    let mut work = 0;
+    for step in message.steps.iter().flatten() {
+        let chars = step.content.as_deref().map_or(0, utf16_len);
+        if step.kind == "thinking" {
+            thinking += chars;
+        } else {
+            work += chars;
+        }
+    }
+    let results: usize = message
+        .tool_results
+        .iter()
+        .flatten()
+        .map(|result| utf16_len(result))
+        .sum();
+    (thinking + work.min(WORK_RECAP_CHARS) + results) as i64
 }
 
 fn start_context_chars(message: &Message) -> i64 {

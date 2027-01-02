@@ -93,7 +93,7 @@ Para usar los modelos de la app, activa **Servir una API compatible con OpenAI e
 | `--recipe-servers` | Arranca también los servidores MCP de la receta, con las variables que nombran tomadas de esta terminal | |
 | `--max-tokens <n>` | Limita la longitud de cada respuesta | |
 | `--temperature <x>` | Temperatura de muestreo, de 0 a 2 | |
-| `--timeout <secs>` | Detiene cada petición tras este tiempo | 600 |
+| `--timeout <secs>` | Detiene cada petición tras este tiempo. El tiempo que una pregunta de permiso espera tu respuesta no cuenta | 600 |
 | `--setup` | Elige la app de Draggy o un proveedor, guarda su clave de API y termina | |
 | `-h`, `--help` | Muestra la ayuda | |
 | `-V`, `--version` | Muestra el número de build | |

@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use draggy_agent::compaction::CompactionState;
 use draggy_agent::permissions::PermissionMode;
 use draggy_agent::task_manager::Message;
 use draggy_storage::{Chat, Storage};
@@ -23,6 +24,7 @@ pub struct Saved {
     pub model: String,
     pub mode: PermissionMode,
     pub history: Vec<Message>,
+    pub compaction: Option<CompactionState>,
 }
 
 /// The database, opened on the first save or load that finds it, and shared by every session of this process.
@@ -76,6 +78,10 @@ impl Store {
             model: text("model"),
             mode: mode_of(&text("mode")).unwrap_or(PermissionMode::Ask),
             history,
+            // Notes that cannot be read are written again when they are next needed.
+            compaction: chat
+                .compaction
+                .and_then(|notes| serde_json::from_value(notes).ok()),
         }))
     }
 
@@ -119,6 +125,7 @@ fn chat_from_saved(saved: &Saved) -> Result<Chat, String> {
             "cwd": saved.cwd.to_string_lossy(),
         },
         "messages": saved.history,
+        "compaction": saved.compaction,
     }))
     .map_err(|error| error.to_string())
 }

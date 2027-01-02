@@ -13,6 +13,7 @@ use draggy_agent::agent_loop::{
 };
 use draggy_agent::hooks::{HookDecision, HookEvent};
 use draggy_agent::permissions::Grant;
+use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
 use draggy_agent::task_manager::Message;
 use draggy_agent_tools::skills::FsSkillSource;
@@ -133,13 +134,28 @@ pub struct Observer {
     pub failed: Rc<RefCell<VecDeque<bool>>>,
     /// What the session-start hooks said, once they ran.
     pub start_context: Option<String>,
+    pub so_far: SoFar,
+}
+
+/// What a turn wrote and gathered so far, which is all that is left of one that fails.
+#[derive(Default)]
+pub struct SoFar {
+    pub text: String,
+    pub steps: Vec<SearchStep>,
+    pub tool_results: Vec<String>,
 }
 
 impl TurnObserver for Observer {
     fn on_events(&mut self, events: &[TurnEvent]) {
         for event in events {
-            if let TurnEvent::StartContext(context) = event {
-                self.start_context = Some(context.clone());
+            match event {
+                TurnEvent::StartContext(context) => self.start_context = Some(context.clone()),
+                TurnEvent::Patch(patch) => {
+                    self.so_far.text.clone_from(&patch.text_content);
+                    self.so_far.steps.clone_from(&patch.steps);
+                }
+                TurnEvent::Steps(steps) => self.so_far.steps.clone_from(steps),
+                _ => {}
             }
         }
     }
@@ -152,6 +168,7 @@ impl TurnObserver for Observer {
     }
 
     fn on_tool_result(&mut self, _call: &ToolCall, result: &str) {
+        self.so_far.tool_results.push(result.to_owned());
         self.sink.emit(&Event::ToolResult {
             output: result.to_owned(),
             failed: self.failed.borrow_mut().pop_front().unwrap_or(false),
