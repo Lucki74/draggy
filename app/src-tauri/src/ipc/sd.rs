@@ -23,7 +23,7 @@ use crate::engines::sysinfo;
 use crate::engines::{Engines, RUNNER, host_platform, locked, now_ms, to_fixed1};
 use crate::models::hub;
 use draggy_models::download::{
-    DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
+    Cancel, DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
 };
 use draggy_models::huggingface::Download as Resolved;
 
@@ -39,8 +39,15 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "sd:stop" => sd_stop);
 }
 
-/// Staged file names of each repository download in flight, keyed by the reference the renderer sent.
-static RUNNING: LazyLock<Mutex<HashMap<String, Vec<String>>>> =
+/// A repository download in flight: the staged names it fetches, and what stops the work between transfers.
+#[derive(Clone)]
+struct Running {
+    staged: Vec<String>,
+    cancel: Cancel,
+}
+
+/// The downloads in flight, keyed by the reference the renderer sent.
+static RUNNING: LazyLock<Mutex<HashMap<String, Running>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The model and picture size the Settings picked. Lives until the app quits.
@@ -164,12 +171,14 @@ async fn download_repo(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
             )
             .collect(),
     };
-    RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(reference.clone(), staged);
+    let cancel = Cancel::new();
+    let running = Running {
+        staged,
+        cancel: cancel.clone(),
+    };
+    locked(&RUNNING).insert(reference.clone(), running);
     let outcome = run_download(
-        &app, &engines, &dir, &reference, known, family, &resolved, &parts,
+        &app, &engines, &dir, &reference, known, family, &resolved, &parts, &cancel,
     )
     .await;
     RUNNING
@@ -189,6 +198,7 @@ async fn run_download(
     family: Option<&'static Family>,
     resolved: &Resolved,
     parts: &[ModelFile],
+    cancel: &Cancel,
 ) -> Value {
     let Some(downloader) = engines.models_dl.as_ref() else {
         return json!({ "success": false, "error": "network unavailable" });
@@ -212,10 +222,13 @@ async fn run_download(
                 entry.files,
                 0,
                 total,
+                cancel,
             )
             .await?;
         } else {
-            fs::create_dir_all(dir).map_err(io_failure)?;
+            // Before the file, so the parts it will need are known while it is still arriving.
+            image_models::record_family(dir, &resolved.filename, family.map(|f| f.id))
+                .map_err(io_failure)?;
             let have_main = resolved.size > 0
                 && fs::metadata(dir.join(&resolved.filename))
                     .map(|m| m.len())
@@ -229,8 +242,6 @@ async fn run_download(
                     .await
                     .map_err(download_failure)?;
             }
-            image_models::record_family(dir, &resolved.filename, family.map(|f| f.id))
-                .map_err(io_failure)?;
             if !parts.is_empty() {
                 install(
                     app,
@@ -241,6 +252,7 @@ async fn run_download(
                     parts,
                     resolved.size,
                     total,
+                    cancel,
                 )
                 .await?;
             }
@@ -268,6 +280,7 @@ async fn install(
     files: &[ModelFile],
     origin: u64,
     total: u64,
+    cancel: &Cancel,
 ) -> Result<(), Value> {
     // Bytes finished before the file in flight, shared with the fetch that reports that file.
     let done = Arc::new(AtomicU64::new(origin));
@@ -278,6 +291,7 @@ async fn install(
     let result = image_models::install_files(
         files,
         dir,
+        cancel,
         |request| {
             let base = fetch_done.load(Ordering::SeqCst);
             fetch_file(app, downloader, request, reference, model_id, base, total)
@@ -329,13 +343,12 @@ async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
     let dir = image_dir(&engines);
-    let running = RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&id)
-        .cloned();
+    let running = locked(&RUNNING).get(&id).cloned();
     let names: Vec<String> = match running {
-        Some(names) => names,
+        Some(running) => {
+            running.cancel.cancel();
+            running.staged
+        }
         None => match image_models::catalogue_entry(&id) {
             Some(entry) => entry
                 .files
@@ -357,7 +370,7 @@ async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     Ok(json!({ "success": true }))
 }
 
-/// Deletes a catalogue model's files, or one `file:` model, and forgets the family recorded for it.
+/// Deletes a model of the catalogue or a `file:` one, with the shared parts nothing else needs.
 async fn delete_model(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
@@ -365,23 +378,15 @@ async fn delete_model(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     if engines.sd.loaded_model().as_deref() == Some(id.as_str()) {
         engines.sd.stop().await;
     }
-    let names: Vec<String> = if let Some(entry) = image_models::catalogue_entry(&id) {
-        entry.files.iter().map(|f| f.filename.to_owned()).collect()
-    } else if let Some(name) = id
-        .strip_prefix("file:")
-        .and_then(|name| Path::new(name).file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-    {
-        image_models::record_family(&dir, &name, None)
-            .map_err(|e| IpcError::Failed(e.to_string()))?;
-        vec![name]
-    } else {
-        return Ok(json!({ "success": false, "error": "Unknown image model" }));
-    };
-    for name in names {
-        let _ = fs::remove_file(dir.join(name));
+    let in_flight: Vec<String> = locked(&RUNNING)
+        .values()
+        .flat_map(|running| running.staged.clone())
+        .collect();
+    match image_models::delete_image_model(&dir, &id, &in_flight) {
+        Ok(true) => Ok(json!({ "success": true })),
+        Ok(false) => Ok(json!({ "success": false, "error": "Unknown image model" })),
+        Err(error) => Ok(io_failure(error)),
     }
-    Ok(json!({ "success": true }))
 }
 
 /// A failed result in the renderer's shape.
