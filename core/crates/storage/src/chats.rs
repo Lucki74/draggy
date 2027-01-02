@@ -1,6 +1,7 @@
 //! Chats and their messages: saving and loading, summaries, deletes, import and full-text search.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::Path;
 
 use rusqlite::types::Value as SqlValue;
@@ -197,12 +198,15 @@ impl Storage {
         })
     }
 
+    /// Every chat with its messages, to be read and never saved: an attachment that cannot be read is empty here.
     pub fn load_chats(&self) -> Result<Vec<Chat>, StorageError> {
         let conn = self.lock()?;
         let mut chats = Vec::new();
         for row in chat_rows(&conn, None)? {
             let id = row.id.clone();
-            match hydrate(&conn, row, |file| read_blob(&self.blob_dir, &file.hash)) {
+            match hydrate(&conn, row, |file| {
+                Ok(read_blob(&self.blob_dir, &file.hash).unwrap_or_default())
+            }) {
                 Ok(chat) => chats.push(chat),
                 // One chat that cannot be read must not hide the others.
                 Err(error) => {
@@ -242,7 +246,7 @@ impl Storage {
             .transpose()
     }
 
-    /// A chat to show at once: the content of large attachments is left empty.
+    /// A chat to show at once: the content of large attachments, and of any that cannot be read now, is left empty.
     /// The flag says whether any was. Such a copy must never be saved.
     pub fn load_chat_preview(&self, id: &str) -> Result<Option<(Chat, bool)>, StorageError> {
         let conn = self.lock()?;
@@ -253,9 +257,12 @@ impl Storage {
         let chat = hydrate(&conn, row, |file| {
             if file.bytes > PREVIEW_ATTACHMENT_BYTES {
                 left_out = true;
-                return String::new();
+                return Ok(String::new());
             }
-            read_blob(&self.blob_dir, &file.hash)
+            Ok(read_blob(&self.blob_dir, &file.hash).unwrap_or_else(|_| {
+                left_out = true;
+                String::new()
+            }))
         })?;
         Ok(Some((chat, left_out)))
     }
@@ -803,20 +810,26 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRo
 fn hydrate(
     conn: &Connection,
     row: ChatRow,
-    mut content: impl FnMut(&StoredAttachment) -> String,
+    mut content: impl FnMut(&StoredAttachment) -> io::Result<String>,
 ) -> Result<Chat, StorageError> {
     let stored = chat_messages(conn, row.id.as_deref(), read_message)?;
     let mut messages = Vec::with_capacity(stored.len());
     for (row_id, mut message) in stored {
         message.attachments = attachment_rows(conn, row_id)?
             .into_iter()
-            .map(|file| Attachment {
-                content: content(&file),
-                name: file.name,
-                kind: file.kind,
-                ..Attachment::default()
+            .map(|file| match content(&file) {
+                Ok(content) => Ok(Attachment {
+                    content,
+                    name: file.name,
+                    kind: file.kind,
+                    ..Attachment::default()
+                }),
+                Err(error) => Err(StorageError::AttachmentUnread {
+                    name: file.name,
+                    error,
+                }),
             })
-            .collect();
+            .collect::<Result<_, StorageError>>()?;
         messages.push(message);
     }
 

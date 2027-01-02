@@ -2680,6 +2680,8 @@ declare global {
           name: string,
           bytes: Uint8Array,
         ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
+        /** Names the videos that only unsent messages hold, so deleting a chat does not remove them. */
+        keep: (hashes: string[]) => Promise<VideoReply<object>>;
         index: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         indexStatus: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         getIndex: (hash: string) => Promise<VideoReply<{ index: VideoIndex | null }>>;

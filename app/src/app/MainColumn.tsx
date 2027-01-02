@@ -12,6 +12,7 @@ import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";
 import DownloadBar from "../onboarding/DownloadBar";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
+import type { ChatPreview } from "./chatLoading";
 import type { AppMode } from "./modes";
 import type { ViewMode } from "./AppShell";
 import type {
@@ -19,7 +20,6 @@ import type {
     ApprovalAnswer,
     Attachment,
     ChatSession,
-    Message,
     GitStatus,
     InstalledSkill,
     PermissionMode,
@@ -44,7 +44,7 @@ export interface MainColumnProps {
     currentChatId: string | null;
     currentSession?: ChatSession;
     /** Messages to show until those of the chat are read. */
-    preview?: Message[];
+    preview?: ChatPreview;
     openedAt: number;
     turnModel: string;
     skills: InstalledSkill[];
@@ -229,7 +229,7 @@ export function MainColumn({
                                     isGenerating: false,
                                 }
                             }
-                            preview={preview}
+                            preview={preview?.messages}
                             onSendMessage={onSendMessage}
                             agentErrors={agentErrors}
                             notice={chatNotice}
@@ -255,7 +255,7 @@ export function MainColumn({
                             onNewChat={onNewChat}
                             surface={mode}
                             skills={skills}
-                            unavailable={arrivingModel ? t("onbStillDownloading") : undefined}
+                            unavailable={preview?.problem ? t("composerChatUnread") : arrivingModel ? t("onbStillDownloading") : undefined}
                             seedDraft={mode === "chat" ? seedPrompt : undefined}
                             onSeedUsed={onSeedUsed}
                             settings={effectiveSettings}

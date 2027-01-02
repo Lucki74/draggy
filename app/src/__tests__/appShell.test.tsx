@@ -681,3 +681,94 @@ describe("the agent runtime the window loads with", () => {
     expect(runAgentTurn).not.toHaveBeenCalled();
   });
 });
+
+describe("a chat with an attachment that cannot be read", () => {
+  const reason = 'The attachment "photo.png" could not be read: Permission denied (os error 13)';
+  const messages = (picture: string) => [
+    { id: "m1", role: "user", content: "What is on this photo?", attachments: [{ name: "photo.png", type: "image/png", content: picture }] },
+    { id: "m2", role: "assistant", content: "A lighthouse at dusk." },
+  ];
+  const stored = { id: "c1", title: "Lighthouse", updatedAt: 1, isGenerating: false };
+  let readable = false;
+  const saves = vi.fn(async () => ({ success: true }));
+
+  beforeEach(() => {
+    readable = false;
+    saves.mockClear();
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearFakeDraggyApi();
+    localStorage.clear();
+  });
+
+  it("can be read, says which one and why, and goes on once it reads", async () => {
+    const api = installFakeDraggyApi();
+    Object.assign((window as unknown as { draggy: { db: object } }).draggy.db, {
+      loadChats: async () => ({ success: true, chats: [{ ...stored, messages: null, messageCount: 2 }] }),
+      loadChat: async (_id: string, preview: boolean) =>
+        preview || readable
+          ? { success: true, chat: { ...stored, messages: messages(readable ? "data:image/png;base64,iVBORw0K" : "") }, attachmentsLeftOut: !readable }
+          : { success: false, error: reason },
+      saveChat: saves,
+      saveMessages: saves,
+    });
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" }, FIRST_LOAD);
+    act(() => api.notifyOpen.emit("c1"));
+
+    const line = (await screen.findByText(new RegExp("photo.png.*Permission denied"), undefined, FIRST_LOAD)).closest('[role="status"]') as HTMLElement;
+    expect(screen.getByText("A lighthouse at dusk.")).toBeTruthy();
+    expect(screen.getByText("What is on this photo?")).toBeTruthy();
+
+    // What is typed stays in the field and nothing is sent or saved.
+    const composer = document.querySelector("form textarea") as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "And where is it?" } });
+    await act(async () => void fireEvent.submit(composer.closest("form") as HTMLFormElement));
+    expect(composer.value).toBe("And where is it?");
+    const send = () => screen.getByRole("button", { name: translations.en.send }) as HTMLButtonElement;
+    expect([send().disabled, send().title]).toEqual([true, translations.en.composerChatUnread]);
+    expect(saves).not.toHaveBeenCalled();
+
+    readable = true;
+    await act(async () => within(line).getByRole("button", { name: translations.en.retry }).click());
+    await waitFor(() => expect(screen.queryByText(new RegExp("Permission denied"))).toBeNull(), FIRST_LOAD);
+    expect(screen.getByText("A lighthouse at dusk.")).toBeTruthy();
+    expect(send().disabled).toBe(false);
+    expect(composer.value).toBe("And where is it?");
+  });
+
+  it("gives back a message sent before that was known, with its files", async () => {
+    const api = installFakeDraggyApi();
+    let fail = () => {};
+    const read = new Promise<void>((resolve) => (fail = resolve));
+    Object.assign((window as unknown as { draggy: { db: object } }).draggy.db, {
+      loadChats: async () => ({ success: true, chats: [{ ...stored, messages: null, messageCount: 2 }] }),
+      loadChat: async (_id: string, preview: boolean) => {
+        if (preview) return { success: true, chat: { ...stored, messages: messages("") }, attachmentsLeftOut: true };
+        await read;
+        return { success: false, error: reason };
+      },
+    });
+    render(<App />);
+    await screen.findByRole("radio", { name: "Chat" }, FIRST_LOAD);
+    act(() => api.notifyOpen.emit("c1"));
+    await screen.findByText("A lighthouse at dusk.", undefined, FIRST_LOAD);
+
+    const composer = () => document.querySelector("form textarea") as HTMLTextAreaElement;
+    const picker = document.querySelector('form input[type="file"]') as HTMLInputElement;
+    fireEvent.change(picker, { target: { files: [new File(["52.1 N"], "place.txt", { type: "text/plain" })] } });
+    await screen.findByText("place.txt");
+    fireEvent.change(composer(), { target: { value: "And where is it?" } });
+    await act(async () => void fireEvent.submit(composer().closest("form") as HTMLFormElement));
+    expect(composer().value).toBe("");
+    expect(screen.queryByText("place.txt")).toBeNull();
+    fireEvent.change(composer(), { target: { value: "Thanks" } });
+
+    await act(async () => fail());
+    await waitFor(() => expect(composer().value).toBe("And where is it?\nThanks"), FIRST_LOAD);
+    expect(screen.getByText("place.txt")).toBeTruthy();
+  });
+});

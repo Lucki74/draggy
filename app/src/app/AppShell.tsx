@@ -28,8 +28,9 @@ import { setUiLanguage, useTranslator } from "../i18n";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
-import { draftKeyFor, forgetDraft, updateDraft } from "../chat/composerDrafts";
+import { draftKeyFor, forgetDraft, returnToDraft, updateDraft } from "../chat/composerDrafts";
 import { focusChatBox } from "../chat/typeAnywhere";
+import { useUnsentVideos } from "../chat/unsentVideos";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
@@ -109,6 +110,7 @@ import { provideFileLinkOpener } from "../platform/stayInApp";
 import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
+import { ChatUnreadBanner } from "../chat/ChatUnreadBanner";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
 import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace, QueuedMessage } from "../types";
 import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView, viewOf } from "../chat/transcriptView";
@@ -873,6 +875,15 @@ export default function AppShell({
     }
   }, [currentChatId, runs, store]);
 
+  /** Hands a typed message on. It comes back to the message box when its chat turns out to be unreadable. */
+  const sendTyped = (chatId: string, text: string, files: Attachment[] | undefined, send: () => void) => {
+    const unread = store.getSession(chatId)?.unloaded;
+    send();
+    // The same read the message waits for.
+    if (unread) void store.loadChat(chatId).then((chat) => chat ?? returnToDraft(chatId, text, files));
+  };
+
+  useUnsentVideos(runs.queues);
   const measureConversation = runs.measure;
   const queueChatId = currentChatId ?? null;
   const composerQueue: ComposerQueue | undefined = queueChatId
@@ -882,11 +893,15 @@ export default function AppShell({
         queue: runs.queues[queueChatId] ?? [],
         pendingSteers: runs.pendingSteers[queueChatId] ?? [],
         enqueue: (content, attachments, typedText) =>
-          withAgent(typedText, (agent) => runs.enqueue(queueChatId, content, attachments, typedText, agent)),
-        steer: (content) => runs.steer(queueChatId, content),
+          withAgent(typedText, (agent) =>
+            sendTyped(queueChatId, typedText ?? content, attachments, () => runs.enqueue(queueChatId, content, attachments, typedText, agent)),
+          ),
+        steer: (content) => sendTyped(queueChatId, content, undefined, () => runs.steer(queueChatId, content)),
         unsteer: (index) => runs.unsteer(queueChatId, index),
         sendNow: (content, attachments, typedText) =>
-          withAgent(typedText, (agent) => runs.sendNow(queueChatId, content, attachments, typedText, agent)),
+          withAgent(typedText, (agent) =>
+            sendTyped(queueChatId, typedText ?? content, attachments, () => runs.sendNow(queueChatId, content, attachments, typedText, agent)),
+          ),
         editQueued: (id, content, typedText) => withAgent(typedText, (agent) => runs.editQueued(queueChatId, id, content, typedText, agent)),
         removeQueued: (id) => runs.removeQueued(queueChatId, id),
         onCleared: (cleared) => {
@@ -919,7 +934,10 @@ export default function AppShell({
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
   // A chat that holds an interrupted research run offers to resume it, unless a turn is already running there.
   const chatResumable = currentChatId && !runs.running.includes(currentChatId) ? interrupted.runs.find((run) => run.chatId === currentChatId) : undefined;
-  const chatNotice = chatResumable ? (
+  const preview = currentChatId ? store.previews.get(currentChatId) : undefined;
+  const chatNotice = currentChatId && preview?.problem ? (
+    <ChatUnreadBanner reason={preview.problem} onRetry={() => void store.showChat(currentChatId)} t={t} />
+  ) : chatResumable ? (
     <ResearchResumeBanner run={chatResumable} onResume={() => resumeResearchRun(chatResumable)} onDiscard={() => interrupted.discard(chatResumable.id)} t={t} />
   ) : undefined;
   useVmBoot({
@@ -1989,7 +2007,7 @@ export default function AppShell({
           canvasPath={canvasPath}
           currentChatId={currentChatId}
           currentSession={currentSession}
-          preview={currentChatId ? store.previews.get(currentChatId) : undefined}
+          preview={preview}
           openedAt={openedAt}
           turnModel={turnModel}
           skills={skills}
@@ -2006,7 +2024,9 @@ export default function AppShell({
           chatNotice={chatNotice}
           onSendMessage={(content, attachments, typedText) => {
             const chatId = currentChatId!;
-            withAgent(typedText, (agent) => runs.send(chatId, content, attachments, typedText, agent));
+            withAgent(typedText, (agent) =>
+              sendTyped(chatId, typedText ?? content, attachments, () => runs.send(chatId, content, attachments, typedText, agent)),
+            );
           }}
           onRegenerateChat={onRegenerateChat}
           onSwitchVersionChat={onSwitchVersionChat}

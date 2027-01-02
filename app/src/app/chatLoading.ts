@@ -15,14 +15,20 @@ const DRAW_MS = 100;
 export interface ChatLoading {
   /** The chat with its messages, read from disk when they are only there. Undefined when it is gone or could not be read. */
   loadChat: (chatId: string) => Promise<ChatSession | undefined>;
-  /** The same for a chat on its way to the screen: `previews` has its messages while large attachments are read. */
+  /** The same for a chat on its way to the screen: `previews` has its messages until the attachments are read. */
   showChat: (chatId: string) => Promise<ChatSession | undefined>;
   /** Keeps a chat's messages in memory until the returned function is called. */
   holdChat: (chatId: string) => () => void;
   /** Marks a chat as just used, so its messages leave memory last. */
   touchChat: (chatId: string) => void;
-  /** Messages to show for a chat whose large attachments are still being read. They are kept out of the sessions so nothing saves them. */
-  previews: ReadonlyMap<string, Message[]>;
+  /** Chats shown before they are read whole, or that cannot be. They are kept out of the sessions so nothing saves them. */
+  previews: ReadonlyMap<string, ChatPreview>;
+}
+
+export interface ChatPreview {
+  messages: Message[];
+  /** Why the rest could not be read, once that failed. */
+  problem?: string;
 }
 
 const untilDrawn = () =>
@@ -48,10 +54,12 @@ export function useChatLoading(
   onNotRead: (reason: string) => void,
 ): ChatLoading {
   const reads = useRef(new Map<string, Promise<ChatSession | undefined>>());
+  /** Chats being read that something other than the screen waits for. */
+  const awaited = useRef(new Set<string>());
   const holds = useRef(new Map<string, number>());
   /** The chats used since the window opened whose messages may be in memory, latest first. */
   const used = useRef<string[]>([]);
-  const [previews, setPreviews] = useState<ReadonlyMap<string, Message[]>>(new Map());
+  const [previews, setPreviews] = useState<ReadonlyMap<string, ChatPreview>>(new Map());
 
   const unloadOldest = useCallback(() => {
     if (used.current.length <= RECENT_CHATS || storageBackend().kind !== "sqlite") return;
@@ -78,14 +86,17 @@ export function useChatLoading(
       const find = () => sessionsRef.current.find((session) => session.id === chatId);
       const known = find();
       if (!known?.unloaded) return Promise.resolve(known);
+      if (!shown) awaited.current.add(chatId);
       const underWay = reads.current.get(chatId);
       if (underWay) return underWay;
 
+      let previewed = false;
       const readStored = async () => {
         if (!shown) return loadStoredSession(chatId);
         const preview = await loadStoredPreview(chatId);
         if (!preview || preview.whole) return preview?.session;
-        setPreviews((before) => new Map(before).set(chatId, preview.session.messages));
+        previewed = true;
+        setPreviews((before) => new Map(before).set(chatId, { ...before.get(chatId), messages: preview.session.messages }));
         await untilDrawn();
         return loadStoredSession(chatId);
       };
@@ -104,16 +115,30 @@ export function useChatLoading(
         unloadOldest();
         return loaded;
       };
+      const dropPreview = () =>
+        setPreviews((before) => (before.has(chatId) ? new Map([...before].filter(([id]) => id !== chatId)) : before));
       const reading = read()
+        .then((loaded) => {
+          dropPreview();
+          return loaded;
+        })
         .catch((error: unknown) => {
           const reason = error instanceof Error ? error.message : String(error);
           logRendererEvent("storage", "ERROR", "chat not read", { reason, sessionId: chatId });
-          if (find()) onNotRead(reason);
+          if (!find()) dropPreview();
+          else {
+            // What was read stays on screen with the reason.
+            setPreviews((before) => {
+              const shownNow = before.get(chatId);
+              return shownNow ? new Map(before).set(chatId, { ...shownNow, problem: reason }) : before;
+            });
+            if (!previewed || awaited.current.has(chatId)) onNotRead(reason);
+          }
           return undefined;
         })
         .finally(() => {
           reads.current.delete(chatId);
-          setPreviews((before) => (before.has(chatId) ? new Map([...before].filter(([id]) => id !== chatId)) : before));
+          awaited.current.delete(chatId);
         });
       reads.current.set(chatId, reading);
       return reading;

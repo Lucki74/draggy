@@ -33,6 +33,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "video:pick" => pick);
     register!(registry, "video:import" => import);
     register!(registry, "video:import-bytes" => import_bytes);
+    register!(registry, "video:keep" => keep);
     register!(registry, "video:index" => start_index);
     register!(registry, "video:index-status" => index_status);
     register!(registry, "video:get-index" => get_index);
@@ -433,6 +434,23 @@ async fn import_bytes(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     };
     let meta = draggy_media::probe(&paths, &file).await;
     Ok(finish_import(hash, size, &name, meta))
+}
+
+/// The window names the videos that only its unsent messages hold, so no delete takes them for unused.
+async fn keep(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let hashes = request(&args).get("hashes").cloned().unwrap_or_default();
+    let Ok(hashes) = serde_json::from_value::<Vec<String>>(hashes) else {
+        return Ok(failed("E_BAD_ARGS", "No list of videos."));
+    };
+    let storage = match storage(&app) {
+        Ok(storage) => storage,
+        Err(refused) => return Ok(refused),
+    };
+    let kept = super::storage::blocking(move || storage.keep_videos(&hashes)).await?;
+    Ok(match kept {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => failed("E_KEEP", &error.to_string()),
+    })
 }
 
 /// Ready when a current index is stored; otherwise whatever the job table says, or pending.

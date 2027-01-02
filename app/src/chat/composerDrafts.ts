@@ -80,6 +80,9 @@ function savePastes(key: string, files: Attachment[]): void {
   }
 }
 
+/** The files attached to all drafts together. */
+export const draftFiles = (): Attachment[] => [...drafts.values()].flatMap((draft) => draft.files);
+
 export function readDraft(key: string): Draft {
   let draft = drafts.get(key);
   if (!draft) {
@@ -133,6 +136,15 @@ export function forgetDraft(chatId: string): void {
 }
 
 export const draftForgotten = (chatId: string): boolean => deletedChats.has(chatId);
+
+/** Puts a message that could not be sent back into its chat's draft, ahead of what was typed since. */
+export function returnToDraft(chatId: string, text: string, files: Attachment[] = []): void {
+  if (draftForgotten(chatId)) return;
+  updateDraft(draftKeyOfChat(chatId), (draft) => ({
+    text: draft.text.trim() ? `${text}\n${draft.text}` : text,
+    files: [...files, ...draft.files],
+  }));
+}
 
 /** Text that is safely stored need not stay in memory. Attachments have no other place. */
 function releaseDraft(key: string): void {
