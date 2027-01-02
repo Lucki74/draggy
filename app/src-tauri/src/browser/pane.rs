@@ -65,6 +65,16 @@ pub struct Turn {
     number: f64,
 }
 
+/// The last messages that were followed. `gone` holds the pages before this one: the window loaded again since, so
+/// what they still say is over. Their names are times, which a clock that was set back puts in no order.
+#[derive(Debug, Default)]
+struct Turns {
+    page: Option<f64>,
+    gone: Vec<f64>,
+    visible: f64,
+    bounds: f64,
+}
+
 impl Turn {
     pub fn read(raw: Option<&Value>) -> Option<Self> {
         let raw = raw?;
@@ -73,14 +83,27 @@ impl Turn {
             number: raw.get("number")?.as_f64()?,
         })
     }
+}
 
-    /// Takes the place of `last` unless it is older. A window that loaded again counts from the start.
-    fn takes(turn: Option<Self>, last: &mut Option<Self>) -> bool {
-        let Some(turn) = turn else { return true };
-        if last.is_some_and(|last| last.page == turn.page && last.number >= turn.number) {
+impl Turns {
+    /// Whether this message is newer than the last one of its kind, which it then replaces. A window that loaded again
+    /// counts from the start.
+    fn takes(&mut self, turn: Option<Turn>, last: fn(&mut Self) -> &mut f64) -> bool {
+        let Some(Turn { page, number }) = turn else {
+            return true;
+        };
+        if self.gone.contains(&page) {
             return false;
         }
-        *last = Some(turn);
+        if self.page != Some(page) {
+            self.gone.extend(self.page.replace(page));
+            (self.visible, self.bounds) = (0.0, 0.0);
+        }
+        let last = last(self);
+        if *last >= number {
+            return false;
+        }
+        *last = number;
         true
     }
 }
@@ -219,8 +242,7 @@ pub struct OwnedTabs<T> {
     user: Tabs<T>,
     agent: Tabs<T>,
     showing: TabOwner,
-    visible_turn: Option<Turn>,
-    bounds_turn: Option<Turn>,
+    turns: Turns,
 }
 
 impl<T> Default for OwnedTabs<T> {
@@ -229,8 +251,7 @@ impl<T> Default for OwnedTabs<T> {
             user: Tabs::default(),
             agent: Tabs::default(),
             showing: TabOwner::User,
-            visible_turn: None,
-            bounds_turn: None,
+            turns: Turns::default(),
         }
     }
 }
@@ -255,7 +276,7 @@ impl<T> OwnedTabs<T> {
     }
 
     pub fn set_visible(&mut self, on: bool, turn: Option<Turn>) {
-        if !Turn::takes(turn, &mut self.visible_turn) {
+        if !self.turns.takes(turn, |last| &mut last.visible) {
             return;
         }
         self.user.set_visible(on);
@@ -263,7 +284,7 @@ impl<T> OwnedTabs<T> {
     }
 
     pub fn set_bounds(&mut self, bounds: Bounds, turn: Option<Turn>) {
-        if !Turn::takes(turn, &mut self.bounds_turn) {
+        if !self.turns.takes(turn, |last| &mut last.bounds) {
             return;
         }
         self.user.set_bounds(bounds);
@@ -555,5 +576,25 @@ mod tests {
         tabs.set_visible(false, turn(1.0, 41.0));
         tabs.set_visible(true, turn(2.0, 1.0));
         assert!(tabs.shown(TabOwner::User));
+    }
+
+    #[test]
+    fn what_the_page_before_a_reload_still_says_is_dropped() {
+        // The clock may have been set back in between, so the newer page can have the lower name.
+        for (before, after) in [(1.0, 2.0), (2.0, 1.0)] {
+            let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+            tabs.of_mut(TabOwner::User).open("a").unwrap();
+            tabs.set_visible(true, turn(before, 7.0));
+            tabs.set_bounds(rect(), turn(after, 1.0));
+            let old = Bounds {
+                width: 1.0,
+                ..rect()
+            };
+            tabs.set_visible(false, turn(before, 8.0));
+            tabs.set_bounds(old, turn(before, 9.0));
+            assert_eq!(tabs.layout(), [(&"a", Some(rect()))]);
+            tabs.set_visible(false, turn(after, 2.0));
+            assert!(!tabs.shown(TabOwner::User));
+        }
     }
 }
