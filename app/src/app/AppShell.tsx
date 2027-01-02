@@ -21,11 +21,8 @@ import { useUnfinished, whileUnfinished } from "../reload/unfinished";
 import { SETTINGS_GROUPS, type OpenSettings, type SettingsTab } from "../settings/pages";
 import { OLD_PLACES, wordsFor } from "../settings/searchWords";
 import { ConfirmDialog } from "../settings/Controls";
-import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
 import { planProgress, type PlanItem } from "../plan/plan";
-import { loadProjectMemory } from "../project/load";
-import { MEMORY_NAMES } from "../project/memory";
-import { draftProjectMemory } from "../project/scan";
+import { initProjectMemory, type InitializedMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
 import { ProjectRulesContext } from "../chat/projectRulesContext";
 import { AnswerQuestionContext } from "../chat/questionContext";
@@ -601,46 +598,21 @@ export default function AppShell({
     [runs, store],
   );
 
-  const [memoryDraft, setMemoryDraft] = useState<{ tabs: MemoryTab[] } | null>(null);
-
-  // /init drafts the instructions file. Memories live in Settings, Memory.
-  const memoryTabsFor = useCallback(
-    async (workspace: Workspace, rootPath: string, drafted = "") => {
-      const existing = await loadProjectMemory(workspace.id, rootPath);
-      const path = existing?.path ?? MEMORY_NAMES[0];
-
-      const instructions: MemoryTab = {
-        id: "instructions",
-        label: t("projectMemory"),
-        path,
-        initial: existing?.text ? (drafted ? `${existing.text}\n\n${drafted}` : existing.text) : drafted,
-        unsaved: Boolean(drafted),
-        onSave: async (text) => {
-          const result = await window.draggy?.files?.write(workspace.id, path, text);
-          if (result?.success) return null;
-          const message = result?.error || t("undoFailed");
-          store.setStorageWarning(message);
-          return message;
-        },
-      };
-
-      return [instructions];
-    },
-    [store, t],
-  );
-
   const openMemorySettings = useCallback(() => openSettings("memory"), [openSettings]);
 
-  const draftProject = useCallback(async () => {
-    if (!active.rootPath) return;
+  const [initNotice, setInitNotice] = useState<(InitializedMemory & { project: Workspace }) | null>(null);
+  const closeInitNotice = useCallback(() => setInitNotice(null), []);
 
-    const drafted = await draftProjectMemory(
-      active.id,
-      active.rootPath,
-      workspaceLabel(active, t),
-    );
-    setMemoryDraft({ tabs: await memoryTabsFor(active, active.rootPath, drafted) });
-  }, [active, memoryTabsFor, t]);
+  // The project may no longer be the open one when this ends, so the notice keeps which one it was.
+  const initProject = useCallback(async () => {
+    if (!active.rootPath) return;
+    setInitNotice(null);
+
+    const answer = await initProjectMemory(active.id, active.rootPath, workspaceLabel(active, t));
+    if (answer.success) return setInitNotice({ ...answer, project: active });
+    const reason = backendError(answer.error);
+    store.setStorageWarning(t("initNotWritten").replace("{name}", answer.name).replace("{reason}", () => reason).trim());
+  }, [active, store, t]);
 
   const handleRevert = useCallback(
     async (checkpointId: number) => {
@@ -1641,6 +1613,15 @@ export default function AppShell({
   // Task events reach the chip and the Tasks tab from the first command on.
   useEffect(() => watchTasks(), []);
 
+  const openInitFile = () => {
+    if (!initNotice) return;
+    setInitNotice(null);
+    // The file pane only shows files of the open project.
+    if (initNotice.project.id !== active.id) return void openOutside(initNotice.path, initNotice.project.id);
+    setViewMode("chat");
+    handleOpenFile(initNotice.path);
+  };
+
   // Ctrl+Alt+B sends the command the agent is running to the background.
   useEffect(() => {
     const handleBackground = (e: KeyboardEvent) => {
@@ -2033,14 +2014,6 @@ export default function AppShell({
           />
         )}
 
-        {memoryDraft && (
-          <MemoryEditor
-            tabs={memoryDraft.tabs}
-            t={t}
-            onClose={() => setMemoryDraft(null)}
-          />
-        )}
-
         {removingProjectId && (
           <ConfirmDialog
             title={t("removeProject")}
@@ -2077,6 +2050,16 @@ export default function AppShell({
               setFinishedChatId(null);
             },
           }}
+        />
+
+        {/* It waits for the finished and view notices, which take the same place. */}
+        <Toast
+          open={Boolean(initNotice) && !finishedChatId && !viewToast}
+          onClose={closeInitNotice}
+          duration={8000}
+          title={initNotice ? t(initNotice.created ? "initWritten" : "initExists").replace("{name}", initNotice.name) : undefined}
+          description={<span className="wrap-anywhere">{initNotice?.project.rootPath}</span>}
+          action={{ label: t("openFile"), onClick: openInitFile }}
         />
 
         <Toast
@@ -2313,7 +2296,7 @@ export default function AppShell({
           onContinueGeneration={() => runs.continueGeneration(currentChatId!)}
           onApproval={runs.answerApproval}
           onRevert={handleRevert}
-          onInitProject={draftProject}
+          onInitProject={initProject}
           onCompact={() => whileUnfinished("reply", runs.compact(currentChatId!))}
           composerQueue={composerQueue}
           onOpenUsage={handleOpenUsage}
