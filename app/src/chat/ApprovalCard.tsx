@@ -168,7 +168,7 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
   const careful = Boolean(outside || approval.concern || approval.sandbox || approval.tool === "run_as_admin");
 
   const digit = (n: number) => (
-    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60 [[data-digits-write]_&]:invisible">
+    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60 [[data-digits-write]_&]:hidden">
       {n}
     </span>
   );
