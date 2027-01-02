@@ -28,10 +28,9 @@ T3 Code (https://github.com/pingdotgg/t3code), MIT.
 Copyright (c) 2026 T3 Tools Inc.
 Its license is in core/crates/providers/src/account/LICENSE-t3code.
 
-Full license texts for every dependency the app ships are in
-THIRD-PARTY-LICENSES-main.txt (main process) and
-THIRD-PARTY-LICENSES-renderer.txt (renderer bundle), both in the app's
-dist folder.
+The licenses of the npm packages the app ships are in
+THIRD-PARTY-LICENSES-main.txt and, for what is in the window's bundle,
+THIRD-PARTY-LICENSES-renderer.txt, both in the app's dist folder.
 
 jszip is available under MIT or GPL-3.0-or-later. Draggy uses it under the MIT
 license.
@@ -43,8 +42,10 @@ On Windows and Linux they are FFmpeg n9.1-7-gb19b76de55, the lgpl build from htt
 (release autobuild-2026-11-30-12-45), licensed under the GNU Lesser General Public License version 3 or later.
 On macOS they are FFmpeg 9.1, built from the official source release https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz by
 app/scripts/build-ffmpeg-mac.sh, licensed under the GNU Lesser General Public License version 3 or later.
+The text of that license is in licenses/LGPL-3.0.txt, and that of the GNU General Public License it adds to is in
+licenses/GPL-3.0.txt.
 All three include dav1d (https://code.videolan.org/videolan/dav1d), Copyright (c) 2018-2025 VideoLAN and dav1d authors,
-under the BSD 2-Clause license.
+under the BSD 2-Clause license in licenses/dav1d.txt.
 The Linux AppImage also includes GStreamer's libav plugin 1.24.13 (https://gstreamer.freedesktop.org/src/gst-libav/)
 with the decoders of FFmpeg 7.1.6 (https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz), built from the official sources by
 app/scripts/build-gst-libav-linux.sh. Copyright (c) 2000-2025 the FFmpeg developers and the GStreamer developers. Both are
