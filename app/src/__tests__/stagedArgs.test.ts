@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STAGE_THRESHOLD, splitText, stagedChunks } from "../platform/stagedArgs";
+import { STAGE_THRESHOLD, inTurn, splitText, stagedChunks } from "../platform/stagedArgs";
 
 describe("splitText", () => {
   it("rejoins to the original text", () => {
@@ -32,5 +32,26 @@ describe("stagedChunks", () => {
     expect(chunks).not.toBeNull();
     expect(chunks!.length).toBeGreaterThan(1);
     expect(chunks!.join("")).toBe(json);
+  });
+});
+
+describe("inTurn", () => {
+  it("sends many payloads one after another, past one that failed", async () => {
+    let open = 0;
+    let most = 0;
+    const send = (index: number) =>
+      inTurn(async () => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        open -= 1;
+        if (index === 3) throw new Error("refused");
+        return index;
+      });
+
+    const sent = await Promise.allSettled(Array.from({ length: 12 }, (_, index) => send(index)));
+
+    expect(most).toBe(1);
+    expect(sent.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []))).toEqual([0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 });

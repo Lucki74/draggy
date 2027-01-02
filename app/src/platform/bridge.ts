@@ -6,7 +6,7 @@ import { createDraggyApi } from "./draggyApi";
 import type { IpcLike } from "./draggyApi";
 import { logRendererEvent } from "../logger";
 import { callAsPage } from "./page";
-import { stagedChunks } from "./stagedArgs";
+import { inTurn, stagedChunks } from "./stagedArgs";
 
 type Listener = (event: unknown, value: unknown) => void;
 
@@ -18,9 +18,11 @@ function asError(reason: unknown): Error {
 /** Sends a large argument list as staged chunks, then invokes the channel with their id. */
 async function invokeStaged(channel: string, chunks: string[]): Promise<unknown> {
   const id = crypto.randomUUID();
-  for (let index = 0; index < chunks.length; index += 1) {
-    await callAsPage("ipc_stage", { id, index, total: chunks.length, chunk: chunks[index] });
-  }
+  await inTurn(async () => {
+    for (let index = 0; index < chunks.length; index += 1) {
+      await callAsPage("ipc_stage", { id, index, total: chunks.length, chunk: chunks[index] });
+    }
+  });
   return callAsPage("ipc_invoke", { channel, args: [], stagedId: id });
 }
 
