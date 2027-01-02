@@ -680,15 +680,18 @@ describe("what people already have", () => {
   });
 
   it.each([
-    [words.clearSessions, ["fix"]],
-    [words.clearChats, ["dinner", "outline", "sources"]],
-  ])("%s deletes what its side lists, no more", async (label, gone) => {
+    [words.clearSessions, ["fix"], /every project in Code/],
+    [words.clearChats, ["dinner", "outline", "sources"], /also those in projects/],
+  ])("%s says what its side lists and deletes that, no more", async (label, gone, said) => {
     await openApp();
     await press(screen.getByRole("button", { name: "Settings" }));
     await press(screen.getByRole("button", { name: words.data }));
     const setting = screen.getByText(label).closest("[data-setting]") as HTMLElement;
     await press(within(setting).getByRole("button", { name: words.delete }));
-    await press(within(screen.getByRole("dialog")).getByRole("button", { name: words.delete }));
+    expect(setting.textContent).toMatch(said);
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(said)).toBeTruthy();
+    await press(dialog.getByRole("button", { name: words.delete }));
     await waitFor(() => expect([...deleted].sort()).toEqual(gone));
   });
 });
