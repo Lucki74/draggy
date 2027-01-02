@@ -693,9 +693,9 @@ async fn taken(app: &AppHandle) -> Taken {
     let skills_root = app.state::<AppState>().storage.data_dir().join("skills");
     let mut mcp_ids: HashSet<String> = read_mcp_config(app).await.keys().cloned().collect();
     mcp_ids.extend(
-        draggy_mcp::catalogue::list_catalogue()
-            .into_iter()
-            .map(|entry| entry.id),
+        draggy_mcp::catalogue::catalogue()
+            .iter()
+            .map(|entry| entry.id.clone()),
     );
     Taken {
         skills_root,

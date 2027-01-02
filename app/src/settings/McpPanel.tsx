@@ -361,7 +361,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
               ...(entry.site
                 ? [{ id: "site", label: t("mcpWebsite"), icon: <Icon name="arrow-square-out" size={16} />, onSelect: () => window.open(entry.site, "_blank", "noreferrer") }]
                 : []),
-              ...(entry.source === "registry" || entry.source === "local"
+              ...(entry.source === "registry" || entry.source === "local" || entry.retired
                 ? [
                     { type: "separator" as const, id: "sep" },
                     { id: "delete", label: t("delete"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => setConfirmingDelete(entry) },
@@ -379,6 +379,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                 description={entry.source ? entry.description : localDescription(t, "mcp", entry.id, entry.description)}
                 note={
                   <>
+                    {entry.retired && <p className="mt-1.5 text-[0.75rem] leading-4 text-text-secondary">{t("mcpRetired")}</p>}
                     {entry.caution && <p className="mt-1.5 text-[0.75rem] leading-4 text-warn">{entry.caution}</p>}
                     {problem && (
                       <p role="alert" className="mt-1.5 break-words text-[0.75rem] leading-4 text-danger">
@@ -435,24 +436,32 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                     ))}
 
                     {(entry.env || []).map((variable) => (
-                      <label key={variable.key} className="block">
-                        <span className="text-[0.75rem] font-medium text-text-secondary">
-                          {variable.label}
-                          {!variable.required && ` (${t("optional")})`}
-                        </span>
-                        <input
-                          type={variable.secret ? "password" : "text"}
-                          value={String(current.env[variable.key] || "")}
-                          onChange={(event) => {
-                            void persist(entry.id, {
-                              ...current,
-                              env: { ...current.env, [variable.key]: event.target.value },
-                            });
-                            clearStale();
-                          }}
-                          className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        />
-                      </label>
+                      <div key={variable.key}>
+                        <label className="block">
+                          <span className="text-[0.75rem] font-medium text-text-secondary">
+                            {variable.label}
+                            {!variable.required && ` (${t("optional")})`}
+                          </span>
+                          <input
+                            aria-describedby={variable.hint && `${entry.id}-${variable.key}-hint`}
+                            type={variable.secret ? "password" : "text"}
+                            value={String(current.env[variable.key] || "")}
+                            onChange={(event) => {
+                              void persist(entry.id, {
+                                ...current,
+                                env: { ...current.env, [variable.key]: event.target.value },
+                              });
+                              clearStale();
+                            }}
+                            className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                          />
+                        </label>
+                        {variable.hint && (
+                          <p id={`${entry.id}-${variable.key}-hint`} className="mt-1 text-[0.75rem] leading-4 text-text-secondary">
+                            {localDescription(t, "mcp", `${entry.id}.${variable.key}`, variable.hint)}
+                          </p>
+                        )}
+                      </div>
                     ))}
                   </div>
                 )}

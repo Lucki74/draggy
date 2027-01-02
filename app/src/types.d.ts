@@ -1411,6 +1411,8 @@ export interface McpRequirement {
   required?: boolean;
   placeholder?: string;
   multiple?: boolean;
+  /** What to enter and where it comes from, shown under the field. */
+  hint?: string;
 }
 
 export interface McpCatalogueEntry {
@@ -1428,6 +1430,8 @@ export interface McpCatalogueEntry {
   /** Shown next to the switch when a server can do something irreversible. */
   caution?: string;
   source?: "registry" | "local";
+  /** No longer offered. Listed only for someone who set it up, who can run it and delete it. */
+  retired?: boolean;
   /** The program a local server runs, shown in place of a package. */
   command?: string;
 }

@@ -88,10 +88,15 @@ async fn enabled_ids(app: &AppHandle) -> Vec<String> {
     config::enabled_ids(&record, &config)
 }
 
-/// The config entry with the keystore's secrets merged in, read as the core's server config.
+/// The config entry with the keystore's secrets merged in, each value under the name its server reads now.
+fn full_entry(app: &AppHandle, id: &str, entry: &Value) -> Value {
+    config::with_secrets(entry, &mcp::owner_fields(app, id), |env| {
+        catalogue::renamed_fields(id, env)
+    })
+}
+
 fn server_config(app: &AppHandle, id: &str, entry: &Value) -> ServerConfig {
-    let merged = config::with_secrets(entry, &mcp::owner_fields(app, id));
-    serde_json::from_value(merged).unwrap_or_default()
+    serde_json::from_value(full_entry(app, id, entry)).unwrap_or_default()
 }
 
 async fn broadcast(app: &AppHandle) {
@@ -104,9 +109,14 @@ fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, IpcError> {
 }
 
 async fn catalogue_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let shipped = catalogue::list_catalogue();
-    let ids: Vec<String> = shipped.iter().map(|entry| entry.id.clone()).collect();
     let config = read_object(&app, CONFIG_KEY).await;
+    let mut shipped = catalogue::list_catalogue();
+    shipped.extend(
+        catalogue::list_retired()
+            .into_iter()
+            .filter(|entry| config.contains_key(&entry.id)),
+    );
+    let ids: Vec<String> = shipped.iter().map(|entry| entry.id.clone()).collect();
     let mut servers = Vec::with_capacity(shipped.len());
     for entry in &shipped {
         servers.push(to_value(entry)?);
@@ -119,8 +129,7 @@ async fn config_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
     let stored = read_object(&app, CONFIG_KEY).await;
     let mut out = Map::new();
     for (id, entry) in &stored {
-        let merged = config::with_secrets(entry, &mcp::owner_fields(&app, id));
-        out.insert(id.clone(), merged);
+        out.insert(id.clone(), full_entry(&app, id, entry));
     }
     Ok(json!({ "success": true, "config": out }))
 }
@@ -163,6 +172,15 @@ async fn forget(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     }
     mcp::forget_owner(&app, &id);
     host(&app).sign_out(&id).await;
+    // Left in the list, a deleted server would be started again at the next launch.
+    let ids = enabled_ids(&app).await;
+    if ids.contains(&id) {
+        let record = json!({ config::DEFAULT_WORKSPACE: config::with_enabled(ids, &id, false) });
+        let saved = record.as_object().cloned().unwrap_or_default();
+        if !write_object(&app, ENABLED_KEY, &saved).await {
+            return Ok(json!({ "success": false, "error": SAVE_FAILED }));
+        }
+    }
     Ok(json!({ "success": true }))
 }
 
