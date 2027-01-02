@@ -264,6 +264,25 @@ describe("Auto, where the model decides", () => {
     });
 });
 
+// The browser keeps every canvas in a layer of its own, which slows typing down.
+describe("the figure at rest", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is a plain picture, and a canvas only while the level changes", async () => {
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+        vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,AA==");
+        const { setValue } = setup({ value: "low" });
+        const [canvas, picture] = [document.querySelector<HTMLCanvasElement>(".effort-figure canvas")!, document.querySelector<HTMLImageElement>(".effort-figure img")!];
+        const shown = () => [canvas, picture].filter((one) => !one.hidden);
+        expect(shown()).toEqual([canvas]);
+        fireEvent.load(picture);
+        expect(shown()).toEqual([picture]);
+        setValue("high");
+        await vi.waitFor(() => expect(shown()).toEqual([canvas]), { timeout: 500, interval: 5 });
+        await vi.waitFor(() => { fireEvent.load(picture); expect(shown()).toEqual([picture]); }, { timeout: 2000 });
+    });
+});
+
 describe("the first change of level, while its film is still loading", () => {
     afterEach(() => {
         vi.restoreAllMocks();

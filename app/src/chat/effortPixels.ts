@@ -157,6 +157,28 @@ export function createScreen(canvas: HTMLCanvasElement, size?: { cols: number; r
 }
 export type Screen = ReturnType<typeof createScreen>;
 
+/** Shows a canvas that has come to rest as a plain picture. A canvas is a layer of its own to the browser, even when nothing
+ * on it moves, and then every key typed beside it shows a frame later. */
+export function createRest(canvas: HTMLCanvasElement, picture: HTMLImageElement) {
+    const show = (resting: boolean) => {
+        picture.hidden = !resting;
+        canvas.hidden = resting;
+    };
+    show(false);
+    return {
+        rest() {
+            picture.onload = () => show(true);
+            picture.style.width = canvas.style.width;
+            picture.style.height = canvas.style.height;
+            picture.src = canvas.toDataURL();
+        },
+        move() {
+            picture.onload = null;
+            show(false);
+        },
+    };
+}
+
 /** Calls `draw` with the number of the picture, twelve times a second, until it says it is done. */
 export function createReel(draw: (frame: number) => boolean) {
     let raf = 0;

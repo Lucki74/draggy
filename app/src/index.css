@@ -1388,11 +1388,13 @@ main h2:focus {
     pointer-events: none;
 }
 .effort-figure > canvas,
+.effort-figure > img,
 .effort-lineup > canvas {
     image-rendering: pixelated;
     max-width: none;
 }
-.effort-figure > canvas {
+.effort-figure > canvas,
+.effort-figure > img {
     position: absolute;
     bottom: -4px;
     left: 0;

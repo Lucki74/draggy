@@ -89,13 +89,17 @@ describe("the scenes in the message box", () => {
         const load = vi.fn(() => Promise.reject(new Error("no such film")));
         vi.stubGlobal("Image", class { src = ""; decode = load; });
         const box = document.createElement("form").appendChild(document.createElement("div"));
-        const stage = createEffortStage(box.appendChild(document.createElement("canvas")), () => ({ base: "#D55E00", dark: true, text: "#a6abb2", surface: "#15171a", calm: [] }));
+        const canvas = box.appendChild(document.createElement("canvas"));
+        const stage = createEffortStage(canvas, () => ({ base: "#D55E00", dark: true, text: "#a6abb2", surface: "#15171a", calm: [] }));
         stage.play(0, 4, { x: 10, y: 10 }, 200);
         await vi.waitFor(() => expect(load).toHaveBeenCalled());
+        expect(canvas.hidden).toBe(false);
         await new Promise((done) => setTimeout(done));
         let now = performance.now();
         for (let i = 0; frames.length && i < 50; i++) frames.shift()!((now += 100));
         expect(frames).toEqual([]);
+        // An empty canvas would still slow down typing.
+        expect(canvas.hidden).toBe(true);
         stage.destroy();
         vi.unstubAllGlobals();
     });

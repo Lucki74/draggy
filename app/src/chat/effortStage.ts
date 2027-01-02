@@ -111,6 +111,8 @@ export function createEffortStage(canvas: HTMLCanvasElement, theme: () => PixelT
 
     function end() {
         run++;
+        // Even an empty canvas would stay a layer of its own, and slow down typing.
+        canvas.hidden = true;
         shots = [];
         films.clear();
         form?.removeEventListener("submit", leave);
@@ -128,6 +130,7 @@ export function createEffortStage(canvas: HTMLCanvasElement, theme: () => PixelT
             const busy = reel.running;
             const now = busy ? shots[Math.min(Math.max(0, at), shots.length - 1)] : undefined;
             if (!busy) screen.resize();
+            canvas.hidden = false;
             dress();
             mirrored = getComputedStyle(canvas).direction === "rtl";
             middle = Math.round(place / screen.cell);

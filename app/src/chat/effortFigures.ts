@@ -1,4 +1,4 @@
-import { createReel, createScreen, type PixelTheme, type Screen } from "./effortPixels";
+import { createReel, createRest, createScreen, type PixelTheme, type Screen } from "./effortPixels";
 import { FACES, HEADS } from "./effortSprites";
 
 /** Cells of the figure's place in the control. The rows reach above it, for a hop. */
@@ -28,8 +28,9 @@ function stand(screen: Screen, lines: readonly string[], middle: number, up: num
 export interface Look { age: number; auto: boolean }
 
 /** The figure in the control. Draws a still picture, and moves only while the level changes. */
-export function createFigure(canvas: HTMLCanvasElement, theme: () => PixelTheme, look: Look) {
+export function createFigure(canvas: HTMLCanvasElement, picture: HTMLImageElement, theme: () => PixelTheme, look: Look) {
     const screen = createScreen(canvas, { cols: HEAD_COLS, rows: HEAD_ROWS });
+    const shown = createRest(canvas, picture);
     let from = look;
     let to = look;
     const draw = (frame: number) => {
@@ -39,7 +40,10 @@ export function createFigure(canvas: HTMLCanvasElement, theme: () => PixelTheme,
         screen.clear();
         stand(screen, lines, screen.cols / 2, way[frame] ?? 0, getComputedStyle(canvas).direction === "rtl");
         screen.show();
-        return frame < way.length - 1;
+        const more = frame < way.length - 1;
+        if (more) shown.move();
+        else shown.rest();
+        return more;
     };
     const reel = createReel(draw);
     const paint = () => {

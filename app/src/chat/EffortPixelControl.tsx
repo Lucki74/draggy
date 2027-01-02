@@ -50,13 +50,14 @@ function useGrid(ref: RefObject<HTMLElement | null>) {
 function Figure({ age, auto }: { age: number; auto: boolean }) {
     const place = useRef<HTMLSpanElement>(null);
     const canvas = useRef<HTMLCanvasElement>(null);
+    const picture = useRef<HTMLImageElement>(null);
     const figure = useRef<ReturnType<typeof createFigure> | null>(null);
     const start = useRef({ age, auto });
     useGrid(place);
 
     useLayoutEffect(() => {
         const el = canvas.current!;
-        const drawn = createFigure(el, () => pixelTheme(el), start.current);
+        const drawn = createFigure(el, picture.current!, () => pixelTheme(el), start.current);
         drawn.paint();
         figure.current = drawn;
         // The accent and light or dark are attributes further up.
@@ -78,6 +79,7 @@ function Figure({ age, auto }: { age: number; auto: boolean }) {
     return (
         <span ref={place} className="effort-figure" style={{ width: HEAD_COLS * cell }} data-effort-origin="" data-effort-bare="">
             <canvas ref={canvas} style={{ height: HEAD_ROWS * cell }} />
+            <img ref={picture} alt="" decoding="sync" draggable={false} />
         </span>
     );
 }
