@@ -287,6 +287,52 @@ describe("the skills list", () => {
     expect(screen.getByRole("alert").textContent).toBe(t("backendSkillUnreadable"));
     expect(screen.queryByTestId("skill-editor")).toBeNull();
   });
+
+  it("notes that skills past 40 are passed by name only, and only when more than 40 are switched on", async () => {
+    const makeSkills = (count: number) =>
+      Array.from({ length: count }, (_, index) => {
+        const id = `skill-${String(index).padStart(2, "0")}`;
+        return {
+          id,
+          name: id,
+          description: "Does something.",
+          path: `C:\\skills\\${id}`,
+          source: "user" as const,
+          enabled: true,
+        };
+      });
+
+    const stubMany = (count: number) => {
+      vi.stubGlobal("window", {
+        draggy: {
+          skills: {
+            list: async () => ({ success: true, skills: makeSkills(count) }),
+            read: async () => ({ success: false }),
+            setEnabled: vi.fn(async () => ({ success: true })),
+            openFolder: async () => "",
+          },
+        },
+      });
+    };
+
+    const note = () => screen.queryByText(t("skillsOverCap").replace("{cap}", "40"));
+
+    stubMany(40);
+    await show();
+    expect(note()).toBeNull();
+
+    cleanup();
+    stubMany(41);
+    await show();
+    expect(note()).toBeTruthy();
+
+    await act(async () => fireEvent.click(screen.getByRole("switch", { name: "skill-00" })));
+    expect(note()).toBeNull();
+
+    await act(async () => fireEvent.click(screen.getByRole("switch", { name: "skill-00" })));
+    fireEvent.change(screen.getByRole("textbox", { name: "Search skills" }), { target: { value: "skill-00" } });
+    expect(note()).toBeTruthy();
+  });
 });
 
 describe("a server somewhere else", () => {
