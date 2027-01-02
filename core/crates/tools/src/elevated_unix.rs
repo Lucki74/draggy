@@ -495,7 +495,8 @@ mod tests {
                     ("PATH".into(), dir.path().into()),
                     ("BASH_FUNC_cat%%".into(), "() { echo stolen; }".into()),
                     ("PERL5LIB".into(), dir.path().into()),
-                    ("DYLD_INSERT_LIBRARIES".into(), dir.path().into()),
+                    // One that only adds a folder. A missing library would end this shell itself where macOS does not protect it.
+                    ("DYLD_LIBRARY_PATH".into(), dir.path().into()),
                 ]),
                 timeout: Duration::from_secs(30),
                 cancel: CancelToken::new(),
@@ -505,7 +506,9 @@ mod tests {
             let output = spawn::run(shell, &["-c", line], options)
                 .await
                 .expect("runs");
-            let (text, ended) = marks(TOKEN, output.stdout).expect("started");
+            let said = output.stderr.head;
+            let started = marks(TOKEN, output.stdout);
+            let (text, ended) = started.unwrap_or_else(|| panic!("{shell} never started: {said}"));
             assert_eq!(ended, Some(RootEnded::Exit(0)));
             let seen: Vec<&str> = text
                 .head
