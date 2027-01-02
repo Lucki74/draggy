@@ -7,8 +7,8 @@ use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use base64::Engine;
@@ -1467,7 +1467,14 @@ pub fn write_whole(path: &Path, data: &[u8]) -> io::Result<()> {
 /// Keeps `bytes` as the copy at `target` that Undo reads. They are on the disk before the copy gets its name, so no
 /// change can outlast the text it replaced. A copy of another length is damaged and written again.
 pub fn keep_blob(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    if fs::metadata(target).is_ok_and(|kept| kept.len() == bytes.len() as u64) {
+    // One at a time: on Windows nobody can read a copy in the moment another one takes its place.
+    static KEEPING: Mutex<()> = Mutex::new(());
+    let is_kept = || fs::metadata(target).is_ok_and(|kept| kept.len() == bytes.len() as u64);
+    if is_kept() {
+        return Ok(());
+    }
+    let _turn = KEEPING.lock().unwrap_or_else(PoisonError::into_inner);
+    if is_kept() {
         return Ok(());
     }
     make_parent(target)?;
