@@ -1323,9 +1323,9 @@ export interface MessageVersion {
   tail?: Message[];
 }
 
-/** How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
- * nothing written. */
-export type ReplyEnding = "outputLimit" | "contextFull" | "nothing";
+/** How a reply ended short of an answer: at the most the model may write at once, with the context window full, stopped
+ * because it kept repeating itself, or with nothing written. */
+export type ReplyEnding = "outputLimit" | "contextFull" | "repeating" | "nothing";
 
 /** Why a turn failed, which decides what the failure offers. */
 export type TurnErrorKind = "engine" | "memory" | "network" | "rate-limit" | "context" | "budget" | "unknown";

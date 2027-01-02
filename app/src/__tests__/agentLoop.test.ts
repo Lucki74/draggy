@@ -2634,6 +2634,29 @@ describe("a tool call the model got wrong", () => {
 
     const result = await run([userMessage("write essay")]).promise;
     expect(result.textContent).toBe("Here is the answer.");
+    expect(result.ending).toBe("repeating");
+  });
+
+  it("writes a file of equal lines that a model puts in its text", async () => {
+    const square = '  <div class=\\"square\\"></div>\\n';
+    installFetch(
+      [
+        {
+          content: [
+            '<tool>{"name": "create_file", "args": {"filename": "board.html", "content": "',
+            ...Array.from({ length: 64 }, () => square),
+            '"}}</tool>',
+          ],
+        },
+        { content: ["The board is ready."] },
+      ],
+      [],
+    );
+
+    const result = await run([userMessage("write a chess board")]).promise;
+    expect(result.toolCalls).toEqual({ create_file: 1 });
+    expect(result.textContent).toBe("The board is ready.");
+    expect(result.ending).toBeUndefined();
   });
 });
 

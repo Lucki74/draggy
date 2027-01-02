@@ -1284,13 +1284,14 @@ pub struct TurnRequest {
 #[derive(Debug, Clone, Default)]
 pub struct TailNotes(HashMap<String, String>);
 
-/// How a reply ended short of an answer: at the most the model may write at once, with the context window full, or with
-/// nothing written.
+/// How a reply ended short of an answer: at the most the model may write at once, with the context window full, stopped
+/// because it kept repeating itself, or with nothing written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReplyEnding {
     OutputLimit,
     ContextFull,
+    Repeating,
     Nothing,
 }
 
@@ -1299,6 +1300,7 @@ impl ReplyEnding {
         match self {
             Self::OutputLimit => "outputLimit",
             Self::ContextFull => "contextFull",
+            Self::Repeating => "repeating",
             Self::Nothing => "nothing",
         }
     }
@@ -1963,6 +1965,8 @@ struct Turn<'a> {
     /// How the last pass ended: with the window full, or at the most the model may write at once.
     out_of_context: bool,
     output_limit: bool,
+    /// The last pass was stopped because it kept repeating itself.
+    repeating: bool,
     /// Passes in a row whose every call had unreadable arguments.
     unreadable_passes: u32,
     metrics: Option<GenerationMetrics>,
@@ -2227,6 +2231,7 @@ impl<'a> Turn<'a> {
             turn_state: None,
             out_of_context: false,
             output_limit: false,
+            repeating: false,
             unreadable_passes: 0,
             metrics: None,
             loop_count: 0,
@@ -2323,6 +2328,8 @@ impl<'a> Turn<'a> {
             Some(ReplyEnding::ContextFull)
         } else if self.output_limit {
             Some(ReplyEnding::OutputLimit)
+        } else if self.repeating {
+            Some(ReplyEnding::Repeating)
         } else {
             blank.then_some(ReplyEnding::Nothing)
         };
@@ -2505,6 +2512,7 @@ impl<'a> Turn<'a> {
             self.take_task_inbox();
             self.ports.tools.prepare_wire(&mut self.wire);
 
+            self.repeating = false;
             let mut pass = Pass {
                 think_step_id: self.next_id(),
                 ..Pass::default()
@@ -2794,12 +2802,14 @@ impl<'a> Turn<'a> {
             pass.tool_match = self.parser.detect(&pass.raw);
         }
         if let Some(looped) = find_repetition(&pass.raw) {
+            self.repeating = true;
             pass.raw = looped.trimmed_text;
         }
         pass.text_content = self.clean_text(&pass.raw);
 
         // A reply that was trying to be a tool call and came out mangled gets one constrained retry.
         if !self.prepared.native_tools
+            && !self.repeating
             && pass.tool_match.is_none()
             && looks_like_call(&pass.raw, &self.tool_names())
         {
@@ -2998,6 +3008,7 @@ impl<'a> Turn<'a> {
 
                 // Runaway repetition is cut before it fills the reply.
                 if let Some(looped) = find_repetition(&pass.raw) {
+                    self.repeating = true;
                     pass.raw = looped.trimmed_text;
                     break;
                 }

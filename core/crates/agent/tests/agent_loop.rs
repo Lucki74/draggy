@@ -3000,6 +3000,21 @@ fn a_runaway_repetition_of_markers_is_cut_and_the_stream_aborted() {
     let result = run_ok(&mut h, &text_request(vec![user("write essay")]));
 
     assert_eq!(result.text_content, "Here is the answer.");
+    assert_eq!(result.ending, Some(ReplyEnding::Repeating));
+}
+
+#[test]
+fn a_call_that_repeats_without_end_is_not_repaired_into_half_a_file() {
+    let mut pieces = vec![text(
+        r#"<tool>{"name": "create_file", "args": {"filename": "board.html", "content": ""#,
+    )];
+    pieces.extend((0..400).map(|_| text(r#"  <div class=\"square\"></div>\n"#)));
+    pieces.push(finished("stop"));
+    let mut h = Harness::new(FakeModel::with_passes(vec![pieces, reply(&[""])]));
+    let result = run_ok(&mut h, &text_request(vec![user("write a chess board")]));
+
+    assert!(h.model.repair_requests.is_empty());
+    assert!(result.tool_calls.is_empty());
 }
 
 // -- a model that cannot use tools -------------------------------------------------------------------------------

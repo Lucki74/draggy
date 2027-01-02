@@ -1048,7 +1048,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
           {
             steps: result.steps,
             textContent: result.textContent,
-            ...(result.outOfContext || result.ending === "outputLimit" ? { cut: true } : {}),
+            ...(result.outOfContext || result.ending === "outputLimit" || result.ending === "repeating" ? { cut: true } : {}),
             ...(result.ending ? { ending: result.ending } : {}),
             ...(result.providerState && !result.aborted ? { provider_state: result.providerState } : {}),
             // A continuation adds to the tool output the reply already carried.
