@@ -4,6 +4,7 @@ import { callInFull, MANY_LINES, plainly, questionFor } from "../../chat/approva
 import { fileName, useShownChange } from "../../chat/askedChange";
 import DiffBlock from "../../chat/DiffBlock";
 import { CONCERN_KEY } from "../../chat/concerns";
+import { useSettled } from "../../chat/useSettled";
 import { Icon } from "../../ui";
 import { ProjectNameContext } from "./remoteContext";
 
@@ -12,6 +13,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
   const { step, t, onAnswer } = props;
   const project = useContext(ProjectNameContext);
   const approval = step.approval;
+  const settled = useSettled(approval?.id ?? "");
   const change = useShownChange(step.answer ? undefined : approval?.change, approval?.target ?? "");
   if (!approval || step.answer || !onAnswer) return <ApprovalCard {...props} />;
 
@@ -48,7 +50,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
       {notes.map((note) => (
         <p key={note}>{note}</p>
       ))}
-      <div className="r-acts" data-once={remembers ? undefined : ""}>
+      <div inert={!settled} className="r-acts" data-once={remembers ? undefined : ""}>
         <button type="button" className="r-btn r-go" onClick={() => onAnswer(approval.id, "once")}>
           {t("allowOnce")}
         </button>
