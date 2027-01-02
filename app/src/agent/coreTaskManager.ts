@@ -13,7 +13,7 @@ import { setLiveTurn } from "./liveTurn";
 import { createReplyReader } from "./replyDelta";
 import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
-import { settingsForChat, summarizeFold } from "./taskManager";
+import { settingsForChat, summarizeFold, turnBase } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
 import { DRAFT_ID, modelHistory } from "./turnHistory";
 import { readFiles, withFiles } from "./queuedFiles";
@@ -382,6 +382,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     continueGeneration: (chatId) => forward({ type: "continue", chatId }),
     resumeResearch: (chatId, runId, content) => forward({ type: "resumeResearch", chatId, runId, content, title: titleFor(content) }),
     dismissOutOfContext: (chatId) => forward({ type: "dismissOutOfContext", chatId }),
+    turnBaseOf: (chatId) => turnBase(host, chatId, contexts.get(chatId)),
     setChatContext: (chatId, context) => {
       if (context) contexts.set(chatId, context);
       else contexts.delete(chatId);

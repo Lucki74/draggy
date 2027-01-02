@@ -19,7 +19,7 @@ import { runWithQuietRetry } from "./retry";
 import { createHookRunner, hookNoticeText } from "./hookRunner";
 import { sanitizeHookEntries } from "./hooks";
 import { turnProjectHooks } from "./projectHooks";
-import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo } from "./agentLoop";
+import type { AgentHost, ApprovalRequest, ContextMeasurement, OutOfContextInfo, TurnInput } from "./agentLoop";
 import { budgetText, runningSpend, type BudgetStop, type RunningSpend } from "../stats/budgetGuard";
 import { budgetShown } from "../stats/budget";
 import { setLiveTurn } from "./liveTurn";
@@ -158,6 +158,20 @@ export function settingsForChat(host: TaskHost, chatId: string, context?: ChatCo
   return projectInstructions ? { ...settings, projectInstructions } : settings;
 }
 
+/** What a chat's turn starts from, whatever is on screen. */
+export type TurnBase = Pick<TurnInput, "settings" | "environment" | "workspaceId">;
+
+export function turnBase(host: TaskHost, chatId: string, context?: ChatContext): TurnBase {
+  const settings = settingsForChat(host, chatId, context);
+  const session = host.getSession(chatId);
+  const persona = personaOf(settings, chatId, session);
+  return {
+    settings: applyPersona(settings, persona),
+    environment: applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), persona),
+    workspaceId: context?.workspaceId ?? session?.workspaceId ?? host.getWorkspaceId(),
+  };
+}
+
 export interface RunOptions {
   /** Replace the last reply, keeping the old one as a version. */
   isRetry?: boolean;
@@ -203,6 +217,8 @@ export interface TaskManager {
   dismissOutOfContext: (chatId: string) => void;
   /** Runs a chat in its own project and permission mode, or back on the screen's with null. */
   setChatContext: (chatId: string, context: ChatContext | null) => void;
+  /** What a turn of the chat would start with now, in its own context and with its persona. */
+  turnBaseOf: (chatId: string) => TurnBase;
   /** Updates one project's live mode without waiting for it to be shown on screen. */
   setProjectMode?: (workspaceId: string, mode: PermissionMode) => void;
   /** The user's answer to a call that was waiting on them. */
@@ -1806,6 +1822,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     continueGeneration,
     dismissOutOfContext,
     setChatContext,
+    turnBaseOf: (chatId) => turnBase(host, chatId, chatContexts.get(chatId)),
     answerApproval,
     answerQuestion,
     compact: (chatId: string) => compactChat(chatId, true),
