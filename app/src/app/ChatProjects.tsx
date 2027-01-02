@@ -48,6 +48,62 @@ interface ChatProjectsProps {
   t: (key: string) => string;
 }
 
+/** Asks for the name of a new project, or for another name of the one given. */
+export function ProjectNameDialog({
+  project,
+  onClose,
+  onSave,
+  t,
+}: {
+  project: Workspace | null;
+  onClose: () => void;
+  onSave: (name: string) => void;
+  t: (key: string) => string;
+}) {
+  const [draft, setDraft] = useState(project?.name ?? "");
+  const save = () => {
+    const name = draft.trim();
+    if (!name) return;
+    onSave(name);
+    onClose();
+  };
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={project ? t("rename") : t("newProject")}
+      description={project ? undefined : t("newChatProjectHint")}
+      closeLabel={t("closeDialog")}
+      width={380}
+      actions={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            {t("cancel")}
+          </Button>
+          <Button onClick={save} disabled={!draft.trim()}>
+            {t("save")}
+          </Button>
+        </>
+      }
+    >
+      <input
+        data-autofocus
+        value={draft}
+        aria-label={t("projectName")}
+        placeholder={t("projectName")}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || composing(event)) return;
+          // The focus goes back to a button during this press, and Enter would then click it.
+          event.preventDefault();
+          save();
+        }}
+        className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
+      />
+    </Dialog>
+  );
+}
+
 /** The projects in Chat's sidebar: the name opens the project's page, the caret unfolds its chats. */
 export function ChatProjects({
   projects,
@@ -71,29 +127,15 @@ export function ChatProjects({
 }: ChatProjectsProps) {
   /** The dialog for a name: "new", or the project it renames. */
   const [naming, setNaming] = useState<"new" | Workspace | null>(null);
-  const [draft, setDraft] = useState("");
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<{ project: Workspace; withChats: boolean } | null>(null);
   const deletingCount = deleting ? chatCount(deleting.project.id) : 0;
-
-  const ask = (what: "new" | Workspace) => {
-    setDraft(what === "new" ? "" : what.name);
-    setNaming(what);
-  };
-
-  const save = () => {
-    const name = draft.trim();
-    if (!name || !naming) return;
-    if (naming === "new") onCreate(name);
-    else onRename(naming.id, name);
-    setNaming(null);
-  };
 
   return (
     <div className="space-y-0.5">
       <div className="flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
         <span className="flex-1 min-w-0 truncate">{t("projects")}</span>
-        <IconButton name="plus" label={t("newProject")} size="sm" onClick={() => ask("new")} />
+        <IconButton name="plus" label={t("newProject")} size="sm" onClick={() => setNaming("new")} />
       </div>
       {listed.map((project) => {
         const open = isOpen(project.id);
@@ -138,7 +180,7 @@ export function ChatProjects({
                     id: "rename",
                     label: t("rename"),
                     icon: <Icon name="pencil-simple" size={16} />,
-                    onSelect: () => ask(project),
+                    onSelect: () => setNaming(project),
                   },
                   ...(onDelete
                     ? [
@@ -179,7 +221,7 @@ export function ChatProjects({
         closeLabel={t("closeDialog")}
         width={320}
         actions={
-          <Button variant="secondary" onClick={() => ask("new")}>
+          <Button variant="secondary" onClick={() => setNaming("new")}>
             {t("newProject")}
           </Button>
         }
@@ -228,39 +270,14 @@ export function ChatProjects({
           )}
         </ConfirmDialog>
       )}
-      <Dialog
-        open={naming !== null}
-        onClose={() => setNaming(null)}
-        title={naming === "new" ? t("newProject") : t("rename")}
-        description={naming === "new" ? t("newChatProjectHint") : undefined}
-        closeLabel={t("closeDialog")}
-        width={380}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => setNaming(null)}>
-              {t("cancel")}
-            </Button>
-            <Button onClick={save} disabled={!draft.trim()}>
-              {t("save")}
-            </Button>
-          </>
-        }
-      >
-        <input
-          data-autofocus
-          value={draft}
-          aria-label={t("projectName")}
-          placeholder={t("projectName")}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter" || composing(event)) return;
-            // The focus goes back to a button during this press, and Enter would then click it.
-            event.preventDefault();
-            save();
-          }}
-          className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
+      {naming && (
+        <ProjectNameDialog
+          project={naming === "new" ? null : naming}
+          onClose={() => setNaming(null)}
+          onSave={(name) => (naming === "new" ? onCreate(name) : onRename(naming.id, name))}
+          t={t}
         />
-      </Dialog>
+      )}
     </div>
   );
 }

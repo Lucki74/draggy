@@ -269,6 +269,20 @@ describe("projects in Chat's sidebar", () => {
     expect(await screen.findByText("Question in Sources on city trees")).toBeTruthy();
   });
 
+  it("makes a project from the search, also while the sidebar is closed", async () => {
+    await openApp();
+    await act(async () => void fireEvent.keyDown(document.body, { key: "b", ctrlKey: true }));
+    expect(sidebar().hasAttribute("inert")).toBe(true);
+    await act(async () => void fireEvent.keyDown(document.body, { key: "k", ctrlKey: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: words.newProject } });
+    await press(screen.getAllByRole("option")[0]);
+    const name = screen.getByRole("textbox", { name: words.projectName });
+    expect(name.closest("[inert]")).toBeNull();
+    fireEvent.change(name, { target: { value: "Our move" } });
+    await act(async () => void fireEvent.keyDown(name, { key: "Enter" }));
+    expect(within(page()!).getByRole("heading", { level: 1, name: "Our move" })).toBeTruthy();
+  });
+
   it("leaves Code as it was", async () => {
     await openApp();
     await press(screen.getByRole("radio", { name: "Code" }));
