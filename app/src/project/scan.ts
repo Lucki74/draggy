@@ -1,4 +1,4 @@
-import { initialMemory } from "./memory";
+import { MEMORY_NAMES, initialMemory } from "./memory";
 import type { ProjectScan } from "./memory";
 import { safeJsonParse } from "../utils";
 import { logRendererEvent, swallowed } from "../logger";
@@ -38,10 +38,38 @@ export async function scanProject(
   return { name: name || root, entries, packageJson: packageJson ?? null };
 }
 
-export async function draftProjectMemory(
+export interface InitializedMemory {
+  /** The instructions file's own name. */
+  name: string;
+  /** Its full path. */
+  path: string;
+  /** False when the project had it already, and it was left alone. */
+  created: boolean;
+}
+
+const wordsOf = (failure: unknown) => ({
+  success: false as const,
+  error: failure instanceof Error ? failure.message : String(failure),
+});
+
+/** What `/init` does: writes a draft to AGENTS.md in a project that has no instructions file. */
+export async function initProjectMemory(
   workspaceId: string,
   root: string,
-  name: string,
-): Promise<string> {
-  return initialMemory(await scanProject(workspaceId, root, name));
+  projectName: string,
+): Promise<({ success: true } & InitializedMemory) | { success: false; name: string; error: string }> {
+  const files = window.draggy?.files;
+  const draft = initialMemory(await scanProject(workspaceId, root, projectName));
+
+  // Only a plain "not there" frees the name: a write replaces whatever it finds, an unreadable file too.
+  for (const name of MEMORY_NAMES) {
+    const found = await files?.read(workspaceId, name).catch(wordsOf);
+    if (found?.success) return { success: true, name, path: found.path ?? name, created: false };
+    if (found?.error !== `There is no ${name}.`) return { success: false, name, error: found?.error ?? "" };
+  }
+
+  const name = MEMORY_NAMES[0];
+  const written = await files?.write(workspaceId, name, draft).catch(wordsOf);
+  if (!written?.success) return { success: false, name, error: written?.error ?? "" };
+  return { success: true, name, path: written.path ?? name, created: true };
 }
