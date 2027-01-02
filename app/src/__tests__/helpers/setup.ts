@@ -58,6 +58,7 @@ globalThis.ReadableStream ??= ReadableStream as typeof globalThis.ReadableStream
 if (typeof window !== "undefined") {
   Element.prototype.scrollIntoView ??= () => {};
   Element.prototype.setPointerCapture = () => {};
+  HTMLMediaElement.prototype.load = () => {};
 
   window.matchMedia ??= ((query: string) => ({
     matches: false,

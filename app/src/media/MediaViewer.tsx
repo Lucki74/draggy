@@ -144,6 +144,15 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
   useEffect(() => {
     if (leaving) playerRef.current?.pause();
   }, [leaving]);
+  // WebKit keeps a whole film with its player after that is gone, so its address is taken away.
+  useEffect(() => {
+    const player = playerRef.current;
+    return () => {
+      if (!player || player.isConnected) return;
+      player.removeAttribute("src");
+      player.load();
+    };
+  }, [key]);
 
   const [shownKey, setShownKey] = useState(key);
   if (shownKey !== key) {

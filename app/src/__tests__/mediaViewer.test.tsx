@@ -256,6 +256,7 @@ describe("video and sound in the viewer", () => {
     expect(play).toHaveBeenCalledTimes(1);
     cleanup();
     expect(freed).toHaveBeenCalledWith("blob:copy");
+    expect(video.hasAttribute("src")).toBe(false);
   });
 
   it("are no longer read once another is on screen", async () => {
