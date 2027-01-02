@@ -1,82 +1,115 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import type { EffortLevel } from "../types";
 
 const play = vi.fn();
 const destroy = vi.fn();
+vi.mock("../chat/effortStage", () => ({ createEffortStage: () => ({ play, resize() {}, destroy }) }));
 
-vi.mock("../chat/effortFx", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../chat/effortFx")>();
-  return { ...real, createEffortBackdrop: vi.fn(() => ({ play, resize() {}, destroy })) };
-});
+const { EffortBackdropPixel } = await import("../chat/EffortBackdropPixel");
+const { effortAge } = await import("../chat/useEffortLevel");
+const { ComposerPreview } = await import("../ui/gallery/ComposerPreview");
+const { createEffortStage } = await vi.importActual<typeof import("../chat/effortStage")>("../chat/effortStage");
 
-const { EffortBackdrop } = await import("../chat/EffortBackdrop");
-const fx = await vi.importActual<typeof import("../chat/effortFx")>("../chat/effortFx");
-
-function stubMotion(reduce: boolean) {
-  window.matchMedia = ((query: string) => ({ matches: reduce && query.includes("reduce") })) as unknown as typeof window.matchMedia;
-}
+const stubMotion = (reduce: boolean) => {
+    window.matchMedia = ((query: string) => ({ matches: reduce && query.includes("reduce"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+};
 
 beforeEach(() => {
-  play.mockClear();
-  destroy.mockClear();
-  stubMotion(false);
+    play.mockClear();
+    destroy.mockClear();
+    stubMotion(false);
 });
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+});
 
-function mount(level: EffortLevel, quiet = false) {
-  const view = render(<EffortBackdrop level={level} quiet={quiet} />);
-  return (next: EffortLevel, nextQuiet = quiet) => view.rerender(<EffortBackdrop level={next} quiet={nextQuiet} />);
+function mount(level: EffortLevel, quiet = false, autoAge = 0) {
+    const box = (now: EffortLevel, again: number, auto = autoAge) => <form><EffortBackdropPixel level={now} age={effortAge({ value: now, endpointDefault: ["none", "low", "medium", "high", "max"][auto] })} again={again} quiet={quiet} /></form>;
+    const view = render(box(level, 0));
+    return { set: (next: EffortLevel, again = 0, auto?: number) => view.rerender(box(next, again, auto)), unmount: view.unmount };
 }
+const changes = () => play.mock.calls.map(([from, to]) => [from, to]);
 
-describe("EffortBackdrop", () => {
-  it("plays nothing on the first render with a saved level", () => {
-    mount("max");
-    expect(play).not.toHaveBeenCalled();
-  });
+describe("the scenes in the message box", () => {
+    it("plays every change, and nothing for a saved level", () => {
+        const { set } = mount("max");
+        expect(play).not.toHaveBeenCalled();
+        set("low");
+        set("high");
+        expect(changes()).toEqual([[4, 1], [1, 3]]);
+    });
 
-  it("plays the change between level indexes from the gauge", () => {
-    const set = mount("low");
-    set("high");
-    expect(play).toHaveBeenCalledWith(1, 3, expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
-    set("off");
-    expect(play).toHaveBeenLastCalledWith(3, 0, expect.anything());
-  });
+    it("plays the level that is on once more when it is picked again", () => {
+        const { set } = mount("max");
+        set("max", 1);
+        set("max", 1);
+        expect(changes()).toEqual([[4, 4]]);
+    });
 
-  it("stays still while quiet", () => {
-    const set = mount("low", true);
-    set("max", true);
-    expect(play).not.toHaveBeenCalled();
-  });
+    it("grows from the age Auto shows, and shows the whole scene of a level at that age", () => {
+        const { set } = mount("auto", false, 3);
+        set("max");
+        set("auto");
+        set("high");
+        expect(changes()).toEqual([[3, 4], [4, 3], [3, 3]]);
+    });
 
-  it("stays still under reduced motion", () => {
-    stubMotion(true);
-    const set = mount("low");
-    set("max");
-    expect(play).not.toHaveBeenCalled();
-  });
+    it("plays nothing between Auto and Off, nor when only what is known of the model changes", () => {
+        const { set } = mount("auto");
+        set("auto", 0, 2);
+        set("auto", 0, 0);
+        set("off");
+        expect(play).not.toHaveBeenCalled();
+    });
 
-  it("stops the engine on unmount", () => {
-    const view = render(<EffortBackdrop level="low" quiet={false} />);
-    view.unmount();
-    expect(destroy).toHaveBeenCalled();
-  });
-});
+    it("stays still for a model that can't think and under reduced motion", () => {
+        mount("low", true).set("max");
+        stubMotion(true);
+        mount("low").set("max", 1);
+        expect(play).not.toHaveBeenCalled();
+    });
 
-describe("effort effects engine", () => {
-  it("reads accent colours in hex and rgb form", () => {
-    expect(fx.parseColor("#0072B2")).toEqual([0, 114, 178]);
-    expect(fx.parseColor(" #fff")).toEqual([255, 255, 255]);
-    expect(fx.parseColor("rgb(230, 159, 0)")).toEqual([230, 159, 0]);
-    expect(fx.parseColor("")).toEqual([213, 94, 0]);
-  });
+    it("stops with the box", () => {
+        mount("low").unmount();
+        expect(destroy).toHaveBeenCalled();
+    });
 
-  it("does nothing where the 2D canvas is missing", () => {
-    const canvas = document.createElement("canvas");
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-    const engine = fx.createEffortBackdrop(canvas, () => ({ base: "#D55E00", dark: true }));
-    expect(() => engine.play(0, 4, { x: 10, y: 10 })).not.toThrow();
-    engine.destroy();
-  });
+    it("plays when Ctrl+Shift+E steps into Max", () => {
+        render(<ComposerPreview effort="high" />);
+        fireEvent.keyDown(window, { key: "E", ctrlKey: true, shiftKey: true });
+        expect(changes()).toEqual([[3, 4]]);
+    });
+
+    it("gives up quietly when a film can't be loaded", async () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => frames.push(frame));
+        const load = vi.fn(() => Promise.reject(new Error("no such film")));
+        vi.stubGlobal("Image", class { src = ""; decode = load; });
+        const box = document.createElement("form").appendChild(document.createElement("div"));
+        const canvas = box.appendChild(document.createElement("canvas"));
+        const stage = createEffortStage(canvas, () => ({ base: "#D55E00", dark: true, text: "#a6abb2", surface: "#15171a", calm: [] }));
+        stage.play(0, 4, { x: 10, y: 10 }, 200);
+        await vi.waitFor(() => expect(load).toHaveBeenCalled());
+        expect(canvas.hidden).toBe(false);
+        await new Promise((done) => setTimeout(done));
+        let now = performance.now();
+        for (let i = 0; frames.length && i < 50; i++) frames.shift()!((now += 100));
+        expect(frames).toEqual([]);
+        // An empty canvas would still slow down typing.
+        expect(canvas.hidden).toBe(true);
+        stage.destroy();
+        vi.unstubAllGlobals();
+    });
+
+    it("does nothing where there is no 2D canvas", () => {
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+        const form = document.createElement("form");
+        const canvas = form.appendChild(document.createElement("div")).appendChild(document.createElement("canvas"));
+        const stage = createEffortStage(canvas, () => ({ base: "#D55E00", dark: true, text: "#a6abb2", surface: "#15171a", calm: [] }));
+        expect(() => stage.play(0, 4, { x: 10, y: 10 }, 200)).not.toThrow();
+        stage.destroy();
+    });
 });

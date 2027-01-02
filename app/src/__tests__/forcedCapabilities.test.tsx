@@ -242,9 +242,9 @@ describe("the composer's question", () => {
     expect((await llama.getModelInfo(MODEL))?.forced).toBeUndefined();
   });
 
-  it("asks before turning thinking on from the gauge, at the level clicked", async () => {
-    const llama = await renderComposer({ thinkingUnavailable: true, effort: "low" });
-    fireEvent.click(gauge().querySelector('span[data-level="high"]')!);
+  it("asks before turning thinking on from the control, and brings back the saved level", async () => {
+    const llama = await renderComposer({ thinkingUnavailable: true, effort: "high" });
+    fireEvent.click(gauge());
     expect(screen.getByText(THINKING_QUESTION)).toBeTruthy();
     expect(screen.queryByText(TOOLS_QUESTION)).toBeNull();
     await answer("Yes");
@@ -252,7 +252,7 @@ describe("the composer's question", () => {
     expect(gauge().getAttribute("aria-valuetext")).toContain("High");
   });
 
-  it("says on the gauge that tools stop this model's thinking, and only while it has tools", async () => {
+  it("says on the control that tools stop this model's thinking, and only while it has tools", async () => {
     const modelInfo = { contextLength: 8192, capabilities: ["completion", "tools", "thinking"], parameterCount: null, quantization: null, toolsStopThinking: true };
     await renderComposer({ modelInfo, effort: "high" });
     expect(gauge().getAttribute("aria-valuetext")).toContain("answers without thinking when it has tools");
@@ -261,7 +261,7 @@ describe("the composer's question", () => {
     expect(gauge().getAttribute("aria-valuetext")).not.toContain("answers without thinking when it has tools");
   });
 
-  it("asks from the gauge's keys and from the shortcut", async () => {
+  it("asks from the control's keys and from the shortcut", async () => {
     await renderComposer({ thinkingUnavailable: true });
     fireEvent.keyDown(gauge(), { key: "Enter" });
     expect(screen.getByText(THINKING_QUESTION)).toBeTruthy();

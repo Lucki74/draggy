@@ -78,7 +78,6 @@ export function themeVars(theme: ColorTheme): Record<string, string> {
     "--syn-comment": tertiary,
     "--syn-punct": secondary,
     "--series-dim": alpha(text, theme.dark ? 0.16 : 0.14),
-    "--gauge-off": alpha(text, theme.dark ? 0.14 : 0.12),
     "--bg-base": theme.canvas,
     "--bg-panel": theme.raised,
     "--bg-input": theme.base,
