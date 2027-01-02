@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { sanitizeHtml } from "../chat/htmlPreview";
 import { INLINE_COMPONENTS, MARKDOWN_COMPONENTS } from "../chat/markdown";
@@ -224,6 +224,16 @@ describe("a file preview loads nothing from outside", () => {
 });
 
 describe("a diagram loads nothing from outside", () => {
+  /** What the first drawing loads. A busy computer needs longer for it than a test waits. */
+  beforeAll(async () => {
+    // jsdom measures no text, and the library cannot place a label without its size.
+    Object.assign(SVGElement.prototype, {
+      getBBox: () => ({ x: 0, y: 0, width: 40, height: 16 }),
+      getComputedTextLength: () => 40,
+    });
+    await renderMermaid("flowchart TD\nA-->B");
+  }, 60_000);
+
   let requested: string[];
   beforeEach(() => {
     requested = [];
@@ -308,9 +318,8 @@ describe("a diagram loads nothing from outside", () => {
   });
 
   it("while one that only has the word img in it is not taken for a picture", async () => {
-    // Nothing is drawn here without a browser, but the reason is not the web.
     const result = await renderMermaid('flowchart TD\nA@{ shape: cyl }\nA --> img["Pictures"]');
-    expect(result).not.toEqual({ ok: false, error: uiText("mermaidLoadsFromWeb") });
+    expect(result).toMatchObject({ ok: true });
   });
 
   it("and an ordinary one with addresses, links and shapes is still drawn", () => {
