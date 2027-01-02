@@ -567,7 +567,8 @@ pub fn props_request(conn: &Connection) -> HttpRequest {
     request
 }
 
-/// Fills in what the chat template shows. It can only say yes: a template may think in a way not known here.
+/// Fills in what the chat template shows. About thinking it can only say yes: a template may think in a way not known
+/// here.
 pub fn read_props(props: &Value, model: &mut ListedModel) {
     let template = props
         .get("chat_template")
@@ -596,6 +597,21 @@ pub fn read_props(props: &Value, model: &mut ListedModel) {
             efforts.push("none".to_owned());
         }
         model.efforts = Some(efforts);
+    }
+    // Either one is enough: some templates write calls and results but leave the list of tools to the server.
+    let takes_tools = ["supports_tools", "supports_tool_calls"]
+        .iter()
+        .filter_map(|cap| props.get("chat_template_caps")?.get(cap)?.as_bool())
+        .reduce(|one, other| one || other);
+    if let Some(takes_tools) = takes_tools
+        && model.supported.is_none()
+    {
+        model.supported = Some(
+            takes_tools
+                .then(|| "tools".to_owned())
+                .into_iter()
+                .collect(),
+        );
     }
 }
 

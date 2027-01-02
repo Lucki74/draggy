@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
+import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS, type EffortGaugeProps } from "../chat/EffortGauge";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 import { effortName } from "../settings/pages";
 import { translations } from "../translations";
@@ -118,6 +118,21 @@ describe("the effort gauge", () => {
     rerender(show(true));
     expect(screen.getByRole("button", { name: t("effortAutoStopsWithTools") })).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("glows faintly on Auto when the model is known to think by itself, and lights no level", () => {
+    const glowing = (props: Partial<EffortGaugeProps>) => {
+      cleanup();
+      render(<EffortGauge value="auto" sent="auto" mode="code" allowMaxInChat onChange={vi.fn()} onAllowMax={vi.fn()} t={t} {...props} />);
+      expect(document.querySelectorAll("[data-lit]")).toHaveLength(0);
+      return [...document.querySelectorAll<HTMLElement>("[data-auto]")].map((cell) => cell.dataset.level);
+    };
+    expect(glowing({})).toEqual([]);
+    expect(glowing({ thinksUnasked: true })).toEqual(["low", "medium", "high", "max"]);
+    expect(glowing({ thinksUnasked: true, endpointDefault: "medium" })).toEqual(["low", "medium"]);
+    expect(glowing({ thinksUnasked: true, endpointDefault: "none" })).toEqual([]);
+    expect(glowing({ thinksUnasked: true, toolsStopAuto: true })).toEqual([]);
+    expect(glowing({ thinksUnasked: true, unavailable: "No thinking" })).toEqual([]);
   });
 
   it("says at every level but Off that a documented model does not think with tools", () => {

@@ -1180,15 +1180,62 @@ fn with_tool(mut fields: Value) -> Value {
 }
 
 #[test]
-fn a_server_that_refuses_tools_is_not_asked_again_without_them() {
-    let (registry, id) = enabled_at("custom", Some("https://models.example/v1"));
-    let refusal = r#"{"message":"\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"}"#;
-    let net = Scripted::new(&[(400, refusal), (200, SPOKEN)]);
+fn a_server_of_ones_own_that_refuses_tools_still_answers_and_the_model_is_known_for_it() {
+    let vllm = r#"{"message":"\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"}"#;
+    let llama = r#"{"error":{"message":"tools param requires --jinja flag"}}"#;
+    for (status, refusal) in [(400, vllm), (500, llama)] {
+        let (mut registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+        let net = Scripted::new(&[(status, refusal), (200, SPOKEN)]);
+        let high = with_tool(json!({ "think": true, "thinking_level": "high" }));
+        let (reply, learned) = ask(&registry, &net, &format!("@{id}/mistral-5-nano"), 0, high);
+        assert!(reply.contains("Paris."), "{reply}");
+        assert_eq!(net.sent.borrow()[1].get("tools"), None);
+        assert_eq!(net.sent.borrow()[1]["reasoning_effort"], "high");
 
-    let fields = with_tool(json!({ "think": true, "thinking_level": "high" }));
-    let (reply, learned) = ask(&registry, &net, &format!("@{id}/m"), 0, fields);
+        registry.learn(learned, 5);
+        let mut told = |now| {
+            let info = described(&mut registry, &id, now);
+            (
+                info.capabilities.contains(&"tools".to_owned()),
+                info.tools_refused_at,
+            )
+        };
+        assert_eq!(told(1000), (false, Some(5)));
+        assert_eq!(told(25 * 60 * 60 * 1000), (true, None), "for a day only");
+    }
+}
+
+#[test]
+fn a_cloud_that_refuses_tools_says_so_instead_of_answering_without_them() {
+    let (registry, id) = enabled("groq");
+    let refusal = r#"{"error":{"message":"`tool calling` is not supported with this model"}}"#;
+    let net = Scripted::new(&[(400, refusal), (200, SPOKEN)]);
+    let (reply, learned) = ask(
+        &registry,
+        &net,
+        &format!("@{id}/m"),
+        0,
+        with_tool(json!({})),
+    );
     assert!(reply.contains("provider-tools-unsupported"), "{reply}");
     assert_eq!((net.sent.borrow().len(), learned.len()), (1, 0));
+}
+
+#[test]
+fn only_thoughts_nobody_asked_for_teach_that_a_model_thinks_on_auto() {
+    let (mut registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let model = format!("@{id}/mistral-5-nano");
+    let net = Scripted::new(&[(200, REASONED), (200, REASONED)]);
+    for (fields, thinks_unasked) in [
+        (json!({ "think": true, "thinking_level": "high" }), false),
+        (json!({}), true),
+    ] {
+        let (_, learned) = ask(&registry, &net, &model, 0, fields);
+        registry.learn(learned, 0);
+        let info = described(&mut registry, &id, 0);
+        assert!(info.capabilities.contains(&"thinking".to_owned()));
+        assert_eq!(info.thinks_unasked, thinks_unasked);
+    }
 }
 
 #[test]
@@ -1428,7 +1475,7 @@ fn an_answer_that_does_not_stream_teaches_that_the_model_thinks_too() {
     let whole = json!({ "stream": false });
     let (_, learned) = ask(&registry, &net, &format!("@{id}/m"), 0, whole);
     let lessons: Vec<Lesson> = learned.into_iter().map(|learned| learned.lesson).collect();
-    assert_eq!(lessons, [Lesson::Thinks]);
+    assert_eq!(lessons, [Lesson::ThinksUnasked]);
 }
 
 #[test]

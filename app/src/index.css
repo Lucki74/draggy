@@ -1284,6 +1284,10 @@ main h2:focus {
     background-color: var(--gauge-ember-3);
     box-shadow: inset 0 0 0 1px var(--gauge-max-edge);
 }
+/* On Auto the model thinks at a level of its own, so the cells glow faintly instead of showing one picked. */
+.effort-cell[data-auto] {
+    background-color: color-mix(in oklab, var(--lit) 45%, var(--gauge-off));
+}
 /* A turn sent lower than the level picked: the cells that did not run keep an outline. */
 .effort-cell[data-skipped] {
     box-shadow: inset 0 0 0 1px var(--gauge-ember-2);

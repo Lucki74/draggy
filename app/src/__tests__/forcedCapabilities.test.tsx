@@ -94,6 +94,28 @@ describe("what the composer asks about", () => {
   });
 });
 
+describe("a server that refuses tools", () => {
+  it("is told of once an answer came without them, and not when it was known before", async () => {
+    let refusedAt: number | undefined = 1;
+    const models = vi.fn(async () => ({ success: true, models: [{ id: "m", contextLength: 8192, capabilities: ["completion"], toolsRefusedAt: refusedAt }] }));
+    Object.assign(window.draggy!, { providers: { list: async () => [], models } });
+    const llama = await startApp();
+    const { useChatSession } = await import("../chat/useChatSession");
+    const { translations } = await import("../translations");
+    const nothing = () => {};
+    const chat = { id: "c", title: "", messages: [], updatedAt: 0 } as never;
+    const { result } = renderHook(() =>
+      useChatSession({ model: "@c1/m", chat, surface: "chat", settings: {} as never, skills: [], onNewChat: nothing, onOpenSettings: nothing, onPatchSettings: nothing, t: (key) => translations.en[key] }),
+    );
+    await waitFor(() => expect(result.current.modelInfo?.toolsRefusedAt).toBe(1));
+    expect(result.current.fileErrors).toEqual([]);
+
+    refusedAt = 2;
+    act(() => llama.forgetRemoteModelInfo());
+    await waitFor(() => expect(result.current.fileErrors).toEqual([translations.en.toolsRefused.replace("{model}", "m")]));
+  });
+});
+
 describe("the note that a model does not think with tools", () => {
   const NOTE = "effortAutoStopsWithTools";
 
