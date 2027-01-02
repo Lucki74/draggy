@@ -130,6 +130,22 @@ describe("a photo and a model that cannot see", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("attaches a copied picture on Linux, where the paste itself names no file", async () => {
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      clipboard: { read: async () => [{ types: ["text/html", "image/png"], getType: async () => photo() }] },
+    });
+    world();
+    mount();
+    const pasteText = (text: string) => fireEvent.paste(field(), { clipboardData: { items: [], getData: (type: string) => (type === "text/plain" ? text : "") } });
+    // Cells of a spreadsheet come with a picture of them, and are meant as text.
+    pasteText("12\t40");
+    await act(async () => {});
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+    pasteText("");
+    expect(await screen.findByRole("img", { name: "image.png" })).toBeTruthy();
+  });
+
   it("offers photos in the file picker whatever the model can do", async () => {
     world();
     mount();

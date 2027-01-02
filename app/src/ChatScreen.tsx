@@ -4,6 +4,7 @@ import { Transcript } from "./chat/Transcript";
 import { Composer, type WorkContext } from "./chat/Composer";
 import PromptFillDialog from "./chat/PromptFillDialog";
 import { useChatSession } from "./chat/useChatSession";
+import { pictureLeftOut } from "./chat/pastedPicture";
 import { usePastedText } from "./chat/usePastedText";
 import { useToollessPlan } from "./chat/useToollessPlan";
 import { ErrorHelpContext, type ErrorHelpActions } from "./chat/errorHelp";
@@ -266,6 +267,8 @@ export default function ChatScreen({
       await session.processFiles(files);
     } else {
       pastedText.onPaste(e);
+      const picture = await pictureLeftOut(e.clipboardData);
+      if (picture) await session.processFiles([picture]);
     }
   };
 
