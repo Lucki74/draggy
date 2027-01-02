@@ -116,6 +116,15 @@ describe("what typing finds", () => {
     expect(found("new")).toEqual(["new", "c2"]);
     expect(found("code")).toEqual(["mode", "s-code"]);
   });
+
+  it("finds a name without its accents, and one without them by a word that has them", () => {
+    const chats = [entry("es", "Árboles para calles calurosas", "Chats"), entry("fr", "Résilier le bail", "Chats"), entry("ru", "Всё о ремонте", "Projects"), entry("en", "Cafe opening hours", "Chats")];
+    const found = (typed: string) => matchItems(chats, typed).map((item) => item.id);
+    expect(found("arb")).toEqual(["es"]);
+    expect(found("resilier")).toEqual(["fr"]);
+    expect(found("все о")).toEqual(["ru"]);
+    expect(found("café")).toEqual(["en"]);
+  });
 });
 
 describe("the preview beside the list", () => {

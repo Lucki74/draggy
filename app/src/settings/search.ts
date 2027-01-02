@@ -2,6 +2,7 @@ import entries from "virtual:settings-rows";
 import type { SettingEntry } from "../../scripts/settingsRows";
 import { translate } from "../i18n";
 import type { IconName } from "../ui/icons/Icon";
+import { fold } from "../utils";
 import { SETTINGS_GROUPS, type SettingsTab } from "./pages";
 import { OLD_PLACES, SEARCH_WORDS, wordsFor } from "./searchWords";
 
@@ -20,9 +21,6 @@ const FULL_NAME = 1.5;
 /** Results this much weaker than the best one are noise. */
 const NOISE = 0.5;
 const MOST_RESULTS = 20;
-
-/** Case and accents out of the way, so "Réglages" and "reglages" are one word. */
-export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe");
 
 /** Words that carry the sentence, not the setting. Left out while others remain. */
 const FILLER = new Set(
