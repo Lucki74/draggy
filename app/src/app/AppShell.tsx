@@ -35,6 +35,7 @@ import { focusChatBox } from "../chat/typeAnywhere";
 import { useUnsentVideos } from "../chat/unsentVideos";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
+import { markChangedRoutines } from "../routines/store";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
 import { forkAt } from "../chat/fork";
 import { RewindDialog, type RewindRequest } from "../chat/RewindDialog";
@@ -325,7 +326,14 @@ export default function AppShell({
   }
 
   const updateSettings = useCallback(
-    (patch: Partial<AppSettings>) => onUpdateSettings((current) => ({ ...current, ...patch })),
+    (patch: Partial<AppSettings>) => {
+      const now = Date.now();
+      onUpdateSettings((current) => ({
+        ...current,
+        ...patch,
+        ...(patch.routines ? { routines: markChangedRoutines(current.routines, patch.routines, now) } : {}),
+      }));
+    },
     [onUpdateSettings],
   );
 

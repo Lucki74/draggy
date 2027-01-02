@@ -97,6 +97,21 @@ describe("the app shell", () => {
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
   });
 
+  it("counts a routine from the moment it is switched on", async () => {
+    const paused = { id: "r1", name: "Digest", prompt: "Summarise the repo", schedule: "every day at 9", workspaceId: "w1", enabled: false, createdAt: 1, lastRunAt: 1 };
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", routines: [paused] }));
+    const before = Date.now();
+    render(<App />);
+    await screen.findAllByText("Appearance");
+    await act(async () => screen.getByRole("button", { name: "Settings" }).click());
+    await act(async () => screen.getByRole("button", { name: translations.en.routinesPage }).click());
+    await act(async () => screen.getByRole("switch", { name: translations.en.routineEnabled }).click());
+
+    const [saved] = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}").routines;
+    expect(saved).toMatchObject({ enabled: true, lastRunAt: 1 });
+    expect(saved.activeSince).toBeGreaterThanOrEqual(before);
+  });
+
   it("puts the app behind Settings out of reach, and gives the focus back on closing", async () => {
     render(<App />);
     const overlay = await settingsOverlay();

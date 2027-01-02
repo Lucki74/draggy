@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MAX_RUNS, addRun, dropExcerpts, runResult } from "../routines/history";
 import { cronMatches, nextRun, parseSchedule } from "../routines/schedule";
 import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
-import { sanitizeRoutines, type Routine } from "../routines/store";
+import { markChangedRoutines, sanitizeRoutines, type Routine } from "../routines/store";
 import type { Message } from "../types";
 
 const cronOf = (text: string) => {
@@ -92,6 +92,40 @@ describe("dueRoutines", () => {
     expect(dueRoutines([routine({ lastRunAt: woke })], woke + 60_000)).toHaveLength(0);
   });
 
+  it("waits for the next slot when switched on again after a long pause", () => {
+    const paused = routine({ enabled: false, lastRunAt: new Date(2026, 0, 2, 9, 0).getTime() });
+    const on = new Date(2026, 1, 10, 15, 0).getTime();
+    const [saved] = markChangedRoutines([paused], [{ ...paused, enabled: true }], on);
+    expect(dueRoutines([saved], on + 60_000)).toHaveLength(0);
+    expect(dueRoutines([saved], new Date(2026, 1, 11, 8, 59).getTime())).toHaveLength(0);
+    expect(dueRoutines([saved], new Date(2026, 1, 11, 9, 0).getTime())).toHaveLength(1);
+  });
+
+  it("waits for the next slot of a changed schedule", () => {
+    const before = routine({ lastRunAt: new Date(2026, 0, 5, 9, 0).getTime() });
+    const changed = new Date(2026, 0, 5, 15, 0).getTime();
+    const [saved] = markChangedRoutines([before], [{ ...before, schedule: "every day at 12", cron: "0 12 * * *" }], changed);
+    expect(dueRoutines([saved], changed + 60_000)).toHaveLength(0);
+    expect(dueRoutines([saved], new Date(2026, 0, 6, 12, 0).getTime())).toHaveLength(1);
+  });
+
+  it("still catches up a slot missed after it was switched on, also across a restart", () => {
+    const paused = routine({ enabled: false });
+    const on = new Date(2026, 1, 10, 15, 0).getTime();
+    const saved = sanitizeRoutines(JSON.parse(JSON.stringify(markChangedRoutines([paused], [{ ...paused, enabled: true }], on))));
+    expect(dueRoutines(saved, on + 60_000)).toHaveLength(0);
+    expect(dueRoutines(saved, new Date(2026, 1, 13, 15, 0).getTime())).toHaveLength(1);
+  });
+
+  it("does not count a new name, a run or switching off as a change of when it runs", () => {
+    const before = routine();
+    const now = new Date(2026, 1, 10, 15, 0).getTime();
+    for (const patch of [{ name: "Report" }, { lastRunAt: now, lastStatus: "running" as const }, { enabled: false }]) {
+      const after = { ...before, ...patch };
+      expect(markChangedRoutines([before], [after], now)).toEqual([after]);
+    }
+  });
+
   it("skips disabled, running, empty and unparsed routines", () => {
     const now = new Date(2026, 0, 10, 15, 0).getTime();
     expect(dueRoutines([routine({ enabled: false })], now)).toHaveLength(0);
@@ -163,6 +197,9 @@ describe("missed runs", () => {
     expect(dueSlot(daily({ catchUp: "all" }), at(4, 12))).toBe(at(2));
     expect(dueSlot(daily({ catchUp: "all", caughtUpTo: at(2), lastRunAt: at(4, 12) }), at(4, 12, 1))).toBe(at(3));
     expect(dueSlot(daily({ catchUp: "all", caughtUpTo: at(4) }), at(4, 12))).toBeNull();
+    const behind = daily({ catchUp: "all", caughtUpTo: at(2) });
+    const [reworded] = markChangedRoutines([behind], [{ ...behind, prompt: "Summarise it" }], at(4, 12));
+    expect(dueSlot(reworded, at(4, 12, 1))).toBe(at(3));
   });
 
   it("goes back ten runs at most", () => {
