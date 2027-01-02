@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::UNIX_EPOCH;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -66,6 +67,17 @@ pub(crate) fn opened(name: &str) -> Option<MediaFile> {
     asked.find().ok()
 }
 
+/// Where the page finds a file. A file that is written anew gets another address, or the page would go on showing the
+/// picture it has.
+fn address_of(name: &str, file: &MediaFile) -> String {
+    let changed = fs::metadata(&file.path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |age| age.as_nanos());
+    format!("media/{name}?{changed}")
+}
+
 fn refusal(error: impl ToString) -> Value {
     json!({ "success": false, "error": error.to_string() })
 }
@@ -79,7 +91,7 @@ async fn open(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         match asked.find().and_then(|file| Ok((name_for(asked)?, file))) {
             Ok((name, file)) => json!({
                 "success": true,
-                "address": format!("media/{name}"),
+                "address": address_of(&name, &file),
                 "path": file.path.to_string_lossy(),
                 "bytes": file.bytes,
             }),
@@ -177,6 +189,20 @@ mod tests {
         );
         assert_ne!(first, name_for(asked(None, "clips/take-off.mp4")).unwrap());
         assert!(first.len() == 32 && first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn a_file_written_anew_gets_another_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chart.png");
+        fs::write(&path, "first").unwrap();
+        let file = MediaFile::at(path.clone()).unwrap();
+        let first = address_of("a", &file);
+        assert_eq!(first, address_of("a", &file));
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        fs::File::open(&path).unwrap().set_modified(later).unwrap();
+        assert_ne!(first, address_of("a", &file));
+        assert!(first.starts_with("media/a?"));
     }
 
     #[test]
