@@ -380,7 +380,6 @@
   overscroll-behavior: contain;
 }
 .r-thread .group\/turn > .bg-surface-raised {
-  max-width: 86%;
   padding: 11px 16px;
   border-radius: 20px;
 }
