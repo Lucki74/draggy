@@ -8,7 +8,7 @@ import geologicaFont from "@fontsource-variable/geologica/files/geologica-latin-
 import monoFont from "@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?inline";
 import { escapeHtml, localDay } from "../utils";
 import { shownMessage } from "../agent/turnHistory";
-import { trackImages } from "../images/imageTracker";
+import { dataUrlOf, trackImages } from "../images/imageTracker";
 import { replaceInProse, withPicturesNamed } from "./AnswerImage";
 import { exportFilename } from "./export";
 
@@ -50,6 +50,7 @@ interface Body {
   thinking: string;
   notes: string[];
   attachments: string[];
+  pictures: { name: string; source: string }[];
   steps: StepView[];
   metrics: Field[];
   responseTokens?: number;
@@ -226,6 +227,10 @@ function bodyOf(message: Message, shown: Shown, options: TranscriptOptions, befo
     thinking,
     notes,
     attachments: (attachments ?? []).map((file) => file.name),
+    pictures: (attachments ?? []).flatMap((file) => {
+      const source = dataUrlOf(file);
+      return source ? [{ name: file.name, source }] : [];
+    }),
     steps,
     metrics: shown.metrics ? metricsRows(shown.metrics) : [],
     responseTokens: shown.metrics?.responseTokens,
@@ -536,6 +541,7 @@ h1 { font-size: 1.35em; font-weight: 600; letter-spacing: -0.01em; line-height: 
 .who { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
 .who span { font-weight: 400; color: var(--fg3); margin-inline-start: 6px; }
 .bubble { background: var(--canvas); border-radius: 8px; padding: 10px 14px; }
+.photo { display: block; max-width: 100%; max-height: 320px; margin: 6px 0 10px; border-radius: 8px; }
 .note { color: var(--fg2); font-size: 12.5px; font-style: italic; margin: 4px 0; }
 details > summary { cursor: pointer; list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
@@ -588,11 +594,17 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   .ev::before { left: 14px; }
 }
 @media print {
-  body { background: #fff; } main { margin: 0; max-width: none; border-radius: 0; }
+  body { background: #fff; } main { margin: 0; max-width: none; border-radius: 0; overflow: visible; }
   details > :not(summary) { display: block; }
   .ev { break-inside: avoid-page; } pre { max-height: none; }
   pre, .prose table { overflow: visible; }
-  /* More columns than ten would run off the page. */
+  /* The PDF export's own styles color the headings and draw lines around the cells. */
+  h1, h2, h3, h4 { font-family: inherit; color: inherit; }
+  .prose :is(th, td) { padding: 5px 6px; }
+  /* Room below the last line could take one more, empty page. */
+  footer { padding-bottom: 0; }
+  /* With more than seven columns, letters of the usual size would run off the page. */
+  .prose table:has(th:nth-child(8)) { font-size: 0.76em; }
   .prose table:not(:has(th:nth-child(11))) :is(th, td) { min-width: 4.5em; }
 }
 `;
@@ -632,6 +644,7 @@ function htmlStep(step: StepView): string {
 function htmlNotes(body: Body): string {
   const parts = body.notes.map((note) => `<p class="note">${escapeHtml(note)}</p>`);
   if (body.attachments.length > 0) parts.push(`<p class="note">Attached: ${escapeHtml(body.attachments.join(", "))}</p>`);
+  for (const { name, source } of body.pictures) parts.push(`<img class="photo" src="${escapeHtml(source)}" alt="${escapeHtml(name)}">`);
   return parts.join("");
 }
 

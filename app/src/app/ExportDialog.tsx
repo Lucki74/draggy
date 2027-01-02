@@ -17,20 +17,17 @@ export interface ExportDialogProps {
   open: boolean;
   onClose: () => void;
   t: (key: string) => string;
-  /** False where the platform cannot print a PDF. */
-  pdf: boolean;
   onExport: (format: ChatExportFormat, choices?: ExportChoices) => void;
   onCopy?: (format: Exclude<TranscriptFormat, "pdf"> | "session", choices?: ExportChoices) => void;
 }
 
 /** One place to save or copy a chat: the transcript format and what it holds, with the recipe and
  * the whole session file kept under More. */
-export function ExportDialog({ open, onClose, t, pdf, onExport, onCopy }: ExportDialogProps) {
+export function ExportDialog({ open, onClose, t, onExport, onCopy }: ExportDialogProps) {
   const [format, setFormat] = useState<TranscriptFormat>("md");
   const [steps, setSteps] = useState(true);
   const [thinking, setThinking] = useState(true);
   const choices = { steps, thinking };
-  const chosen = !pdf && format === "pdf" ? "md" : format;
 
   const run = (action: () => void) => {
     action();
@@ -40,7 +37,7 @@ export function ExportDialog({ open, onClose, t, pdf, onExport, onCopy }: Export
   const formats = [
     { value: "md" as const, label: "Markdown" },
     { value: "html" as const, label: "HTML" },
-    ...(pdf ? [{ value: "pdf" as const, label: "PDF" }] : []),
+    { value: "pdf" as const, label: "PDF" },
   ];
 
   return (
@@ -52,19 +49,19 @@ export function ExportDialog({ open, onClose, t, pdf, onExport, onCopy }: Export
       width={380}
       actions={
         <>
-          {onCopy && chosen !== "pdf" && (
-            <Button variant="secondary" onClick={() => run(() => onCopy(chosen, choices))}>
+          {onCopy && format !== "pdf" && (
+            <Button variant="secondary" onClick={() => run(() => onCopy(format, choices))}>
               {t("copy")}
             </Button>
           )}
-          <Button data-autofocus onClick={() => run(() => onExport(chosen, choices))}>
+          <Button data-autofocus onClick={() => run(() => onExport(format, choices))}>
             {t("save")}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        <SegmentedControl options={formats} value={chosen} onChange={setFormat} fill ariaLabel={t("exportFormat")} />
+        <SegmentedControl options={formats} value={format} onChange={setFormat} fill ariaLabel={t("exportFormat")} />
         <div className="space-y-2 text-[0.8125rem] text-text-primary">
           <label className="flex items-center gap-2 cursor-pointer">
             <Checkbox checked={steps} onChange={setSteps} />

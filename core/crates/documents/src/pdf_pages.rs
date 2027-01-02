@@ -1,5 +1,5 @@
-//! Binds pages that WebKit captured one by one into one PDF. Each goes on a sheet of paper, between margins and above
-//! its number, as Chromium prints by itself.
+//! Puts a number on every page of a PDF that WebKit made, as Chromium prints by itself. On macOS the pages come one by
+//! one and are first bound into one PDF, each on a sheet of paper and between margins.
 
 use std::collections::HashSet;
 
@@ -46,27 +46,15 @@ pub fn bind_pages(mut captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Of
     }
     let mut book = Document::with_version("1.7");
     let tree = book.new_object_id();
-    let font = book.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type1",
-        "BaseFont" => "Helvetica",
-    });
+    let font = add_number_font(&mut book);
     let mut pages: Vec<Object> = Vec::with_capacity(captures.len());
     for (index, bytes) in captures.iter().enumerate() {
         let (mut capture, page) = page_alone(bytes, book.max_id + 1)?;
         book.max_id = capture.max_id;
         book.objects.append(&mut capture.objects);
 
-        let number = draw_number(index + 1, captures.len(), paper.width);
-        let number = book.add_object(Stream::new(
-            dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Form",
-                "BBox" => rectangle([0.0, 0.0, paper.width, paper.margin_ends]),
-                "Resources" => dictionary! { "Font" => dictionary! { "Number" => font } },
-            },
-            number.into_bytes(),
-        ));
+        let text = format!("{} / {}", index + 1, captures.len());
+        let number = add_number(&mut book, font, &text, paper.width);
         place(&mut book, page, number, paper).map_err(failed)?;
         book.get_object_mut(page)
             .and_then(Object::as_dict_mut)
@@ -80,6 +68,25 @@ pub fn bind_pages(mut captures: &[Vec<u8>], paper: &Paper) -> Result<Vec<u8>, Of
     );
     let catalog = book.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
     book.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    book.save_to(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Writes its number on every page of `printed`, a PDF whose pages are sheets with margins already.
+pub fn number_pages(printed: &[u8]) -> Result<Vec<u8>, OfficeError> {
+    let mut book = Document::load_mem(printed).map_err(failed)?;
+    let font = add_number_font(&mut book);
+    let pages: Vec<ObjectId> = book.page_iter().collect();
+    for (index, &page) in pages.iter().enumerate() {
+        let [_, _, paper_width, _] = book
+            .get_dictionary(page)
+            .and_then(|page| corners(page, b"MediaBox"))
+            .map_err(failed)?;
+        let text = format!("{} / {}", index + 1, pages.len());
+        let number = add_number(&mut book, font, &text, paper_width);
+        frame(&mut book, page, "q\n", number).map_err(failed)?;
+    }
     let mut bytes = Vec::new();
     book.save_to(&mut bytes)?;
     Ok(bytes)
@@ -181,15 +188,52 @@ fn corners(dictionary: &Dictionary, key: &[u8]) -> lopdf::Result<[f64; 4]> {
         .map_err(|_| lopdf::Error::DictKey(String::from_utf8_lossy(key).into_owned()))
 }
 
-fn draw_number(number: usize, total: usize, paper_width: f64) -> String {
-    let text = format!("{number} / {total}");
+fn add_number_font(book: &mut Document) -> ObjectId {
+    book.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    })
+}
+
+/// `text` at the foot of a sheet, as a drawing with a font of its own.
+fn add_number(book: &mut Document, font: ObjectId, text: &str, paper_width: f64) -> ObjectId {
     let digits = text.bytes().filter(u8::is_ascii_digit).count();
     let width =
         NUMBER_SIZE * (DIGIT_WIDTH * digits as f64 + SPACE_WIDTH * (text.len() - digits) as f64);
     let left = (paper_width - width) / 2.0;
-    format!(
+    let drawing = format!(
         "BT /Number {NUMBER_SIZE} Tf {NUMBER_GREY} g {left:.2} {NUMBER_BASELINE} Td ({text}) Tj ET"
-    )
+    );
+    book.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Form",
+            "BBox" => rectangle([0.0, 0.0, paper_width, NUMBER_BASELINE + NUMBER_SIZE]),
+            "Resources" => dictionary! { "Font" => dictionary! { "Number" => font } },
+        },
+        drawing.into_bytes(),
+    ))
+}
+
+/// Opens the page with `open`, closes it again and draws `number` on top. Fenced in, so nothing the page leaves set
+/// moves or colours the number.
+fn frame(book: &mut Document, page: ObjectId, open: &str, number: ObjectId) -> lopdf::Result<()> {
+    let dictionary = book.get_dictionary(page)?;
+    // A page may inherit its resources, and the dictionary lopdf would add for the number would hide them.
+    book.dereference(dictionary.get(b"Resources")?)?
+        .1
+        .as_dict()?;
+    let mut contents = vec![book.add_object(Stream::new(Dictionary::new(), open.into()))];
+    contents.extend(book.get_page_contents(page));
+    let close = b"\nQ /DraggyNumber Do".to_vec();
+    contents.push(book.add_object(Stream::new(Dictionary::new(), close)));
+    book.add_xobject(page, "DraggyNumber", number)?;
+    let contents: Vec<Object> = contents.into_iter().map(Object::Reference).collect();
+    book.get_object_mut(page)?
+        .as_dict_mut()?
+        .set("Contents", contents);
+    Ok(())
 }
 
 /// Turns a captured page into a sheet: what it shows goes between the margins, its links with it.
@@ -200,10 +244,6 @@ fn place(
     paper: &Paper,
 ) -> lopdf::Result<()> {
     let dictionary = book.get_dictionary(page)?;
-    // A page may inherit its resources, and the dictionary lopdf would add for the number would hide them.
-    book.dereference(dictionary.get(b"Resources")?)?
-        .1
-        .as_dict()?;
     let [x_start, y_start, x_end, y_end] = corners(dictionary, b"MediaBox")?;
     let (width, height) = (x_end - x_start, y_end - y_start);
     if width <= 0.0 || height <= 0.0 {
@@ -213,16 +253,11 @@ fn place(
     let left = paper.margin_sides - x_start * scale;
     let bottom = paper.height - paper.margin_ends - y_end * scale;
 
-    // Clipped to the capture, because WebKit may draw past its edge. Fenced in, so nothing the page leaves set
-    // moves or colours the number.
+    // Clipped to the capture, because WebKit may draw past its edge.
     let open = format!(
         "q {scale} 0 0 {scale} {left} {bottom} cm {x_start} {y_start} {width} {height} re W n\n"
     );
-    let mut contents = vec![book.add_object(Stream::new(Dictionary::new(), open.into_bytes()))];
-    contents.extend(book.get_page_contents(page));
-    let close = b"\nQ /DraggyNumber Do".to_vec();
-    contents.push(book.add_object(Stream::new(Dictionary::new(), close)));
-    book.add_xobject(page, "DraggyNumber", number)?;
+    frame(book, page, &open, number)?;
 
     let links = match book.get_dictionary(page)?.get(b"Annots") {
         Ok(links) => book.dereference(links)?.1.as_array()?.clone(),
@@ -243,13 +278,6 @@ fn place(
     }
     let dictionary = book.get_object_mut(page)?.as_dict_mut()?;
     dictionary.set("MediaBox", rectangle([0.0, 0.0, paper.width, paper.height]));
-    dictionary.set(
-        "Contents",
-        contents
-            .into_iter()
-            .map(Object::Reference)
-            .collect::<Vec<_>>(),
-    );
     Ok(())
 }
 
@@ -389,6 +417,72 @@ mod tests {
         }
         // "1 / 10" is 15.01 points wide, so it starts 7.51 left of the middle.
         assert!(raw.contains("142.49 20 Td (1 / 10) Tj"));
+    }
+
+    /// Pages as WebKitGTK prints them: one file, resources and a size on every page, one font for all.
+    fn printed(count: usize) -> Vec<u8> {
+        let mut document = Document::with_version("1.5");
+        let tree = document.new_object_id();
+        let font = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Courier",
+            "Encoding" => "WinAnsiEncoding",
+        });
+        let pages: Vec<Object> = (1..=count)
+            .map(|number| {
+                let text = format!("1 0 0 1 50 50 cm BT /Body 12 Tf (Body {number}) Tj ET");
+                let content = Stream::new(Dictionary::new(), text.into_bytes());
+                let content = document.add_object(content);
+                let page = dictionary! {
+                    "Type" => "Page",
+                    "Parent" => tree,
+                    "Contents" => content,
+                    "MediaBox" => rectangle([0.0, 0.0, 300.0, 500.0]),
+                    "Resources" => dictionary! { "Font" => dictionary! { "Body" => font } },
+                };
+                document.add_object(page).into()
+            })
+            .collect();
+        document.set_object(
+            tree,
+            dictionary! { "Type" => "Pages", "Count" => count as i64, "Kids" => pages },
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+        document.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("a print");
+        bytes
+    }
+
+    #[test]
+    fn printed_pages_keep_their_text_and_get_the_same_numbers() {
+        let bytes = number_pages(&printed(10)).expect("numbered");
+        let text = read_pdf(&bytes).expect("text");
+        for number in 1..=10 {
+            let page = format!("--- Page {number} ---\n");
+            let page = text.split(&page).nth(1).expect("the page");
+            let page = page.split("--- Page").next().unwrap_or_default();
+            assert!(page.contains(&format!("Body {number}\n")), "{text}");
+            assert!(page.contains(&format!("{number} / 10")), "{text}");
+        }
+        // The same place as on a bound sheet of this width, whatever the page moved.
+        assert!(String::from_utf8_lossy(&bytes).contains("142.49 20 Td (1 / 10) Tj"));
+        let document = Document::load_mem(&bytes).expect("a pdf");
+        for page in document.page_iter() {
+            let content = drawn(&document, page);
+            assert!(content.starts_with("q\n"), "{content}");
+            assert!(
+                content.trim_end().ends_with("\nQ /DraggyNumber Do"),
+                "{content}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_numbered_is_refused() {
+        assert!(number_pages(b"not a pdf").is_err());
+        assert!(number_pages(&capture(1, true)).is_err());
     }
 
     #[test]

@@ -1,12 +1,11 @@
 //! Writes a PDF from Markdown or HTML. The webview lays the document out in a hidden window with no capabilities and
-//! scripts switched off: WebView2 prints it, WKWebView captures it page by page.
+//! scripts switched off: WebView2 and WebKitGTK print it, WKWebView captures it page by page.
 // Off Windows only the tests reach the CDP printing code.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::path::Path;
 #[cfg(target_os = "macos")]
 use std::sync::Arc;
-#[cfg(any(windows, target_os = "macos"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -17,7 +16,6 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 #[cfg(target_os = "macos")]
 use tauri::WindowEvent;
-#[cfg(any(windows, target_os = "macos"))]
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 #[cfg(target_os = "macos")]
 use tokio::sync::Notify;
@@ -28,6 +26,8 @@ use crate::browser::cdp_webview2::WebView2Cdp;
 
 #[cfg(target_os = "macos")]
 mod webkit;
+#[cfg(target_os = "linux")]
+mod webkitgtk;
 
 /// How long Chromium is given to lay out and to print one document.
 const PRINT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,7 +40,6 @@ const MARGIN_SIDES: f64 = 0.65;
 
 const FOOTER_TEMPLATE: &str = r##"<div style="width:100%; font-family:sans-serif; font-size:8px; color:#888; text-align:center; margin:0 12mm;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>"##;
 
-#[cfg(any(windows, target_os = "macos"))]
 static WINDOWS: AtomicU64 = AtomicU64::new(0);
 
 /// Tauri tells macOS windows apart by address. A window opened before the last one is fully gone can get its address,
@@ -66,7 +65,6 @@ pub async fn write_pdf(app: &AppHandle, path: &Path, content: &str) -> Result<()
 }
 
 /// Prints `html` in a hidden window. The window is destroyed whether or not printing works.
-#[cfg(any(windows, target_os = "macos"))]
 async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String> {
     let label = format!("pdf-writer-{}", WINDOWS.fetch_add(1, Ordering::Relaxed));
     let blank = Url::parse("about:blank").map_err(|error| error.to_string())?;
@@ -82,6 +80,10 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
     let builder = builder
         .inner_size(webkit::WIDTH, webkit::HEIGHT)
         .decorations(false)
+        .disable_javascript();
+    #[cfg(target_os = "linux")]
+    let builder = builder
+        .theme(webkitgtk::shown_theme(app).await)
         .disable_javascript();
     #[cfg(target_os = "macos")]
     let turn = OPEN_OR_CLOSE.lock().await;
@@ -105,6 +107,8 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
         Some(webview) => print(&WebView2Cdp::new(webview), html).await,
         #[cfg(target_os = "macos")]
         Some(webview) => webkit::print(&webview, html).await,
+        #[cfg(target_os = "linux")]
+        Some(webview) => webkitgtk::print(app, &webview, html).await,
         None => Err("the print window is not available".to_owned()),
     };
     #[cfg(target_os = "macos")]
@@ -113,12 +117,6 @@ async fn print_in_window(app: &AppHandle, html: &str) -> Result<Vec<u8>, String>
     #[cfg(target_os = "macos")]
     let _ = tokio::time::timeout(CLOSE_TIMEOUT, gone.notified()).await;
     printed
-}
-
-/// WebKitGTK has no PDF capture the app can reach yet.
-#[cfg(not(any(windows, target_os = "macos")))]
-async fn print_in_window(_app: &AppHandle, _html: &str) -> Result<Vec<u8>, String> {
-    Err("Exporting a PDF is not available on Linux yet.".to_owned())
 }
 
 /// Sends one command, failing with `message` if the page does not answer in time.
