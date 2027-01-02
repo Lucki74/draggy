@@ -23,6 +23,7 @@ import { ConfirmDialog } from "../settings/Controls";
 import { isRemote } from "../ai/providers";
 import { isUnrestricted } from "../noLimits/variants";
 import { useSlowModel } from "./useSlowModel";
+import { useRoomForName } from "./useRoomForName";
 import { bareCommand, chipSegments, parseSlashArgument } from "./slashCommands";
 import { useTypeAnywhere } from "./typeAnywhere";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
@@ -377,6 +378,8 @@ export function Composer({
         observer.observe(field);
         return () => observer.disconnect();
     }, []);
+
+    const { row: nameRow, hasRoom: hasRoomForName } = useRoomForName("[data-model-button]", modelLabel(model));
 
     const askForThinking = (effort: AppSettings["effort"]) => askToForce("thinking", () => onPatchSettings({ effort }));
     // Ctrl+Shift+E and /think step to the next level; the gauge shows it, and plays Ignition on the way into Max.
@@ -1022,7 +1025,7 @@ export function Composer({
                         </div>
 
                         {/* A narrow window folds No limits, the context wheel and the mic into the add menu. */}
-                        <div data-testid="composer-row" className="flex items-center justify-end gap-1 px-2 pb-2 min-w-0">
+                        <div ref={nameRow} data-testid="composer-row" className="flex items-center justify-end gap-1 px-2 pb-2 min-w-0">
                             {/* What shapes a turn. It never clips, so the Ignition spark can rise past the last cell. */}
                             <div data-testid="composer-tools" className="me-auto flex shrink-0 items-center gap-1">
                                 <input type="file" multiple accept={acceptAttribute} ref={fileInputRef} className="hidden" onChange={handleFileChange} />
@@ -1084,7 +1087,9 @@ export function Composer({
                                         // Folded, the name needs the caret's room.
                                         dropdown={!tightToolbar}
                                         icon={modelGlyph}
-                                        className="max-w-[220px] min-w-0 shrink"
+                                        data-model-button
+                                        // The name stays the button's name for a screen reader.
+                                        className={`relative max-w-[220px] min-w-0 shrink ${hasRoomForName ? "" : "w-7 !px-0 justify-center [&>.truncate]:sr-only"}`}
                                         label={modelLabel(model)}
                                         title={`${modelProvider ? `${modelProvider.label} · ` : ""}${displayModelName(model)} (${keyLabel("Mod+Shift+I")})`}
                                     />
