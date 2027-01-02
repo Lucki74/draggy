@@ -20,7 +20,7 @@ Sous **Instructions**, écrivez ce que le modèle doit savoir et comment il doit
 
 Cliquez sur **Ajouter des fichiers**, ou déposez des fichiers sur la page du projet. Draggy en garde une copie, donc votre propre fichier reste à sa place. Il accepte les documents et les fichiers texte que [Documents](doc:tools#vos-propres-documents) sait lire. Les images et les scans sans texte sont refusés.
 
-Les fichiers courts partent en entier au modèle avec chaque message, les plus courts d'abord, jusqu'à 24 000 caractères au total. Les fichiers qui n'y tiennent pas indiquent comment ils sont utilisés :
+Les fichiers courts partent en entier au modèle avec chaque message, les plus courts d'abord, autant qu'il en tient dans environ un quart du contexte du modèle, et jamais plus d'environ 24 000 caractères. Les fichiers qui n'y tiennent pas indiquent comment ils sont utilisés :
 
 | À côté du fichier | Ce que cela veut dire |
 | --- | --- |

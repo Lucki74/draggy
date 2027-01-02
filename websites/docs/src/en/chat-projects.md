@@ -20,7 +20,7 @@ Under **Instructions**, write what the model should know and how it should answe
 
 Click **Add files**, or drop files on the project's page. Draggy keeps a copy, so your own file stays where it is. It takes the documents and text files that [Documents](doc:tools#your-own-documents) can read. Pictures and scans without text are refused.
 
-Short files go to the model whole with every message, the shortest first, up to 24,000 characters in all. Files that don't fit say how they are used:
+Short files go to the model whole with every message, the shortest first, as many as fit in about a quarter of the model's context, and never more than about 24,000 characters. Files that don't fit say how they are used:
 
 | Beside the file | What it means |
 | --- | --- |

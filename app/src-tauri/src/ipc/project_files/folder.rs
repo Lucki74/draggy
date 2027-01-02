@@ -13,8 +13,8 @@ use crate::ipc::library::scan;
 const FOLDER: &str = "project-files";
 const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_FILES: usize = 50;
-/// Characters of all files sent whole with every message, about 6000 tokens.
-const WHOLE_CHARS: usize = 24_000;
+/// Bytes of all files sent whole with every message, about 6000 tokens in any script.
+const WHOLE_BYTES: usize = 24_000;
 
 #[derive(Debug, Clone)]
 pub(super) struct Kept {
@@ -53,8 +53,10 @@ fn text_of(path: &Path) -> io::Result<Arc<str>> {
     Ok(text)
 }
 
-/// The project's files by name. The shortest are sent whole, as many as fit.
-pub(super) fn kept(folder: &Path) -> io::Result<Vec<Kept>> {
+/// The project's files by name. The shortest are sent whole, as many as fit a model's window of `window` tokens.
+pub(super) fn kept(folder: &Path, window: Option<usize>) -> io::Result<Vec<Kept>> {
+    // A token is three to four bytes, so one byte for each leaves most of the window to the conversation.
+    let room = window.map_or(WHOLE_BYTES, |tokens| tokens.min(WHOLE_BYTES));
     if !folder.exists() {
         return Ok(Vec::new());
     }
@@ -77,11 +79,11 @@ pub(super) fn kept(folder: &Path) -> io::Result<Vec<Kept>> {
             text: text.unwrap_or_default(),
         });
     }
-    files.sort_by(|a, b| (a.chars, &a.name).cmp(&(b.chars, &b.name)));
+    files.sort_by(|a, b| (a.text.len(), &a.name).cmp(&(b.text.len(), &b.name)));
     let mut total = 0;
     for file in &mut files {
-        total += file.chars;
-        file.whole = file.whole && total <= WHOLE_CHARS;
+        total += file.text.len();
+        file.whole = file.whole && total <= room;
     }
     files.sort_by_key(|file| file.name.to_lowercase());
     Ok(files)
@@ -131,7 +133,7 @@ pub(super) fn keep(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<Result
         free = format!("{stem} ({number}).{extension}");
         number += 1;
     }
-    if kept(folder)?.len() >= MAX_FILES {
+    if kept(folder, None)?.len() >= MAX_FILES {
         return Ok(Err(Refusal::Count));
     }
     // Written under a hidden name first, so a file cut short by a crash never counts as one of the project's.
@@ -148,7 +150,7 @@ pub(super) fn keep(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<Result
 
 /// Deletes the copy of that name. Only a name the list shows is a file of the project, so no path leads out.
 pub(super) fn discard(folder: &Path, name: &str) -> io::Result<()> {
-    match kept(folder)?.iter().find(|file| file.name == name) {
+    match kept(folder, None)?.iter().find(|file| file.name == name) {
         Some(file) => fs::remove_file(folder.join(&file.name)),
         None => Ok(()),
     }
@@ -201,7 +203,7 @@ mod tests {
     use super::*;
 
     fn names(folder: &Path, whole: bool) -> Vec<String> {
-        kept(folder)
+        kept(folder, None)
             .expect("kept")
             .into_iter()
             .filter(|file| file.whole == whole)
@@ -322,6 +324,31 @@ mod tests {
         }
         assert_eq!(names(dir.path(), true), ["a list.txt", "Notes.txt"]);
         assert_eq!(names(dir.path(), false), ["book.txt"]);
+    }
+
+    #[test]
+    fn a_small_window_takes_fewer_files_whole() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, text) in [
+            ("latin.txt", "a".repeat(3_000)),
+            ("chinese.txt", "字".repeat(3_000)),
+        ] {
+            keep(dir.path(), name, text.as_bytes())
+                .expect("write")
+                .expect("taken");
+        }
+        let whole = |window| -> Vec<String> {
+            let files = kept(dir.path(), window).expect("kept");
+            files
+                .into_iter()
+                .filter(|file| file.whole)
+                .map(|file| file.name)
+                .collect()
+        };
+        assert_eq!(whole(None), ["chinese.txt", "latin.txt"]);
+        assert_eq!(whole(Some(200_000)), ["chinese.txt", "latin.txt"]);
+        assert_eq!(whole(Some(8_192)), ["latin.txt"]);
+        assert!(whole(Some(2_048)).is_empty());
     }
 
     #[test]

@@ -366,10 +366,10 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     },
 
     projectFiles: {
-      list: (projectId) => ipc.invoke("project-files:list", projectId),
+      list: (projectId, windowTokens) => ipc.invoke("project-files:list", projectId, windowTokens),
       add: (projectId, name, base64) => ipc.invoke("project-files:add", projectId, name, base64),
       remove: (projectId, name) => ipc.invoke("project-files:remove", projectId, name),
-      turn: (projectId) => ipc.invoke("project-files:turn", projectId),
+      turn: (projectId, windowTokens) => ipc.invoke("project-files:turn", projectId, windowTokens),
     },
 
     library: {

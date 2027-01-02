@@ -20,7 +20,7 @@ En **Instrucciones**, escribe lo que el modelo debe saber y cómo debe responder
 
 Haz clic en **Añadir archivos**, o suelta archivos en la página del proyecto. Draggy guarda una copia, así que tu propio archivo se queda donde está. Admite los documentos y archivos de texto que puede leer [Documentos](doc:tools#tus-propios-documentos). Las imágenes y los escaneos sin texto se rechazan.
 
-Los archivos cortos van enteros al modelo con cada mensaje, primero los más cortos, hasta 24 000 caracteres en total. Los archivos que no caben indican cómo se usan:
+Los archivos cortos van enteros al modelo con cada mensaje, primero los más cortos, tantos como quepan en cerca de una cuarta parte del contexto del modelo, y nunca más de unos 24 000 caracteres. Los archivos que no caben indican cómo se usan:
 
 | Junto al archivo | Qué significa |
 | --- | --- |

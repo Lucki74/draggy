@@ -5,7 +5,7 @@ import { Dialog } from "../ui/Dialog";
 import { DropOverlay } from "../ui/DropOverlay";
 import { shortAge } from "../remote/ui/words";
 import { ProjectFiles, type ProjectFilesHandle } from "./ProjectFiles";
-import type { ChatSession, Workspace } from "../types";
+import type { AppSettings, ChatSession, Workspace } from "../types";
 
 export interface ProjectPage {
   project: Workspace;
@@ -13,6 +13,8 @@ export interface ProjectPage {
   chats: ChatSession[];
   onOpenChat: (id: string) => void;
   onInstructions: (text: string) => void;
+  model: string;
+  fixedContext: AppSettings["fixedContextSize"];
   embedModel: string;
   libraryOn: boolean;
   /** The search can now look through more, or fewer, of the project's files. */
@@ -80,7 +82,16 @@ export function ProjectHome({ page, composer, t }: { page: ProjectPage; composer
                   </Button>
                 </div>
               </section>
-              <ProjectFiles ref={files} projectId={project.id} embedModel={page.embedModel} libraryOn={page.libraryOn} onIndexed={page.onFilesIndexed} t={t} />
+              <ProjectFiles
+                ref={files}
+                projectId={project.id}
+                model={page.model}
+                fixedContext={page.fixedContext}
+                embedModel={page.embedModel}
+                libraryOn={page.libraryOn}
+                onIndexed={page.onFilesIndexed}
+                t={t}
+              />
             </div>
           </div>
 

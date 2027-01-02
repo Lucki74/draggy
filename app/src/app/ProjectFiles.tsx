@@ -3,8 +3,9 @@ import type { Ref } from "react";
 import { tooLargeText } from "../chat/attachmentRefusal";
 import { formatBytes } from "../formatBytes";
 import { logRendererError, swallowed } from "../logger";
+import { getModelInfo } from "../llama";
 import { fill } from "../onboarding/text";
-import type { FileRefusal, ProjectFile } from "../project/projectFiles";
+import { filesWindow, type FileRefusal, type ProjectFile } from "../project/projectFiles";
 import { ConfirmDialog } from "../settings/Controls";
 import PullProgress from "../settings/PullProgress";
 import { useFolderIndex } from "../settings/useFolderIndex";
@@ -13,6 +14,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import { IconButton } from "../ui/IconButton";
 import { ProgressLine } from "../ui/ProgressLine";
+import type { AppSettings } from "../types";
 
 /** What the page hands in: files dropped anywhere on it. */
 export interface ProjectFilesHandle {
@@ -22,6 +24,9 @@ export interface ProjectFilesHandle {
 interface ProjectFilesProps {
   ref: Ref<ProjectFilesHandle>;
   projectId: string;
+  /** The model a chat started here runs on. Its context decides which files are sent whole. */
+  model: string;
+  fixedContext: AppSettings["fixedContextSize"];
   embedModel: string;
   /** The Library's switch in Settings. With it off nothing is looked up. */
   libraryOn: boolean;
@@ -57,7 +62,7 @@ async function base64Of(file: File): Promise<string> {
 }
 
 /** The files of a project in Chat. Short ones go to the model whole, the others are looked up when needed. */
-export function ProjectFiles({ ref, projectId, embedModel, libraryOn, onIndexed, t }: ProjectFilesProps) {
+export function ProjectFiles({ ref, projectId, model, fixedContext, embedModel, libraryOn, onIndexed, t }: ProjectFilesProps) {
   const [files, setFiles] = useState<ProjectFile[]>([]);
   const [folder, setFolder] = useState("");
   const [refused, setRefused] = useState<string[]>([]);
@@ -68,13 +73,16 @@ export function ProjectFiles({ ref, projectId, embedModel, libraryOn, onIndexed,
 
   const refresh = useCallback(
     () =>
-      api?.list(projectId).then((listed) => {
-        if (!listed?.success) return null;
-        setFiles(listed.files ?? []);
-        setFolder(listed.folder ?? "");
-        return listed;
-      }, swallowed("project", "the main process already logged this call")),
-    [api, projectId],
+      getModelInfo(model)
+        .catch(swallowed("project", "model info is optional", null))
+        .then((info) => api?.list(projectId, filesWindow(model, info?.contextLength ?? null, fixedContext)))
+        .then((listed) => {
+          if (!listed?.success) return null;
+          setFiles(listed.files ?? []);
+          setFolder(listed.folder ?? "");
+          return listed;
+        }, swallowed("project", "the main process already logged this call")),
+    [api, projectId, model, fixedContext],
   );
 
   const indexed = useCallback(() => {

@@ -11,7 +11,7 @@ import { errorPage } from "../ai/engineErrors";
 import { sanitizeHookEntries, type HookEntry } from "./hooks";
 import { turnProjectHooks } from "./projectHooks";
 import { loadProjectMemories, loadUserMemories, type Memory } from "../project/autoMemory";
-import { loadProjectFiles, type ProjectFiles } from "../project/projectFiles";
+import { filesWindow, loadProjectFiles, type ProjectFiles } from "../project/projectFiles";
 import type { ToolEnvironment } from "../tools/registry";
 import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule, TurnSettings } from "../types";
 import type { SamplingValues } from "../ai/sampling";
@@ -108,14 +108,18 @@ export interface SetupInput {
  * shelf; the tools, their registry and the prompt are worked out in Rust. */
 export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
   const { model, settings, environment, workspaceId } = input;
+  const probing = modelProfile(model, settings);
   const [profile, subagentProfiles, memory, skills, hooks, autoMemory, projectFiles] = await Promise.all([
-    modelProfile(model, settings),
+    probing,
     tierProfiles(model, settings),
     environment.hasFolder && environment.projectRoot && workspaceId ? loadProjectMemory(workspaceId, environment.projectRoot) : null,
     environment.hasSkills ? loadSkills(workspaceId || "default", environment.hasFolder ? "code" : "chat") : [],
     hookSet(workspaceId, settings),
     memories(workspaceId, environment, settings),
-    loadProjectFiles(workspaceId, Boolean(environment.hasFolder)),
+    loadProjectFiles(workspaceId, Boolean(environment.hasFolder), async () => {
+      const { maxContext, fixedContext } = await probing;
+      return filesWindow(model, maxContext, fixedContext);
+    }),
   ]);
   const clock = new Date();
   return {
