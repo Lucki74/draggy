@@ -87,7 +87,7 @@
     "type": "function",
     "function": {
       "name": "run_as_admin",
-      "description": "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. The user sees the whole command first and can decline, and then the system asks, so it has to be short: at most 10 lines and about 700 characters. On Windows it runs in cmd: one line, with & between steps. On macOS and Linux it runs in sh as root, so files it makes belong to root, with few environment variables and only the system's own folders in PATH. Programs it leaves in the background there are ended with it. Use run_command for everything else.",
+      "description": "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. The user reads the whole command first and can decline, and then the system asks. So keep it short: at most 10 lines of 75 characters, and a longer line counts as several. On Windows it runs in cmd: one line, with & between steps. On macOS and Linux it runs in sh as root: files it makes belong to root, and PATH has only the system's own folders. It counts as running there until everything it started has ended, so leave nothing in the background. Use run_command for everything else.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -101,7 +101,7 @@
           },
           "timeout_seconds": {
             "type": "integer",
-            "description": "Optional. How long it may run, up to 600. Defaults to 120. Then it is ended, never moved to the background. Ask for up to 600 for an install, since one that is cut off can leave things broken. On Windows it cannot be ended and may run on unseen."
+            "description": "Optional. How long it may run, up to 600. Defaults to 120. It never moves to the background: on macOS and Linux it is ended then, and on Windows it may run on unseen. Ask for 600 for an install, since one that is cut off can leave things broken."
           }
         },
         "required": [

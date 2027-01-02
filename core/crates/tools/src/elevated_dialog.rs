@@ -19,8 +19,8 @@ const MAX_MARKS: usize = 2;
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
     "The user could not see all of that command before it runs as administrator. Split it into shorter ones, each \
-     with at most 10 lines and about 700 characters, and no long runs of spaces. Letters such as Chinese ones and wide \
-     ones such as W count twice, and emoji, right-to-left letters and unusual symbols about eight times."
+     with at most 10 lines of 75 characters and no long runs of spaces. A longer line counts as several. Chinese and \
+     other wide letters count twice, and emoji, right-to-left letters and unusual symbols about eight times."
 )]
 pub struct NotShowable;
 
