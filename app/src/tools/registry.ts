@@ -137,6 +137,8 @@ export interface ToolContext {
   /** Runs a child agent with its own context and returns its final summary. Absent where children are not allowed. */
   spawnSubagent?: (request: SubagentRequest) => Promise<SubagentOutcome>;
   signal: AbortSignal;
+  /** The place this one call may post to, as it was looked up before, and agreed to where it may be somebody else's. */
+  approvedDestination?: string;
   /** Scratch space shared by every tool call in one turn and thrown away after it. Tools use it to
    * notice that they are being asked the same thing twice. */
   memo: Map<string, unknown>;
@@ -159,6 +161,10 @@ export interface ToolSpec {
   extended?: boolean;
   /** What a call would write to a file, for the card that asks about it. */
   change?: (args: Record<string, unknown>, context: ToolContext) => AskedChange;
+  /** The place outside this computer a call posts to, looked up before the call runs or is asked about. A post to a
+   * place of `others`, which may belong to someone else, is asked about in every mode. `refused` is
+   * the call's result when the place cannot be found out, and the user is not asked. */
+  destination?: (args: Record<string, unknown>, context: ToolContext) => Promise<{ target: string; others?: boolean } | { refused: string }>;
   run: (args: Record<string, unknown>, context: ToolContext) => Promise<string | ToolOutcome>;
 }
 
@@ -318,6 +324,11 @@ function summaryLine(description: string): string {
 /** The parameters a tool declares, or undefined for a tool nobody registered. */
 export function parametersFor(name: string): Record<string, ToolParameter> | undefined {
   return registry.get(name)?.parameters;
+}
+
+/** How a tool finds the place a call posts to, for the few that post outside this computer. */
+export function destinationOf(name: string): ToolSpec["destination"] {
+  return registry.get(name)?.destination;
 }
 
 /** The arguments every call of a tool must have. */

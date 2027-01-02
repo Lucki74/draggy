@@ -326,9 +326,10 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     },
 
     github: {
-      tool: (workspaceId, name, args) => ipc.invoke("github:tool", workspaceId, name, args),
+      tool: (workspaceId, name, args, approved) => ipc.invoke("github:tool", workspaceId, name, args, approved),
+      destination: (workspaceId, name, args) => ipc.invoke("github:destination", workspaceId, name, args),
       pr: (workspaceId) => ipc.invoke("github:pr", workspaceId),
-      ciLog: (workspaceId, number) => ipc.invoke("github:ciLog", workspaceId, number),
+      ciLog: (workspaceId, repo, number) => ipc.invoke("github:ciLog", workspaceId, repo, number),
     },
 
     worktree: {

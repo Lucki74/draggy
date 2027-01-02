@@ -1702,6 +1702,14 @@ pub fn refusal_for(tool: &str, verdict: &Verdict) -> String {
     format!("TOOL RESULT ({tool}): Not allowed. {}", verdict.reason)
 }
 
+/// The verdict on a post to a place that may belong to someone else, which no mode, rule or earlier answer covers.
+pub fn asked_every_time() -> Verdict {
+    verdict(
+        Decision::Ask,
+        "This posts to a repository that may belong to someone else, so the user is asked every time.",
+    )
+}
+
 /// What a call that needs a yes reads like where nobody answers, as in a routine.
 pub fn nobody_to_ask(tool: &str) -> String {
     format!(

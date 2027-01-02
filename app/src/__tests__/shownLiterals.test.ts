@@ -59,6 +59,11 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "llama.ts", reason: "the desktop app always has the bridge", literals: ['"Downloading a model requires the desktop app."'] },
   { file: "speechWorker.ts", reason: "a file name and an HTTP status, no words", literals: ["`${file}: HTTP ${response.status}`"] },
   {
+    file: "tools/github.ts",
+    reason: "the tool's result, which the model reads",
+    literals: ["`TOOL ERROR (${name}): ${NO_BRIDGE}`"],
+  },
+  {
     file: "storage.ts",
     reason: "logged",
     literals: ["`${due.length - imported} of ${due.length} chats were not written`", '"no result"'],

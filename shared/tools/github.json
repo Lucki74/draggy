@@ -3,7 +3,7 @@
     "type": "function",
     "function": {
       "name": "pr_create",
-      "description": "Open a pull request on GitHub for this project's repository. The branch must already be pushed. The user is asked before every pull request.",
+      "description": "Open a pull request on GitHub for this project's repository, or for the one it was forked from. The branch must already be pushed. The user is asked before every pull request.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -26,6 +26,10 @@
           "draft": {
             "type": "boolean",
             "description": "Open it as a draft."
+          },
+          "fork": {
+            "type": "boolean",
+            "description": "In a fork, true means the fork itself and not the repository it was forked from. Other projects ignore it."
           }
         },
         "required": [
@@ -47,7 +51,7 @@
     "type": "function",
     "function": {
       "name": "pr_comment",
-      "description": "Post a comment on a GitHub pull request or issue of this project's repository. The user is asked before every comment.",
+      "description": "Post a comment on a GitHub pull request or issue of this project's repository, or of the one it was forked from. The user is asked before every comment.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -58,6 +62,10 @@
           "body": {
             "type": "string",
             "description": "The comment, in Markdown."
+          },
+          "fork": {
+            "type": "boolean",
+            "description": "In a fork, true means the fork itself and not the repository it was forked from. Other projects ignore it."
           }
         },
         "required": [
@@ -80,13 +88,17 @@
     "type": "function",
     "function": {
       "name": "pr_comments",
-      "description": "Read a GitHub pull request of this project's repository: its state, description, comments and review comments. Read-only.",
+      "description": "Read a GitHub pull request of this project's repository, or of the one it was forked from: its state, description, comments, reviews and review comments. Read-only.",
       "parameters": {
         "type": "object",
         "properties": {
           "number": {
             "type": "number",
             "description": "The pull request number. Leave out for the open pull request of the current branch."
+          },
+          "fork": {
+            "type": "boolean",
+            "description": "In a fork, true means the fork itself and not the repository it was forked from. Other projects ignore it."
           }
         },
         "required": []
@@ -112,6 +124,10 @@
           "number": {
             "type": "number",
             "description": "The pull request number. Leave out for the open pull request of the current branch."
+          },
+          "fork": {
+            "type": "boolean",
+            "description": "In a fork, true means the fork itself and not the repository it was forked from. Other projects ignore it."
           }
         },
         "required": []
@@ -130,13 +146,17 @@
     "type": "function",
     "function": {
       "name": "issue_read",
-      "description": "Read a GitHub issue of this project's repository with its comments. Read-only.",
+      "description": "Read a GitHub issue of this project's repository, or of the one it was forked from, with its comments. Read-only.",
       "parameters": {
         "type": "object",
         "properties": {
           "number": {
             "type": "number",
             "description": "The issue number."
+          },
+          "fork": {
+            "type": "boolean",
+            "description": "In a fork, true means the fork itself and not the repository it was forked from. Other projects ignore it."
           }
         },
         "required": [

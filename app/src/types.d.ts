@@ -717,7 +717,7 @@ export interface SearchStep {
     reason: string;
     /** "command" for a shell command, shown as the command itself. */
     kind?: "command";
-    /** For a command: what "always allow" would remember. Empty when it cannot be remembered. */
+    /** For a command: what "always allow" would remember. Empty, for any tool, when no answer can be remembered. */
     allows?: string[];
     /** Why a command would run on this computer: no sandbox is ready, so the card offers no Always. */
     sandbox?: "notSetUp" | "failed" | "unavailable" | "mac";
@@ -1193,9 +1193,13 @@ export interface GithubPrCard {
   number: number;
   title: string;
   url: string;
+  /** `owner/name` of the repository it is in, which in a fork is the parent or the fork itself. */
+  repo: string;
   state: string;
   draft: boolean;
   checks: GithubCheck[];
+  /** Set when `checks` is not all of them, because GitHub refused some or there are too many. */
+  unread?: string | null;
 }
 
 export interface GitStatus {
@@ -2976,9 +2980,11 @@ declare global {
 
       github: {
         /** One GitHub tool for the web loop, run by the Rust tool group. */
-        tool: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<string>;
+        tool: (workspaceId: string, name: string, args: Record<string, unknown>, approved?: string) => Promise<string>;
+        /** Where a call that posts would post to, as the approval card names it. `others` when it may be someone else's. */
+        destination: (workspaceId: string, name: string, args: Record<string, unknown>) => Promise<{ success: boolean; error?: string; target?: string | null; others?: boolean }>;
         pr: (workspaceId: string) => Promise<{ success: boolean; error?: string; pr?: GithubPrCard | null }>;
-        ciLog: (workspaceId: string, number: number) => Promise<{ success: boolean; error?: string; log?: string }>;
+        ciLog: (workspaceId: string, repo: string, number: number) => Promise<{ success: boolean; error?: string; log?: string }>;
       };
 
       worktree: {

@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use draggy_agent::agent_loop::{CancelToken, IdSource, ToolContext, ToolRuntime, WireMessage};
+use draggy_agent::agent_loop::{
+    CancelToken, Destination, IdSource, ToolContext, ToolRuntime, WireMessage,
+};
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_inbox::english_ended;
@@ -152,6 +154,10 @@ pub trait ToolGroup {
         text: &dyn TextLookup,
     ) -> ToolOutcome {
         ToolOutcome::read(self.run(name, args, ctx, text))
+    }
+    /// The place outside this computer a call of this group posts to, as [`ToolRuntime::destination`] gives it.
+    fn destination(&mut self, _name: &str, _args: &Value) -> Result<Option<Destination>, String> {
+        Ok(None)
     }
     /// Where this group's last command on this computer ended, when it runs commands.
     fn command_folder(&self) -> Option<PathBuf> {
@@ -532,6 +538,14 @@ impl ToolRuntime for ToolRegistry {
                 sent_args(args, &spec.definition.function.parameters)
             }
             _ => args.clone(),
+        }
+    }
+
+    /// A call that cannot run names no place; running it says why.
+    fn destination(&mut self, name: &str, args: &Value) -> Result<Option<Destination>, String> {
+        match self.prepare(name, args) {
+            Ok(at) => self.groups[at].destination(name, args),
+            Err(_) => Ok(None),
         }
     }
 

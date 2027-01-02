@@ -744,6 +744,12 @@ export function refusalFor(tool: string, verdict: Verdict): string {
   return `TOOL RESULT (${tool}): Not allowed. ${verdict.reason}`;
 }
 
+/** The verdict on a post to a place that may belong to someone else, which no mode, rule or earlier answer covers. */
+export const ASKED_EVERY_TIME: Verdict = {
+  decision: "ask",
+  reason: "This posts to a repository that may belong to someone else, so the user is asked every time.",
+};
+
 /** What a call that needs a yes reads like where nobody answers, as in a routine. */
 export function nobodyToAsk(tool: string): string {
   return `TOOL RESULT (${tool}): Not allowed. This needs the user's yes, and nobody is here to give it. Carry on without it, and say in your reply what was left out.`;

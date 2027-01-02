@@ -8,11 +8,11 @@ use std::rc::Rc;
 
 use draggy_agent::agent_loop::{
     AgentPatch, AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock,
-    CommandPlaces, DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts, FixedContext,
-    GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission,
-    PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta,
-    ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    Unanswered, WireMessage, is_remote, parse_plan, render_plan, run_turn,
+    CommandPlaces, Destination, DraggyRef, Engine, EngineFailure, EngineStart, FinalCounts,
+    FixedContext, GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile,
+    Permission, PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall,
+    ToolCallDelta, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver,
+    TurnRequest, Unanswered, WireMessage, is_remote, parse_plan, render_plan, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::engine_errors::gateway_failure;
@@ -623,6 +623,12 @@ struct FixtureTool {
     annotations: ToolAnnotations,
     outputs: VecDeque<String>,
     abort_on_call: bool,
+    /// The place the tool posts to, which the question names.
+    destination: Option<String>,
+    /// Whether that place may belong to someone else.
+    others: bool,
+    /// The result of a call whose place cannot be found out, which is not asked about.
+    no_destination: Option<String>,
     /// The type of the step the tool shows as it runs, as a real tool's own row.
     step: Option<String>,
     /// How long the tool works under its row, which it shows first and completes after.
@@ -675,6 +681,20 @@ impl ToolRuntime for SharedTools {
         }
         let listed = self.visible.clone().unwrap_or_else(|| tools.names.clone());
         tools.run_listed(name, args, ctx, &listed)
+    }
+
+    fn destination(&mut self, name: &str, _args: &Value) -> Result<Option<Destination>, String> {
+        let tools = self.inner.borrow();
+        let Some(tool) = tools.tools.get(name) else {
+            return Ok(None);
+        };
+        match &tool.no_destination {
+            Some(result) => Err(result.clone()),
+            None => Ok(tool.destination.clone().map(|target| Destination {
+                target,
+                others: tool.others,
+            })),
+        }
     }
 }
 
@@ -800,13 +820,13 @@ impl TurnHost for FakeHost {
 
     fn request_approval(&mut self, request: &ApprovalRequest) -> Option<ApprovalAnswer> {
         let mut log = self.log.borrow_mut();
-        log.approvals.push(
-            json!({"tool": request.tool, "target": request.target, "reason": request.reason}),
-        );
+        let target = request.destination.as_ref().or(request.target.as_ref());
+        log.approvals
+            .push(json!({"tool": request.tool, "target": target, "reason": request.reason}));
         let mut event = json!({
             "type": "approval",
             "tool": request.tool,
-            "target": request.target,
+            "target": target,
             "reason": request.reason,
         });
         // What the card on screen shows of the change while it waits.
@@ -1343,9 +1363,12 @@ fn step_shape(step: &SearchStep) -> Value {
             }
         }
         // What "Always" would remember, so a card that offers it where it must not differs.
-        if approval["allows"]
-            .as_array()
-            .is_some_and(|allows| !allows.is_empty())
+        // Empty on a card that is no command: no lasting answer is offered for it.
+        let once = approval["kind"].is_null() && approval["allows"].is_array();
+        if once
+            || approval["allows"]
+                .as_array()
+                .is_some_and(|allows| !allows.is_empty())
         {
             shape["approval"]["allows"] = approval["allows"].clone();
         }
@@ -1628,6 +1651,9 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         annotations: annotations_of(&tool["annotations"]),
                         outputs: strings(&tool["outputs"]).into(),
                         abort_on_call: flag(tool, "abortOnCall"),
+                        destination: tool["destination"].as_str().map(str::to_string),
+                        others: flag(tool, "others"),
+                        no_destination: tool["noDestination"].as_str().map(str::to_string),
                         step: tool["step"].as_str().map(str::to_string),
                         run_ms: tool["runMs"].as_f64(),
                         file_change: tool.get("fileChange").cloned(),

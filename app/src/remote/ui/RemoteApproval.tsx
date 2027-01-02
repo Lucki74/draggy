@@ -20,7 +20,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
   const typing = approval.tool === "task_input";
-  const remembers = !approval.sandbox && (!command || Boolean(approval.allows?.length));
+  const remembers = !approval.sandbox && (approval.allows ? approval.allows.length > 0 : !command);
   const notes = [
     command && lines > MANY_LINES ? t("approvalLines").replace("{n}", String(lines)) : "",
     command && outside ? t("approvalOutside") : "",

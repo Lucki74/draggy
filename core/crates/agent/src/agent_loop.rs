@@ -32,8 +32,8 @@ use crate::parsing::{
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
-    add_grant, decide, denied_by_user, grants_for, missing_target, nobody_to_ask, path_covers,
-    paths_from_args, paths_sent, refusal_for, target_from_args, without_blocked_files,
+    add_grant, asked_every_time, decide, denied_by_user, grants_for, missing_target, nobody_to_ask,
+    path_covers, paths_from_args, paths_sent, refusal_for, target_from_args, without_blocked_files,
 };
 use crate::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
@@ -1038,6 +1038,15 @@ pub const MAX_TURN_IMAGES: usize = 24;
 /// The text of the message that carries tool pictures to the model.
 pub const TOOL_IMAGES_TEXT: &str = "Image from the tool result above.";
 
+/// The place outside this computer a call posts to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Destination {
+    /// The place as the question names it.
+    pub target: String,
+    /// Whether it may belong to someone else, as far as can be told. Such a post is asked about in every mode.
+    pub others: bool,
+}
+
 /// The tools the turn may run. Definitions travel with the request; this trait runs them.
 pub trait ToolRuntime {
     /// What a tool can do to the world. An unknown tool reads as the cautious answer.
@@ -1052,6 +1061,11 @@ pub trait ToolRuntime {
     }
     /// Runs one tool and returns what the model reads back. An unknown name returns a message, not an error.
     fn run(&mut self, name: &str, args: &Value, ctx: &mut ToolContext<'_>) -> String;
+    /// The place outside this computer a call posts to, looked up before the call runs or is asked about. An error is
+    /// the call's result, and the user is not asked.
+    fn destination(&mut self, _name: &str, _args: &Value) -> Result<Option<Destination>, String> {
+        Ok(None)
+    }
     /// Lets the tools rewrite the wire before each model call, as research receipts shrink read pages.
     fn prepare_wire(&mut self, _wire: &mut [WireMessage]) {}
     /// The loop cap for this pass; a research run raises it. The default keeps the base.
@@ -1172,6 +1186,8 @@ pub struct ApprovalRequest {
     pub id: String,
     pub tool: String,
     pub target: Option<String>,
+    /// Where the call posts to, for a tool that names no target of its own.
+    pub destination: Option<String>,
     /// Why this needs an answer, in the permission engine's words.
     pub reason: String,
 }
@@ -3972,7 +3988,15 @@ impl<'a> Turn<'a> {
             remembered,
         } = checked;
         match verdict.decision {
-            Decision::Allow => self.run_placed(call),
+            Decision::Allow => match self.ports.tools.destination(name, call.args) {
+                Err(result) => result,
+                // A stop that lands during the lookup keeps the post from going out.
+                Ok(Some(_)) if self.ports.cancel.is_aborted() => CANCELLED_RESULT.to_string(),
+                Ok(Some(place)) if place.others => {
+                    self.ask_then_run(call, target, &asked_every_time(), kind, &[], Some(place))
+                }
+                Ok(_) => self.run_placed(call),
+            },
             Decision::Deny => {
                 let id = self.next_id();
                 let mut refused = step(&id, "approval", &self.ports.host.text("toolRefused"), true);
@@ -3988,7 +4012,7 @@ impl<'a> Turn<'a> {
                 self.push_step(refused);
                 refusal_for(name, &verdict)
             }
-            Decision::Ask => self.ask_then_run(call, target, &verdict, kind, &remembered),
+            Decision::Ask => self.ask_then_run(call, target, &verdict, kind, &remembered, None),
         }
     }
 
@@ -3999,6 +4023,7 @@ impl<'a> Turn<'a> {
         verdict: &Verdict,
         kind: Option<&'static str>,
         remembered: &[Grant],
+        destination: Option<Destination>,
     ) -> String {
         let name = call.name;
         // A command tool the turn was not offered has no schema here, and still needs its command.
@@ -4019,6 +4044,24 @@ impl<'a> Turn<'a> {
             }
             return nobody_to_ask(name);
         }
+        let destination = match destination {
+            Some(found) => Some(found),
+            None => match self.ports.tools.destination(name, call.args) {
+                Ok(destination) => destination,
+                Err(result) => return result,
+            },
+        };
+        // No answer covers a later post to somebody else's place, so none is remembered or offered as lasting.
+        let others = destination.as_ref().is_some_and(|place| place.others);
+        let (verdict, remembered) = if others {
+            (&asked_every_time(), &[][..])
+        } else {
+            (verdict, remembered)
+        };
+        let destination = destination.map(|place| place.target);
+        if self.ports.cancel.is_aborted() {
+            return refusal_for(name, verdict);
+        }
 
         let id = self.next_id();
         let allows: Vec<String> = remembered
@@ -4034,10 +4077,10 @@ impl<'a> Turn<'a> {
         let mut approval = step_approval(
             &id,
             name,
-            target.as_deref(),
+            destination.as_deref().or(target.as_deref()),
             verdict,
             kind,
-            kind.map(|_| allows.clone()),
+            (kind.is_some() || others).then(|| allows.clone()),
         );
         // Why a command would run on this computer, so the card offers that one command and the setup instead.
         if let Some(place) = call.host_place {
@@ -4060,6 +4103,7 @@ impl<'a> Turn<'a> {
             id: id.clone(),
             tool: name.to_string(),
             target: target.clone(),
+            destination,
             reason: verdict.reason.clone(),
         };
         let Some(answer) = self.ports.host.request_approval(&request) else {

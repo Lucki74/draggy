@@ -76,7 +76,7 @@ export function PrCard({ workspaceId, branch, t, onSendMessage }: PrCardProps) {
     setBusy(true);
     setProblem(null);
     try {
-      const reply = await github.ciLog(workspaceId, pr.number);
+      const reply = await github.ciLog(workspaceId, pr.repo, pr.number);
       if (reply.success && reply.log) {
         onSendMessage(t("githubFixPrompt").replace("{number}", String(pr.number)).replace("{log}", reply.log));
       } else setProblem(backendError(reply.error) || t("githubFailed"));
@@ -92,9 +92,11 @@ export function PrCard({ workspaceId, branch, t, onSendMessage }: PrCardProps) {
     ? t("githubChecksFailed").replace("{count}", String(failing.length))
     : running
       ? t("githubChecksRunning")
-      : pr.checks.length
-        ? t("githubChecksPassed")
-        : t("githubNoChecks");
+      : pr.unread
+        ? t("githubChecksUnread")
+        : pr.checks.length
+          ? t("githubChecksPassed")
+          : t("githubNoChecks");
 
   return (
     <div data-testid="github-pull" className="px-2 py-1.5 flex flex-col gap-1.5 border-b border-rule bg-surface-base flex-shrink-0 text-xs">
@@ -108,7 +110,7 @@ export function PrCard({ workspaceId, branch, t, onSendMessage }: PrCardProps) {
       </div>
       <div className="flex flex-wrap items-center gap-1.5 text-text-secondary">
         <span>{summary}</span>
-        {failing.length > 0 && onSendMessage && (
+        {failing.some((check) => check.actions) && onSendMessage && (
           <Button size="dense" variant="secondary" disabled={busy} onClick={() => void fixCi()}>
             {t("githubFixCi")}
           </Button>

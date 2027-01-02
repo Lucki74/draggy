@@ -49,6 +49,14 @@ describe("a call waiting on the user", () => {
     expect(screen.getByText("Needs your approval")).toBeTruthy();
   });
 
+  it("offers no lasting answer for a post to somebody else's repository", () => {
+    const post = { ...waiting, approval: { id: "step-1", tool: "pr_create", target: "github.com/up/lib", reason: "", allows: [] } };
+    render(<ApprovalCard step={post} t={t} onAnswer={() => {}} />);
+
+    expect(screen.getByText("github.com/up/lib")).toBeTruthy();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Allow once1", "Don't2"]);
+  });
+
   it("offers the three ways to allow it and one to refuse", () => {
     render(<ApprovalCard step={waiting} t={t} />);
 
