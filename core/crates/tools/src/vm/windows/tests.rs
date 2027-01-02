@@ -969,6 +969,89 @@ async fn an_install_that_fails_while_windows_reports_no_internet_keeps_its_own_f
     );
 }
 
+/// A machine with WSL containers whose data folder no sandbox setup ever touched.
+#[cfg(unix)]
+fn never_set_up(wslc: &str) -> fake::Machine {
+    let machine = fake::Machine::new();
+    std::fs::remove_dir(machine.path("data")).expect("empty");
+    machine.program("wsl/wslc.exe", wslc);
+    machine
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn wsl_is_not_asked_before_a_setup_begins() {
+    let machine = never_set_up("exit 0");
+    let setup = machine.setup();
+    let bytes = setup.download().expect("pinned").size;
+    assert_eq!(setup.status().await, Status::Missing { bytes });
+    assert_eq!(setup.last().await, Status::Missing { bytes });
+    setup.sweep_runs().await;
+    assert_eq!(machine.calls(), "", "any call boots WSL's VM");
+    assert!(!machine.path("data").exists(), "a look leaves no trace");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_image_found_when_the_user_looks_is_known_at_the_next_start() {
+    let machine = never_set_up("exit 0");
+    let setup = machine.setup();
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    setup.ask();
+    assert_eq!(setup.status().await, Status::Ready);
+    setup.ask();
+    assert_eq!(setup.status().await, Status::Ready);
+    assert_eq!(machine.calls().lines().count(), 1, "{}", machine.calls());
+    assert_eq!(machine.setup().status().await, Status::Ready);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_look_that_finds_no_image_changes_nothing_for_the_next_start() {
+    let machine = never_set_up(&french_wslc("true"));
+    let setup = machine.setup();
+    setup.ask();
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    let calls = machine.calls();
+    assert!(calls.contains(" image inspect "), "{calls}");
+    assert!(matches!(
+        machine.setup().status().await,
+        Status::Missing { .. }
+    ));
+    assert_eq!(machine.calls(), calls, "the next start asked WSL");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_first_setup_works_without_a_look_before_it() {
+    let machine = never_set_up(
+        r#"case "$1 $2" in "image inspect") [ -f "$0.done" ] || exit 1;; import*) : > "$0.done";; esac; exit 0"#,
+    );
+    let setup = machine.setup().with_download(download_of("image"));
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    let fetch = |_: Download, dest: PathBuf| async move { Ok(std::fs::write(dest, "image")?) };
+    setup.install(fetch).await.expect("imports");
+    assert_eq!(setup.status().await, Status::Ready);
+    let next = machine.setup().with_download(download_of("image"));
+    assert_eq!(next.status().await, Status::Ready);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_setup_that_cannot_work_here_is_explained_at_the_next_start() {
+    let machine = never_set_up("echo 'Error code: HCS_E_SERVICE_NOT_AVAILABLE' >&2; exit 1");
+    let setup = machine.setup();
+    assert!(matches!(setup.status().await, Status::Missing { .. }));
+    let fetch = |_: Download, _: PathBuf| async { panic!("nothing to download for") };
+    assert!(setup.install(fetch).await.is_err());
+    assert_eq!(
+        machine.setup().status().await,
+        Status::Unavailable {
+            reason: Unavailable::NoVirtualization
+        }
+    );
+}
+
 /// The containers `sweep_runs` removed when Get-Process answers with `processes`.
 #[cfg(unix)]
 async fn swept(processes: &str) -> Vec<String> {

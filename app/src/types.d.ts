@@ -3187,7 +3187,7 @@ declare global {
 
       sandbox: {
         /** Whether the sandbox (a VM on Linux, a WSL container on Windows) can run commands, and why not. `none` on macOS. */
-        status: (options?: { fresh?: boolean }) => Promise<SandboxStatus>;
+        status: (options?: { fresh?: boolean; ask?: boolean }) => Promise<SandboxStatus>;
         /** The pinned image's name and Debian suite when it is the one set up here, otherwise null. */
         image: () => Promise<{ name: string; suite: string } | null>;
         /** Downloads and sets up the VM. Call it only after the user agreed to the download, or to resume that setup.
