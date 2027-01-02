@@ -57,6 +57,34 @@ fn js_number(value: &Value) -> Option<f64> {
     }
 }
 
+/// Where a message about the pane stands among those its page sent. They are answered side by side, so one can come in
+/// after a newer one; a late "hide" would then leave the pane empty, and nobody would show it again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Turn {
+    page: f64,
+    number: f64,
+}
+
+impl Turn {
+    pub fn read(raw: Option<&Value>) -> Option<Self> {
+        let raw = raw?;
+        Some(Self {
+            page: raw.get("page")?.as_f64()?,
+            number: raw.get("number")?.as_f64()?,
+        })
+    }
+
+    /// Takes the place of `last` unless it is older. A window that loaded again counts from the start.
+    fn takes(turn: Option<Self>, last: &mut Option<Self>) -> bool {
+        let Some(turn) = turn else { return true };
+        if last.is_some_and(|last| last.page == turn.page && last.number >= turn.number) {
+            return false;
+        }
+        *last = Some(turn);
+        true
+    }
+}
+
 /// Every open tab, one in front. The rest stay alive but hidden, as in Electron.
 #[derive(Debug)]
 pub struct Tabs<T> {
@@ -191,6 +219,8 @@ pub struct OwnedTabs<T> {
     user: Tabs<T>,
     agent: Tabs<T>,
     showing: TabOwner,
+    visible_turn: Option<Turn>,
+    bounds_turn: Option<Turn>,
 }
 
 impl<T> Default for OwnedTabs<T> {
@@ -199,6 +229,8 @@ impl<T> Default for OwnedTabs<T> {
             user: Tabs::default(),
             agent: Tabs::default(),
             showing: TabOwner::User,
+            visible_turn: None,
+            bounds_turn: None,
         }
     }
 }
@@ -222,12 +254,18 @@ impl<T> OwnedTabs<T> {
         self.showing = owner;
     }
 
-    pub fn set_visible(&mut self, on: bool) {
+    pub fn set_visible(&mut self, on: bool, turn: Option<Turn>) {
+        if !Turn::takes(turn, &mut self.visible_turn) {
+            return;
+        }
         self.user.set_visible(on);
         self.agent.set_visible(on);
     }
 
-    pub fn set_bounds(&mut self, bounds: Bounds) {
+    pub fn set_bounds(&mut self, bounds: Bounds, turn: Option<Turn>) {
+        if !Turn::takes(turn, &mut self.bounds_turn) {
+            return;
+        }
         self.user.set_bounds(bounds);
         self.agent.set_bounds(bounds);
     }
@@ -425,15 +463,15 @@ mod tests {
         let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
         tabs.of_mut(TabOwner::User).open("mine").unwrap();
         tabs.of_mut(TabOwner::Agent).open("agent").unwrap();
-        tabs.set_bounds(rect());
-        tabs.set_visible(true);
+        tabs.set_bounds(rect(), None);
+        tabs.set_visible(true, None);
         assert_eq!(tabs.layout(), [(&"mine", Some(rect())), (&"agent", None)]);
         assert!(tabs.shown(TabOwner::User));
         assert!(!tabs.shown(TabOwner::Agent));
         tabs.show(TabOwner::Agent);
         assert_eq!(tabs.layout(), [(&"mine", None), (&"agent", Some(rect()))]);
         assert!(tabs.shown(TabOwner::Agent));
-        tabs.set_visible(false);
+        tabs.set_visible(false, None);
         assert_eq!(tabs.layout(), [(&"mine", None), (&"agent", None)]);
     }
 
@@ -443,8 +481,8 @@ mod tests {
         tabs.of_mut(TabOwner::User).open("mine").unwrap();
         tabs.of_mut(TabOwner::Agent).open("a").unwrap();
         tabs.of_mut(TabOwner::Agent).open("b").unwrap();
-        tabs.set_bounds(rect());
-        tabs.set_visible(true);
+        tabs.set_bounds(rect(), None);
+        tabs.set_visible(true, None);
         assert_eq!(tabs.of_mut(TabOwner::Agent).clear(), ["a", "b"]);
         assert!(tabs.of(TabOwner::Agent).views().is_empty());
         assert_eq!(tabs.of(TabOwner::User).views(), ["mine"]);
@@ -477,5 +515,45 @@ mod tests {
         let failed = json!({ "ok": false, "error": { "code": "invalid_tab" } });
         let nothing_asked = std::future::pending();
         assert_eq!(tabs_after(Err(failed.clone()), nothing_asked).await, failed);
+    }
+
+    fn turn(page: f64, number: f64) -> Option<Turn> {
+        Turn::read(Some(&json!({ "page": page, "number": number })))
+    }
+
+    #[test]
+    fn a_hide_that_comes_in_after_the_newer_show_is_dropped() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        tabs.of_mut(TabOwner::User).open("a").unwrap();
+        tabs.set_bounds(rect(), turn(1.0, 1.0));
+        tabs.set_visible(true, turn(1.0, 3.0));
+        tabs.set_visible(false, turn(1.0, 2.0));
+        assert!(tabs.shown(TabOwner::User));
+        tabs.set_visible(false, turn(1.0, 4.0));
+        assert!(!tabs.shown(TabOwner::User));
+    }
+
+    #[test]
+    fn an_old_place_never_replaces_the_newer_one() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        tabs.of_mut(TabOwner::User).open("a").unwrap();
+        tabs.set_visible(true, turn(1.0, 9.0));
+        tabs.set_bounds(rect(), turn(1.0, 6.0));
+        let old = Bounds {
+            width: 1.0,
+            ..rect()
+        };
+        tabs.set_bounds(old, turn(1.0, 5.0));
+        assert_eq!(tabs.layout(), [(&"a", Some(rect()))]);
+    }
+
+    #[test]
+    fn a_window_that_loaded_again_counts_from_the_start() {
+        let mut tabs: OwnedTabs<&str> = OwnedTabs::default();
+        tabs.of_mut(TabOwner::User).open("a").unwrap();
+        tabs.set_bounds(rect(), turn(1.0, 40.0));
+        tabs.set_visible(false, turn(1.0, 41.0));
+        tabs.set_visible(true, turn(2.0, 1.0));
+        assert!(tabs.shown(TabOwner::User));
     }
 }

@@ -44,7 +44,7 @@ use crate::browser::observe::{self, Fail, Observer};
 #[cfg(target_os = "macos")]
 use crate::browser::page_load::{LoadStep, PageLoad};
 use crate::browser::pages;
-use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner};
+use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner, Turn};
 use crate::browser::policy;
 use crate::browser::running_steps::RunningSteps;
 use crate::browser::safety::{RateLimit, Reason};
@@ -210,7 +210,7 @@ async fn pane_bounds(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
         return Ok(json!({ "success": false }));
     };
     let panes = app.state::<Panes>();
-    panes.lock().set_bounds(rect);
+    panes.lock().set_bounds(rect, Turn::read(args.get(1)));
     apply_layout(&panes);
     Ok(json!({ "success": true }))
 }
@@ -218,7 +218,7 @@ async fn pane_bounds(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
 async fn pane_visible(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let panes = app.state::<Panes>();
     let visible = args.first().is_some_and(truthy);
-    panes.lock().set_visible(visible);
+    panes.lock().set_visible(visible, Turn::read(args.get(1)));
     apply_layout(&panes);
     if visible {
         update_session(&app, AgentSession::reopen);
