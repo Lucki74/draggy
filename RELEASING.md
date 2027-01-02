@@ -88,6 +88,8 @@ The names carry no build number, so `releases/latest/download/<archive>` always 
 
 The ffmpeg builds for Windows and Linux are BtbN's `lgpl` builds (LGPL, no x264 or x265), pinned to a month-end `autobuild-*` release, which BtbN keeps for two years, and to the SHA-256 of each archive or executable. A later bump takes another month-end release; the daily ones are deleted after 14 days. No LGPL build for macOS is published, so the release job compiles one: the official FFmpeg source tarball with only the containers and filters Draggy uses, every native video decoder those containers can carry, and dav1d for AV1, all pinned by SHA-256 in `scripts/ffmpeg-pin-macos.json` with the build tools. A bump changes the URLs and hashes there and the version named in `NOTICE` and `scripts/main-licenses.mjs`; check the new tarball's signature on ffmpeg.org first.
 
+The Linux AppImage plays media with the GStreamer plugins inside it and never with the system's. Ubuntu's `gstreamer1.0-libav` links GPL encoders, so the release job builds the plugin from the sources pinned in `scripts/gst-libav-pin-linux.json`, with an LGPL ffmpeg that only decodes. Keep the plugin on the minor version of the runner's GStreamer, and change `NOTICE` and `scripts/main-licenses.mjs` with a bump. The `.deb` and the `.rpm` recommend the distribution's plugin instead.
+
 ## The sandbox files
 
 The command sandbox needs files too big for the installers: the Debian guest image (a tarball WSL imports and a disk the

@@ -42,6 +42,12 @@ const handListed = [
     note: "Linked into the ffmpeg and ffprobe sidecars on every system to decode AV1",
   },
   {
+    name: "gst-libav",
+    license: "LGPL-2.1-or-later",
+    url: "https://gstreamer.freedesktop.org/src/gst-libav/",
+    note: "The Linux AppImage ships 1.24.13 with the decoders of FFmpeg 7.1.6, built by scripts/build-gst-libav-linux.sh",
+  },
+  {
     name: "Python",
     license: "PSF-2.0",
     url: "https://www.python.org/downloads/source/",

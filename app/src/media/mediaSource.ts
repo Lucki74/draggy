@@ -3,14 +3,19 @@ import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
 import { draggyUrl } from "../appUrl";
 import { mediaAddress, mediaKey, type MediaItem } from "./mediaItem";
 
-/** Above this a file plays only from draggy://. WebKitGTK refuses an address over 64MB, and base64 makes a third more. */
-const MAX_COPIED_BYTES = 48_000_000;
+/** WebKitGTK refuses an address over 64MB, and base64 makes a third more. */
+const MAX_DATA_BYTES = 48_000_000;
+/** Above this a video plays only from draggy://. A phone records about a minute and a half in it. */
+const MAX_COPIED_BYTES = 200 * 1024 * 1024;
+
+/** A blob: must load its start and then play. One that plays while it loads can break off with an error on WebKitGTK. */
+export const startsOnceLoaded = (src: string | null) => src?.startsWith("blob:") ?? false;
 
 /**
- * A video or a sound as a data: address, read in the ranges the draggy:// host serves; null when it is over the cap.
- * Not blob:, which WebKitGTK plays through a 2MB ring buffer: a longer film comes out garbled or stops.
+ * A video or a sound as an address of its own, read in the ranges the draggy:// host serves; null when it is over the cap.
+ * data: where it fits, which WebKitGTK plays best.
  */
-async function copyInRanges(url: string): Promise<string | null> {
+async function copyInRanges(url: string, cap: number): Promise<string | null> {
   const parts: ArrayBuffer[] = [];
   let read = 0;
   let size = Infinity;
@@ -18,18 +23,20 @@ async function copyInRanges(url: string): Promise<string | null> {
   while (read < size) {
     const reply = await loggedFetch(url, { headers: { Range: `bytes=${read}-` } });
     size = Number(reply.headers.get("content-range")?.split("/")[1]);
-    if (!reply.ok || !(size <= MAX_COPIED_BYTES)) return null;
+    if (!reply.ok || !(size <= cap)) return null;
     type = reply.headers.get("content-type") ?? "";
     const part = await reply.arrayBuffer();
     if (part.byteLength === 0) return null;
     parts.push(part);
     read += part.byteLength;
   }
+  const copy = new Blob(parts, { type });
+  if (size > MAX_DATA_BYTES) return URL.createObjectURL(copy);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
     reader.onerror = () => reject(reader.error as DOMException);
-    reader.readAsDataURL(new Blob(parts, { type }));
+    reader.readAsDataURL(copy);
   });
 }
 
@@ -48,6 +55,12 @@ export function useMediaSource(item: MediaItem | null): { src: string | null; fa
   const [found, setFound] = useState<{ key: string; src: string | null }>({ key: "", src: null });
   const settled = found.key === key;
   const src = settled ? found.src : address;
+  useEffect(
+    () => () => {
+      if (found.src && startsOnceLoaded(found.src)) URL.revokeObjectURL(found.src);
+    },
+    [found.src],
+  );
 
   /** The key on screen, so a read that ends after the item changed or went away is dropped. */
   const wanted = useRef("");
@@ -74,10 +87,12 @@ export function useMediaSource(item: MediaItem | null): { src: string | null; fa
     }
     // WebKitGTK's player reads no app scheme, so when draggy:// fails a copy is tried.
     if (!item || item.kind === "image" || !src?.startsWith(draggyUrl(""))) return setFound({ key, src: null });
-    copyInRanges(src)
+    // Only a video the user opened is worth this much memory; a sound is read as soon as its card shows.
+    copyInRanges(src, item.kind === "video" ? MAX_COPIED_BYTES : MAX_DATA_BYTES)
       .catch((error) => logSwallow("media.copy", error, "the file shows its name instead"))
       .then((copy) => {
         if (wanted.current === key) setFound({ key, src: copy ?? null });
+        else if (copy && startsOnceLoaded(copy)) URL.revokeObjectURL(copy);
       });
   };
   return { src, failed: settled && !src, onError };

@@ -36,7 +36,8 @@
           "zstd"
         ],
         "recommends": [
-          "libgomp1"
+          "libgomp1",
+          "gstreamer1.0-libav"
         ]
       },
       "rpm": {
@@ -47,7 +48,8 @@
           "libayatana-appindicator3.so.1()(64bit)"
         ],
         "recommends": [
-          "libgomp.so.1()(64bit)"
+          "libgomp.so.1()(64bit)",
+          "gstreamer1-plugin-libav"
         ]
       }
     }
