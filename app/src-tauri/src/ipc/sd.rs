@@ -8,7 +8,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use base64::Engine as _;
-use draggy_engine::binary_manager::TarExtractor;
 use draggy_engine::sd_runner;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -18,9 +17,9 @@ use crate::AppState;
 use crate::engines::image_models::families::{self, Family, ModelFile};
 use crate::engines::image_models::{self, CatalogueEntry, InstallError, InstallProgress};
 use crate::engines::sd::{self as sdlogic, Init, Placement};
-use crate::engines::sd_install::{self, Setup};
+use crate::engines::sd_install::{self, Setup, ZipExtractor};
 use crate::engines::sysinfo;
-use crate::engines::{Engines, RUNNER, host_platform, locked, now_ms, to_fixed1};
+use crate::engines::{Engines, host_platform, locked, now_ms, to_fixed1};
 use crate::models::hub;
 use draggy_models::download::{
     Cancel, DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
@@ -161,6 +160,10 @@ async fn fetch_file(
 /// Downloads a model from a Hugging Face reference. A model Draggy knows also gets the pinned files it needs.
 async fn download_repo(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let reference = text(&args, 0);
+    // Checked before gigabytes are fetched for an engine that cannot start here.
+    if let Some(version) = sd_install::newer_macos_needed() {
+        return Ok(json!({ "success": false, "error": sd_install::needs_macos(version) }));
+    }
     let engines = app.state::<AppState>().engines.clone();
     let refused =
         || json!({ "success": false, "error": "That model cannot be downloaded as one file" });
@@ -448,12 +451,18 @@ async fn sd_status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError>
     let model = sdlogic::chosen_model(&models, &config.model);
     // A cloud model needs no engine on this machine; the key is checked when a picture is asked for.
     let ready = config.cloud.is_some() || (installed.is_some() && !model.is_empty());
+    let needs_macos = sd_install::newer_macos_needed();
+    let runners = match needs_macos {
+        Some(_) => Vec::new(),
+        None => sd_runner::runners_for(host.os, host.arch, nvidia, false),
+    };
     Ok(json!({
         "success": true,
         "release": sd_runner::release_for(host.os),
         "installed": installed.is_some(),
         "runner": installed.as_ref().map(|found| found.runner.clone()),
-        "runners": sd_runner::runners_for(host.os, host.arch, nvidia, false),
+        "runners": runners,
+        "needsMacos": needs_macos,
         "defaultRunner": sd_runner::default_runner(host.os, host.arch, vram, nvidia, false),
         "model": model,
         "models": models,
@@ -505,13 +514,12 @@ async fn sd_setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, Ipc
         }));
     };
     let (_, vram) = engines.specs().await;
-    let extractor = TarExtractor::for_platform(&RUNNER, &host_platform());
     let progress = |mut value: Value| {
         value["status"] = json!("engine-download");
         emit(&app, "sd:progress", value);
     };
     let result =
-        sd_install::ensure_engine(&engines.user_data, net, &extractor, vram, &progress).await;
+        sd_install::ensure_engine(&engines.user_data, net, &ZipExtractor, vram, &progress).await;
     match &result {
         Setup::Ready { runner, .. } => {
             state

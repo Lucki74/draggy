@@ -447,6 +447,19 @@ describe("the preferences step", () => {
     // A 12 GB card with 64 GB of RAM holds ERNIE-Image Turbo at Q8.
     await waitFor(() => expect(order).toContain("image unsloth/ERNIE-Image-Turbo-GGUF:Q8_0"));
   });
+
+  it("offers no image model where the image engine needs a newer macOS, and says which", async () => {
+    const { api } = freshMachine();
+    Object.assign(api, {
+      sd: { status: vi.fn(async () => ({ models: [], needsMacos: 15 })), onProgress: vi.fn(() => () => {}) },
+    });
+    render(<Harness onFinish={() => {}} />);
+    await toPreferences();
+
+    expect(screen.getByText("Making images on this Mac needs macOS 15 or newer. Image models from a provider work.")).toBeTruthy();
+    const box = screen.getByRole("checkbox", { name: en("onbExtraImage") }) as HTMLInputElement;
+    expect(box.disabled || box.getAttribute("aria-disabled") === "true").toBe(true);
+  });
 });
 
 /** The whole app on a new install, with the fake main process standing in for the real one. */
