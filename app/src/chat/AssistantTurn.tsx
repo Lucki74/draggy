@@ -4,7 +4,6 @@ import ReactMarkdown from "react-markdown";
 import { SettledMarkdown } from "./SettledMarkdown";
 import StreamingMarkdown from "./StreamingMarkdown";
 import { copyAsMarkdown } from "./copyMarkdown";
-import BrowserConsentCard from "./BrowserConsentCard";
 import ThinkingRow from "./ThinkingRow";
 import { showsTailMark, textAboveMark, useQuiet } from "./indicator";
 import WorkingStatus from "./WorkingStatus";
@@ -451,8 +450,6 @@ export function AssistantTurn({
               <ReplyText text={text} live={live} streaming={isGenerating} animateOnMount={false} />
             </div>
           ) : null,
-          // After the reply text: before it, React would move the text past this once it is no longer a step.
-          isLast && isGenerating ? <BrowserConsentCard key="consent" t={t} /> : null,
           // While the reply is written, its text may still place them.
           runningNow ? null : <MadeThings key="made" messageId={msg.id} steps={steps} drawn={drawnTexts} />,
           isFailed ? (

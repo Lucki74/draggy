@@ -65,6 +65,8 @@ interface ChatScreenProps {
   workContext?: WorkContext;
   /** A line shown above the composer, such as an interrupted research run to resume. */
   notice?: React.ReactNode;
+  /** The browser agent's open questions, shown above the composer in an empty chat too. */
+  siteQuestions?: React.ReactNode;
   /** Where Code goes back to from Plan only once the model can use tools again. */
   planReturn?: PermissionMode;
   onPermissionMode?: (mode: PermissionMode, planReturn?: PermissionMode) => void;
@@ -128,6 +130,7 @@ export default function ChatScreen({
   onSeedUsed,
   workContext,
   notice,
+  siteQuestions,
 }: ChatScreenProps) {
   const t = useCallback(
     (key: string) =>
@@ -411,6 +414,7 @@ export default function ChatScreen({
           />
         )}
         {!isHome && notice && <div className="px-4">{notice}</div>}
+        {siteQuestions}
         {composer}
         {isHome && onToggleTemporary && (
           <button
