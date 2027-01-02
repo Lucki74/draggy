@@ -12,6 +12,7 @@ const t = (key: string) => translations.en[key] || key;
 
 const manager: ModelManager = {
   installed: [],
+  incomplete: [],
   loaded: [],
   refresh: vi.fn(),
   pulls: [],

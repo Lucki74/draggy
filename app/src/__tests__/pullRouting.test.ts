@@ -13,30 +13,30 @@ type Handler = (progress: {
 
 function installBridge() {
   const handlers = new Set<Handler>();
-  const downloads: { filename: string; finish: () => void; fail: () => void }[] = [];
+  const downloads: { filename: string; hold?: boolean; finish: () => void; fail: () => void }[] = [];
 
-  (window as unknown as { draggy: unknown }).draggy = {
-    gguf: {
-      onProgress: (handler: Handler) => {
-        handlers.add(handler);
-        return () => handlers.delete(handler);
-      },
-      downloadModel: ({ filename }: { filename: string }) =>
-        new Promise((resolve) =>
-          downloads.push({
-            filename,
-            finish: () => resolve({ success: true, filename }),
-            fail: () => resolve({ success: false }),
-          }),
-        ),
-      cancelDownload: vi.fn(async () => ({ success: true })),
-      deleteModel: vi.fn(async () => true),
+  const gguf = {
+    onProgress: (handler: Handler) => {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
     },
+    downloadModel: ({ filename, hold }: { filename: string; hold?: boolean }) =>
+      new Promise((resolve) =>
+        downloads.push({
+          filename,
+          hold,
+          finish: () => resolve({ success: true, filename }),
+          fail: () => resolve({ success: false }),
+        }),
+      ),
+    cancelDownload: vi.fn(async (_filename: string) => ({ success: true })),
+    installModel: vi.fn(async (_filenames: string[]) => ({ success: true })),
+    deleteModel: vi.fn(async () => true),
   };
+  (window as unknown as { draggy: unknown }).draggy = { gguf };
 
   const emit: Handler = (progress) => handlers.forEach((handler) => handler(progress));
-  const api = (window as unknown as { draggy: { gguf: { deleteModel: ReturnType<typeof vi.fn> } } }).draggy;
-  return { emit, downloads, deleteModel: api.gguf.deleteModel };
+  return { emit, downloads, deleteModel: gguf.deleteModel, cancelDownload: gguf.cancelDownload, installModel: gguf.installModel };
 }
 
 afterEach(() => {
@@ -145,8 +145,22 @@ describe("pullModel with a model split into parts", () => {
     expect(seen.map((progress) => progress.phase)).toEqual(["downloading", "downloading", "downloading", "done"]);
   });
 
-  it("removes the parts already downloaded when a later one fails", async () => {
-    const { downloads, deleteModel } = installBridge();
+  it("installs the parts together, and only once the last one is there", async () => {
+    const { downloads, installModel } = installBridge();
+    resolveTo();
+    const pulling = pullModel("acme/M-GGUF:Q4_K_M", () => undefined);
+    for (const index of [0, 1, 2]) {
+      await vi.waitFor(() => expect(downloads).toHaveLength(index + 1));
+      expect(downloads[index].hold).toBe(true);
+      expect(installModel).not.toHaveBeenCalled();
+      downloads[index].finish();
+    }
+    await pulling;
+    expect(installModel).toHaveBeenCalledExactlyOnceWith(parts.map((part) => part.filename));
+  });
+
+  it("removes nothing when a later part fails", async () => {
+    const { downloads, deleteModel, cancelDownload, installModel } = installBridge();
     resolveTo();
 
     const pulling = pullModel("acme/M-GGUF:Q4_K_M", () => undefined);
@@ -159,7 +173,53 @@ describe("pullModel with a model split into parts", () => {
 
     await failed;
     expect(downloads).toHaveLength(2);
-    expect(deleteModel).toHaveBeenCalledWith(parts[0].filename);
+    expect(deleteModel).not.toHaveBeenCalled();
+    expect(cancelDownload).not.toHaveBeenCalled();
+    expect(installModel).not.toHaveBeenCalled();
+  });
+
+  it("clears every part it downloaded on the user's own cancel, and never deletes the installed model", async () => {
+    const { downloads, deleteModel, cancelDownload } = installBridge();
+    resolveTo();
+    const controller = new AbortController();
+    const pulling = pullModel("acme/M-GGUF:Q4_K_M", () => undefined, controller.signal);
+    const aborted = expect(pulling).rejects.toMatchObject({ name: "AbortError" });
+
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    downloads[0].finish();
+    await vi.waitFor(() => expect(downloads).toHaveLength(2));
+    controller.abort();
+
+    await aborted;
+    expect(cancelDownload.mock.calls.map(([name]) => name)).toEqual(parts.map((part) => part.filename));
+    expect(deleteModel).not.toHaveBeenCalled();
+  });
+
+  it("does not count a part that was already complete as speed", async () => {
+    const { emit, downloads } = installBridge();
+    resolveTo();
+    const seen: PullProgress[] = [];
+    const pulling = pullModel("acme/M-GGUF:Q4_K_M", (progress) => seen.push(progress));
+    for (const index of [0, 1]) {
+      await vi.waitFor(() => expect(downloads).toHaveLength(index + 1));
+      emit({ phase: "done", completed: 100, total: 100, percent: 100, label: parts[index].filename });
+      downloads[index].finish();
+    }
+    expect(seen.map((progress) => progress.phase)).toEqual(["preparing", "preparing"]);
+    expect(seen.at(-1)).toMatchObject({ completed: 200, total: 300 });
+
+    await vi.waitFor(() => expect(downloads).toHaveLength(3));
+    vi.useFakeTimers();
+    try {
+      emit({ phase: "downloading", completed: 10, total: 100, percent: 10, label: parts[2].filename });
+      vi.advanceTimersByTime(1000);
+      emit({ phase: "downloading", completed: 20, total: 100, percent: 20, label: parts[2].filename });
+      expect(seen.at(-1)).toMatchObject({ phase: "downloading", completed: 220, remainingSeconds: 8 });
+    } finally {
+      vi.useRealTimers();
+    }
+    downloads[2].finish();
+    await pulling;
   });
 });
 

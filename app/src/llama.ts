@@ -541,6 +541,16 @@ export async function listInstalledModels(): Promise<InstalledModel[]> {
   }
 }
 
+/** Split models with some of their files missing. They cannot run, so no other list has them. */
+export async function listIncompleteModels(): Promise<InstalledModel[]> {
+  try {
+    return describeInstalled(await window.draggy?.gguf?.listIncompleteModels?.());
+  } catch (error) {
+    logSwallow("app", error, "listing incomplete models failed: none are shown");
+    return [];
+  }
+}
+
 /** The model the GGUF engine currently has loaded, if any. Only ever one at a time, so the list
  * is at most a single entry. */
 export async function describeLoadedModels(): Promise<LoadedModel[]> {
@@ -754,7 +764,9 @@ interface DownloadPart {
 }
 
 /** Downloads a GGUF model from Hugging Face or direct URL and tracks progress until complete. A model
- * split into parts is fetched part by part and reported as one download. */
+ * split into parts is fetched part by part and reported as one download. Its parts are held aside and
+ * installed together, so after a failure the next try goes on from them and an installed copy still works.
+ * Only an abort, which is the user's own Cancel, removes them. */
 export async function pullModel(
   reference: string,
   onProgress: (progress: PullProgress) => void,
@@ -782,6 +794,8 @@ export async function pullModel(
   let finishedParts = 0;
   let current = parts[0];
   let firstSample: { at: number; completed: number } | null = null;
+  /** Whether bytes of the current part came in. A part finished in an earlier try is done at once. */
+  let moving = false;
 
   const unsubscribe = window.draggy.gguf.onProgress((progress) => {
     // Downloads run side by side on one channel, and the engine setup reports here too.
@@ -797,6 +811,7 @@ export async function pullModel(
       return;
     }
 
+    if (progress.phase === "downloading") moving = true;
     if (progress.total > 0) sizes[finishedParts] = progress.total;
     const known = sizes.filter((size) => size > 0);
     const average = known.length ? known.reduce((sum, size) => sum + size, 0) / known.length : 0;
@@ -806,13 +821,13 @@ export async function pullModel(
 
     // Speed counts only what this session moved: bytes a resumed download already had are not progress.
     const now = Date.now();
-    if (!firstSample && progress.completed > 0) firstSample = { at: now, completed };
+    if (!firstSample && moving && progress.completed > 0) firstSample = { at: now, completed };
     const elapsedSeconds = firstSample ? (now - firstSample.at) / 1000 : 0;
     const speed = firstSample && elapsedSeconds > 0.5 ? (completed - firstSample.completed) / elapsedSeconds : 0;
 
     onProgress({
       // Only the last part finishing finishes the model.
-      phase: progress.phase === "done" && finishedParts < parts.length - 1 ? "downloading" : progress.phase,
+      phase: progress.phase === "done" && finishedParts < parts.length - 1 ? (moving ? "downloading" : "preparing") : progress.phase,
       completed,
       total: totalBytes,
       percent: totalBytes > 0 ? Number(Math.min(100, (completed / totalBytes) * 100).toFixed(1)) : 0,
@@ -824,19 +839,18 @@ export async function pullModel(
     for (const [index, part] of parts.entries()) {
       current = part;
       finishedParts = index;
-      const download = window.draggy.gguf.downloadModel({ url: part.url, filename: part.filename, cid: newCorrelationId() });
+      moving = false;
+      const download = window.draggy.gguf.downloadModel({
+        url: part.url,
+        filename: part.filename,
+        ...(combined ? { hold: true } : {}),
+        cid: newCorrelationId(),
+      });
       const result = signal
         ? await Promise.race([
             download,
             new Promise<never>((_, reject) => {
-              signal.addEventListener(
-                "abort",
-                () => {
-                  window.draggy?.gguf?.cancelDownload?.(part.filename)?.catch(swallowed("app", "the main process already logged this call"));
-                  reject(new DOMException("Aborted", "AbortError"));
-                },
-                { once: true },
-              );
+              signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
             }),
           ])
         : await download;
@@ -844,9 +858,15 @@ export async function pullModel(
       if (result?.cancelled) throw new DOMException("Aborted", "AbortError");
       if (!result?.success) throw new Error(uiFill("modelPartDownloadFailed", { part: part.filename }));
     }
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (combined) await window.draggy.gguf.installModel(parts.map((part) => part.filename));
   } catch (error) {
-    // Parts already on disk are useless without the rest, and would show up as a model that cannot load.
-    if (parts.length > 1) await window.draggy?.gguf?.deleteModel?.(parts[0].filename)?.catch(swallowed("app", "the main process already logged this call"));
+    // Clears what was downloaded, also by an earlier try; an installed copy stays.
+    if (signal?.aborted) {
+      for (const part of parts) {
+        window.draggy?.gguf?.cancelDownload?.(part.filename)?.catch(swallowed("app", "the main process already logged this call"));
+      }
+    }
     throw error;
   } finally {
     unsubscribe?.();

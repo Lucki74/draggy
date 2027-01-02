@@ -356,6 +356,7 @@ impl Backend for Bridge {
             )
             .map(|list| {
                 list.into_iter()
+                    .filter(|entry| !entry.parts_missing)
                     .map(|entry| ModelEntry {
                         id: entry.filename,
                         owned_by: "local".to_owned(),

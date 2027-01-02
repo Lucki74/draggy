@@ -43,6 +43,7 @@ const fakeManager: ModelManager = {
     { name: "gemma-3-27b-it-Q5_K_M.gguf", size: 19.3 * GB, parameterSize: "62L", family: "gemma3", capabilities: ["completion", "vision"] },
     { name: "nomic-embed-text-v1.5-F16.gguf", size: 0.27 * GB, parameterSize: "12L", family: "nomic-bert", capabilities: ["embedding"] },
   ],
+  incomplete: [],
   loaded: ["Qwen3-8B-Q4_K_M.gguf"],
   refresh: noop,
   pulls: [
