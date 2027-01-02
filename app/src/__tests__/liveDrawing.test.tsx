@@ -192,11 +192,14 @@ describe("a page with scripts in a reply", () => {
     expect(stage).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131.0"],
-    ["macOS", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15"],
-  ])("does not run on %s yet", async (_, userAgent) => {
-    vi.stubGlobal("navigator", { userAgent, clipboard: {} });
+  it("runs on macOS", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", clipboard: {} });
+    show();
+    await live();
+  });
+
+  it("does not run on Windows yet", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/131.0", clipboard: {} });
     show();
     await isStill(en.htmlScriptsOff);
   });

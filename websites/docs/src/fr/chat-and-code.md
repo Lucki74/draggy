@@ -70,7 +70,7 @@ Enregistrer la modification d'un message que vous avez envoyé revient aussi à 
 
 Demandez un graphique, une carte, une mise en page ou une scène 3D, et le modèle peut les dessiner directement dans la discussion. Un dessin fonctionne à part du reste de Draggy et ne charge rien depuis le web.
 
-Sur Linux, les boutons et les éléments animés d'un dessin fonctionnent. Sur Windows et macOS, ils sont désactivés pour l'instant : une scène 3D y reste immobile, et vous pouvez la tourner à la main.
+Sur Linux et macOS, les boutons et les éléments animés d'un dessin fonctionnent. Sur Windows, ils sont désactivés pour l'instant : une scène 3D y reste immobile, et vous pouvez la tourner à la main.
 
 ## Exporter les discussions
 

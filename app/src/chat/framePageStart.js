@@ -115,6 +115,9 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
   // Peer connections go past the policy, whatever it says.
   for (const name of getOwnPropertyNames(window)) if (/^(?:webkit|moz)?RTC/.test(name)) delete window[name];
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) fix(window, name, undefined);
+  // WebKit gives the app's message object to every frame. It answers nobody without the app's key, and a page has no use
+  // for it.
+  Reflect.deleteProperty(window, "webkit");
   // The page's scripts carry the nonce, and nothing in the page may read it back: not from an element, not from the
   // record of its change, and not from the report of a broken rule, which holds the whole policy.
   const setNonce = getOwnPropertyDescriptor(HTMLElement.prototype, "nonce").set;

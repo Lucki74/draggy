@@ -70,7 +70,7 @@ Guardar la edición de un mensaje que enviaste también vuelve a ese mensaje: se
 
 Pide un gráfico, una tarjeta, un diseño de página o una escena 3D, y el modelo puede dibujarlo directamente en el chat. Un dibujo funciona separado del resto de Draggy y no carga nada de la web.
 
-En Linux funcionan los botones y las partes móviles de un dibujo. En Windows y macOS están desactivados por ahora: allí una escena 3D se queda quieta y puedes girarla a mano.
+En Linux y macOS funcionan los botones y las partes móviles de un dibujo. En Windows están desactivados por ahora: allí una escena 3D se queda quieta y puedes girarla a mano.
 
 ## Exportar conversaciones
 

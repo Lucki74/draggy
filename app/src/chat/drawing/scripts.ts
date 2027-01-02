@@ -11,7 +11,7 @@ import { hasOwnLook, mayGetLook, startsSeen } from "../rawHtml";
 type System = "linux" | "macos" | "windows";
 
 /** A system gets its scripts once the frame has been checked in its own web view. */
-const RUNS_ON: Record<System, boolean> = { linux: true, macos: false, windows: false };
+const RUNS_ON: Record<System, boolean> = { linux: true, macos: true, windows: false };
 
 function system(): System {
   if (/Windows/i.test(navigator.userAgent)) return "windows";
