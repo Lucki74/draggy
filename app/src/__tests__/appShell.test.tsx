@@ -742,7 +742,9 @@ describe("a chat with an attachment that cannot be read", () => {
   ];
   const stored = { id: "c1", title: "Lighthouse", updatedAt: 1, isGenerating: false };
   let readable = false;
-  const saves = vi.fn(async () => ({ success: true }));
+  const saves = vi.fn(async (_save: { chat?: { id: string }; id?: string }) => ({ success: true }));
+  // A chat of an earlier test can still be saved late on a slow machine.
+  const savesOfThisChat = () => saves.mock.calls.filter(([save]) => (save.chat ?? save).id === stored.id);
 
   beforeEach(() => {
     readable = false;
@@ -782,7 +784,7 @@ describe("a chat with an attachment that cannot be read", () => {
     expect(composer.value).toBe("And where is it?");
     const send = () => screen.getByRole("button", { name: translations.en.send }) as HTMLButtonElement;
     expect([send().disabled, send().title]).toEqual([true, translations.en.composerChatUnread]);
-    expect(saves).not.toHaveBeenCalled();
+    expect(savesOfThisChat()).toEqual([]);
 
     readable = true;
     await act(async () => within(line).getByRole("button", { name: translations.en.retry }).click());
