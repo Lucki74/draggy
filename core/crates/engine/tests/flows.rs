@@ -12,8 +12,8 @@ use std::time::Duration;
 use draggy_engine::binary_manager::find_llama_binary;
 use draggy_engine::binary_manager::{
     BinaryError, DownloadProgress, Downloader, Extractor, RunnerOptions, SetupFailure,
-    SetupOutcome, Toolkit, detect_gpu_runner, download_engine, ensure_engine_ready, ms_from_iso,
-    read_engine_meta, server_for_start,
+    SetupOutcome, Toolkit, detect_gpu_runner, download_engine, ensure_engine_ready, known_release,
+    ms_from_iso, read_engine_meta, server_for_start,
 };
 use draggy_engine::card_probe;
 use draggy_engine::command::{CommandOutput, CommandRunner, ProcessSpec};
@@ -73,6 +73,10 @@ struct FakeNet {
     /// Runs while the release list is being fetched, as another writer would.
     on_list: Option<Box<dyn Fn() + Sync>>,
     texts: AtomicUsize,
+    /// How the server refuses the release list, when it does.
+    refuses_list: Option<fn() -> BinaryError>,
+    /// The address of each download asked for.
+    urls: Mutex<Vec<String>>,
     /// A download that never finishes after its first bytes, like one cut off when the app quits.
     hangs: bool,
     /// Told once a download hangs.
@@ -93,6 +97,8 @@ impl FakeNet {
             downloads: AtomicUsize::new(0),
             on_list: None,
             texts: AtomicUsize::new(0),
+            refuses_list: None,
+            urls: Mutex::new(Vec::new()),
             hangs: false,
             hanging: Notify::new(),
             fail_download: false,
@@ -103,6 +109,9 @@ impl FakeNet {
 impl Downloader for FakeNet {
     async fn get_text(&self, url: &str, _accept: Option<&str>) -> Result<String, BinaryError> {
         self.texts.fetch_add(1, Ordering::Relaxed);
+        if let Some(refusal) = self.refuses_list {
+            return Err(refusal());
+        }
         if self.pages[0].is_empty() {
             return Err(BinaryError::Transfer("offline".to_owned()));
         }
@@ -121,11 +130,12 @@ impl Downloader for FakeNet {
 
     async fn download(
         &self,
-        _url: &str,
+        url: &str,
         dest: &Path,
         on_bytes: &(dyn Fn(u64) + Sync),
     ) -> Result<(), BinaryError> {
         self.downloads.fetch_add(1, Ordering::Relaxed);
+        self.urls.lock().expect("urls").push(url.to_owned());
         if self.fail_download {
             return Err(BinaryError::Transfer("connection reset".to_owned()));
         }
@@ -336,6 +346,104 @@ async fn an_install_reports_each_phase_as_it_begins() {
             "unpacks"
         ]
     );
+}
+
+/// Runs a first install on Linux without a GPU over `net`, and returns why it failed and the files it asked for.
+async fn failed_install(net: &FakeNet) -> (&'static str, Vec<String>) {
+    let user_data = tempfile::tempdir().expect("temp dir");
+    let runner = ScriptedRunner::new(vec![]);
+    let extract = FakeExtract {
+        files: vec!["llama-server"],
+    };
+    let policy = Mutex::new(UrlPolicy::new());
+    let clock = || ms_from_iso("2027-01-10T12:00:00Z").unwrap_or(0);
+    let kit = toolkit(&runner, net, &extract, &policy, &clock);
+    let platform = linux();
+    let outcome =
+        ensure_engine_ready(&kit, &platform, user_data.path(), 0.0, false, &no_progress).await;
+    let SetupOutcome::NotReady(failure) = outcome else {
+        panic!("got {outcome:?}");
+    };
+    assert!(!platform.engine_dir(user_data.path()).exists());
+    (failure.cause, net.urls.lock().expect("urls").clone())
+}
+
+/// A way the server refuses, and the cause it leads to.
+type Refusal = (fn() -> BinaryError, &'static str);
+
+const REFUSALS: [Refusal; 2] = [
+    (|| BinaryError::Refused(403), "refused"),
+    (|| BinaryError::RateLimited, "rate-limited"),
+];
+
+#[tokio::test]
+async fn a_refused_release_list_leads_to_the_known_build_and_its_checksum_still_decides() {
+    let known = known_release().expect("known release");
+    let name = format!("llama-{}{LINUX_CPU}", known.tag_name);
+    let file = known.assets.iter().find(|asset| asset.name == name);
+    let url = file
+        .expect("a build for Linux")
+        .browser_download_url
+        .clone();
+    for (refusal, _) in REFUSALS {
+        // The body served is not the known build's, so nothing may be installed.
+        let mut net = FakeNet::new("", b"abc");
+        net.refuses_list = Some(refusal);
+        assert_eq!(failed_install(&net).await, ("checksum", vec![url.clone()]));
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_is_the_reason_given_when_the_known_build_does_not_come_either() {
+    for (refusal, cause) in REFUSALS {
+        let mut net = FakeNet::new("", b"abc");
+        net.refuses_list = Some(refusal);
+        net.fail_download = true;
+        assert_eq!(failed_install(&net).await.0, cause);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_release_list_keeps_an_engine_in_place_that_may_be_newer() {
+    for (refusal, _) in REFUSALS {
+        let user_data = tempfile::tempdir().expect("temp dir");
+        let platform = linux();
+        let llama = platform.engine_dir(user_data.path());
+        let record = r#"{"tag":"b99999","variant":"cpu"}"#;
+        write(&llama.join("llama-server"), "newer");
+        write(&llama.join("engine.json"), record);
+        let mut net = FakeNet::new("", b"abc");
+        net.refuses_list = Some(refusal);
+        let runner = ScriptedRunner::new(vec![]);
+        let extract = FakeExtract { files: vec![] };
+        let policy = Mutex::new(UrlPolicy::new());
+        let clock = || now();
+        let kit = toolkit(&runner, &net, &extract, &policy, &clock);
+        // A card is there, so setup wants a GPU build in place of this one.
+        let outcome =
+            ensure_engine_ready(&kit, &platform, user_data.path(), 8.0, false, &no_progress).await;
+
+        assert_eq!(
+            outcome,
+            SetupOutcome::Ready {
+                binary_path: llama.join("llama-server"),
+                runner_type: "cpu",
+            }
+        );
+        assert_eq!(net.texts.load(Ordering::Relaxed), 1);
+        assert_eq!(*net.urls.lock().expect("urls"), Vec::<String>::new());
+        let kept = |file: &str| fs::read_to_string(llama.join(file)).expect("kept");
+        assert_eq!(
+            (kept("llama-server").as_str(), kept("engine.json").as_str()),
+            ("newer", record)
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_offline_first_install_is_unreachable_and_tries_no_download() {
+    let net = FakeNet::new("", b"abc");
+    assert_eq!(failed_install(&net).await, ("unreachable", vec![]));
 }
 
 /// Runs a first install on Linux without a GPU against `listing` and returns the outcome and the tag it recorded.

@@ -222,11 +222,11 @@ describe("an engine install the main process began for a local model", () => {
     // Main ends every install with "done" or "failed" before the call itself answers.
     api.gguf.setupEngine.mockImplementation(async () => {
       progress({ label: "AI Engine", phase: "done", percent: 100 });
-      return { success: false };
+      return { success: false, cause: "unreachable" };
     });
     const { result } = renderHook(() => useFirstDownload(window.draggy));
     act(() => result.current.chooseModel("org/Model-GGUF:Q4"));
 
-    await waitFor(() => expect(result.current.engine).toMatchObject({ phase: "error", error: "missingGgufEngine" }));
+    await waitFor(() => expect(result.current.engine).toMatchObject({ phase: "error", error: "engineDownloadUnreachable" }));
   });
 });

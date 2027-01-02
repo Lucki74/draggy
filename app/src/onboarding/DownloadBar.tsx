@@ -2,6 +2,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import { ProgressLine } from "../ui/ProgressLine";
 import { formatTransferred } from "../formatBytes";
+import { engineInstallKey, isEngineInstallKey } from "../ai/engineErrors";
 import { downloadErrorText } from "../downloadErrors";
 import { formatRemainingTime } from "../settings/PullProgress";
 import type { FirstDownload } from "./useFirstDownload";
@@ -33,8 +34,8 @@ export default function DownloadBar({
   if (model.phase === "error") {
     error = model.error ? `${t("downloadFailed")}: ${downloadErrorText(model.error, t)}` : t("downloadFailed");
   } else if (engine.phase === "error") {
-    error =
-      engine.error && engine.error !== "missingGgufEngine" ? downloadErrorText(engine.error, t) : t("missingGgufEngine");
+    const reason = engine.error ?? engineInstallKey(undefined);
+    error = isEngineInstallKey(reason) ? t(reason) : downloadErrorText(reason, t);
   } else if (model.phase === "queued" || model.phase === "downloading") {
     label = model.filename ?? model.reference ?? "";
     percent = model.percent;

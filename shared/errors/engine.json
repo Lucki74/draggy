@@ -40,6 +40,8 @@
   },
   "engineInstallCauses": {
     "unreachable": "engineDownloadUnreachable",
+    "refused": "engineDownloadRefused",
+    "rate-limited": "engineDownloadRateLimited",
     "checksum": "engineDownloadChecksum",
     "no-release": "engineDownloadNoRelease"
   }

@@ -255,7 +255,8 @@ describe("when Draggy's own engine cannot be installed", () => {
   });
 
   it("still holds the app back when a model of Draggy's own is the only one", async () => {
-    withoutEngine({ installed: ["have.gguf"] });
+    const api = withoutEngine({ installed: ["have.gguf"] });
+    api.gguf.setupEngine.mockImplementation(async () => ({ success: false, cause: "refused" }));
     render(<Harness onFinish={() => {}} />);
     await screen.findByRole("heading", { name: en("onbWelcomeTitle") });
     fireEvent.click(continueButton());
@@ -266,7 +267,7 @@ describe("when Draggy's own engine cannot be installed", () => {
     await screen.findByRole("heading", { name: en("onbModelTitle") });
     await toReady();
 
-    expect(await screen.findByText(en("missingGgufEngine"))).toBeTruthy();
+    expect(await screen.findByText(en("engineDownloadRefused"))).toBeTruthy();
     expect(screen.queryByText(en("onbEngineLater"))).toBeNull();
     expect(startButton().disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: en("onbSkipPart") }));

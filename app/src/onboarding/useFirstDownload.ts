@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { engineInstallKey } from "../ai/engineErrors";
 import { BootError, downloadModel, type BootBridge } from "../boot/bootSequence";
 import { createSpeedMeter } from "../downloadSpeed";
 import { pullImageModel } from "../images/pullImageModel";
@@ -11,6 +12,7 @@ import { logRendererError } from "../logger";
 export interface EngineDownload {
   phase: "idle" | "running" | "done" | "error";
   percent: number;
+  /** The translation key of the reason, or the words of an error nothing expected. */
   error?: string;
 }
 
@@ -165,12 +167,12 @@ export function useFirstDownload(api: BootBridge | undefined = window.draggy): F
           return;
         }
         setEngine({ phase: "running", percent: 0 });
-        await gguf.setupEngine?.();
+        const setup = await gguf.setupEngine?.();
         const after = await gguf.status();
         setEngine(
           after?.hasBinary && after?.ready
             ? { phase: "done", percent: 100 }
-            : { phase: "error", percent: 0, error: "missingGgufEngine" },
+            : { phase: "error", percent: 0, error: engineInstallKey(setup?.cause) },
         );
       } catch (error) {
         logRendererError("onboarding", "first download failed", error);

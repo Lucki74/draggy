@@ -34,6 +34,25 @@ fn transfer(error: impl std::fmt::Display) -> BinaryError {
     BinaryError::Transfer(error.to_string())
 }
 
+/// An answer that is not the file. GitHub answers 403 with none remaining, or with a time to wait, when an address has
+/// used up its requests, and other servers answer 429.
+fn accepted(response: &reqwest::Response) -> Result<(), BinaryError> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let headers = response.headers();
+    let used_up = headers
+        .get("x-ratelimit-remaining")
+        .is_some_and(|left| left.as_bytes() == b"0")
+        || headers.contains_key(reqwest::header::RETRY_AFTER);
+    Err(match status.as_u16() {
+        429 => BinaryError::RateLimited,
+        403 if used_up => BinaryError::RateLimited,
+        status => BinaryError::Refused(status),
+    })
+}
+
 impl Downloader for NetDownloader {
     async fn get_text(&self, url: &str, accept: Option<&str>) -> Result<String, BinaryError> {
         let mut request = self.client.get(url);
@@ -41,12 +60,7 @@ impl Downloader for NetDownloader {
             request = request.header(reqwest::header::ACCEPT, accept);
         }
         let response = request.send().await.map_err(transfer)?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(BinaryError::Transfer(format!(
-                "the server answered {status}"
-            )));
-        }
+        accepted(&response)?;
         response.text().await.map_err(transfer)
     }
 
@@ -57,12 +71,7 @@ impl Downloader for NetDownloader {
         on_bytes: &(dyn Fn(u64) + Sync),
     ) -> Result<(), BinaryError> {
         let mut response = self.client.get(url).send().await.map_err(transfer)?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(BinaryError::Transfer(format!(
-                "the server answered {status}"
-            )));
-        }
+        accepted(&response)?;
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -127,5 +136,53 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/releases");
         let text = NetDownloader::new().unwrap().get_text(&url, None).await;
         assert_eq!(text.unwrap().len(), bytes);
+    }
+
+    /// What asking for a list gives when the server answers with `head`.
+    async fn answered(head: &'static str) -> Result<String, BinaryError> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 1024]).await;
+            let answer = format!("HTTP/1.1 {head}\r\nContent-Length: 0\r\n\r\n");
+            stream.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let url = format!("http://127.0.0.1:{port}/releases");
+        NetDownloader::new().unwrap().get_text(&url, None).await
+    }
+
+    #[tokio::test]
+    async fn a_refusal_and_a_used_up_request_limit_are_told_apart() {
+        for head in [
+            "403 Forbidden",
+            "403 Forbidden\r\nx-ratelimit-remaining: 12",
+            "502 Bad Gateway",
+        ] {
+            let answer = answered(head).await;
+            assert!(matches!(answer, Err(BinaryError::Refused(_))), "{head}");
+        }
+        for head in [
+            "403 Forbidden\r\nx-ratelimit-remaining: 0",
+            "403 Forbidden\r\nRetry-After: 60",
+            "429 Too Many Requests",
+        ] {
+            let answer = answered(head).await;
+            assert!(matches!(answer, Err(BinaryError::RateLimited)), "{head}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_cannot_be_reached_is_no_refusal() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let url = format!("http://127.0.0.1:{port}/releases");
+        let answer = NetDownloader::new().unwrap().get_text(&url, None).await;
+        assert!(matches!(answer, Err(BinaryError::Transfer(_))));
     }
 }

@@ -3,6 +3,7 @@ import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import { useTranslator } from "../i18n";
 import { languages } from "../translations";
+import { engineInstallKey, isEngineInstallKey } from "../ai/engineErrors";
 import { SETTINGS_KEY } from "../storage";
 import { displayModelName } from "../llama";
 import { MODE_KEY, type AppMode } from "../app/modes";
@@ -393,6 +394,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
   // Only a model of Draggy's own runs on the engine, so with another one chosen its failure holds nobody up.
   const engineFailed = download.engine.phase === "error";
   const engineLater = engineFailed && path !== "local";
+  const engineReason = isEngineInstallKey(download.engine.error) ? download.engine.error : engineInstallKey(undefined);
 
   const parts: Part[] = [
     {
@@ -401,7 +403,7 @@ export default function Onboarding({ settings, onUpdateSettings, download, onFin
       icon: "cpu" as const,
       state: engineLater ? "later" : phaseState(download.engine.phase),
       percent: download.engine.percent,
-      error: engineFailed ? t(engineLater ? "onbEngineLater" : "missingGgufEngine") : undefined,
+      error: engineFailed ? t(engineLater ? "onbEngineLater" : engineReason) : undefined,
       onRetry: download.retry,
     },
     ...(download.modelless
