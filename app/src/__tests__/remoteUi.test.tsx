@@ -363,6 +363,15 @@ describe("a wide page", () => {
     expect(remote.call).toHaveBeenCalledWith("chats.stop", { chatId: "c1" });
   });
 
+  it("offers no new session while there is no project to put it in", async () => {
+    const remote = link({ start: { state: { ...state, projects: [] }, chats: [] }, "models.list": [] });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    const sidebar = within(document.querySelector<HTMLElement>("[data-region=sidebar]")!);
+    expect(sidebar.queryAllByText(translations.en.newDiscussion)).not.toHaveLength(0);
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: translations.en.codeMode })));
+    expect(sidebar.queryAllByText(translations.en.newSession)).toHaveLength(0);
+  });
+
   it("keeps Ctrl+J from the browser where there is no dock, and toggles nothing while the key is held", async () => {
     const remote = link({ start: { state, chats: [summary("c1", "Packages", "p1")] }, "models.list": [], "chats.open": opened("c1", "p1"), "git.status": { repo: true, branch: "main", files: [] } });
     await act(async () => render(<RemoteApp connection={remote.connection} />));
