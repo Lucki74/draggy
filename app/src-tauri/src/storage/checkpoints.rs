@@ -153,12 +153,20 @@ impl CheckpointStore for Store {
     }
 }
 
-/// Sends a file to the Windows recycle bin so a deletion can be taken back.
+/// Sends a file to the system's trash, so a deletion can be taken back.
 pub struct RecycleBin;
 
 impl Recycler for RecycleBin {
     fn recycle(&self, path: &Path) -> io::Result<()> {
-        trash::delete(path).map_err(|error| io::Error::other(error.to_string()))
+        #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
+        let mut trash = trash::TrashContext::new();
+        // The default asks Finder to do it, for which macOS first asks the user whether Draggy may control Finder.
+        #[cfg(target_os = "macos")]
+        {
+            use trash::macos::{DeleteMethod, TrashContextExtMacos};
+            trash.set_delete_method(DeleteMethod::NsFileManager);
+        }
+        trash.delete(path).map_err(io::Error::other)
     }
 }
 
