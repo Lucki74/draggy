@@ -72,19 +72,17 @@ async fn only_the_public_client_refuses_a_name_that_leads_to_this_machine() {
     let port = listener.local_addr().expect("address").port();
     let url = format!("http://localhost:{port}/favicon.ico");
 
-    // The server never answers, so a client that connects runs into its limit instead.
-    let limit = Some(Duration::from_millis(500));
-
-    let refused = ReqwestClient::public()
-        .expect("client")
-        .get(&url, &[], limit)
-        .await;
-    assert!(matches!(refused, Err(error) if !error.timed_out));
+    // The server never answers, so a client either connects or fails. A time limit could run out on a busy machine
+    // before the client gets that far.
+    let public = ReqwestClient::public().expect("client");
+    tokio::select! {
+        refused = public.get(&url, &[], None) => assert!(refused.is_err()),
+        _ = listener.accept() => panic!("the public client connected"),
+    }
 
     let client = ReqwestClient::new().expect("client");
-    let (_, visitor) = tokio::join!(
-        client.get(&url, &[], limit),
-        tokio::time::timeout(Duration::from_secs(5), listener.accept())
-    );
-    assert!(visitor.is_ok());
+    tokio::select! {
+        ended = client.get(&url, &[], None) => panic!("the client did not connect: {ended:?}"),
+        visitor = listener.accept() => assert!(visitor.is_ok()),
+    }
 }
