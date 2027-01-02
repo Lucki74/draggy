@@ -582,6 +582,11 @@ describe("what a page may name itself", () => {
     expect(window.left).toBe("");
     expect(typeof window.AbortController).toBe("function");
   });
+
+  it("has no message object of the app, and may use its name", () => {
+    const { window } = open(`<script>var had = "webkit" in window;</script><script>const webkit = 5; var own = webkit;</script>`, {}, { webkit: { messageHandlers: {} } });
+    expect([window.had, window.own]).toEqual([false, 5]);
+  });
 });
 
 describe("what a page may not have", () => {

@@ -70,7 +70,7 @@ Saving an edit to a message you sent also rewinds to it: the file changes made a
 
 Ask for a chart, a card, a page layout or a 3D scene, and the model can draw it right in the chat. A drawing runs apart from the rest of Draggy and loads nothing from the web.
 
-On Linux, buttons and moving parts in a drawing work. On Windows and macOS they are off for now: a 3D scene stands still there, and you can turn it by hand.
+On Linux and macOS, buttons and moving parts in a drawing work. On Windows they are off for now: a 3D scene stands still there, and you can turn it by hand.
 
 ## Exporting chats
 
