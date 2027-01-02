@@ -60,7 +60,7 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
   const [models, setModels] = useState<RemoteModelGroup[] | null>(null);
   const [modelsFailed, setModelsFailed] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const sending = useRef<{ draft: Draft | null; creating: Set<string> }>({ draft: null, creating: new Set() });
+  const sending = useRef<{ draft: Draft | null; creating: Map<string, Promise<string>> }>({ draft: null, creating: new Map() });
   const shownKey = useRef("");
   const [lastMode, setLastMode] = useState<AppMode>(isMode(route.tab) ? route.tab : "chat");
   const wide = useMedia(WIDE);
@@ -143,29 +143,37 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
   const send = async (text: string) => {
     if (!open) return;
     const draft = drafts[draftKey] ?? EMPTY_DRAFT;
-    // A double tap sends the same draft twice, and a chat being created takes its next words once it exists.
-    if (sending.current.draft === draft || sending.current.creating.has(draftKey)) return;
+    // A double tap sends the same draft twice.
+    if (sending.current.draft === draft) return;
     sending.current.draft = draft;
-    if (!open.chatId) sending.current.creating.add(draftKey);
+    const { creating } = sending.current;
+    const inCreation = creating.get(draftKey);
+    let key = draftKey;
     const words = { text, attachments: draft.photos };
     setDraft(draftKey, EMPTY_DRAFT);
     try {
       if (open.chatId) await connection.call("chats.send", { chatId: open.chatId, ...words });
-      else {
-        const created = await connection.call("chats.create", { workspaceId: open.workspaceId, ...words });
-        setDrafts(({ [draftKey]: since, ...all }) => (since ? { ...all, [created.chatId]: since } : all));
+      else if (inCreation) {
+        // The chat takes its next words once it exists.
+        key = await inCreation;
+        await connection.call("chats.send", { chatId: key, ...words });
+      } else {
+        const created = connection.call("chats.create", { workspaceId: open.workspaceId, ...words }).then(({ chatId }) => chatId);
+        creating.set(draftKey, created);
+        const chatId = await created.finally(() => creating.delete(draftKey));
+        setDrafts(({ [draftKey]: since, ...all }) => (since ? { ...all, [chatId]: since } : all));
         // Someone who has moved to another screen meanwhile stays there.
-        if (shownKey.current === draftKey) show({ tab: mode, open: { chatId: created.chatId, workspaceId: open.workspaceId } }, "replace");
+        if (shownKey.current === draftKey) show({ tab: mode, open: { chatId, workspaceId: open.workspaceId } }, "replace");
       }
     } catch (error) {
-      // What was typed since stays; the words that were not sent come back before it.
+      // What was typed since stays; the words that were not sent come back before it, in the order they were written.
+      const isLater = inCreation !== undefined && key === draftKey;
       setDrafts((all) => {
-        const since = all[draftKey] ?? EMPTY_DRAFT;
-        return { ...all, [draftKey]: { text: [draft.text, since.text].filter(Boolean).join("\n"), photos: [...draft.photos, ...since.photos] } };
+        const since = all[key] ?? EMPTY_DRAFT;
+        const [first, second] = isLater ? [since, draft] : [draft, since];
+        return { ...all, [key]: { text: [first.text, second.text].filter(Boolean).join("\n"), photos: [...first.photos, ...second.photos] } };
       });
       fail(error);
-    } finally {
-      sending.current.creating.delete(draftKey);
     }
   };
 
