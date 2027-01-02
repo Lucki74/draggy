@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use draggy_relay::{Relay, Tap, router};
+use draggy_relay::{Options, Relay, Tap, router};
 use draggy_remote::client;
 use draggy_remote::host::{Event, Host, Identity};
 use draggy_remote::message::{AppMessage, Content, DeviceMessage};
@@ -20,14 +20,39 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const MARKER: &str = "plaintext-marker-7f3a";
 
 async fn start(tap: Option<Tap>) -> String {
+    let relay = tap.map(Relay::tapped).unwrap_or_default();
+    let (listener, base) = listen().await;
+    tokio::spawn(async move { axum::serve(listener, router(relay)).await });
+    base
+}
+
+/// A relay behind one proxy, which the tests play by naming the client's address themselves.
+async fn start_behind_a_proxy(options: Options) -> String {
+    let relay = Relay::with_options(Options {
+        proxies: 1,
+        ..options
+    });
+    let (listener, base) = listen().await;
+    tokio::spawn(draggy_relay::serve(listener, relay));
+    base
+}
+
+async fn listen() -> (tokio::net::TcpListener, String) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let relay = tap.map(Relay::tapped).unwrap_or_default();
-    tokio::spawn(async move { axum::serve(listener, router(relay)).await });
-    format!("ws://{address}")
+    (listener, format!("ws://{address}"))
 }
 
 async fn dial_app(base: &str, room: &str, secret: &[u8; 32]) -> Result<Socket, Box<Error>> {
+    dial_app_from("", base, room, secret).await
+}
+
+async fn dial_app_from(
+    client: &str,
+    base: &str,
+    room: &str,
+    secret: &[u8; 32],
+) -> Result<Socket, Box<Error>> {
     let mut request = format!("{base}/app/{room}")
         .into_client_request()
         .map_err(Box::new)?;
@@ -35,6 +60,9 @@ async fn dial_app(base: &str, room: &str, secret: &[u8; 32]) -> Result<Socket, B
     request
         .headers_mut()
         .insert("authorization", secret.parse().unwrap());
+    request
+        .headers_mut()
+        .insert("x-forwarded-for", client.parse().unwrap());
     Ok(connect_async(request).await.map_err(Box::new)?.0)
 }
 
@@ -206,6 +234,103 @@ async fn only_the_key_holder_takes_the_apps_place() {
         .await
         .unwrap();
     assert!(next_binary(&mut app).await.is_some(), "the app stays");
+}
+
+/// The status an app is refused with, or `None` when it got its room.
+async fn knock(base: &str, client: &str, number: u8) -> Result<Socket, u16> {
+    let secret = [number; 32];
+    let room = encode(&noise::room_of(&secret));
+    let dialed = dial_app_from(client, base, &room, &secret).await;
+    dialed.map_err(|error| match *error {
+        Error::Http(answer) => answer.status().as_u16(),
+        other => panic!("{other}"),
+    })
+}
+
+#[tokio::test]
+async fn one_network_cannot_take_every_room() {
+    let base = start_behind_a_proxy(Options {
+        rooms_per_network: 2,
+        ..Options::default()
+    })
+    .await;
+    let first = knock(&base, "2001:db8::1", 1).await.unwrap();
+    let _second = knock(&base, "2001:db8::2", 2).await.unwrap();
+
+    assert_eq!(knock(&base, "2001:db8::3", 3).await.unwrap_err(), 429);
+    let claimed = "198.51.100.7, 2001:db8::3";
+    assert_eq!(knock(&base, claimed, 3).await.unwrap_err(), 429);
+    knock(&base, "2001:db8:0:1::1", 3)
+        .await
+        .expect("another network has its own rooms");
+    let _again = knock(&base, "2001:db8::9", 2)
+        .await
+        .expect("an app comes back to the room it holds");
+
+    drop(first);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while let Err(status) = knock(&base, "2001:db8::4", 4).await {
+        assert_eq!(status, 429);
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "a closed room still counts"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn rooms_count_before_their_connection_is_open() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let base = start_behind_a_proxy(Options {
+        rooms_per_network: 3,
+        ..Options::default()
+    })
+    .await;
+    let host = base.replace("ws://", "");
+    let tries = (1..=12u8).map(|number| {
+        let host = host.clone();
+        async move {
+            let secret = [number; 32];
+            let room = encode(&noise::room_of(&secret));
+            let mut stream = TcpStream::connect(&host).await.unwrap();
+            let request = format!(
+                "GET /app/{room} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+                 Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                 X-Forwarded-For: 203.0.113.9\r\nAuthorization: Bearer {}\r\n\r\n",
+                encode(&secret)
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut status = [0u8; 12];
+            stream.read_exact(&mut status).await.unwrap();
+            (stream, status.ends_with(b"101"))
+        }
+    });
+    let answers = futures_util::future::join_all(tries).await;
+    assert_eq!(answers.iter().filter(|(_, open)| *open).count(), 3);
+}
+
+#[tokio::test]
+async fn an_app_that_falls_silent_loses_its_room() {
+    let base = start_behind_a_proxy(Options {
+        rooms_per_network: 1,
+        silence: Duration::from_millis(400),
+        ..Options::default()
+    })
+    .await;
+    let _silent = knock(&base, "203.0.113.9", 1).await.unwrap();
+    let mut talking = knock(&base, "203.0.113.10", 2).await.unwrap();
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        talking
+            .send(Message::Pong(Vec::new().into()))
+            .await
+            .unwrap();
+    }
+    knock(&base, "203.0.113.9", 3)
+        .await
+        .expect("the silent app's room is free");
+    assert_eq!(knock(&base, "203.0.113.10", 4).await.unwrap_err(), 429);
 }
 
 #[tokio::test]
