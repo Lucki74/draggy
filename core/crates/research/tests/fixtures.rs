@@ -69,7 +69,7 @@ fn citation_and_normalisation_cases_match_typescript() {
 /// `tick` from `run.ts`, which the session splits into a ledger event and a stage change.
 fn tick(run: &mut ResearchRun, now: i64) -> Value {
     run.tool_calls += 1;
-    let reason = stop_reason(run, now);
+    let reason = stop_reason(run, now - run.started_at);
     if let Some(reason) = reason
         && run.status == RunStatus::Gathering
     {
@@ -157,17 +157,17 @@ fn run_state_cases_match_typescript() {
             .collect();
         assert_eq!(json!(results), expected["results"], "{name}: results");
         assert_eq!(
-            render_run_state(&run, now),
+            render_run_state(&run, now - run.started_at),
             text(&expected["state"]),
             "{name}: state"
         );
         assert_eq!(
-            json!(stop_reason(&run, now)),
+            json!(stop_reason(&run, now - run.started_at)),
             expected["stopReason"],
             "{name}"
         );
         assert_eq!(json!(run.status), expected["status"], "{name}: status");
-        let budget = serde_json::to_value(budget_of(&run, now)).expect("budget");
+        let budget = serde_json::to_value(budget_of(&run, now - run.started_at)).expect("budget");
         for field in [
             "elapsedMs",
             "wallMs",
@@ -205,7 +205,7 @@ fn run_state_cases_match_typescript() {
             expected["dryStreak"],
             "{name}: dry streak"
         );
-        let view = to_run_view(&run, now);
+        let view = to_run_view(&run);
         assert_eq!(json!(view), expected["view"], "{name}: view");
         for (reference, want) in expected["citations"].as_object().expect("citations") {
             assert_eq!(

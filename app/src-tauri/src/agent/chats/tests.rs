@@ -28,12 +28,12 @@ use super::super::{BrowserHooks, BuildParts, RunContext, events::KeptEvents};
 use super::*;
 use crate::ipc::files::{ChatFiles, Quiet, chat_dir, rooted};
 use crate::ipc::research::{LiveSlot, ResumedRun, Sessions};
+use crate::run_clock::RunClock;
 use crate::storage::checkpoints::{RecycleBin, Store};
 use draggy_agent::hook_runner::{HookRunner, HookSet};
 use draggy_agent::hooks::{HookEntry, HookEvent};
 use draggy_agent_tools::research::ResearchGroup;
 use draggy_research::normalize::read_plan;
-use draggy_research::ports::SystemClock;
 use draggy_research::session::ResearchSession;
 use draggy_research::store::SqliteResearchStore;
 use draggy_research::types::RunStatus;
@@ -260,7 +260,7 @@ impl Launch for TestLaunch {
             if let Some(research) = research {
                 let slot = resumed.map_or(research.slot, ResumedRun::claim);
                 let group =
-                    ResearchGroup::new(SqliteResearchStore::new(research.storage), SystemClock)
+                    ResearchGroup::new(SqliteResearchStore::new(research.storage), RunClock)
                         .with_session(slot);
                 parts.tools = Box::new(registry(Some(run), &root).with_group(group));
             }
@@ -2965,7 +2965,7 @@ fn gathering_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
         .expect("plan");
     let mut session = ResearchSession::start(
         SqliteResearchStore::new(Arc::clone(storage)),
-        SystemClock,
+        RunClock,
         id,
         plan,
         None,
@@ -2978,14 +2978,10 @@ fn gathering_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
 
 /// How the run stands in its ledger, as the next launch reads it.
 fn ledger_status(storage: &Arc<Storage>, id: &str) -> RunStatus {
-    ResearchSession::resume(
-        SqliteResearchStore::new(Arc::clone(storage)),
-        SystemClock,
-        id,
-    )
-    .expect("ledger")
-    .run()
-    .status
+    ResearchSession::resume(SqliteResearchStore::new(Arc::clone(storage)), RunClock, id)
+        .expect("ledger")
+        .run()
+        .status
 }
 
 fn slot_is_empty(slot: &LiveSlot) -> bool {

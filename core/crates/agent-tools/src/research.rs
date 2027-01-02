@@ -325,10 +325,7 @@ where
             .map(|question| question.text.as_str())
             .collect();
         let gathering = session.run().status == RunStatus::Gathering;
-        let timed_out = gathering
-            && view.started_at > 0
-            && view.wall_ms > 0
-            && session.now() - view.started_at >= view.wall_ms;
+        let timed_out = gathering && session.open_ms() >= view.wall_ms;
         let next = if gathering && !timed_out {
             let first = if open.is_empty() {
                 "Every sub-question has notes. Fill any gap you see, then call finish_research."

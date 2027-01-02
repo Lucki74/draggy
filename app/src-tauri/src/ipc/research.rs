@@ -11,7 +11,6 @@ use draggy_agent_tools::research::{ResearchGroup, SharedSession};
 use draggy_research::ResearchError;
 use draggy_research::machine::NoteInput;
 use draggy_research::normalize::read_plan;
-use draggy_research::ports::SystemClock;
 use draggy_research::receipts::WireMessageRef;
 use draggy_research::session::{FinishOutcome, PageRead, ResearchSession};
 use draggy_research::store::{OwnedSqliteResearchStore, SqliteResearchStore};
@@ -26,6 +25,7 @@ use tauri::{AppHandle, Manager};
 use super::storage::{blocking, js_string, sweep_research};
 use super::{IpcError, Registry};
 use crate::AppState;
+use crate::run_clock::RunClock;
 
 const LIST_LIMIT: usize = 100;
 const SEARCH_LIMIT: usize = 20;
@@ -34,10 +34,10 @@ const SCOPE: &str = "research.library";
 /// Pushed to the window after every change to a live run.
 const RUN_UPDATED: &str = "research:run-updated";
 
-pub(crate) type LiveSession = ResearchSession<OwnedSqliteResearchStore, SystemClock>;
+pub(crate) type LiveSession = ResearchSession<OwnedSqliteResearchStore, RunClock>;
 /// One live run, held by these channels and by the turn whose research group works on it. Empty once the run was
 /// let go; empty or settled counts as not live.
-pub(crate) type LiveSlot = SharedSession<OwnedSqliteResearchStore, SystemClock>;
+pub(crate) type LiveSlot = SharedSession<OwnedSqliteResearchStore, RunClock>;
 
 fn holds_run(slot: &LiveSlot) -> bool {
     slot.lock()
@@ -84,7 +84,7 @@ impl Sessions {
         }
         let session = ResearchSession::resume(
             SqliteResearchStore::new(Arc::clone(storage)),
-            SystemClock,
+            RunClock,
             run_id,
         )?;
         let shared = Arc::new(Mutex::new(Some(session)));
@@ -149,7 +149,7 @@ pub(crate) fn resumed(
         .get_or_resume(storage, run_id)
         .inspect_err(|error| tracing::warn!(target: SCOPE, %error, "research run not resumed"))
         .ok()?;
-    let group = ResearchGroup::new(SqliteResearchStore::new(Arc::clone(storage)), SystemClock)
+    let group = ResearchGroup::new(SqliteResearchStore::new(Arc::clone(storage)), RunClock)
         .with_session(Arc::clone(&slot));
     match group.resume_prompt() {
         Some(prompt) => Some((slot, prompt)),
@@ -824,7 +824,7 @@ fn session_call(
         }
         let session = ResearchSession::start(
             SqliteResearchStore::new(Arc::clone(storage)),
-            SystemClock,
+            RunClock,
             &id,
             plan,
             opt_text(options.get("workspaceId")),

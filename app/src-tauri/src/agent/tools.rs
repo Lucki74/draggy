@@ -22,7 +22,6 @@ use draggy_agent_tools::web::{KeylessSearch, WebGroup};
 use draggy_agent_tools::{
     TextLookup, ToolGroup, ToolRegistry, ToolSpec, WorkspaceContext, parse_specs,
 };
-use draggy_research::ports::SystemClock;
 use draggy_research::store::{OwnedSqliteResearchStore, SqliteResearchStore};
 use draggy_research::types::{Depth, ResearchPlan};
 use draggy_tools::fs_guard::Guard;
@@ -37,8 +36,9 @@ use super::{RunContext, media};
 use crate::AppState;
 use crate::ipc::files::ChatFiles;
 use crate::ipc::research::LiveSlot;
+use crate::run_clock::RunClock;
 
-type AppResearch = ResearchGroup<OwnedSqliteResearchStore, SystemClock>;
+type AppResearch = ResearchGroup<OwnedSqliteResearchStore, RunClock>;
 
 /// What decides a turn's tools and where they work.
 #[derive(Debug, Clone, Default)]
@@ -155,7 +155,7 @@ fn registry_for(
         }
         if setup.web {
             let mut research =
-                ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), SystemClock)
+                ResearchGroup::new(SqliteResearchStore::new(Arc::clone(&storage)), RunClock)
                     .with_workspace(setup.workspace_id.clone())
                     .with_chat(run.chat_id.clone())
                     .with_model_start(setup.research_model_start != Some(false))

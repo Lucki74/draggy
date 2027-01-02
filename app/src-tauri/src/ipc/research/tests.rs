@@ -433,7 +433,7 @@ fn turn_run(storage: &Arc<Storage>, id: &str) -> LiveSlot {
         .expect("plan");
     let mut session = ResearchSession::start(
         SqliteResearchStore::new(Arc::clone(storage)),
-        SystemClock,
+        RunClock,
         id,
         plan,
         None,

@@ -318,6 +318,9 @@ pub struct ResearchRun {
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+    /// How long the run had been open since approval at its last event. Only this counts against the budget.
+    #[serde(default)]
+    pub open_ms: i64,
     pub tool_calls: u32,
     pub sources: Vec<ResearchSource>,
     pub notes: Vec<ResearchNote>,
@@ -392,6 +395,7 @@ pub struct RunViewQuestion {
 pub struct ResearchRunView {
     pub id: String,
     pub depth: Depth,
+    /// Moved forward by the time the run was closed or the computer slept, so the time since then is time spent.
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
