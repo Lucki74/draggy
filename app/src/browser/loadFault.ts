@@ -9,7 +9,8 @@ const SENTENCES: Record<string, string> = {
 
 /** Says in one sentence why the page at `url` is not there. */
 export function loadFaultText(t: (key: string) => string, fault: string, url: string): string {
-  const site = /^https?:\/\/([^/?#]+)/i.exec(url)?.[1] ?? url;
+  // Without a name and password before the host, which are nobody else's business.
+  const site = /^https?:\/\/(?:[^/?#]*@)?([^/?#]+)/i.exec(url)?.[1] ?? url;
   // Without a network no name is found, and a name that is right should not be called wrong.
   const offline = navigator.onLine === false && fault === "notFound";
   const key = offline ? "browserOffline" : (SENTENCES[fault] ?? "browserLoadFailed");
