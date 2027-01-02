@@ -39,6 +39,8 @@ function saveChats(workspaceId: string) {
 
 let api: FakeApi;
 let openShell: ReturnType<typeof vi.fn>;
+/** The files in the project's folder. */
+let onDisk: string[] = [];
 /** Goes on across restarts, so a tab of an earlier run never fits a new shell. */
 let shells = 0;
 
@@ -50,6 +52,10 @@ function install() {
   openShell = vi.fn(async () => ({ success: true, id: `shell-${++shells}`, shell: "bash" }));
   bridge.shell!.open = openShell;
   Object.assign(bridge.git!, { log: async () => ({ success: true, commits: [] }), changes: async () => ({ success: true, files: [] }), branches: async () => ({ success: true, branches: [] }) });
+  Object.assign(bridge.files!, {
+    list: async () => ({ success: true, entries: onDisk.map((name) => ({ name, path: name, isDirectory: false, size: 9, modified: 1 })) }),
+    read: async (_: string, path: string) => (onDisk.includes(path) ? { success: true, path, text: `About ${path}` } : { success: false, error: "gone" }),
+  });
   bridge.chats!.folder = async (id: string) => ({ success: true, path: `/chats/${id}` });
 }
 
@@ -184,6 +190,40 @@ describe("the panes", () => {
     expect(pane(title)).toBeNull();
     await restart("code");
     expect(pane(title)).toBeNull();
+  });
+
+  it("bring back the tabs of open files after a restart, without the one whose file is gone", async () => {
+    onDisk = ["README.md", "notes.md", "trips.csv"];
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    await press("F");
+    for (const file of onDisk) {
+      await act(async () => screen.getByRole("tab", { name: text.projectFiles }).click());
+      await act(async () => (await screen.findByText(file, { selector: "[data-region=dock] *" })).click());
+      await paneShows(file);
+    }
+    await act(async () => screen.getByRole("tab", { name: "notes.md" }).click());
+
+    onDisk = ["README.md", "notes.md"];
+    await restart("code");
+    await paneShows("README.md");
+    await paneShows(text.terminal);
+    await paneShows(text.projectFiles);
+    expect(screen.getByRole("tab", { name: "notes.md" }).getAttribute("aria-selected")).toBe("true");
+    expect(pane("trips.csv")).toBeNull();
+    expect(document.querySelector("[data-toast-host]")?.textContent ?? "").toBe("");
+
+    await act(async () => screen.getByRole("tab", { name: text.projectFiles }).click());
+    await act(async () => (await screen.findByText("notes.md", { selector: "[role=tabpanel] *" })).click());
+    expect(screen.getByRole("tab", { name: "notes.md" }).getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => pane("README.md")!.click());
+    await act(async () => pane("notes.md")!.click());
+    await restart("code");
+    await paneShows(text.projectFiles);
+    expect(pane("README.md")).toBeNull();
+    expect(pane("notes.md")).toBeNull();
   });
 
   it("stay in a new session, with the last one picked in front and one shell for the project", async () => {

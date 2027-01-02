@@ -18,6 +18,7 @@ import {
   terminalIdOf,
   isDockOpen,
   isPaneMaximized,
+  openFilePane,
   togglePaneMaximized,
   renameFilePane,
   selectPane,
@@ -100,6 +101,15 @@ export function Dock({
       const path = filePathOf(pane);
       if (path) onOpenFile?.(path);
       onLayoutChange(selectPane(layout, pane));
+    },
+    [layout, onLayoutChange, onOpenFile],
+  );
+
+  /** A file picked in a pane comes forward, also when its tab is already open behind that pane. */
+  const handleOpenFile = useCallback(
+    (path: string) => {
+      onOpenFile?.(path);
+      onLayoutChange(openFilePane(layout, path));
     },
     [layout, onLayoutChange, onOpenFile],
   );
@@ -211,7 +221,7 @@ export function Dock({
             gitStatus={gitStatus}
             selectedFile={canvasPath}
             t={t}
-            onOpenFile={onOpenFile}
+            onOpenFile={handleOpenFile}
             onAttachContext={(path) =>
               mentionFile(rootPath && isInsideRoot(rootPath, path) ? relativePath(rootPath, path) : path)
             }
@@ -242,7 +252,7 @@ export function Dock({
             initialFile={layout.diffFile ?? layout.file}
             gitStatus={gitStatus}
             t={t}
-            onOpenFile={onOpenFile}
+            onOpenFile={handleOpenFile}
             width={width}
             task={task}
             onTaskDone={onTaskDone}
@@ -279,7 +289,7 @@ export function Dock({
       workspaceId,
       rootPath,
       gitStatus,
-      onOpenFile,
+      handleOpenFile,
       onSendReviewComment,
       width,
       handleClosePane,

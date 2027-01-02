@@ -69,6 +69,7 @@ import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
 import { useSmartMove } from "./smartMove";
 import { useShellLayout } from "./useShellLayout";
+import { useFileTabs, withFileTabs } from "./useFileTabs";
 import { ProjectNameDialog } from "./ChatProjects";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -1367,6 +1368,20 @@ export default function AppShell({
     [currentDockLayout, rememberOpen, updateDockLayout],
   );
 
+  const { restored: fileTabsBack, waitsFor: filesWaitFor } = useFileTabs({
+    workspaceId: dockWorkspaceId,
+    chatId: currentChatId,
+    ready: store.hydrated && workspaces.listed && Boolean(currentChatId),
+    started: !returning,
+    temporary: Boolean(currentSession?.temporary),
+    layout: currentDockLayout,
+    onRestore: (files, front) => {
+      const shown = front ?? files.at(-1);
+      if (shown) setCanvas({ workspaceId: active.id, path: shown });
+      saveDockLayout(withFileTabs(currentDockLayout, files, front));
+    },
+  });
+
   const dockUsable = panesUsable && !codeHome;
   const dockOpen = dockUsable && isDockOpen(currentDockLayout);
   const chatCovered =
@@ -1470,7 +1485,7 @@ export default function AppShell({
   }, [active.rootPath, workspaces.listed, currentChatId, mode, pickPane]);
 
   // The remembered Files pane needs the folder of each chat that has no project.
-  const wantsChatFiles = Boolean(openPanes?.includes("files")) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
+  const wantsChatFiles = (Boolean(openPanes?.includes("files")) || Boolean(filesWaitFor)) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
   useEffect(() => {
     if (!wantsChatFiles || !currentChatId) return;
     let live = true;
@@ -1541,6 +1556,7 @@ export default function AppShell({
 
   // A remembered terminal needs a shell. One that cannot start is forgotten, or every chat would say so again.
   const wantsShell =
+    fileTabsBack &&
     Boolean(openPanes?.includes("terminal")) &&
     panesUsable &&
     !dockHidden &&
