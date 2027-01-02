@@ -182,6 +182,12 @@ export interface BrowserConsentAsk {
   detail: string;
 }
 
+/** Who runs an acting step: the chat a question about it names, and an id that a stop of the turn can name. */
+export interface BrowserCaller {
+  chatId?: string;
+  stepId: string;
+}
+
 /** A new question, or the id of one that was answered, ran out of time or was cut off. */
 export type BrowserConsentEvent = BrowserConsentAsk | { id: string; settled: true };
 
@@ -2628,7 +2634,7 @@ declare global {
       browserClick: (
         target: number | string | null,
         options?: { x?: number; y?: number; button?: string; count?: number; modifiers?: string[] },
-        chatId?: string,
+        caller?: BrowserCaller,
       ) => Promise<BrowserResult<{ title: string; url: string; changed?: string }>>;
       browserSnapshot: (options?: { scope?: string; more?: boolean }) => Promise<
         BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number; note?: string }>
@@ -2640,22 +2646,22 @@ declare global {
         target: number | string,
         text: string,
         options?: { clear?: boolean; submit?: boolean; slowly?: boolean },
-        chatId?: string,
+        caller?: BrowserCaller,
       ) => Promise<BrowserResult<{ value?: string; landed?: boolean; changed?: string }>>;
-      browserPressKey: (key: string, options?: { repeat?: number }, chatId?: string) => Promise<BrowserResult<{ changed?: string }>>;
-      browserHover: (target: string | { x: number; y: number }, chatId?: string) => Promise<BrowserResult<{ changed?: string }>>;
+      browserPressKey: (key: string, options?: { repeat?: number }, caller?: BrowserCaller) => Promise<BrowserResult<{ changed?: string }>>;
+      browserHover: (target: string | { x: number; y: number }, caller?: BrowserCaller) => Promise<BrowserResult<{ changed?: string }>>;
       browserDrag: (
         from: string | { x: number; y: number },
         to: string | { x: number; y: number },
-        chatId?: string,
+        caller?: BrowserCaller,
       ) => Promise<BrowserResult<{ changed?: string }>>;
-      browserScroll: (options: { ref?: string; dx?: number; dy?: number; to?: "top" | "bottom" }, chatId?: string) => Promise<
+      browserScroll: (options: { ref?: string; dx?: number; dy?: number; to?: "top" | "bottom" }, caller?: BrowserCaller) => Promise<
         BrowserResult<{ scroll: { y: number; max: number } }>
       >;
-      browserSelectOption: (ref: string, choice: { value?: string; label?: string }, chatId?: string) => Promise<
+      browserSelectOption: (ref: string, choice: { value?: string; label?: string }, caller?: BrowserCaller) => Promise<
         BrowserResult<{ chosen: string; value: string; changed?: string }>
       >;
-      browserWait: (options: { text?: string; url?: string; ms?: number; timeoutMs?: number }, chatId?: string) => Promise<
+      browserWait: (options: { text?: string; url?: string; ms?: number; timeoutMs?: number }, caller?: BrowserCaller) => Promise<
         BrowserResult<{ waited: number }>
       >;
       browserHistory: (action: "back" | "forward" | "reload") => Promise<BrowserResult<{ title: string; url: string }>>;
@@ -3368,6 +3374,8 @@ declare global {
 
       browserAgent: {
         stop: () => Promise<{ success: boolean }>;
+        /** Ends one acting step and takes its open question down. An answer that comes later does nothing. */
+        stopStep: (stepId: string) => Promise<{ success: boolean }>;
         release: () => Promise<{ success: boolean }>;
         pause: () => Promise<{ success: boolean }>;
         resume: () => Promise<{ success: boolean }>;
