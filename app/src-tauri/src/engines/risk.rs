@@ -130,6 +130,16 @@ fn find_library(dir: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Moves the runtime library out of the unpacked archive to its place. It is moved and not copied, because a copy that
+/// stops halfway would pass for an installed library.
+fn place_library(unpacked: &Path, name: &str, library: &Path) -> Result<(), String> {
+    let found = find_library(unpacked, name).ok_or("The ONNX Runtime archive has no library")?;
+    if let Some(parent) = library.parent() {
+        fs::create_dir_all(parent).map_err(text)?;
+    }
+    fs::rename(&found, library).map_err(text)
+}
+
 /// Downloads whatever is missing. Progress goes out as `{ done, total }` in bytes over the whole install.
 pub async fn install<D: Downloader, X: Extractor>(
     user_data: &Path,
@@ -178,10 +188,7 @@ pub async fn install<D: Downloader, X: Extractor>(
         let wanted = Path::new(runtime.library)
             .file_name()
             .ok_or("The runtime pin names no file")?;
-        let found = find_library(&unpacked, &wanted.to_string_lossy())
-            .ok_or("The ONNX Runtime archive has no library")?;
-        fs::create_dir_all(&layout.runtime).map_err(text)?;
-        fs::copy(&found, layout.library()).map_err(text)?;
+        place_library(&unpacked, &wanted.to_string_lossy(), &layout.library())?;
     }
     let _ = fs::remove_dir_all(&layout.staging);
     progress(json!({ "done": total, "total": total }));
@@ -362,6 +369,22 @@ mod tests {
         let result = runtime.block_on(model.rate(dir.path(), "ls".into(), None));
         assert_eq!(result, Err(RaterError::Missing));
         assert!(!Layout::new(dir.path()).installed());
+    }
+
+    #[test]
+    fn the_library_reaches_its_place_in_one_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        let unpacked = layout.staging.join("runtime");
+        let lib = unpacked.join("onnxruntime-x").join("lib");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("onnxruntime.dll"), b"whole").unwrap();
+        place_library(&unpacked, "onnxruntime.dll", &layout.library()).unwrap();
+        assert_eq!(fs::read(layout.library()).unwrap(), b"whole");
+        assert!(
+            !lib.join("onnxruntime.dll").exists(),
+            "a copy could stop halfway and pass for installed"
+        );
     }
 
     #[test]
