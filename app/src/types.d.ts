@@ -3310,6 +3310,18 @@ declare global {
         loadQueues: () => Promise<{ success: boolean; queues?: Record<string, StoredQueueItem[]>; error?: string }>;
         /** Stores queues kept elsewhere, skipping chats that are gone or already have a stored queue. */
         importQueues: (queues: Record<string, StoredQueueItem[]>) => Promise<{ success: boolean; imported?: number; error?: string }>;
+        /** The files attached to an unsent message. `gone` names those whose content is no longer stored. */
+        loadDraftFiles: (draft: string) => Promise<{
+          success: boolean;
+          files?: (Attachment & { hash: string })[];
+          gone?: string[];
+          error?: string;
+        }>;
+        /** Replaces those files. One stored before needs only its hash; `unknown` asks for all contents again. */
+        saveDraftFiles: (
+          draft: string,
+          files: (Omit<Attachment, "content"> & { content?: string; hash?: string })[],
+        ) => Promise<{ success: boolean; hashes?: string[]; unknown?: boolean; error?: string }>;
         onState: (callback: (event: ChatStateEvent) => void) => () => void;
       };
 

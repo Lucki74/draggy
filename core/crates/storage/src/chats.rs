@@ -310,6 +310,7 @@ impl Storage {
                     .execute([id])?;
                 search_index::drop_chat(&tx, Some(id))?;
                 crate::queues::delete_rows(&tx, id)?;
+                crate::draft_files::delete_rows(&tx, id)?;
             }
             research.drop_orphans(&tx, &self.gone_chats)?;
             tx.commit()?;
@@ -338,6 +339,7 @@ impl Storage {
         tx.execute("DELETE FROM chats", [])?;
         crate::search_index::clear(&tx)?;
         crate::queues::clear_rows(&tx)?;
+        crate::draft_files::clear_rows(&tx)?;
         crate::scrub::note_cleared(&tx)?;
         tx.commit()?;
         collect_garbage(conn, &self.blob_dir)?;

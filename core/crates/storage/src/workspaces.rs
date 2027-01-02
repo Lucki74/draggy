@@ -253,6 +253,7 @@ impl Storage {
                 crate::search_index::drop_chat(&tx, chat_id.as_deref())?;
                 if let Some(chat_id) = chat_id {
                     crate::queues::delete_rows(&tx, chat_id)?;
+                    crate::draft_files::delete_rows(&tx, chat_id)?;
                 }
                 research.drop_orphans(&tx, &self.gone_chats)?;
                 tx.commit()?;

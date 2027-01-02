@@ -8,7 +8,7 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension};
 
 use crate::js::{iso_timestamp, now_millis, utf16_prefix};
 use crate::research_library::LIBRARY_COPIED_KEY;
-use crate::{SCHEMA_VERSION, StorageError, chats, migrate, queues, research, schema};
+use crate::{SCHEMA_VERSION, StorageError, chats, draft_files, migrate, queues, research, schema};
 
 /// The page structure of every real table, the search index's inner tables included, and of the schema itself.
 /// Naming `sqlite_schema` also checks the free pages, which naming any other table leaves out.
@@ -148,10 +148,11 @@ fn salvage(conn: &Connection, damaged: &Path) -> Result<usize, StorageError> {
         pass_over(error, "", "attach")?;
         return Ok(0);
     }
-    // Research and queue tables are made on first use, so only a file that had them gets them back.
+    // Research, queue and draft tables are made on first use, so only a file that had them gets them back.
     for (table, schema) in [
         ("research_runs", research::RESEARCH_SCHEMA),
         ("chat_queues", queues::QUEUE_SCHEMA),
+        ("draft_files", draft_files::DRAFT_SCHEMA),
     ] {
         let made = had(conn, table).and_then(|had| match had {
             true => conn.execute_batch(schema),
