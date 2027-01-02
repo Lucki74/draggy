@@ -1,4 +1,6 @@
 import { attributesOf, bodyOf, dropAttribute, nodesOf, rootOf, tagOf } from "./domMembers";
+import { holdWindow } from "./drawing/fit";
+import { FILLING_PX } from "./drawing/heights";
 import { mendPage } from "./drawing/mending";
 import { sanitizeHtml } from "./htmlPreview";
 import { hasScene, sceneCss } from "./drawing/sceneFrame";
@@ -210,8 +212,6 @@ export function paintDrawing(page: Document): void {
   sheet.textContent = shown;
 }
 
-/** What a page that fills whatever height it is given gets. */
-const FILLING_PX = 320;
 /** Room around a page that centres itself, above and below together. */
 const CENTRED_ROOM_PX = 32;
 
@@ -222,12 +222,41 @@ function isInFlow(element: Element, view: Window): boolean {
   return true;
 }
 
-/** How tall the page is by itself, or 0 while its frame has no width, which can last on a busy computer. Nobody can scroll
- * to what sticks out above the top, so a page that does gets the room it needs, or is moved down. */
+/** How tall the page is by itself, or 0 while its frame has no width, which can last on a busy computer. */
 export function drawingHeight(frame: HTMLIFrameElement): number {
-  const root = frame.contentDocument?.documentElement;
+  const page = frame.contentDocument;
   const view = frame.contentWindow;
-  if (!root || !view?.innerWidth) return 0;
+  if (!page || !view?.innerWidth) return 0;
+  const height = heightAlone(frame, page.documentElement, view);
+  const shown = frame.style.height;
+  const isMadeForWindow = needsWindow(frame, height);
+  frame.style.height = shown;
+  if (!isMadeForWindow) return height;
+  holdWindow(page, FILLING_PX);
+  return heightAlone(frame, page.documentElement, view);
+}
+
+/** A part this low in a frame without a height has nothing of its own in it. An empty place of a draft is as tall. */
+const FLAT_PX = 50;
+
+/** Whether a page has a part as tall as its window: something else comes on top of it, or it lies flat in a frame that is
+ * only as tall as the rest. */
+function needsWindow(frame: HTMLIFrameElement, height: number): boolean {
+  const page = frame.contentDocument!;
+  const heightsIn = (window: number) => {
+    frame.style.height = `${window}px`;
+    return parts.map((part) => part.getBoundingClientRect().height);
+  };
+  const parts = [...page.querySelectorAll("body *")].slice(0, LOOKED_AT);
+  const flat = heightsIn(0);
+  const full = heightsIn(FILLING_PX);
+  frame.style.height = `${height}px`;
+  if (page.documentElement.scrollHeight > height + 1) return true;
+  return parts.some((part, index) => flat[index] < FLAT_PX && full[index] - flat[index] > FILLING_PX / 2 && isInFlow(part, frame.contentWindow!));
+}
+
+/** Nobody can scroll to what sticks out above the top, so a page that does gets the room it needs, or is moved down. */
+function heightAlone(frame: HTMLIFrameElement, root: HTMLElement, view: Window): number {
   const shown = frame.style.height;
   const elements = [...root.querySelectorAll("body *")].slice(0, LOOKED_AT);
   const place = (height: number) => {

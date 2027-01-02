@@ -546,41 +546,120 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
     sheet.textContent = shown;
   };
 
+  /** The height of the window that the page's scripts are told, while it is not the frame's. */
+  let kept = 0;
+  let hasRead = false;
+  const { get: frameHeight = () => innerHeight } = getOwnPropertyDescriptor(window, "innerHeight");
+  for (const [owner, name, home] of [[window, "innerHeight", window], [document.documentElement, "clientHeight", Element.prototype], [window.visualViewport, "height", window.VisualViewport?.prototype]]) {
+    const own = owner && getOwnPropertyDescriptor(home, name);
+    if (!own?.get) continue;
+    defineProperty(owner, name, {
+      configurable: true,
+      set: own.set,
+      get() {
+        hasRead = true;
+        return kept || apply(own.get, owner, []);
+      },
+    });
+  }
+  const { dispatchEvent } = EventTarget.prototype;
+  const Notice = Event;
+  let isTelling = false;
+  const tellWindow = (height) => {
+    kept = height;
+    isTelling = true;
+    apply(dispatchEvent, window, [new Notice("resize")]);
+    isTelling = false;
+  };
+  /** The bar for scrolling takes width, and its lines more height than they need in a frame that fits. */
+  const pageHeight = () => {
+    const root = document.documentElement;
+    const { overflow } = root.style;
+    root.style.overflow = "hidden";
+    const height = root.scrollHeight;
+    root.style.overflow = overflow;
+    return height;
+  };
+
+  /** A script may draw again only when the window has rested. */
+  const LATE_ANSWER = 600;
+  let isWaiting = false;
+  let mayKeep = true;
+  /** What the page asked for last, and how tall its frame was then. */
+  let asked = 0;
+  let stood = 0;
   let over = 0;
   let settled = false;
   let width = 0;
+
+  /** Keeps the window as it was when the page was measured, first for its styles, then for its scripts. Gives the height
+   * of the page after that. */
+  const keepWindow = (frame) => {
+    draggyPage.holdWindow(document, stood);
+    const height = pageHeight();
+    if (height <= frame || !hasRead || !mayKeep) return height;
+    mayKeep = false;
+    tellWindow(stood);
+    const next = pageHeight();
+    if (next < height) return next;
+    if (height - asked !== frame - stood) {
+      // It grew by itself.
+      tellWindow(0);
+      return pageHeight();
+    }
+    isWaiting = true;
+    later(() => {
+      if (!isWaiting) return;
+      isWaiting = false;
+      tellWindow(0);
+      report();
+    }, LATE_ANSWER);
+    return frame;
+  };
+
   const report = () => {
+    const frame = apply(frameHeight, window, []);
     // On a busy computer the page can be loaded before its frame has a size. Its own height is not known until then.
-    if (!innerWidth || !innerHeight) return;
+    if (isTelling || !innerWidth || !frame) return;
     const isSameWidth = innerWidth === width;
     width = innerWidth;
     const root = document.documentElement;
-    const beyond = root.scrollHeight - innerHeight;
-    let height = root.scrollHeight;
-    if (beyond > 0) {
-      // A page as tall as its frame plus a bit would grow for ever.
-      if (settled && beyond === over) return;
-      // The bar for scrolling takes width, and its lines more height than they need in a frame that fits.
-      const { overflow } = root.style;
-      root.style.overflow = "hidden";
-      height = root.scrollHeight;
-      root.style.overflow = overflow;
+    let height = 0;
+    if (root.scrollHeight > frame) {
+      if (isWaiting) return;
+      height = pageHeight();
+      // It got what it asked for and is taller again, as its window is.
+      if (settled && frame > stood && height > asked) {
+        height = keepWindow(frame);
+        if (height <= frame) {
+          over = 0;
+          return;
+        }
+      }
+      // What could not be kept stays cut.
+      if (settled && height - frame === over) return;
     } else {
+      isWaiting = false;
       // Only the first report for a width may ask for less room, or a page sized by its frame would shrink to nothing.
       if (settled && isSameWidth) {
         over = 0;
         return;
       }
-      height = root.getBoundingClientRect().height;
-      for (const element of [...document.body.querySelectorAll("*")].slice(0, 2000)) {
+      // A page whose window is kept has room below that is not its own.
+      const room = root.style.paddingBottom ? parseFloat(getComputedStyle(root).paddingBottom) : 0;
+      height = root.getBoundingClientRect().height - room;
+      for (const element of [document.body, ...document.body.querySelectorAll("*")].slice(0, 2000)) {
         height = Math.max(height, element.getBoundingClientRect().bottom + scrollY);
       }
-      height = Math.min(innerHeight, height);
+      height = Math.min(frame, height);
     }
     if (!height) return;
-    over = beyond;
+    over = Math.max(0, height - frame);
     settled = true;
-    app.postMessage({ type: "resize", height: Math.ceil(height) }, "*");
+    asked = Math.ceil(height);
+    stood = frame;
+    hasRead = false;
+    app.postMessage({ type: "resize", height: asked }, "*");
   };
 
   window.addEventListener("message", (event) => {

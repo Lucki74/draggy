@@ -5,7 +5,7 @@ import { restoreToComposer } from "../mentions";
 import { DraftFrame, type DraftHandle } from "./DraftFrame";
 import { DrawingBox } from "./DrawingBox";
 import type { Trouble } from "./frameMessages";
-import { capHeight, placeInChat, rememberPlace } from "./heights";
+import { FILLING_PX, capHeight, placeInChat, rememberPlace } from "./heights";
 import { createLabelLine, type LabelLine } from "./labels";
 import { LiveFrame, type NoScripts } from "./LiveFrame";
 import { useDrawingScripts } from "./scripts";
@@ -22,6 +22,9 @@ const FADE = "transition-opacity duration-[160ms] ease-linear motion-reduce:tran
 /** `writing`: the draft shows what there is. `finishing`: the finished page is made behind it. `leaving`: the page shows,
  * and what belonged to the writing fades. */
 type Phase = "writing" | "finishing" | "leaving" | "done";
+
+/** Its script reads how tall the window is, so what the draft shows says nothing about the height of the page. */
+const READS_WINDOW = /\binnerHeight\b|\bdocumentElement\.clientHeight\b/;
 
 const prefersLessMotion = () => Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
@@ -74,21 +77,27 @@ export function PageDrawing({ source, drawing, t }: PageDrawingProps) {
   }, [arrives]);
 
   const [drafted, setDrafted] = useState(0);
+  const [draftWindow, setDraftWindow] = useState(0);
   // The place of the draft is kept until the page has told its own height. A page as tall as its window gets the one it
   // was drafted in, so it stays as tall as it was.
   const tall = height || drafted;
   // It only grows, so the text below never moves up again.
-  const grow = useCallback((asked: number) => setDrafted((last) => Math.max(last, capHeight(asked))), []);
+  const grow = useCallback((asked: number, window: number) => {
+    setDrafted((last) => Math.max(last, capHeight(asked)));
+    setDraftWindow(capHeight(window));
+  }, []);
 
   const pageSource = final?.source ?? source;
+  // The same each time the page is laid out, or one sized by its window would grow whenever the user scrolls back to it.
+  const firstWindow = placeInChat(pageSource).window || (READS_WINDOW.test(pageSource) ? 0 : draftWindow) || FILLING_PX;
   const onHeight = useCallback(
     (asked: number) => {
       const next = capHeight(asked);
       if (!next) return;
-      rememberPlace(pageSource, { height: next, isWhole });
+      rememberPlace(pageSource, { height: next, isWhole, window: firstWindow });
       setHeight(next);
     },
-    [pageSource, isWhole],
+    [pageSource, isWhole, firstWindow],
   );
   const onWhole = (next: boolean) => {
     rememberPlace(pageSource, { isWhole: next });
@@ -155,6 +164,7 @@ export function PageDrawing({ source, drawing, t }: PageDrawingProps) {
             arrival={arrives ? { isStill } : undefined}
             isStill={isStill}
             height={tall}
+            firstWindow={firstWindow}
             isHidden={!isShown}
             isClear={isClear}
             onHeight={onHeight}

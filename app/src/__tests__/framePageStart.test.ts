@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { guardScript, HANDLER } from "../chat/drawing/loopGuard";
+import FIT from "../chat/drawing/fit.ts?page";
 import { ARMED } from "../chat/framePage";
 import START from "../chat/framePageStart.js?raw";
 
@@ -36,7 +37,7 @@ function open(body: string, setup: Record<string, unknown> = {}, extra: Record<s
   const told: Told[] = [];
   const heard: [string, Listen][] = [];
   const settings = inScript({ looks: [{ dark: false, css: "" }], armed: ARMED, handler: HANDLER, ...setup });
-  const page = new JSDOM(`<!doctype html><head><style id="draggy-look"></style><script nonce="n1">(() => {${START}\nstartFramePage(${settings});})()</script></head><body>${body}</body>`, {
+  const page = new JSDOM(`<!doctype html><head><style id="draggy-look"></style><script nonce="n1">(() => {${FIT}\n${START}\nstartFramePage(${settings});})()</script></head><body>${body}</body>`, {
     runScripts: "dangerously",
     pretendToBeVisual: true,
     virtualConsole: new VirtualConsole(),
@@ -216,6 +217,47 @@ describe("the height of a page", () => {
     expect(heights().at(-1)).toBe(1721);
     size(600, 446, 1721);
     expect(heights().at(-1)).toBe(446);
+  });
+
+  /** A page in a frame that gets each height it asks for. `tall` is the page's own height. */
+  const inFrame = async (code: string, tall: (page: OpenPage["window"]) => number) => {
+    let frame = 320;
+    const { window, told } = open(script(code), {}, {}, (page) => Object.defineProperty(page, "innerHeight", { configurable: true, get: () => frame }));
+    Object.defineProperty(window.document.documentElement, "scrollHeight", { get: () => Math.max(frame, tall(window)) });
+    const asked = () => told.filter(({ type }) => type === "resize").map((message) => (message as { height?: number }).height!);
+    const grant = () => {
+      for (let turn = 0; turn < 20 && asked().length && frame !== asked().at(-1); turn++) {
+        frame = asked().at(-1)!;
+        window.dispatchEvent(new (window as unknown as typeof globalThis).Event("resize"));
+      }
+    };
+    await soon(50);
+    grant();
+    return { window, asked, grant, frame: () => frame };
+  };
+
+  it("has room for a scene that a script makes as tall as the window, and for what stands around it", async () => {
+    const draws = "var scene = innerHeight; function draw() { scene = innerHeight }";
+    const atOnce = await inFrame(`${draws} addEventListener("resize", draw)`, ({ scene }) => Number(scene) + 98);
+    expect([atOnce.frame(), atOnce.window.scene]).toEqual([418, 320]);
+
+    const rested = await inFrame(`${draws} var wait; addEventListener("resize", () => { clearTimeout(wait); wait = setTimeout(() => { draw(); told() }, 20) })`, ({ scene }) => Number(scene) + 98);
+    // What the engine's watcher of sizes does.
+    rested.window.told = () => rested.window.dispatchEvent(new (rested.window as unknown as typeof globalThis).Event("resize"));
+    rested.grant();
+    await soon(120);
+    rested.grant();
+    expect([rested.frame(), rested.window.scene]).toEqual([418, 320]);
+  });
+
+  it("follows a list that gets longer by as much with each press", async () => {
+    const list = await inFrame("var rows = 4; addEventListener('resize', () => {})", ({ rows }) => Number(rows) * 110);
+    for (const rows of [5, 6, 7]) {
+      list.window.rows = rows;
+      list.window.dispatchEvent(new (list.window as unknown as typeof globalThis).Event("resize"));
+      list.grant();
+      expect(list.frame()).toBe(rows * 110);
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { swallowed } from "../../logger";
 import { emptyPage, setFonts, withFirstLook } from "../htmlDrawing";
 import { useTextSize, useThemeKey } from "../useThemeKey";
@@ -20,8 +20,8 @@ interface DraftFrameProps {
   onLeft: () => void;
   isStill: boolean;
   height: number;
-  /** Tells how tall the drawing is by now, and what is being made. */
-  onHeight: (height: number) => void;
+  /** Tells how tall the drawing is by now and how tall a window it needs, and what is being made. */
+  onHeight: (height: number, window: number) => void;
   onLabel: (label: string) => void;
   ref: Ref<DraftHandle>;
 }
@@ -38,12 +38,17 @@ export function DraftFrame({ source, isWriting, isLeaving, hasLeft, onLeft, isSt
   useEffect(() => () => draft.current?.end(), []);
   useImperativeHandle(ref, () => ({ holdScenes: async () => (await draft.current?.holdScenes()) ?? [] }), []);
 
+  const tellHeight = useCallback(() => {
+    const height = draft.current?.height() ?? 0;
+    onHeight(height, draft.current?.window() ?? height);
+  }, [onHeight]);
+
   const begin = async () => {
     const element = frame.current;
     if (!element?.contentDocument || draft.current) return;
     const [{ createDraft }] = await Promise.all([import("./draft"), setFonts(element.contentDocument)]);
     if (frame.current !== element || !element.contentDocument || !layer.current) return;
-    draft.current = createDraft(element, { layer: layer.current, isStill, onHeight: () => onHeight(draft.current?.height() ?? 0) });
+    draft.current = createDraft(element, { layer: layer.current, isStill, onHeight: () => tellHeight() });
     setIsReady(true);
   };
 
@@ -56,11 +61,11 @@ export function DraftFrame({ source, isWriting, isLeaving, hasLeft, onLeft, isSt
     try {
       const label = draft.current.write(source, isWriting);
       if (isWriting) onLabel(label);
-      onHeight(draft.current.height());
+      tellHeight();
     } catch (error) {
       swallowed("widgets", "the drawing shows what it has until the page is finished")(error);
     }
-  }, [isReady, source, isWriting, onHeight, onLabel]);
+  }, [isReady, source, isWriting, tellHeight, onLabel]);
 
   useEffect(() => {
     if (!isLeaving) return;

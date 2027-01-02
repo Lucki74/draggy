@@ -100,6 +100,20 @@ describe("a page with scripts in a reply", () => {
     expect(element.parentElement!.style.height).toBe("6000px");
   });
 
+  it("is laid out in the same window each time the user scrolls back to it", async () => {
+    const page = PAGE.replace("Tip", "Orbit of Europa");
+    show({ page });
+    const first = await live();
+    const window = first.element.style.height;
+    await first.tell({ type: "resize", height: 418 });
+    expect(first.element.style.height).toBe("418px");
+    cleanup();
+    show({ page });
+    const { element } = await live();
+    expect(element.parentElement!.style.height).toBe("418px");
+    expect(element.style.height).toBe(window);
+  });
+
   it("hears only its own frame, and nothing it does not know", async () => {
     show();
     const { element, tell } = await live();
