@@ -55,6 +55,20 @@ describe("an exported chat on paper", () => {
     }
   });
 
+  it("ends with the last message, as the date alone could take one more sheet", () => {
+    const metrics = { model: "oak", promptTokens: 9, responseTokens: 9, tokensPerSecond: 9, timeToFirstTokenMs: 9, promptMs: 9, responseMs: 9, loadMs: 9, totalMs: 9, contextWindow: 9, gpuPercent: 9 };
+    const html = chatToHtml({ ...chat, messages: [{ id: "a", role: "assistant", content: "Water it daily.", metrics }] });
+    const ending = (media: string) => {
+      document.documentElement.innerHTML = html.replace("@media print", `@media ${media}`);
+      const styleOf = (part: string) => getComputedStyle(document.querySelector(part) as Element);
+      return { date: styleOf("footer").position, room: styleOf(".ev:last-child .ct").paddingBottom, metrics: styleOf(".metrics").display };
+    };
+    expect(ending("print")).toEqual({ date: "static", room: "20px", metrics: "block" });
+    expect(ending("screen")).toEqual({ date: "absolute", room: "0px", metrics: "none" });
+    (document.querySelector(".metrics") as HTMLDetailsElement).open = true;
+    expect(getComputedStyle(document.querySelector(".metrics") as Element).display).toBe("block");
+  });
+
   it("shows an attached picture and names every attached file", () => {
     document.documentElement.innerHTML = page;
     const pictures = [...document.querySelectorAll("img")];
