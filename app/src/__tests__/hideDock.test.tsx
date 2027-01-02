@@ -30,8 +30,8 @@ const chat = (id: string, title: string, updatedAt: number) => ({
   messages: [{ id: `${id}-1`, role: "user", content: `Question in ${title}` }],
 });
 
-const HIDE = "Hide right sidebar";
-const SHOW = "Show right sidebar";
+const HIDE = "Hide right sidebar (Ctrl+J)";
+const SHOW = "Show right sidebar (Ctrl+J)";
 
 let api: FakeApi;
 let shellClose: ReturnType<typeof vi.fn>;
@@ -87,7 +87,7 @@ const switchTo = async (title: string) => {
 async function openApp(...chats: ReturnType<typeof chat>[]) {
   Object.assign(window.draggy!.db, { loadChats: async () => ({ success: true, chats }) });
   render(<App />);
-  await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
+  await screen.findByRole("button", { name: /right sidebar/ }, FIRST_LOAD);
   if (chats.length) await screen.findByText(`Question in ${chats[0].title}`, undefined, FIRST_LOAD);
 }
 

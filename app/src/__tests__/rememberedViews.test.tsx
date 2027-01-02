@@ -76,7 +76,7 @@ async function open(mode: "chat" | "code") {
       <App />
     </>,
   );
-  await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
+  await screen.findByRole("button", { name: /right sidebar/ }, FIRST_LOAD);
   await screen.findAllByText("Yes.", undefined, FIRST_LOAD);
 }
 
@@ -109,7 +109,8 @@ async function shownView(title = "Chat second") {
 
 const goTo = (title: string) => act(async () => sidebar().getByText(title).click());
 const press = (key: string) => act(async () => void fireEvent.keyDown(window, { key, ctrlKey: true, shiftKey: true }));
-const toggle = (name: string) => act(async () => screen.getByRole("button", { name }).click());
+const sidebarButton = (name: string) => screen.getByRole("button", { name: `${name} (Ctrl+J)` });
+const toggle = (name: string) => act(async () => sidebarButton(name).click());
 
 const newChat = (mode: "chat" | "code") => act(async () => void screen.getAllByRole("button", { name: new RegExp(`^${mode === "code" ? text.newSession : text.newDiscussion}`) })[0].click());
 const pane = (title: string) => screen.queryByRole("button", { name: `${text.closePane} ${title}` });
@@ -328,11 +329,11 @@ describe("a hidden right sidebar", () => {
     await act(async () => api.browserPaneOpen.emit());
     await paneShows(text.browser);
     await goTo("Chat second");
-    expect(screen.getByRole("button", { name: text.showRightSidebar })).toBeTruthy();
+    expect(sidebarButton(text.showRightSidebar)).toBeTruthy();
     await goTo("Chat first");
     expect(pane(text.browser)).toBeTruthy();
     await restart("code");
-    expect(screen.getByRole("button", { name: text.showRightSidebar })).toBeTruthy();
+    expect(sidebarButton(text.showRightSidebar)).toBeTruthy();
   });
 });
 
