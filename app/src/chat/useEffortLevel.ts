@@ -26,7 +26,6 @@ export interface EffortControlProps {
     /** Asks to turn thinking on at a level. Without it, a control that is unavailable takes no input at all. */
     onEnableThinking?: (level: EffortLevel) => void;
     onChange: (level: EffortLevel) => void;
-    /** Opens the setting that allows Max in Chat. */
     /** Opens the setting that allows Max in Chat, where there are settings to open. */
     onAllowMax?: () => void;
     t: (key: string) => string;
