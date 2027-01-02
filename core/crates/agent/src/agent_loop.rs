@@ -3857,11 +3857,11 @@ impl<'a> Turn<'a> {
             && !annotations.read_only
             && let Some(root) = &self.project_root
         {
-            let named: Vec<&str> = if paths.is_empty() {
-                target.as_deref().into_iter().collect()
-            } else {
-                paths.iter().map(String::as_str).collect()
-            };
+            let mut named: Vec<&str> = paths.iter().map(String::as_str).collect();
+            // A path found in a connected call does not stand in for what the call is about.
+            if named.is_empty() || annotations.server_hints {
+                named.extend(target.as_deref());
+            }
             annotations.outside_sandbox |= named.iter().any(|path| !within(root, path));
         }
         let values = |effect: &str| -> Vec<String> {
@@ -3885,7 +3885,8 @@ impl<'a> Turn<'a> {
             paths.extend(blocked_aliases(&paths, &blocked, root.as_deref()).concat());
         }
         paths.extend(led);
-        // A path deep in the arguments may only refuse a call: "Always allow" for its folder says nothing about the target.
+        // A path deep in the arguments, or under a name that only reads like one, may only refuse a call: "Always allow" for
+        // its folder says nothing about the target.
         if annotations.server_hints
             && !paths.is_empty()
             && paths_from_args(&declared).is_empty()

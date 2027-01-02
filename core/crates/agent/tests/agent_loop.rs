@@ -2692,6 +2692,19 @@ fn a_path_deep_in_a_connected_call_does_not_let_it_go_elsewhere() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_name_that_only_reads_like_a_path_may_only_hold_a_connected_call() {
+    for name in ["filePath", "uri", "files"] {
+        let secret = json!({"options": {name: "secret/a.txt"}});
+        assert_eq!(call_connected(secret, "deny", "/p/secret"), (0, 0));
+        let open = json!({"url": "https://example.com", name: "open/a.txt"});
+        assert_eq!(call_connected(open, "allow", "/p/open").1, 1);
+        let alone = json!({name: "open/a.txt"});
+        assert_eq!(call_connected(alone, "allow", "/p/open").1, 1);
+    }
+}
+
 #[test]
 fn a_connected_tool_that_takes_a_list_is_asked_about_by_all_of_it() {
     let mut harness = Harness::new(FakeModel::with_passes(vec![

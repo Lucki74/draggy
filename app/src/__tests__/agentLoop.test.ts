@@ -4339,6 +4339,22 @@ describe("a path deep in the arguments of a connected tool", () => {
     expect(await called({ url: "https://example.com", options: { path: "open/a.txt" } }, rule)).toEqual({ ran: 0, asked: 1 });
     expect(await called({ url: "https://example.com", path: "open/a.txt" }, rule)).toEqual({ ran: 0, asked: 1 });
   });
+
+  it("is held under a name that only reads like a path", async () => {
+    const rule = { effect: "deny" as const, value: "/p/secret" };
+    expect(await called({ options: { filePath: "secret/a.txt" } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { uri: "file:///p/secret/a.txt" } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { files: { "secret/a.txt": "text" } } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { uri: "https://example.com/secret" } }, { effect: "deny", value: "/p" })).toEqual({ ran: 1, asked: 0 });
+  });
+
+  it("is asked about when only such a name lies in an allowed folder", async () => {
+    const rule = { effect: "allow" as const, value: "/p/open" };
+    for (const named of [{ uri: "open/a.txt" }, { uri: "file:///p/open/a.txt" }, { filePath: "open/a.txt" }, { files: { "open/a.txt": "text" } }]) {
+      expect(await called(named, rule)).toEqual({ ran: 0, asked: 1 });
+      expect(await called({ url: "https://example.com", ...named }, rule)).toEqual({ ran: 0, asked: 1 });
+    }
+  });
 });
 
 describe("what the permission check reads of a command", () => {

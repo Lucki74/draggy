@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui";
 import { swallowed } from "../logger";
+import { neverAllowed } from "../agent/neverAllowed";
 import { annotationsFor } from "../tools/registry";
 import { readFrameMessage } from "./drawing/frameMessages";
+import { ProjectRulesContext } from "./projectRulesContext";
 import {
   MAX_WIDGET_SOURCE,
   MAX_WIDGET_HEIGHT,
@@ -25,13 +27,14 @@ interface AppFrameProps {
 }
 
 /** A widget in a frame that shares nothing with the app or with another widget, and has no network. It may
- * only ask to resize and to run read-only tools on its server. */
+ * only ask to resize and to run read-only tools on its server that no rule blocks. */
 export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [source, setSource] = useState<string | null>(null);
   const [height, setHeight] = useState(160);
   /** Why the widget is not there, or no longer runs, as the key of what the user reads. */
   const [note, setNote] = useState<{ html: string; key: string }>();
+  const held = useContext(ProjectRulesContext);
 
   // The markup goes to the main process, which hands back an address to load
   // it from. Nothing about the widget is ever put into this document.
@@ -73,8 +76,9 @@ export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
         serverId,
         async (id, tool, args) => window.draggy?.mcp?.call(id, tool, args),
         annotationsFor,
+        async (name, args) => !held || neverAllowed(name, args, held),
       ),
-    [serverId, onCall],
+    [serverId, onCall, held],
   );
 
   useEffect(() => {

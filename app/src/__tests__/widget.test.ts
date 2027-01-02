@@ -82,6 +82,7 @@ describe("who a message came from", () => {
 
 describe("the tools a widget may run", () => {
   const readOnly = { readOnly: true, destructive: false };
+  const notBlocked = async () => false;
 
   it("qualifies a name the way the server side does", () => {
     expect(qualifyWidgetTool("github", "list_issues")).toBe("github__list_issues");
@@ -90,7 +91,7 @@ describe("the tools a widget may run", () => {
 
   it("runs a read-only tool on its own server", async () => {
     const call = vi.fn(async () => ({ success: true, text: "two issues" }));
-    const run = widgetCaller("github", call, () => readOnly);
+    const run = widgetCaller("github", call, () => readOnly, notBlocked);
 
     const result = await run("github", "list_issues", { repo: "draggy" });
 
@@ -100,7 +101,7 @@ describe("the tools a widget may run", () => {
 
   it("refuses a tool that writes", async () => {
     const call = vi.fn();
-    const run = widgetCaller("github", call, () => ({ readOnly: false }));
+    const run = widgetCaller("github", call, () => ({ readOnly: false }), notBlocked);
 
     const result = await run("github", "close_issue", {});
 
@@ -113,7 +114,7 @@ describe("the tools a widget may run", () => {
     const run = widgetCaller("github", call, () => ({
       readOnly: true,
       destructive: true,
-    }));
+    }), notBlocked);
 
     expect((await run("github", "purge", {})).success).toBe(false);
     expect(call).not.toHaveBeenCalled();
@@ -121,15 +122,27 @@ describe("the tools a widget may run", () => {
 
   it("refuses a tool that is not registered at all", async () => {
     const call = vi.fn();
-    const run = widgetCaller("github", call, () => ({}));
+    const run = widgetCaller("github", call, () => ({}), notBlocked);
 
     expect((await run("github", "whatever", {})).success).toBe(false);
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("refuses a call that a rule blocks", async () => {
+    const call = vi.fn();
+    const blocked = vi.fn(async () => true);
+    const run = widgetCaller("github", call, () => readOnly, blocked);
+
+    const result = await run("github", "list_issues", { repo: "draggy" });
+
+    expect(result).toEqual({ success: false, error: expect.stringContaining("Permissions") });
+    expect(blocked).toHaveBeenCalledWith("github__list_issues", { repo: "draggy" });
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("will not let a widget reach a different server", async () => {
     const call = vi.fn();
-    const run = widgetCaller("github", call, () => readOnly);
+    const run = widgetCaller("github", call, () => readOnly, notBlocked);
 
     const result = await run("filesystem", "read_file", { path: "/etc/passwd" });
 
