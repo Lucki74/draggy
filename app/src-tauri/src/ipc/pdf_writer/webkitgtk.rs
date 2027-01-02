@@ -10,43 +10,111 @@ use draggy_documents::pdf_pages::number_pages;
 use gtk::glib;
 use gtk::prelude::*;
 use tauri::{AppHandle, Theme, Webview};
-use tokio::sync::{Mutex, oneshot};
-use webkit2gtk::{PrintOperation, PrintOperationExt, WebView, WebViewExt};
+use tokio::sync::{Mutex, mpsc, oneshot};
+use webkit2gtk::{
+    PrintOperation, PrintOperationExt, SettingsExt, UserContentInjectedFrames,
+    UserContentManagerExt, UserStyleLevel, UserStyleSheet, WebView, WebViewExt,
+};
 
 use super::{MARGIN_ENDS, MARGIN_SIDES, PRINT_TIMEOUT};
 
-/// GTK's list of print backends is one setting for the whole app, so one document prints at a time.
+/// Without these, joined letters such as "fi" are missing from copied text, parts that are laid out only when seen stay
+/// empty, a long word is cut off at the side, and a document with nothing in it has no page to print.
+const STYLES: &str = "
+    * { font-variant-ligatures: no-common-ligatures !important; content-visibility: visible !important; }
+    html { display: block !important; contain: none !important; min-height: 1px; overflow-wrap: break-word; }";
+
+/// The room between the margins as WebKitGTK lays it out, in its pixels. A hidden window has no size of its own, and a
+/// box as high as the window would then have no height.
+const WIDTH: i32 = 630;
+const HEIGHT: i32 = 930;
+
+/// Gets the page ready for paper and answers its width. Animations stand still in a hidden window, so text that fades
+/// in would be missing. One that follows scrolling may also hide its text in the end, and is left out then.
+const PREPARE: &str = "(() => {
+    for (const animation of Document.prototype.getAnimations.call(document)) {
+        if (animation.playState === 'paused') continue;
+        const scrolls = animation.timeline !== document.timeline;
+        try {
+            if (scrolls) animation.timeline = document.timeline;
+            animation.finish();
+            if (scrolls && getComputedStyle(animation.effect.target).opacity === '0') animation.cancel();
+            else animation.commitStyles();
+        } catch {
+            // It has no end, or belongs to a part without styles of its own.
+        }
+    }
+    const page = document.documentElement;
+    const room = page.clientWidth;
+    const set = (element, name, value) => element.style.setProperty(name, value, 'important');
+    for (const picture of document.images) {
+        if (picture.width <= room) continue;
+        set(picture, 'max-width', '100%');
+        set(picture, 'height', 'auto');
+    }
+    // A long address in a table breaks, and a table that scrolls sideways shows all its columns.
+    for (const cell of document.querySelectorAll('td, th')) {
+        if (cell.offsetWidth > room / 2) set(cell, 'overflow-wrap', 'anywhere');
+    }
+    for (const box of document.querySelectorAll('div, figure, section, main, article')) {
+        const style = getComputedStyle(box);
+        const scrolls = (way) => ['auto', 'scroll'].includes(way);
+        if (scrolls(style.overflowX) && box.scrollWidth > box.clientWidth && box.scrollWidth <= 2 * room) {
+            set(box, 'overflow', 'visible');
+        }
+        // One that scrolls most of the window holds the page's own text, which goes on over the next sheets.
+        if (!scrolls(style.overflowY) || box.scrollHeight <= box.clientHeight) continue;
+        if (box.clientHeight < page.clientHeight / 2) continue;
+        for (let part = box; part; part = part.parentElement) {
+            set(part, 'height', 'auto');
+            set(part, 'max-height', 'none');
+            set(part, 'overflow', 'visible');
+            if (getComputedStyle(part).position === 'fixed') set(part, 'position', 'static');
+        }
+    }
+    const cutsOff = [page, document.body].some((part) => getComputedStyle(part).overflowX !== 'visible');
+    return cutsOff ? room : page.scrollWidth;
+})()";
+
+/// A page wider than the paper is scaled down, but not below this. What makes it even wider, such as a link for screen
+/// readers, was put out of sight on purpose.
+const SMALLEST: f64 = 0.25;
+
+/// Printing changes GTK's settings for the whole app, so one document prints at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
 
 thread_local! {
-    /// The print under way. It lives on the main thread, and dropping it gives GTK its print backends back.
+    /// The print under way. It lives on the main thread, and dropping it gives GTK its settings back.
     static UNDER_WAY: RefCell<Option<Rc<Print>>> = const { RefCell::new(None) };
 }
 
 struct Print {
     _operation: PrintOperation,
-    _backends: FileBackendOnly,
+    _settings: PrintingSettings,
     failure: RefCell<Option<String>>,
     done: Cell<Option<oneshot::Sender<Result<(), String>>>>,
 }
 
-/// GTK's own file printer and no other, or GTK first searches the network for printers.
-struct FileBackendOnly(Option<(gtk::Settings, Option<glib::GString>)>);
+/// GTK's own file printer and no other, or GTK first searches the network for printers. And no fitting of letters to
+/// the screen's pixels, which would space them unevenly on paper.
+struct PrintingSettings(Option<(gtk::Settings, Option<glib::GString>)>);
 
-impl FileBackendOnly {
+impl PrintingSettings {
     fn new() -> Self {
         Self(gtk::Settings::default().map(|settings| {
             let before = settings.gtk_print_backends();
             settings.set_gtk_print_backends(Some("file"));
+            settings.set_gtk_xft_hinting(0);
             (settings, before)
         }))
     }
 }
 
-impl Drop for FileBackendOnly {
+impl Drop for PrintingSettings {
     fn drop(&mut self) {
         if let Some((settings, before)) = &self.0 {
             settings.set_gtk_print_backends(before.as_deref());
+            settings.reset_property("gtk-xft-hinting");
         }
     }
 }
@@ -89,7 +157,25 @@ async fn on_view<T: Send + 'static>(
 
 pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec<u8>, String> {
     let html = html.to_owned();
-    on_view(webview, move |view| view.load_html(&html, None)).await?;
+    on_view(webview, move |view| {
+        // The page's own scripts stay off, and only the app's may run.
+        if let Some(settings) = WebViewExt::settings(view) {
+            settings.set_enable_javascript_markup(false);
+            settings.set_enable_javascript(true);
+        }
+        if let Some(styles) = view.user_content_manager() {
+            styles.add_style_sheet(&UserStyleSheet::new(
+                STYLES,
+                UserContentInjectedFrames::AllFrames,
+                UserStyleLevel::User,
+                &[],
+                &[],
+            ));
+        }
+        view.size_allocate(&gtk::Allocation::new(0, 0, WIDTH, HEIGHT));
+        view.load_html(&html, None);
+    })
+    .await?;
 
     let deadline = Instant::now() + PRINT_TIMEOUT;
     loop {
@@ -102,13 +188,20 @@ pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec
         }
     }
 
+    let fitting = f64::from(WIDTH) / prepare(webview).await?;
+    let scale = if (SMALLEST..1.0).contains(&fitting) {
+        fitting
+    } else {
+        1.0
+    };
+
     let folder = PrintFolder::new()?;
     let file = folder.0.join("document.pdf");
     let target = file.clone();
     let _turn = ONE_AT_A_TIME.lock().await;
     let _end = EndPrint(app.clone());
     let (tx, rx) = oneshot::channel();
-    on_view(webview, move |view| print_to_file(view, &target, tx)).await??;
+    on_view(webview, move |view| print_to_file(view, &target, scale, tx)).await??;
     match tokio::time::timeout(PRINT_TIMEOUT, rx).await {
         Ok(Ok(result)) => result?,
         Ok(Err(_)) => return Err("the print window closed".to_owned()),
@@ -118,10 +211,27 @@ pub async fn print(app: &AppHandle, webview: &Webview, html: &str) -> Result<Vec
     number_pages(&printed).map_err(|error| error.to_string())
 }
 
+/// Runs [`PREPARE`] and answers the page's width, or the paper's if the page does not tell.
+async fn prepare(webview: &Webview) -> Result<f64, String> {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    webview
+        .eval_with_callback(PREPARE, move |width| {
+            let _ = tx.send(width);
+        })
+        .map_err(|error| error.to_string())?;
+    match tokio::time::timeout(PRINT_TIMEOUT, rx.recv()).await {
+        Ok(width) => Ok(width
+            .and_then(|width| width.parse().ok())
+            .unwrap_or(f64::from(WIDTH))),
+        Err(_) => Err("The document took too long to lay out.".to_owned()),
+    }
+}
+
 /// Starts printing. `done` hears once the file is written or printing has failed.
 fn print_to_file(
     view: &WebView,
     target: &Path,
+    scale: f64,
     done: oneshot::Sender<Result<(), String>>,
 ) -> Result<(), String> {
     let uri = glib::filename_to_uri(target, None).map_err(|error| error.to_string())?;
@@ -132,6 +242,7 @@ fn print_to_file(
     settings.set_printer(&printer);
     settings.set("output-uri", Some(&uri));
     settings.set("output-file-format", Some("pdf"));
+    settings.set_scale(scale * 100.0);
 
     let page = gtk::PageSetup::new();
     page.set_paper_size(&gtk::PaperSize::new(Some("iso_a4")));
@@ -146,7 +257,7 @@ fn print_to_file(
 
     let print = Rc::new(Print {
         _operation: operation.clone(),
-        _backends: FileBackendOnly::new(),
+        _settings: PrintingSettings::new(),
         failure: RefCell::new(None),
         done: Cell::new(Some(done)),
     });
