@@ -221,6 +221,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       importFromProject: (project, path) => ipc.invoke("video:import-from-project", { project, path }),
       importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes) }),
       keep: (hashes) => ipc.invoke("video:keep", { hashes }),
+      importSound: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes), sound: true }),
       index: (hash) => ipc.invoke("video:index", { hash }),
       indexStatus: (hash) => ipc.invoke("video:index-status", { hash }),
       getIndex: (hash) => ipc.invoke("video:get-index", { hash }),

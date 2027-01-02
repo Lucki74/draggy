@@ -1,4 +1,4 @@
-//! Video files live beside the other blobs, but a chat attachment holds only a small `draggy-video:` reference to them.
+//! Video and sound files live beside the other blobs, but a chat attachment holds only a small `draggy-video:` reference.
 //! The `video_index` row marks a stored video and later holds its segment index.
 
 use std::fs::{self, File};
@@ -62,11 +62,12 @@ fn copy_aside(
     }
 }
 
-/// Hashes named by the video attachments of messages as they are shown.
+/// Hashes named by the video and sound attachments of messages as they are shown.
 fn referenced_videos(conn: &Connection, blob_dir: &Path) -> Result<Vec<String>, StorageError> {
     let refs: Vec<String> = {
-        let mut statement =
-            conn.prepare("SELECT DISTINCT blob_hash FROM attachments WHERE type LIKE 'video/%'")?;
+        let mut statement = conn.prepare(
+            "SELECT DISTINCT blob_hash FROM attachments WHERE type LIKE 'video/%' OR type LIKE 'audio/%'",
+        )?;
         statement
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -249,19 +250,24 @@ mod tests {
     use super::*;
     use crate::blobs::{UNFINISHED_FOR, write_blob};
 
-    fn attach(storage: &Storage, hash: &str) {
+    fn attach(storage: &Storage, hash: &str, kind: &str) {
         let conn = storage.lock().expect("open");
-        conn.execute_batch(
-            "INSERT INTO chats (id, title, updated_at) VALUES ('c', 't', 0);
-             INSERT INTO messages (id, chat_id, position, role, payload) VALUES ('m', 'c', 0, 'user', '{}');",
+        conn.execute(
+            "INSERT INTO chats (id, title, updated_at) VALUES (?1, 't', 0)",
+            [hash],
         )
         .expect("chat");
+        conn.execute(
+            "INSERT INTO messages (id, chat_id, position, role, payload) VALUES (?1, ?1, 0, 'user', '{}')",
+            [hash],
+        )
+        .expect("message");
         let content = format!("{VIDEO_REF_PREFIX}{{\"hash\":\"{hash}\"}}");
         let blob = write_blob(&conn, &storage.blob_dir, &content).expect("ref");
         conn.execute(
             "INSERT INTO attachments (message_row_id, position, name, type, blob_hash)
-             VALUES ((SELECT row_id FROM messages), 0, 'a.mp4', 'video/mp4', ?1)",
-            [blob],
+             VALUES ((SELECT row_id FROM messages WHERE id = ?3), 0, 'a', ?2, ?1)",
+            [blob.as_str(), kind, hash],
         )
         .expect("attachment");
     }
@@ -291,12 +297,15 @@ mod tests {
         assert_eq!(stored.version, 1);
         assert!(storage.get_video_index(&dropped).expect("gets").is_none());
 
-        attach(&storage, &kept);
+        let (sound, _) = storage.import_video_bytes(b"kept sound").expect("imports");
+        attach(&storage, &kept, "video/mp4");
+        attach(&storage, &sound, "audio/mp4");
         backdate(&storage);
         let (_, _) = storage.import_video_bytes(b"fresh video").expect("again");
         storage.collect_garbage().expect("collects");
         assert!(storage.video_path(&kept).expect("path").is_some());
         assert!(storage.get_video_index(&kept).expect("gets").is_some());
+        assert!(storage.video_path(&sound).expect("path").is_some());
         assert!(storage.video_path(&dropped).expect("path").is_none());
         assert!(!blob_path(&storage.blob_dir, &dropped).exists());
         assert!(storage.video_path(&fresh).expect("path").is_some());
@@ -399,7 +408,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let storage = Storage::open(dir.path()).expect("opens");
         let (hash, _) = storage.import_video_bytes(b"a video").expect("imports");
-        attach(&storage, &hash);
+        attach(&storage, &hash, "video/mp4");
         let content = format!("{VIDEO_REF_PREFIX}{{\"hash\":\"{hash}\"}}");
         let named = hex::encode(Sha256::digest(content.as_bytes()));
         crate::blobs::make_unreadable(&blob_path(&storage.blob_dir, &named));

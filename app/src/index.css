@@ -1735,3 +1735,38 @@ main h2:focus {
         animation: none;
     }
 }
+
+/* The line to seek in a recording, drawn by us so that every system's webview shows the same one. */
+.seek-line {
+    appearance: none;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+}
+.seek-line:disabled {
+    cursor: default;
+}
+.seek-line::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--text-secondary) var(--played), var(--rule-strong) var(--played));
+}
+.seek-line::-webkit-slider-thumb {
+    appearance: none;
+    width: 11px;
+    height: 11px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: var(--text-primary);
+}
+.seek-line:disabled::-webkit-slider-thumb {
+    visibility: hidden;
+}
+@media (forced-colors: active) {
+    .seek-line::-webkit-slider-runnable-track {
+        background: CanvasText;
+    }
+    .seek-line::-webkit-slider-thumb {
+        background: Highlight;
+    }
+}

@@ -149,6 +149,7 @@ fn run(file: &str, input: &Value) -> Value {
         "promptProfile.json" => profile(input),
         "effort.json" => effort_rules(input),
         "imageReference.json" => image_reference(input),
+        "soundText.json" => sound_wire(input),
         "videoHandle.json" => video_handle(input),
         "projectFiles.json" => json!(render_project_files(
             &serde_json::from_value(input["files"].clone()).expect("project files"),
@@ -665,6 +666,19 @@ fn subagent_worktree(input: &Value) -> Value {
             input, "branch"
         ))),
         other => panic!("unknown subagentWorktree op {other}"),
+    }
+}
+
+/// `soundText.json`: what a turn and a summary say about an attached sound, against `app/src/chat/soundRef.ts`.
+fn sound_wire(input: &Value) -> Value {
+    let message: Message = serde_json::from_value(input["message"].clone()).expect("message");
+    match op(input) {
+        "wire" => json!(to_wire_message_with_videos(&message, true, false, &[]).content),
+        "summary" => json!(draggy_agent::compaction::render_transcript(
+            &[message],
+            None
+        )),
+        other => panic!("unknown soundText op {other}"),
     }
 }
 

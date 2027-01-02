@@ -39,6 +39,9 @@ import { PastedCard } from "./PastedCard";
 import { isPasted } from "./pastedText";
 import { replaceSelection } from "./replaceSelection";
 import { videoRefOf } from "./videoRef";
+import { SoundTile } from "./SoundAttachment";
+import { soundRefOf } from "./soundRef";
+import { useWritingWords } from "./soundWords";
 import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
 import type { CompactOutcome } from "../agent/taskManager";
@@ -184,8 +187,8 @@ export interface WorkContext {
     missingFolder?: string;
 }
 
-/** Images and stored videos get a square tile; everything else a chip. */
-const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefOf(file) !== null;
+/** Images, stored videos and sounds get a tile; everything else a chip. */
+const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefOf(file) !== null || soundRefOf(file) !== null;
 
 /** Keeps the highlighted option of a menu in view, only when the highlight moves. A ref callback
  * ran on every render and pulled the list back while a reply streamed, so it could not be scrolled. */
@@ -465,6 +468,8 @@ export function Composer({
         if (bare) pickSlash(bare);
         return bare !== null;
     };
+    // A message sent now would go without the words of its recording.
+    const writingWords = useWritingWords(attachedFiles);
 
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: SendMode) => {
@@ -475,6 +480,7 @@ export function Composer({
             onStopGeneration();
             return;
         }
+        if (writingWords) return;
         const { content, typedText } = expandTyped(line);
         if (!content && attachedFiles.length === 0) return;
         // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
@@ -522,7 +528,7 @@ export function Composer({
         const line = withoutControlChars(input).trim();
         // Before the model check: with none loaded, /model is how to pick one.
         if (ranCommand(line)) return;
-        if (unavailable) return;
+        if (unavailable || writingWords) return;
         if (!line && attachedFiles.length === 0) return;
 
         const { content, typedText } = expandTyped(line);
@@ -662,7 +668,7 @@ export function Composer({
     );
 
     const hasDraft = input.trim() !== "" || attachedFiles.length > 0;
-    const canSend = hasDraft && !unavailable && !photosUnseen;
+    const canSend = hasDraft && !unavailable && !photosUnseen && !writingWords;
 
     const steers = queued?.pendingSteers ?? [];
     const unsteer = queued?.unsteer;
@@ -845,12 +851,14 @@ export function Composer({
 
                         {(notice || fileErrors.length > 0 || attachedFiles.length > 0) && (
                             <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
-                                {/* Image and video tiles */}
+                                {/* Image, video and sound tiles */}
                                 {attachedFiles.some(isTile) && (
                                     <div className="flex flex-wrap gap-2">
                                         {attachedFiles.filter(isTile).map((file, idx) => {
                                             const video = videoRefOf(file);
                                             const onDelete = () => removeFile(attachedFiles.indexOf(file));
+                                            const sound = soundRefOf(file);
+                                            if (sound) return <SoundTile key={`tile-${idx}`} sound={sound} t={t} onDelete={onDelete} />;
                                             return video ? (
                                                 <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />
                                             ) : (
@@ -1206,7 +1214,7 @@ export function Composer({
                                     label={t("send")}
                                     variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
-                                    title={unavailable ?? t(photosUnseen ? "photoNeedsEyes" : "send")}
+                                    title={unavailable ?? t(photosUnseen ? "photoNeedsEyes" : writingWords ? "soundWait" : "send")}
                                     className={`!size-9 shrink-0 ${canSend ? "" : "bg-surface-tint"}`}
                                 />
                             )}

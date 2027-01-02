@@ -41,6 +41,15 @@ export function formatDuration(seconds: number): string {
   return `${secs}s`;
 }
 
+/** `1:05` or `1:02:05`, as a player shows a time. Never past the second that is playing. */
+export function clockTime(seconds: number): string {
+  const total = Math.floor(seconds);
+  const two = (value: number) => String(value).padStart(2, "0");
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}:${two(total % 60)}`;
+  return `${Math.floor(minutes / 60)}:${two(minutes % 60)}:${two(total % 60)}`;
+}
+
 /** `1920x1080, 30fps` from probed metadata. */
 export function describeMeta(meta: VideoMeta): string {
   const fps = Math.round(meta.fps * 100) / 100;

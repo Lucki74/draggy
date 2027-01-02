@@ -4,7 +4,10 @@ import {
     DOCUMENT_EXTENSIONS,
     IMAGE_EXTENSIONS,
     MAC_ONLY_EXTENSIONS,
+    MAX_SOUND_BYTES,
+    MAX_SOUND_SECONDS,
     MAX_TEXT_FILE_BYTES,
+    SOUND_EXTENSIONS,
     VIDEO_EXTENSIONS,
     extensionOf,
     looksLikeImage,
@@ -15,6 +18,9 @@ import {
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
 import { refusalText } from "./attachmentRefusal";
 import { startVideoIndex } from "./videoStatus";
+import { soundAttachment, soundRefOf } from "./soundRef";
+import { soundLength } from "./soundLength";
+import { followSound, stopWords } from "./soundWords";
 import { sendablePicture } from "./sendablePicture";
 import {
     displayModelName,
@@ -302,6 +308,7 @@ export function useChatSession({
         setAttachedFiles((files) => [...files.slice(0, at), file, ...files.slice(at)]);
 
     const clearAttachments = () => {
+        for (const file of attachedFiles) stopWords(soundRefOf(file)?.hash);
         setAttachedFiles([]);
         setFileErrors([]);
     };
@@ -380,6 +387,8 @@ export function useChatSession({
         setAttachedFiles((prev) => {
             const removed = prev[index] ? videoRefOf(prev[index]) : null;
             const rest = prev.filter((_, i) => i !== index);
+            const sound = prev[index] && soundRefOf(prev[index])?.hash;
+            if (sound && !rest.some((file) => soundRefOf(file)?.hash === sound)) stopWords(sound);
             // An index nobody waits for any more is stopped; a tool restarts it if an older turn asks.
             if (removed && !rest.some((file) => videoRefOf(file)?.hash === removed.hash)) {
                 window.draggy?.video
@@ -396,7 +405,7 @@ export function useChatSession({
     const acceptedExtensions = ACCEPTED_EXTENSIONS.filter(
         (extension) =>
             documentsSupported ||
-            (!DOCUMENT_EXTENSIONS.includes(extension) && !VIDEO_EXTENSIONS.includes(extension)),
+            ![DOCUMENT_EXTENSIONS, VIDEO_EXTENSIONS, SOUND_EXTENSIONS].some((needBackend) => needBackend.includes(extension)),
     ).concat(IMAGE_EXTENSIONS.filter((extension) => onMac() || !MAC_ONLY_EXTENSIONS.includes(extension)));
     const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
@@ -419,6 +428,31 @@ export function useChatSession({
         };
     };
 
+    /** Stores a recording. Answers the reason when it cannot be attached. */
+    const storeSound = async (file: File): Promise<Attachment | string> => {
+        const api = window.draggy?.video;
+        if (!api) return "unsupportedFile";
+        if (file.size > MAX_SOUND_BYTES) return "fileTooLarge";
+        const length = await soundLength(file);
+        if (!length.playable) return "unreadableSound";
+        if ((length.seconds ?? 0) > MAX_SOUND_SECONDS) return "soundTooLong";
+        const stored = await api.importSound(file.name, new Uint8Array(await file.arrayBuffer()));
+        if (!stored.success) return "unsupportedFile";
+        const type = file.type.startsWith("audio/") ? file.type : "audio/mp4";
+        return soundAttachment(type, { kind: "sound", hash: stored.hash, name: file.name, duration_s: length.seconds });
+    };
+
+    /** Puts the words into the draft once they are written down, whichever chat is open by then. */
+    const followWords = (chatId: string, hash: string, recording: File) =>
+        followSound(hash, recording, ({ words, seconds }) =>
+            updateDraft(draftKeyOfChat(chatId), ({ files }) => ({
+                files: files.map((file) => {
+                    const sound = soundRefOf(file);
+                    return sound?.hash === hash ? soundAttachment(file.type, { ...sound, words, duration_s: sound.duration_s ?? seconds }) : file;
+                }),
+            })),
+        );
+
     /** A text-only model still gets the video's handle line, so the user is told it will not see frames. */
     const withVisionNote = (accepted: Attachment[], rejected: string[]) =>
         !visionSupported && accepted.some((file) => file.type.startsWith("video/"))
@@ -428,6 +462,13 @@ export function useChatSession({
     const readFiles = async (files: File[]) => {
         const accepted: Attachment[] = [];
         const rejected: string[] = [];
+        const recordings = new Map<string, File>();
+        const takeSound = async (file: File) => {
+            const sound = await storeSound(file);
+            if (typeof sound === "string") return void rejected.push(`${file.name} - ${t(sound)}`);
+            accepted.push(sound);
+            recordings.set(soundRefOf(sound)!.hash, file);
+        };
 
         for (const file of files) {
             const plan = planAttachment(file, { visionSupported });
@@ -437,9 +478,9 @@ export function useChatSession({
                 continue;
             }
 
-            // An imported video is copied to disk and indexed there.
-            if (plan.kind === "video" && chat.temporary) {
-                rejected.push(`${file.name} - ${t("temporaryNoVideo")}`);
+            // A video or a sound is copied to disk.
+            if ((plan.kind === "video" || plan.kind === "sound") && chat.temporary) {
+                rejected.push(`${file.name} - ${t("temporaryNoMedia")}`);
                 continue;
             }
 
@@ -457,7 +498,14 @@ export function useChatSession({
                     }
                     const imported = await api.importBytes(file.name, new Uint8Array(await file.arrayBuffer()));
                     if (imported.success) accepted.push(videoAttachment(file.type, imported));
+                    // Phones also put a recording without a picture into .3gp, .mp4 and .mov files.
+                    else if (imported.code === "E_NO_VIDEO_STREAM") await takeSound(file);
                     else rejected.push(videoRefusal(file, imported));
+                    continue;
+                }
+
+                if (plan.kind === "sound") {
+                    await takeSound(file);
                     continue;
                 }
 
@@ -510,18 +558,23 @@ export function useChatSession({
             }
         }
 
-        return { accepted, rejected };
+        return { accepted, rejected, recordings };
     };
 
-    const attach = (chatId: string, accepted: Attachment[], rejected: string[]) => {
+    const attach = (chatId: string, accepted: Attachment[], rejected: string[], recordings: Map<string, File>) => {
         if (accepted.length > 0) deliver(chatId, ({ files }) => ({ files: [...files, ...accepted] }));
+        // Only now, so the words find their recording in the draft.
+        if (!draftForgotten(chatId)) recordings.forEach((file, hash) => followWords(chatId, hash, file));
         setFileErrors(withVisionNote(accepted, rejected));
     };
 
     const processFiles = async (files: File[]) => {
-        const { accepted, rejected } = await readFiles(files);
-        attach(chat.id, accepted, rejected);
+        const { accepted, rejected, recordings } = await readFiles(files);
+        attach(chat.id, accepted, rejected, recordings);
     };
+
+    const fileOf = (name: string, base64: string, type = "") =>
+        new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type });
 
     /** The native picker hands over paths, so a video of any size is copied by the backend, never read here.
      * Every other file comes with its bytes and takes the same path as a dropped one. */
@@ -545,25 +598,24 @@ export function useChatSession({
             const plan = planAttachment(facts, { visionSupported });
             if (plan.kind === "reject") {
                 rejected.push(refusalText(facts, plan.reason, { visionSupported }, t));
-            } else if (plan.kind === "video" && chat.temporary) {
-                rejected.push(`${entry.name} - ${t("temporaryNoVideo")}`);
+            } else if ((plan.kind === "video" || plan.kind === "sound") && chat.temporary) {
+                rejected.push(`${entry.name} - ${t("temporaryNoMedia")}`);
             } else if (plan.kind === "video") {
                 const imported = await api.import(entry.path, entry.name).catch((error: unknown) => {
                     logRendererError("chat", "video import failed", error, { size: entry.size });
                     return { success: false as const, error: "" };
                 });
                 if (imported.success) videos.push(videoAttachment("", imported));
+                else if ("code" in imported && imported.code === "E_NO_VIDEO_STREAM" && entry.data !== null) files.push(fileOf(entry.name, entry.data));
                 else rejected.push(videoRefusal(facts, imported));
             } else if (entry.data === null) {
                 rejected.push(`${entry.name} - ${t("unsupportedFile")}`);
             } else {
-                const bytes = Uint8Array.from(atob(entry.data), (char) => char.charCodeAt(0));
-                const type = looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : "";
-                files.push(new File([bytes], entry.name, { type }));
+                files.push(fileOf(entry.name, entry.data, looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : ""));
             }
         }
         const read = await readFiles(files);
-        attach(chat.id, [...videos, ...read.accepted], [...rejected, ...read.rejected]);
+        attach(chat.id, [...videos, ...read.accepted], [...rejected, ...read.rejected], read.recordings);
     };
 
     const chipRanges = useMemo(() => commandRanges(input, { surface, skills }), [input, surface, skills]);

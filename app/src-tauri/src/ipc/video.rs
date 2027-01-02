@@ -462,15 +462,20 @@ async fn import_bytes(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         Ok(storage) => storage,
         Err(refused) => return Ok(refused),
     };
-    let paths = match ffmpeg_paths(app.path().resource_dir().ok().as_deref()) {
-        Ok(paths) => paths,
-        Err(error) => return Ok(refusal(&error)),
-    };
+    let sound = request.get("sound").and_then(Value::as_bool) == Some(true);
     let saving = Arc::clone(&storage);
     let stored = super::storage::blocking(move || saving.import_video_bytes(&bytes)).await?;
     let (hash, size) = match stored {
         Ok(done) => done,
         Err(error) => return Ok(failed("E_IMPORT", &error.to_string())),
+    };
+    // The page has played a sound before it sends one here, and the Mac's ffprobe opens hardly any.
+    if sound {
+        return Ok(json!({ "success": true, "hash": hash, "name": name, "size": size }));
+    }
+    let paths = match ffmpeg_paths(app.path().resource_dir().ok().as_deref()) {
+        Ok(paths) => paths,
+        Err(error) => return Ok(refusal(&error)),
     };
     let file = match video_file(&storage, &hash) {
         Ok(file) => file,

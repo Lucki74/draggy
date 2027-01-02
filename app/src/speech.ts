@@ -1,6 +1,8 @@
 import { draggyUrl } from "./appUrl";
-import { logSwallow } from "./logger";
+import { loggedFetch, logSwallow } from "./logger";
 import { uiText, workerFailure } from "./i18n";
+import { speechDevice, type SpeechDevice } from "./speechDevice";
+
 export const SPEECH_MODEL = "onnx-community/whisper-base";
 
 /** Moonshine was trained for live speech rather than 30-second broadcast clips: it encodes only the
@@ -37,6 +39,8 @@ interface WorkerReply {
   type: "ready" | "result" | "error" | "progress";
   id?: number;
   text?: string;
+  /** The language the words were heard in, null when nobody knows. */
+  language?: string | null;
   message?: string;
   key?: string;
   values?: Record<string, string>;
@@ -55,7 +59,7 @@ let nextId = 1;
 
 const pending = new Map<
   number,
-  { resolve: (text: string) => void; reject: (error: Error) => void }
+  { resolve: (reply: WorkerReply) => void; reject: (error: Error) => void }
 >();
 let progressListener: ((progress: SpeechProgress) => void) | null = null;
 
@@ -92,13 +96,8 @@ function ensureWorker(): Worker {
     if (!entry) return;
     pending.delete(reply.id);
 
-    if (reply.type === "ready") {
-      entry.resolve("");
-    } else if (reply.type === "error") {
-      entry.reject(workerFailure(reply));
-    } else {
-      entry.resolve(reply.text || "");
-    }
+    if (reply.type === "error") entry.reject(workerFailure(reply));
+    else entry.resolve(reply);
   };
 
   worker.onerror = (event) => {
@@ -159,22 +158,93 @@ export async function transcribeSamples(
   if (samples.length < MIN_SAMPLES) return "";
 
   await prepareSpeech(settings.onProgress, settings.language);
+  return (await askWorker(samples, settings.language ?? null)).text ?? "";
+}
 
-  return new Promise<string>((resolve, reject) => {
+function askWorker(samples: Float32Array, language: string | null): Promise<WorkerReply> {
+  return new Promise((resolve, reject) => {
     const id = nextId++;
     pending.set(id, { resolve, reject });
 
     const copy = samples.slice();
-    ensureWorker().postMessage(
-      {
-        type: "transcribe",
-        id,
-        samples: copy,
-        language: settings.language ?? null,
-      },
-      [copy.buffer],
-    );
+    ensureWorker().postMessage({ type: "transcribe", id, samples: copy, language }, [copy.buffer]);
   });
+}
+
+const PIECE_SAMPLES = SAMPLE_RATE * 28;
+const PAUSE_SEARCH_SAMPLES = SAMPLE_RATE * 6;
+const PAUSE_SAMPLES = SAMPLE_RATE / 5;
+/** Whisper invents words for silence, so a piece this quiet is not given to it. */
+const SILENT_PEAK = 0.01;
+
+const loudest = (samples: Float32Array) => samples.reduce((peak, one) => Math.max(peak, Math.abs(one)), 0);
+
+/** A long recording in pieces Whisper takes at once, each cut in the quietest moment near its end. */
+export function cutAtPauses(samples: Float32Array): Float32Array[] {
+  const pieces: Float32Array[] = [];
+  let from = 0;
+  while (samples.length - from > PIECE_SAMPLES) {
+    const end = from + PIECE_SAMPLES;
+    let cut = end;
+    let quietest = Infinity;
+    for (let at = end - PAUSE_SEARCH_SAMPLES; at < end; at += PAUSE_SAMPLES) {
+      const loudness = loudest(samples.subarray(at, at + PAUSE_SAMPLES));
+      if (loudness > quietest) continue;
+      quietest = loudness;
+      cut = at + PAUSE_SAMPLES / 2;
+    }
+    pieces.push(samples.subarray(from, cut));
+    from = cut;
+  }
+  pieces.push(samples.subarray(from));
+  return pieces;
+}
+
+export type RecordingProgress = { stage: "loading" | "writing"; percent: number };
+
+/** What was said in a recording, and how long it is: WebKitGTK's player often does not know that of an Ogg file. */
+export interface HeardRecording {
+  words: string;
+  seconds: number;
+}
+
+/** Writes down a recording in whatever language it is, piece by piece, so it can say how far it is and stop. */
+export async function transcribeRecording(
+  recording: Blob,
+  onProgress: (progress: RecordingProgress) => void,
+  signal: AbortSignal,
+): Promise<HeardRecording> {
+  const samples = await decodeToMono(recording);
+  const pieces = cutAtPauses(samples);
+  const words: string[] = [];
+  let language: string | null = null;
+  for (const [index, piece] of pieces.entries()) {
+    // Dictation may have put its own model in between two pieces.
+    await prepareSpeech(({ percent }) => onProgress({ stage: "loading", percent }), null);
+    signal.throwIfAborted();
+    onProgress({ stage: "writing", percent: (index / pieces.length) * 100 });
+    if (piece.length < MIN_SAMPLES || loudest(piece) < SILENT_PEAK) continue;
+    const reply = await askWorker(piece, language);
+    signal.throwIfAborted();
+    if (!reply.text) continue;
+    words.push(reply.text);
+    language ??= reply.language ?? null;
+  }
+  return { words: words.join(" "), seconds: samples.length / SAMPLE_RATE };
+}
+
+/** What Whisper is made of on each device, as speechWorker.ts asks for it, and about how much that is to download. */
+const WHISPER_FILES: Record<SpeechDevice, { names: string[]; bytes: number }> = {
+  webgpu: { names: ["encoder_model", "decoder_model_merged_q4"], bytes: 209e6 },
+  wasm: { names: ["encoder_model_quantized", "decoder_model_merged_quantized"], bytes: 80e6 },
+};
+
+/** The bytes writing down a recording would download first. 0 when the model is already here. */
+export async function speechDownloadBytes(): Promise<number> {
+  const { names, bytes } = WHISPER_FILES[await speechDevice()];
+  // `?stored` asks the cache without downloading.
+  const replies = await Promise.all(names.map((name) => loggedFetch(`${CACHE_HOST}${SPEECH_MODEL}/resolve/main/onnx/${name}.onnx?stored`)));
+  return replies.every((reply) => reply.ok) ? 0 : bytes;
 }
 
 /** Records the microphone. `onLost` hears that it was unplugged; `stop` still gives back what was said until then. */
