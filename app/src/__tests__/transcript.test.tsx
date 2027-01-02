@@ -47,7 +47,7 @@ const renderTranscript = (chat: ChatSession) =>
   );
 
 const scrollUp = (container: HTMLElement) =>
-  fireEvent.wheel(container.querySelector(".overflow-y-auto")!, { deltaY: -100 });
+  fireEvent.wheel(container.querySelector(".overflow-y-scroll")!, { deltaY: -100 });
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -107,7 +107,7 @@ describe("scrolling away from the latest turn", () => {
 
   it("marks scrolled away on scroll up event without pointer dragging", () => {
     const { container } = renderTranscript(chatWith([]));
-    const scroller = container.querySelector(".overflow-y-auto") as HTMLDivElement;
+    const scroller = container.querySelector(".overflow-y-scroll") as HTMLDivElement;
 
     Object.defineProperty(scroller, "scrollHeight", { value: 1000, configurable: true });
     Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
@@ -287,7 +287,7 @@ describe("opening a saved chat", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
     grow(2600);
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
 
     fireEvent.wheel(scroller, { deltaY: -100 });
     grow(4100);
@@ -374,7 +374,7 @@ describe("opening a saved chat", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
     grow(2600);
-    fireEvent.wheel(container.querySelector(".overflow-y-auto")!, { deltaY: -100 });
+    fireEvent.wheel(container.querySelector(".overflow-y-scroll")!, { deltaY: -100 });
     top = 900;
     grow(3000);
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeTruthy();
@@ -389,7 +389,7 @@ describe("opening a saved chat", () => {
   it("turns the browser's own scroll anchoring off only while it follows the end", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
-    const scroller = container.querySelector<HTMLElement>(".overflow-y-auto")!;
+    const scroller = container.querySelector<HTMLElement>(".overflow-y-scroll")!;
     expect(scroller.getAttribute("style")).toContain("overflow-anchor: none");
 
     fireEvent.wheel(scroller, { deltaY: -100 });
@@ -399,7 +399,7 @@ describe("opening a saved chat", () => {
   it("stays put after a scrollbar or keyboard scroll up too", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
     fireEvent.scroll(scroller);
     top = 300;
     fireEvent.scroll(scroller);
@@ -412,7 +412,7 @@ describe("opening a saved chat", () => {
     withLayout();
     const chat = savedChat("c1");
     const { container, rerender } = render(transcript(chat));
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
     fireEvent.scroll(scroller);
 
     // The shorter transcript moves the box up by itself; the card lands before that scroll event is handled.
@@ -437,7 +437,7 @@ describe("opening a saved chat", () => {
   it.each(Object.keys(input))("stays put after a small scroll up by %s while the reply grows", (how) => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
     grow(2600);
     fireEvent.scroll(scroller);
 
@@ -454,7 +454,7 @@ describe("opening a saved chat", () => {
   it("keeps following content that shrinks after a drag that ended outside the transcript", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
     fireEvent.scroll(scroller);
     fireEvent.pointerDown(scroller);
     fireEvent.pointerUp(document.body);
@@ -470,7 +470,7 @@ describe("opening a saved chat", () => {
   it("does not go back to following on a scroll event that did not move down", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
     fireEvent.scroll(scroller);
     fireEvent.wheel(scroller, { deltaY: -40 });
     top = 560;
@@ -485,7 +485,7 @@ describe("opening a saved chat", () => {
   it("lets go of the end when the scroll event of its last step down comes after the user's wheel", () => {
     withLayout();
     const { container } = render(transcript(savedChat("c1")));
-    const scroller = container.querySelector(".overflow-y-auto")!;
+    const scroller = container.querySelector(".overflow-y-scroll")!;
     fireEvent.scroll(scroller);
     grow(1060);
     fireEvent.wheel(scroller, { deltaY: -40 });
@@ -506,7 +506,7 @@ describe("opening a saved chat", () => {
       vi.stubGlobal("CSS", { supports: () => false });
       vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
       const { container } = render(transcript(savedChat("c1")));
-      const scroller = container.querySelector<HTMLElement>(".overflow-y-auto")!;
+      const scroller = container.querySelector<HTMLElement>(".overflow-y-scroll")!;
       const content = scroller.firstElementChild as HTMLElement;
       const margin = () => parseFloat(content.style.marginTop) || 0;
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {

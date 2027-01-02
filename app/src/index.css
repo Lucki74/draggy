@@ -295,6 +295,13 @@ body.browser-bar {
 .markdown-body ol {
     @apply list-decimal ps-6 mb-3 space-y-2;
 }
+/* A task's box stands where the bullet would. */
+.markdown-body .task-list-item {
+    @apply list-none;
+}
+.markdown-body .task-list-item input[type="checkbox"] {
+    @apply -ms-5 me-[3px] align-[-2px];
+}
 .markdown-body li::marker {
     color: var(--text-tertiary);
 }
