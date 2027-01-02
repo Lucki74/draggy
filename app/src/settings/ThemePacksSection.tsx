@@ -51,7 +51,7 @@ export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
     setPacks(saved);
     setPasted("");
     // Importing over the pack in use shows the new version at once.
-    if (result.pack.id === activeId) paintAppearance(settings.theme, settings.accent);
+    if (result.pack.id === activeId) paintAppearance(settings, settings.accent);
   };
 
   const onFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -78,13 +78,13 @@ export function ThemePacksSection({ settings, t }: ThemePacksSectionProps) {
   const togglePack = (pack: ThemePack) => {
     if (pack.id === activeId) clearActiveThemePack();
     else setActiveThemePackId(pack.id);
-    paintAppearance(settings.theme, settings.accent);
+    paintAppearance(settings, settings.accent);
     setRevision((count) => count + 1);
   };
 
   const deletePack = (id: string) => {
     setPacks(removeThemePack(id));
-    paintAppearance(settings.theme, settings.accent);
+    paintAppearance(settings, settings.accent);
   };
 
   return (

@@ -102,6 +102,8 @@ fn boot_script(raw_settings: Option<&str>) -> String {
     let pick = |key: &str| settings.get(key).filter(|v| v.is_string()).cloned();
     let boot = json!({
         "theme": pick("theme"),
+        "lightTheme": pick("lightTheme"),
+        "darkTheme": pick("darkTheme"),
         "accent": pick("accent"),
         "language": pick("language"),
     });
@@ -352,18 +354,17 @@ mod tests {
 
     #[test]
     fn the_boot_script_carries_only_the_look_settings() {
-        let raw = r#"{"theme":"dark","accent":"ember","language":"fr","apiKey":"secret"}"#;
+        let raw = r#"{"theme":"system","lightTheme":"white","darkTheme":"black","accent":"ember","language":"fr","apiKey":"secret"}"#;
         let script = boot_script(Some(raw));
         assert_eq!(
             script,
-            r#"window.__DRAGGY_SPLASH__ = {"theme":"dark","accent":"ember","language":"fr"};"#
+            r#"window.__DRAGGY_SPLASH__ = {"theme":"system","lightTheme":"white","darkTheme":"black","accent":"ember","language":"fr"};"#
         );
     }
 
     #[test]
     fn the_boot_script_survives_missing_or_broken_settings() {
-        let expected =
-            r#"window.__DRAGGY_SPLASH__ = {"theme":null,"accent":null,"language":null};"#;
+        let expected = r#"window.__DRAGGY_SPLASH__ = {"theme":null,"lightTheme":null,"darkTheme":null,"accent":null,"language":null};"#;
         assert_eq!(boot_script(None), expected);
         assert_eq!(boot_script(Some("not json")), expected);
         assert_eq!(boot_script(Some(r#"{"theme":42}"#)), expected);

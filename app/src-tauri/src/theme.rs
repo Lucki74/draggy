@@ -40,8 +40,22 @@ pub(crate) const ZOOM_KEY: &str = "draggy_zoom";
 pub enum ThemeSetting {
     Light,
     Dark,
-    System,
-    Color { dark: bool, canvas: [u8; 3] },
+    /// The canvas by day and by night.
+    System {
+        light: [u8; 3],
+        dark: [u8; 3],
+    },
+    Color {
+        dark: bool,
+        canvas: [u8; 3],
+    },
+}
+
+fn color_theme(name: &str) -> Option<(bool, [u8; 3])> {
+    COLOR_THEMES
+        .iter()
+        .find(|(id, ..)| *id == name)
+        .map(|&(_, dark, canvas)| (dark, canvas))
 }
 
 /// The theme in the saved settings JSON. No settings means a new install, which follows the system.
@@ -49,23 +63,29 @@ pub fn theme_setting(raw_settings: Option<&str>) -> ThemeSetting {
     let settings = raw_settings
         .filter(|raw| !raw.is_empty())
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-    match settings.as_ref().and_then(|s| s.get("theme")?.as_str()) {
+    let saved = |key: &str| settings.as_ref().and_then(|s| s.get(key)?.as_str());
+    // The theme last chosen for one side, if it is one of that side.
+    let canvas = |key: &str, side: bool, plain: [u8; 3]| match saved(key).and_then(color_theme) {
+        Some((dark, canvas)) if dark == side => canvas,
+        _ => plain,
+    };
+    match saved("theme") {
         Some("light") => ThemeSetting::Light,
         Some("dark") => ThemeSetting::Dark,
-        Some(name) => COLOR_THEMES
-            .iter()
-            .find(|(id, ..)| *id == name)
-            .map_or(ThemeSetting::System, |&(_, dark, canvas)| {
-                ThemeSetting::Color { dark, canvas }
-            }),
-        None => ThemeSetting::System,
+        name => match name.and_then(color_theme) {
+            Some((dark, canvas)) => ThemeSetting::Color { dark, canvas },
+            None => ThemeSetting::System {
+                light: canvas("lightTheme", false, BACKGROUND_LIGHT),
+                dark: canvas("darkTheme", true, BACKGROUND_DARK),
+            },
+        },
     }
 }
 
 /// True when the resolved theme is dark.
 pub fn resolved_dark(setting: ThemeSetting, system_is_dark: bool) -> bool {
     match setting {
-        ThemeSetting::System => system_is_dark,
+        ThemeSetting::System { .. } => system_is_dark,
         ThemeSetting::Light => false,
         ThemeSetting::Dark => true,
         ThemeSetting::Color { dark, .. } => dark,
@@ -74,12 +94,17 @@ pub fn resolved_dark(setting: ThemeSetting, system_is_dark: bool) -> bool {
 
 /// RGB of the canvas colour for the setting.
 pub fn background_for(setting: ThemeSetting, system_is_dark: bool) -> [u8; 3] {
-    if let ThemeSetting::Color { canvas, .. } = setting {
-        canvas
-    } else if resolved_dark(setting, system_is_dark) {
-        BACKGROUND_DARK
-    } else {
-        BACKGROUND_LIGHT
+    match setting {
+        ThemeSetting::Light => BACKGROUND_LIGHT,
+        ThemeSetting::Dark => BACKGROUND_DARK,
+        ThemeSetting::Color { canvas, .. } => canvas,
+        ThemeSetting::System { light, dark } => {
+            if system_is_dark {
+                dark
+            } else {
+                light
+            }
+        }
     }
 }
 
@@ -113,16 +138,18 @@ pub fn saved_zoom(db: &Path) -> Option<f64> {
 mod tests {
     use super::*;
 
+    const SYSTEM: ThemeSetting = ThemeSetting::System {
+        light: BACKGROUND_LIGHT,
+        dark: BACKGROUND_DARK,
+    };
+
     #[test]
     fn no_or_broken_settings_follow_the_system() {
-        assert_eq!(theme_setting(None), ThemeSetting::System);
-        assert_eq!(theme_setting(Some("")), ThemeSetting::System);
-        assert_eq!(theme_setting(Some("{not json")), ThemeSetting::System);
-        assert_eq!(
-            theme_setting(Some(r#"{"theme":"neon"}"#)),
-            ThemeSetting::System
-        );
-        assert_eq!(theme_setting(Some(r#"{"theme":3}"#)), ThemeSetting::System);
+        assert_eq!(theme_setting(None), SYSTEM);
+        assert_eq!(theme_setting(Some("")), SYSTEM);
+        assert_eq!(theme_setting(Some("{not json")), SYSTEM);
+        assert_eq!(theme_setting(Some(r#"{"theme":"neon"}"#)), SYSTEM);
+        assert_eq!(theme_setting(Some(r#"{"theme":3}"#)), SYSTEM);
     }
 
     #[test]
@@ -135,10 +162,7 @@ mod tests {
             theme_setting(Some(r#"{"theme":"dark"}"#)),
             ThemeSetting::Dark
         );
-        assert_eq!(
-            theme_setting(Some(r#"{"theme":"system"}"#)),
-            ThemeSetting::System
-        );
+        assert_eq!(theme_setting(Some(r#"{"theme":"system"}"#)), SYSTEM);
     }
 
     #[test]
@@ -152,14 +176,21 @@ mod tests {
     }
 
     #[test]
+    fn matching_the_system_keeps_the_theme_chosen_for_each_side() {
+        let raw = r#"{"theme":"system","lightTheme":"white","darkTheme":"black"}"#;
+        let both = theme_setting(Some(raw));
+        assert_eq!(background_for(both, false), [0xfa, 0xfa, 0xfa]);
+        assert_eq!(background_for(both, true), [0x00, 0x00, 0x00]);
+        let swapped = r#"{"theme":"system","lightTheme":"black","darkTheme":"neon"}"#;
+        assert_eq!(theme_setting(Some(swapped)), SYSTEM);
+    }
+
+    #[test]
     fn picks_the_canvas_colour() {
         assert_eq!(background_for(ThemeSetting::Light, true), BACKGROUND_LIGHT);
         assert_eq!(background_for(ThemeSetting::Dark, false), BACKGROUND_DARK);
-        assert_eq!(background_for(ThemeSetting::System, true), BACKGROUND_DARK);
-        assert_eq!(
-            background_for(ThemeSetting::System, false),
-            BACKGROUND_LIGHT
-        );
+        assert_eq!(background_for(SYSTEM, true), BACKGROUND_DARK);
+        assert_eq!(background_for(SYSTEM, false), BACKGROUND_LIGHT);
     }
 
     #[test]

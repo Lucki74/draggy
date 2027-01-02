@@ -13,6 +13,8 @@ export interface SplashState {
 /** The saved look, set by the shell before any page script runs. */
 export interface SplashBoot {
   theme: string | null;
+  lightTheme: string | null;
+  darkTheme: string | null;
   accent: string | null;
   language: string | null;
 }

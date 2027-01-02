@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ACCENTS, accentVars } from "../app/accent";
 import { contrast, toRgb } from "../app/color";
-import { COLOR_THEMES, applyTheme, isDarkSetting, themeVars } from "../app/themes";
+import { COLOR_THEMES, applyTheme, isDarkTheme, themeVars } from "../app/themes";
 
 const root = path.join(__dirname, "..", "..");
 const css = readFileSync(path.join(root, "src", "index.css"), "utf8");
@@ -54,17 +54,17 @@ it.each([false, true])("keeps the label colour of Light and Dark readable (dark:
 
 describe("applying a theme", () => {
   it("lays its colours over the page and clears them for Light and Dark", () => {
-    expect(applyTheme("midnight", false)).toBe(true);
+    expect(applyTheme("midnight")).toBe(true);
     expect(document.body.classList.contains("dark")).toBe(true);
     expect(document.body.style.getPropertyValue("--surface-canvas")).toBe("#0b1020");
-    expect(applyTheme("light", true)).toBe(false);
+    expect(applyTheme("light")).toBe(false);
     expect(document.body.classList.contains("dark")).toBe(false);
     expect(document.body.getAttribute("style") ?? "").toBe("");
   });
 
   it("ignores the system's preference", () => {
-    expect(isDarkSetting("paper", true)).toBe(false);
-    expect(isDarkSetting("ocean", false)).toBe(true);
+    expect(isDarkTheme("paper")).toBe(false);
+    expect(isDarkTheme("ocean")).toBe(true);
   });
 
   it("matches the window colours the Rust side paints first", () => {
