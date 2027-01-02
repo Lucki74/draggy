@@ -142,7 +142,7 @@ import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { runsDrawingScripts } from "../chat/drawing/scripts";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
-import { keyLabel, letterKey, modHeld, pressedKey } from "../ui/shortcuts";
+import { isTab, keyLabel, letterKey, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -1253,7 +1253,7 @@ export default function AppShell({
   // Ctrl+Tab goes to the next most recent session of this mode, Ctrl+Shift+Tab back.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || e.altKey || e.metaKey || e.key !== "Tab") return;
+      if (!e.ctrlKey || e.altKey || e.metaKey || !isTab(e)) return;
       const recent = [...visibleSessions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
       if (recent.length < 2) return;
       e.preventDefault();

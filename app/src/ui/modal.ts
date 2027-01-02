@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { registerOverlay, topModal, wholeWindow } from "./overlays";
-import { composing } from "./shortcuts";
+import { composing, isTab } from "./shortcuts";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], audio[controls], [tabindex]:not([tabindex="-1"])';
 
@@ -35,7 +35,7 @@ export function useModal(
                 latestClose.current();
                 return;
             }
-            if (event.key !== "Tab" || !box) return;
+            if (!isTab(event) || !box) return;
             const nodes = Array.from(box.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((node) => node.tabIndex >= 0);
             if (!nodes.length) return;
             const head = nodes[0];

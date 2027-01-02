@@ -7,6 +7,7 @@ import { Dialog } from "../ui/Dialog";
 import { FLOAT_CLASSES, useDismiss } from "../ui/float";
 import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { isTab } from "../ui/shortcuts";
 
 /** The pieces every settings page is built from: a page, grouped cards of rows, and the controls
  * that sit in a row. `data-setting` is the name search looks for when it takes someone to a setting. */
@@ -318,7 +319,7 @@ export function Select({
       show();
       return;
     }
-    if (event.key === "Tab") {
+    if (isTab(event)) {
       setOpen(false);
       return;
     }

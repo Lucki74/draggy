@@ -59,7 +59,7 @@ import type {
     ProviderInstance,
 } from "../types";
 import { effectiveEffort, nextEffort, supportedEfforts } from "../ai/effort";
-import { composing, keyLabel, modHeld } from "../ui/shortcuts";
+import { composing, isTab, keyLabel, modHeld } from "../ui/shortcuts";
 import { useUnfinished } from "../reload/unfinished";
 
 const MAX_INPUT_HEIGHT = 200;
@@ -1130,7 +1130,7 @@ export function Composer({
                                             setMentionIndex((i) => (i + step + mentionHits.length) % mentionHits.length);
                                             return;
                                         }
-                                        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                                        if (isTab(e) || (e.key === "Enter" && !e.shiftKey)) {
                                             e.preventDefault();
                                             pickMention(mentionHits[Math.min(mentionIndex, mentionHits.length - 1)]);
                                             return;
@@ -1152,7 +1152,7 @@ export function Composer({
                                             setSlashIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
                                             return;
                                         }
-                                        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                                        if (isTab(e) || (e.key === "Enter" && !e.shiftKey)) {
                                             e.preventDefault();
                                             pickSlash(slashMatches[activeSlashIndex].id);
                                             return;

@@ -176,6 +176,12 @@ describe("Dialog", () => {
         expect(document.activeElement?.textContent).toBe("Confirm");
         fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Tab" });
         expect(document.activeElement?.getAttribute("aria-label")).toBe("Close");
+        // Shift+Tab, as WebKitGTK gives it and as every other web view does.
+        fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Unidentified", code: "Tab", keyCode: 9, shiftKey: true });
+        expect(document.activeElement?.textContent).toBe("Confirm");
+        screen.getByRole("button", { name: "Close" }).focus();
+        fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Tab", shiftKey: true });
+        expect(document.activeElement?.textContent).toBe("Confirm");
         fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
         expect(screen.queryByRole("dialog")).toBeNull();
         expect(document.activeElement).toBe(opener);

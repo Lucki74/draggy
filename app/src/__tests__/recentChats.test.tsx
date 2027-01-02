@@ -63,6 +63,17 @@ describe("Ctrl+K in the app", () => {
     expect(rows()).toEqual(["On screenasked in On screen", "Oldestasked in Oldest"]);
   });
 
+  it("goes to the chat before with Ctrl+Tab and back with Ctrl+Shift+Tab, as each web view names the key", async () => {
+    render(<App />);
+    await opened("now");
+    await press("Tab");
+    await opened("last");
+    await press("Unidentified", { code: "Tab", keyCode: 9, shiftKey: true });
+    await opened("now");
+    await press("Tab", { shiftKey: true });
+    await opened("old");
+  });
+
   it("lists every command with Ctrl+Shift+P, and names each settings page once", async () => {
     render(<App />);
     await opened("now");

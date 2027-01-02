@@ -38,7 +38,7 @@ import {
   REHYPE_PLUGINS,
 } from "../chat/markdown";
 import { OpenOutsideContext } from "../chat/openFileContext";
-import { modHeld } from "../ui/shortcuts";
+import { isTab, modHeld } from "../ui/shortcuts";
 import { holdReload } from "../reload/unfinished";
 
 const AUTOSAVE_MS = 800;
@@ -217,7 +217,7 @@ export default function Canvas({
       void save();
       return;
     }
-    if (event.key === "Tab" && !notUtf8) {
+    if (isTab(event) && !notUtf8) {
       event.preventDefault();
       // Typed by the browser: a value set from code would empty its undo history.
       document.execCommand("insertText", false, "  ");
