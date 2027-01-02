@@ -62,9 +62,15 @@ pub fn plan_adoption(from: &Path, to: &Path) -> Plan {
     Plan::Adopt
 }
 
+type Rename<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
 /// Carries the folder over entry by entry, never overwriting. Never fails: a partial move is reported
 /// in the message, not raised, because failing to move old data is no reason to refuse to start.
 pub fn adopt_folder(from: &Path, to: &Path) -> Outcome {
+    adopt_with(from, to, &|old, new| fs::rename(old, new))
+}
+
+fn adopt_with(from: &Path, to: &Path, rename: Rename<'_>) -> Outcome {
     let plan = plan_adoption(from, to);
     if plan != Plan::Adopt {
         return Outcome {
@@ -76,7 +82,7 @@ pub fn adopt_folder(from: &Path, to: &Path) -> Outcome {
 
     let mut moved = 0usize;
     let mut skipped = 0usize;
-    let result = carry(from, to, &mut moved, &mut skipped);
+    let result = carry(from, to, rename, &mut moved, &mut skipped);
     if let Err(error) = result {
         return Outcome {
             moved,
@@ -107,20 +113,59 @@ pub fn adopt_folder(from: &Path, to: &Path) -> Outcome {
     }
 }
 
-fn carry(from: &Path, to: &Path, moved: &mut usize, skipped: &mut usize) -> std::io::Result<()> {
+/// The database goes last, after its `-wal` and `-shm`: once it has arrived, nothing more is carried over.
+fn arrival_turn(entry: &str) -> u8 {
+    match arrival_name(entry).strip_prefix(MARKER) {
+        Some("") => 2,
+        Some("-wal" | "-shm") => 1,
+        _ => 0,
+    }
+}
+
+/// Goes on past an entry that can't be moved, so one locked file does not keep the chats behind. The database only
+/// moves together with its `-wal` and `-shm`. Returns the first error.
+fn carry(
+    from: &Path,
+    to: &Path,
+    rename: Rename<'_>,
+    moved: &mut usize,
+    skipped: &mut usize,
+) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
+    let mut entries = fs::read_dir(from)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| {
         let name = entry.file_name();
+        (arrival_turn(&name.to_string_lossy()), name)
+    });
+    let mut failed = None;
+    let mut journals = Vec::new();
+    for entry in entries {
+        let name = entry.file_name();
+        let turn = arrival_turn(&name.to_string_lossy());
         let target = to.join(arrival_name(&name.to_string_lossy()));
         if target.exists() {
             *skipped += 1;
             continue;
         }
-        fs::rename(entry.path(), target)?;
-        *moved += 1;
+        match rename(&entry.path(), &target) {
+            Ok(()) => {
+                *moved += 1;
+                if turn == 1 {
+                    journals.push((entry.path(), target));
+                }
+            }
+            Err(error) if turn == 0 => failed = failed.or(Some(error)),
+            Err(error) => {
+                for (old, new) in journals {
+                    if rename(&new, &old).is_ok() {
+                        *moved -= 1;
+                    }
+                }
+                return Err(error);
+            }
+        }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Runs once at startup, before the log or database create anything in the new folder. `parent` is
@@ -289,6 +334,75 @@ mod tests {
         assert!(to.join("draggy.db-wal").exists());
         assert!(to.join("chats").exists());
         assert!(!from.exists());
+    }
+
+    #[test]
+    fn the_database_goes_last_so_a_move_cut_short_goes_on_at_the_next_start() {
+        let mut names = [
+            "localai.db",
+            "chats",
+            "localai.db-wal",
+            "zeta",
+            "localai.db-shm",
+        ];
+        names.sort_by_key(|name| (arrival_turn(name), *name));
+        assert_eq!(
+            names,
+            [
+                "chats",
+                "zeta",
+                "localai.db-shm",
+                "localai.db-wal",
+                "localai.db"
+            ]
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let from = old_folder(tmp.path(), "localai", &names);
+        let to = tmp.path().join("Draggy");
+        fs::create_dir_all(&to).unwrap();
+        for name in &names[..4] {
+            fs::rename(from.join(name), to.join(arrival_name(name))).unwrap();
+            assert_eq!(plan_adoption(&from, &to), Plan::Adopt);
+        }
+        assert_eq!(adopt_folder(&from, &to).moved, 1);
+        assert!(to.join("draggy.db").exists());
+        assert!(!from.exists());
+    }
+
+    /// Moves everything but the named entry, as when another program holds it open.
+    fn adopt_without(from: &Path, to: &Path, held: &str) -> Outcome {
+        adopt_with(from, to, &|old, new| {
+            if old.ends_with(held) {
+                return Err(std::io::Error::other("held open"));
+            }
+            fs::rename(old, new)
+        })
+    }
+
+    #[test]
+    fn one_file_that_can_not_be_moved_does_not_keep_the_chats_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let from = old_folder(tmp.path(), "localai", &["localai.db", "blobs", "zeta"]);
+        let to = tmp.path().join("Draggy");
+        let outcome = adopt_without(&from, &to, "blobs");
+        assert_eq!(outcome.moved, 2);
+        assert!(to.join("draggy.db").exists() && to.join("zeta").exists());
+        assert!(from.join("blobs").exists());
+        assert!(outcome.message.unwrap().contains("held open"));
+    }
+
+    #[test]
+    fn a_database_that_can_not_be_moved_keeps_its_journal_files() {
+        for held in ["localai.db", "localai.db-wal"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let names = ["localai.db", "localai.db-shm", "localai.db-wal"];
+            let from = old_folder(tmp.path(), "localai", &names);
+            let to = tmp.path().join("Draggy");
+            assert_eq!(adopt_without(&from, &to, held).moved, 0, "{held}");
+            assert!(names.iter().all(|name| from.join(name).exists()), "{held}");
+            assert_eq!(fs::read_dir(&to).unwrap().count(), 0, "{held}");
+        }
     }
 
     #[test]

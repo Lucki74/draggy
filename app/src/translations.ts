@@ -2308,6 +2308,8 @@ export const translations: Record<string, Record<string, string>> = {
     backendTaskParentGone: "The project this task came from is gone.",
     backendIndexBusy: "An index run is already in progress.",
     backendFolderGone: "That folder no longer exists.",
+    backendFolderNotRead:
+      "That folder can't be read, or its drive isn't connected. What was already indexed from it is kept.",
     backendStackUnreadable: "Those settings could not be read.",
     backendIndexStopped: "Indexing stopped: {message}",
     backendEngineMissing: "The AI engine is not installed yet.",
@@ -4923,6 +4925,8 @@ export const translations: Record<string, Record<string, string>> = {
     backendTaskParentGone: "Le projet d'origine de cette tâche n'existe plus.",
     backendIndexBusy: "Une indexation est déjà en cours.",
     backendFolderGone: "Ce dossier n'existe plus.",
+    backendFolderNotRead:
+      "Impossible de lire ce dossier, ou son disque n'est pas connecté. Ce qui en a déjà été indexé est conservé.",
     backendStackUnreadable: "Ces réglages n'ont pas pu être lus.",
     backendIndexStopped: "L'indexation s'est arrêtée : {message}",
     backendEngineMissing: "Le moteur d'IA n'est pas encore installé.",
@@ -7538,6 +7542,8 @@ export const translations: Record<string, Record<string, string>> = {
     backendTaskParentGone: "El proyecto del que salió esta tarea ya no existe.",
     backendIndexBusy: "Ya hay una indexación en curso.",
     backendFolderGone: "Esa carpeta ya no existe.",
+    backendFolderNotRead:
+      "No se puede leer esa carpeta o su unidad no está conectada. Lo que ya se indexó de ella se conserva.",
     backendStackUnreadable: "No se pudieron leer esos ajustes.",
     backendIndexStopped: "La indexación se detuvo: {message}",
     backendEngineMissing: "El motor de IA todavía no está instalado.",
@@ -10152,6 +10158,8 @@ export const translations: Record<string, Record<string, string>> = {
     backendTaskParentGone: "Проекта, из которого создана эта задача, больше нет.",
     backendIndexBusy: "Индексация уже идёт.",
     backendFolderGone: "Этой папки больше нет.",
+    backendFolderNotRead:
+      "Не удаётся прочитать эту папку, или её диск не подключён. То, что из неё уже проиндексировано, сохранено.",
     backendStackUnreadable: "Не удалось прочитать эти настройки.",
     backendIndexStopped: "Индексация остановилась: {message}",
     backendEngineMissing: "Движок ИИ ещё не установлен.",

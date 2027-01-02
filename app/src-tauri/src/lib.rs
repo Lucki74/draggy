@@ -14,6 +14,8 @@ pub mod images;
 pub mod ipc;
 pub mod keep_awake;
 pub mod legacy_local_storage;
+#[cfg(unix)]
+mod login_path;
 pub mod mcp;
 pub mod models;
 pub mod page_crash;
@@ -350,28 +352,6 @@ fn prepare_data_dir(appdata: Option<OsString>) -> Result<(PathBuf, Vec<String>),
     Ok((data_dir, adopted))
 }
 
-/// Apps opened from Finder or a desktop launcher get a bare PATH without Homebrew or ~/.local/bin,
-/// so commands, MCP servers and git would not be found. The login shell's PATH replaces it.
-#[cfg(unix)]
-fn adopt_login_path() {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let args = ["-l", "-c", "printf %s \"$PATH\""].map(String::from);
-        let out = draggy_tools::spawn::output_blocking(&shell, &args);
-        let _ = tx.send(out);
-    });
-    if let Ok(Ok(out)) = rx.recv_timeout(std::time::Duration::from_secs(3))
-        && out.status.success()
-    {
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if !path.is_empty() {
-            // SAFETY: runs first in run(), before any other thread reads the environment.
-            unsafe { std::env::set_var("PATH", path) };
-        }
-    }
-}
-
 /// WebKit's heap spins on its locks from a realtime IPC thread, so under load the kernel's RT limit kills Draggy.
 /// `Malloc` set to anything makes WebKit use the system heap, whose locks sleep; a user's own value is kept.
 #[cfg(target_os = "linux")]
@@ -392,7 +372,7 @@ pub fn run() {
         draggy_tools::spawn::withhold_from_children("Malloc");
     }
     #[cfg(unix)]
-    adopt_login_path();
+    login_path::adopt();
     // The port must be known before the window, so the CSP can name the gateway's origin.
     child_job::install();
     let mut context = context();
