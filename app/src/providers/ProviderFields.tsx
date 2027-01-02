@@ -64,7 +64,7 @@ export function NameField({
       }}
       maxLength={80}
       aria-label={`${t("providerName")} ${instance.label}`}
-      className={row ? FIELD.replace("sm:w-52", "") : FIELD}
+      className={row ? FIELD.replace("sm:w-60", "") : FIELD}
       spellCheck={false}
       autoComplete="off"
     />
@@ -119,7 +119,7 @@ export function KeyField({
         placeholder={instance.hasKey ? `•••• ${instance.keyHint}` : ""}
         aria-label={`${t("apiKeyLabel")} ${instance.label}`}
         disabled={entry?.available === false}
-        className={row ? FIELD.replace("sm:w-52", "") : FIELD}
+        className={row ? FIELD.replace("sm:w-60", "") : FIELD}
         spellCheck={false}
         autoComplete="off"
       />
