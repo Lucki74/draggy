@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetOpenEdits } from "../chat/openEdits";
 import type { RemoteChatPatch, RemoteGitStatus } from "../remote/protocol";
 import type { ConnectionStatus, RemoteConnection } from "../remote/ui/connection";
@@ -279,6 +279,101 @@ describe("RemoteApp", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.researchApprove })));
     expect(remote.call).toHaveBeenCalledWith("chats.answer", { questionId: "p1", reply: { choices: ["approve"], text: expect.stringContaining("Scattering") } });
     vi.unstubAllGlobals();
+  });
+});
+
+describe("a wide page", () => {
+  const composer = { model: "gemma", effort: "medium", webMode: "off" };
+  const state = { language: "en", defaultWorkspaceId: "default", projects: [{ id: "p1", name: "recipe-box", permissionMode: "ask" }], commandsOutside: false, composer: { chat: composer, code: composer } };
+  const summary = (id: string, title: string, workspaceId: string) => ({ id, title, workspaceId, updatedAt: 1, status: "idle" });
+  const opened = (id: string, workspaceId: string, running = false) => ({ chat: { ...summary(id, id, workspaceId), running, outOfContext: false, queue: [] }, order: [], messages: [], revision: 1 });
+  const key = (name: string, more = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key: name, code: `Key${name.toUpperCase()}`, ...more });
+  const box = () => document.querySelector<HTMLTextAreaElement>("textarea[data-chat-box]")!;
+  const write = async (text: string) => {
+    await act(async () => void fireEvent.change(box(), { target: { value: text } }));
+    await act(async () => void fireEvent.keyDown(box(), { key: "Enter" }));
+  };
+  const named = (remote: ReturnType<typeof link>, name: string) => remote.call.mock.calls.filter(([one]) => one === name);
+
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query !== "(prefers-color-scheme: dark)", addEventListener: ignore, removeEventListener: ignore }));
+  });
+  afterEach(() => {
+    history.replaceState(null, "");
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the changes once per look at the folder, not again and again", async () => {
+    const remote = link({
+      start: { state, chats: [summary("c1", "Packages", "p1")] },
+      "models.list": [],
+      "chats.open": opened("c1", "p1"),
+      "git.status": { repo: true, branch: "main", ahead: 0, behind: 0, files: [{ path: "a.ts", kind: "modified", staged: false, unstaged: true }] },
+      "git.diff": "--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n",
+    });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: translations.en.codeMode })));
+    await act(async () => fireEvent.click(screen.getByText("Packages")));
+    await act(async () => void key("j", { ctrlKey: true }));
+    expect(named(remote, "git.diff")).toHaveLength(1);
+
+    for (const revision of [2, 3, 4]) {
+      await act(async () => remote.emit("chat", { ...opened("c1", "p1"), revision }));
+    }
+    await act(async () => void fireEvent.change(box(), { target: { value: "typing" } }));
+    expect(named(remote, "git.diff")).toHaveLength(1);
+
+    remote.call.mockClear();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.refresh })));
+    for (let turn = 0; turn < 10; turn++) await act(async () => void (await Promise.resolve()));
+    expect(named(remote, "git.status")).toHaveLength(1);
+    expect(named(remote, "git.diff").length).toBeLessThanOrEqual(2);
+  });
+
+  it("sends words written while a chat is being created to that chat, and gives them back in order when it fails", async () => {
+    const remote = link({ start: { state, chats: [] }, "models.list": [{ id: "local", label: "", models: [{ ref: "gemma", name: "Gemma", tools: true, thinking: true }] }], "chats.open": opened("c9", "default"), "chats.send": null });
+    let settle = { resolve: (_value: unknown) => {}, reject: (_error: Error) => {} };
+    const answer = remote.call.getMockImplementation()!;
+    remote.call.mockImplementation((name) => (name === "chats.create" ? new Promise((resolve, reject) => void (settle = { resolve, reject })) : answer(name)));
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+
+    await write("one");
+    await write("two");
+    await write("three");
+    await act(async () => settle.reject(new Error("failed")));
+    expect(box().value).toBe("one\ntwo\nthree");
+
+    await write("first");
+    await write("second");
+    expect(named(remote, "chats.send")).toHaveLength(0);
+    await act(async () => settle.resolve({ chatId: "c9" }));
+    expect(named(remote, "chats.create")).toHaveLength(2);
+    expect(remote.call).toHaveBeenCalledWith("chats.send", { chatId: "c9", text: "second", attachments: [] });
+  });
+
+  it("stops the reply with Escape, as its button says, unless something open takes the key", async () => {
+    const remote = link({ start: { state, chats: [summary("c1", "Sky", "default")] }, "models.list": [], "chats.open": opened("c1", "default", true), "chats.stop": null });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    await act(async () => fireEvent.click(screen.getByText("Sky")));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.sessionActions })));
+    await act(async () => void key("Escape"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(named(remote, "chats.stop")).toHaveLength(0);
+    await act(async () => void key("Escape"));
+    expect(remote.call).toHaveBeenCalledWith("chats.stop", { chatId: "c1" });
+  });
+
+  it("keeps Ctrl+J from the browser where there is no dock, and toggles nothing while the key is held", async () => {
+    const remote = link({ start: { state, chats: [summary("c1", "Packages", "p1")] }, "models.list": [], "chats.open": opened("c1", "p1"), "git.status": { repo: true, branch: "main", files: [] } });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    // False says that the page took the key.
+    expect(key("j", { ctrlKey: true })).toBe(false);
+    expect(document.querySelector("[data-region=dock]")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: translations.en.codeMode })));
+    await act(async () => fireEvent.click(screen.getByText("Packages")));
+    await act(async () => void key("j", { ctrlKey: true }));
+    await act(async () => void key("j", { ctrlKey: true, repeat: true }));
+    expect(document.querySelector("[data-region=dock]")).not.toBeNull();
   });
 });
 
