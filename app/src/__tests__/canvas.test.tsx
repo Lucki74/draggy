@@ -381,6 +381,26 @@ describe("the model editing the open file", () => {
 
     expect(onMoved).toHaveBeenCalledWith("C:\\project\\docs\\notes.md");
   });
+
+  it("keeps typed text when it is drawn again with new functions, and calls the newest", async () => {
+    const [before, after] = [vi.fn(), vi.fn()];
+    const drawn = (onMoved: () => void) => (
+      <Canvas workspaceId="w1" path={PATH} t={(key) => t(key)} onClose={() => undefined} onMoved={onMoved} />
+    );
+    const view = render(drawn(before));
+    await act(async () => {});
+    fireEvent.change(editor(), { target: { value: "mine\n" } });
+
+    await act(async () => view.rerender(drawn(after)));
+
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(editor().value).toBe("mine\n");
+
+    await announce({ workspaceId: "w1", path: "C:\\project\\docs\\notes.md", from: PATH });
+
+    expect(before).not.toHaveBeenCalled();
+    expect(after).toHaveBeenCalledWith("C:\\project\\docs\\notes.md");
+  });
 });
 
 describe("preview mode", () => {
