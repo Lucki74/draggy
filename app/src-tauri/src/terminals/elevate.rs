@@ -172,15 +172,7 @@ fn open(
     // A dialog that could not open drops `answer`, which is a no.
     let _ = app.run_on_main_thread(move || {
         let parent = window.and_then(|window| window.gtk_window().ok());
-        let dialog = gtk::MessageDialog::new(
-            parent.as_ref(),
-            gtk::DialogFlags::empty(),
-            gtk::MessageType::Warning,
-            gtk::ButtonsType::None,
-            "Draggy",
-        );
-        dialog.set_title("Draggy");
-        dialog.set_secondary_text(Some(&text));
+        let dialog = message(parent.as_ref(), &text);
         dialog.add_button(run, gtk::ResponseType::Ok);
         let no = dialog.add_button(stop, gtk::ResponseType::Cancel);
         // It can open while the user types in the chat, so Enter and the space bar must not press Run.
@@ -197,6 +189,30 @@ fn open(
             unsafe { dialog.destroy() };
         });
     });
+}
+
+/// The dialog without its buttons. A word longer than a row goes on in the next one, where GTK would make the dialog
+/// wider than the screen.
+#[cfg(target_os = "linux")]
+fn message(parent: Option<&gtk::ApplicationWindow>, text: &str) -> gtk::MessageDialog {
+    use gtk::prelude::*;
+
+    let dialog = gtk::MessageDialog::new(
+        parent,
+        gtk::DialogFlags::empty(),
+        gtk::MessageType::Warning,
+        gtk::ButtonsType::None,
+        "Draggy",
+    );
+    dialog.set_title("Draggy");
+    dialog.set_secondary_text(Some(text));
+    let area = dialog.message_area().downcast::<gtk::Container>();
+    for child in area.iter().flat_map(ContainerExt::children) {
+        if let Ok(label) = child.downcast::<gtk::Label>() {
+            label.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
+        }
+    }
+    dialog
 }
 
 /// The answer to the dialog that `ask` opens once no other is open, or no once the run is stopped: a later Run then has
@@ -553,6 +569,18 @@ mod tests {
             }
             assert_eq!(agreed(|| answered, &cancel).await, expected);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_command_without_spaces_does_not_widen_the_dialog() {
+        use gtk::prelude::*;
+
+        gtk::init().expect("a display");
+        let width = |text: &str| message(None, text).preferred_width().1;
+        let words = width(&"word ".repeat(340));
+        assert!(width(&"x".repeat(1_700)) <= words * 11 / 10);
     }
 
     fn says_declined(ended: &Ended) -> bool {
