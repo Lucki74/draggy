@@ -581,6 +581,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       save: (id, entry) => ipc.invoke("mcp:save", id, entry),
       forget: (id, anyway) => ipc.invoke("mcp:forget", id, anyway),
       start: (id) => ipc.invoke("mcp:start", id),
+      reach: (id) => ipc.invoke("mcp:reach", id),
       stop: (id) => ipc.invoke("mcp:stop", id),
       running: () => ipc.invoke("mcp:running"),
       startEnabled: () => ipc.invoke("mcp:start-enabled"),

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -8,9 +8,11 @@ import { removeAnyway } from "../settings/removeAnyway";
 import { useConfirm } from "../settings/useConfirm";
 import { fill } from "../onboarding/text";
 import { ExtensionList, ExtensionRow } from "./ExtensionRow";
-import type { McpServerConfig } from "../types";
+import type { McpServerConfig, McpServerState } from "../types";
 import { backendError } from "../backendErrors";
+import { logSwallow } from "../logger";
 import { useUnfinished } from "../reload/unfinished";
+import type { StatusKind } from "../ui/StatusDot";
 
 interface RemoteServersProps {
   /** Every saved server, of which the ones with a url are shown here. */
@@ -31,6 +33,24 @@ const idFrom = (name: string, url: string) => {
   );
 };
 
+/** How the backend says that a server wants a sign-in. */
+const SIGN_IN_FIRST = "That server wants you to sign in first.";
+
+type Answer = { success: boolean; state?: McpServerState; error?: string };
+
+/** What was last heard from a server. While it is asked again, the old answer stays. */
+interface Contact {
+  asking: boolean;
+  state?: McpServerState;
+}
+
+function statusOf(on: boolean, { asking, state }: Contact, t: (key: string) => string): { kind: StatusKind; text: string } {
+  if (!on) return { kind: "idle", text: t("mcpDisabled") };
+  if (asking || !state) return { kind: "idle", text: t("serverConnecting") };
+  if (state.status === "error") return { kind: "danger", text: t("serverNotConnected") };
+  return { kind: "ok", text: `${t("serverConnected")} · ${state.tools.length} ${t("mcpTools")}` };
+}
+
 /** Remote servers, kept apart from the catalogue because they are the only extensions that send
  * anything off this machine, and the screen says so. */
 export default function RemoteServers({
@@ -45,6 +65,11 @@ export default function RemoteServers({
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState<string | null>(null);
+  /** Switches moved here. A slow server holds up the answer, and the switch is not to wait for it. */
+  const [switched, setSwitched] = useState<Record<string, boolean | undefined>>({});
+  const [contacts, setContacts] = useState<Record<string, Contact>>({});
+  /** The number of the last question to each server, as answers may come back out of order. */
+  const questions = useRef<Record<string, number>>({});
 
   useUnfinished("text", adding && Boolean(name.trim() || url.trim()));
 
@@ -53,6 +78,33 @@ export default function RemoteServers({
   const api = window.draggy?.mcp;
 
   const remotes = Object.entries(config).filter(([, entry]) => Boolean(entry.url));
+  const isOn = (id: string) => switched[id] ?? enabled.includes(id);
+
+  /** Does what a server answers to, and keeps its answer unless it was asked something newer meanwhile. */
+  const hear = useCallback(async (id: string, ask: () => Promise<Answer>) => {
+    const turn = (questions.current[id] ?? 0) + 1;
+    questions.current[id] = turn;
+    const answer = await ask().catch((error: unknown) => {
+      logSwallow("extensions", error, "the row shows it as the reason");
+      return { success: false, state: undefined, error: String(error) };
+    });
+    const state = answer.state ?? (answer.success ? undefined : { id, status: "error", error: answer.error ?? null, tools: [] });
+    if (questions.current[id] === turn) setContacts((known) => ({ ...known, [id]: { asking: false, state } }));
+    return answer;
+  }, []);
+
+  const contact = (id: string, ask: () => Promise<Answer>) => {
+    setContacts((known) => ({ ...known, [id]: { ...known[id], asking: true } }));
+    return hear(id, ask);
+  };
+
+  // A server that is on is asked once when the page shows it, and the page waits for none of them.
+  useEffect(() => {
+    if (!api) return;
+    for (const id of enabled) {
+      if (config[id]?.url && !questions.current[id]) void hear(id, () => api.reach(id));
+    }
+  }, [api, config, enabled, hear]);
 
   const close = () => {
     setAdding(false);
@@ -97,13 +149,42 @@ export default function RemoteServers({
     }
   };
 
+  const turn = async (id: string, on: boolean) => {
+    if (!api) return;
+    setRowProblem(null);
+    setSwitched((moved) => ({ ...moved, [id]: on }));
+    const answer = await contact(id, () => api.setEnabled(id, on));
+    if (!answer.success) {
+      setSwitched((moved) => ({ ...moved, [id]: undefined }));
+      setRowProblem(backendError(answer.error) || t("backendMcpNotSaved"));
+    }
+    onChanged();
+  };
+
   const signIn = (id: string, label: string) =>
-    act(id, async () => api?.signIn(id), fill(t("mcpSignInFailed"), { name: label }));
+    act(
+      id,
+      async () => {
+        const answer = await api?.signIn(id);
+        if (answer?.state) await contact(id, async () => answer);
+        return answer;
+      },
+      fill(t("mcpSignInFailed"), { name: label }),
+    );
+
+  const signOut = (id: string) =>
+    act(id, async () => {
+      const answer = await api?.signOut(id);
+      if (api && isOn(id)) void contact(id, () => api.reach(id));
+      return answer;
+    });
 
   const remove = (id: string, label: string, anyway = false): Promise<void> =>
     act(id, async () => {
       const answer = await api?.forget(id, anyway);
       if (answer?.keyStays) ask(removeAnyway(t, label, answer.error, () => void remove(id, label, true)));
+      // A new server may get the same id.
+      if (answer?.success) setSwitched((moved) => ({ ...moved, [id]: undefined }));
       return answer;
     });
 
@@ -123,28 +204,48 @@ export default function RemoteServers({
         <ExtensionList>
           {remotes.map(([id, entry]) => {
             const label = entry.name || id;
-            const on = enabled.includes(id);
+            const on = isOn(id);
+            const heard = contacts[id] ?? { asking: false };
+            const reason = on && heard.state?.status === "error" ? heard.state.error : null;
             return (
               <ExtensionRow
                 key={id}
                 leading={<Icon name="globe-simple" size={18} className="text-text-tertiary" />}
                 name={label}
-                status={{ kind: on ? "ok" : "idle", text: t(on ? "mcpEnabled" : "mcpDisabled") }}
+                status={statusOf(on, heard, t)}
                 meta={entry.url}
                 note={
-                  entry.signInUnsaved && <p className="mt-1.5 text-[0.75rem] leading-4 text-warn">{t("mcpSignInUnsaved")}</p>
+                  <>
+                    {entry.signInUnsaved && <p className="mt-1.5 text-[0.75rem] leading-4 text-warn">{t("mcpSignInUnsaved")}</p>}
+                    {reason !== null && (
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+                        <p role="status" className="min-w-0 text-[0.75rem] leading-4 text-text-secondary wrap-anywhere">
+                          {backendError(reason)}
+                        </p>
+                        {reason === SIGN_IN_FIRST ? (
+                          <Button variant="secondary" size="dense" loading={heard.asking || busy === id} onClick={() => void signIn(id, label)}>
+                            {t("signIn")}
+                          </Button>
+                        ) : (
+                          <Button variant="secondary" size="dense" loading={heard.asking} onClick={() => void contact(id, () => api.reach(id))}>
+                            {t("retry")}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </>
                 }
                 control={
                   <Toggle
                     checked={on}
                     label={label}
                     disabled={busy === id}
-                    onChange={(value) => void act(id, () => api.setEnabled(id, value))}
+                    onChange={(value) => void turn(id, value)}
                   />
                 }
                 menu={[
                   { id: "sign-in", label: t("signIn"), icon: <Icon name="sign-in" size={16} />, onSelect: () => void signIn(id, label) },
-                  { id: "sign-out", label: t("signOut"), icon: <Icon name="sign-out" size={16} />, onSelect: () => void act(id, () => api.signOut(id)) },
+                  { id: "sign-out", label: t("signOut"), icon: <Icon name="sign-out" size={16} />, onSelect: () => void signOut(id) },
                   { type: "separator", id: "sep" },
                   {
                     id: "delete",

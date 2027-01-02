@@ -3561,11 +3561,14 @@ declare global {
         start: (
           id: string,
         ) => Promise<{ success: boolean; state?: McpServerState; error?: string }>;
+        /** Asks a switched-on server whether it answers, and starts it when it is not up. No `state` for one that is off. */
+        reach: (id: string) => Promise<{ success: boolean; state?: McpServerState; error?: string }>;
         stop: (id: string) => Promise<{ success: boolean }>;
         running: () => Promise<{ success: boolean; servers: McpServerState[] }>;
         /** The servers switched on, for the whole app. */
         enabled: () => Promise<{ success: boolean; ids?: string[]; error?: string }>;
-        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; ids?: string[]; error?: string }>;
+        /** `state` is how the start of a server went that was switched on. */
+        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; ids?: string[]; state?: McpServerState; error?: string }>;
         search: (query: string) => Promise<{
           success: boolean;
           entries?: RegistryEntry[];
@@ -3574,9 +3577,10 @@ declare global {
           error?: string;
         }>;
         startEnabled: () => Promise<{ success: boolean; servers: McpServerState[]; error?: string }>;
+        /** `state` comes with a server that is switched on, which starts again with the new sign-in. */
         signIn: (
           id: string,
-        ) => Promise<{ success: boolean; error?: string }>;
+        ) => Promise<{ success: boolean; state?: McpServerState; error?: string }>;
         signOut: (id: string) => Promise<{ success: boolean; error?: string }>;
         call: (
           serverId: string,

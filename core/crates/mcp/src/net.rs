@@ -75,6 +75,14 @@ pub enum NetError {
     Timeout,
     #[error("the answer is larger than {} MB", MAX_ANSWER_BYTES / (1024 * 1024))]
     TooLarge,
+    #[error("No server was found under that name.")]
+    NotFound,
+    #[error("Nothing answers at that address.")]
+    Refused,
+    #[error("The server's certificate is not one this computer trusts.")]
+    Certificate,
+    #[error("The connection to the server failed.")]
+    Unreachable,
     #[error("{0}")]
     Failed(String),
 }

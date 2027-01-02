@@ -31,6 +31,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "mcp:save" => save);
     register!(registry, "mcp:forget" => forget);
     register!(registry, "mcp:start" => start);
+    register!(registry, "mcp:reach" => reach);
     register!(registry, "mcp:stop" => stop);
     register!(registry, "mcp:running" => running);
     register!(registry, "mcp:start-enabled" => start_enabled);
@@ -314,6 +315,23 @@ async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": state.status == "ready", "state": to_value(&state)? }))
 }
 
+/// Asks a switched-on server whether it answers. One that was switched off in the meantime is left alone.
+async fn reach(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = config::text(arg(&args, 0));
+    let (stored, on) = match servers_and_enabled(&app).await {
+        Ok(lists) => lists,
+        Err(error) => return Ok(refused(error)),
+    };
+    let Some(entry) = stored.get(&id).filter(|_| on.contains(&id)) else {
+        return Ok(json!({ "success": true }));
+    };
+    let state = host(&app)
+        .reach(&id, &server_config(&app, &id, entry))
+        .await;
+    broadcast(&app).await;
+    Ok(json!({ "success": true, "state": to_value(&state)? }))
+}
+
 async fn stop(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
     host(&app).stop(&id).await;
@@ -351,17 +369,17 @@ async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
         Ok(ids) => ids,
         Err(error) => return Ok(refused(error)),
     };
-    let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
+    let mut answer = json!({ "success": true, "ids": ids });
     if on {
         // Switching a server on is the user asking for it, remote ones included.
-        host(&app)
-            .start(&id, &server_config(&app, &id, &entry))
-            .await;
+        let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
+        let config = server_config(&app, &id, &entry);
+        answer["state"] = to_value(&host(&app).start(&id, &config).await)?;
     } else {
         host(&app).stop(&id).await;
     }
     broadcast(&app).await;
-    Ok(json!({ "success": true, "ids": ids }))
+    Ok(answer)
 }
 
 /// Reads once more a little later when that failed. Another program may hold the database while the computer starts.
