@@ -156,7 +156,6 @@ async fn run(
         model: Some(call.model_id),
         effort: effort["effort"].as_str(),
         thinking: effort["thinking"].as_bool(),
-        system_prompt: Some(&system),
         session_id: &sid,
         resume: false,
         fork_from: fork.as_ref().map(|(from, _)| from.as_str()),
@@ -166,7 +165,7 @@ async fn run(
     let mut session = Session::start(&binary, &setup.cwd, &setup.env, &args)
         .map_err(|m| boxed(ErrorKind::AccountRuntimeUnavailable, &m))?;
     session
-        .request("initialize", initialize_params())
+        .request("initialize", initialize_params(Some(&system)))
         .await
         .map_err(|m| boxed(ErrorKind::AccountRuntimeUnavailable, &m))?;
     let content = to_content(&history, input.as_ref());
