@@ -6,13 +6,16 @@ import { keyLabel } from "../ui/shortcuts";
 export interface StartPageProps {
   t: (key: string) => string;
   onOpenFiles: () => void;
-  onOpenBrowser: () => void;
+  /** Missing on a paired device. */
+  onOpenBrowser?: () => void;
   /** Missing without a project folder, where a shell starts. */
   onOpenTerminal?: () => void;
   /** Diff and plan belong to Code, so Chat leaves them out. */
   onOpenDiff?: () => void;
   onOpenPlan?: () => void;
   hasPlan: boolean;
+  /** Off in a browser, which keeps some of these keys for itself. */
+  showKeys?: boolean;
 }
 
 interface StartEntry {
@@ -43,22 +46,21 @@ export function StartPage({
   onOpenDiff,
   onOpenPlan,
   hasPlan,
+  showKeys = true,
 }: StartPageProps) {
   const entries: StartEntry[] = [
     { id: "files", icon: "folder-simple", label: t("projectFiles"), shortcut: "Mod+Shift+F", onOpen: onOpenFiles },
   ];
   if (onOpenDiff) entries.push({ id: "diff", icon: "git-diff", label: t("diffPane"), shortcut: "Mod+Shift+D", onOpen: onOpenDiff });
-  entries.push(
-    { id: "browser", icon: "globe-simple", label: t("browser"), shortcut: "Mod+Shift+B", onOpen: onOpenBrowser },
-    {
-      id: "terminal",
-      icon: "terminal-window",
-      label: t("terminal"),
-      shortcut: "Mod+Shift+T",
-      onOpen: onOpenTerminal,
-      problem: onOpenTerminal ? undefined : t("startNeedsProject"),
-    },
-  );
+  if (onOpenBrowser) entries.push({ id: "browser", icon: "globe-simple", label: t("browser"), shortcut: "Mod+Shift+B", onOpen: onOpenBrowser });
+  entries.push({
+    id: "terminal",
+    icon: "terminal-window",
+    label: t("terminal"),
+    shortcut: "Mod+Shift+T",
+    onOpen: onOpenTerminal,
+    problem: onOpenTerminal ? undefined : t("startNeedsProject"),
+  });
   if (onOpenPlan) {
     entries.push({
       id: "plan",
@@ -92,7 +94,7 @@ export function StartPage({
                 <span className={`block text-[0.8125rem] font-medium ${entry.problem ? "text-text-tertiary" : ""}`}>{entry.label}</span>
                 {entry.problem && <span className="block text-[0.75rem] text-text-secondary">{entry.problem}</span>}
               </span>
-              <Kbd className={`shrink-0 ${entry.problem ? "opacity-40" : ""}`}>{keyLabel(entry.shortcut)}</Kbd>
+              {showKeys && <Kbd className={`shrink-0 ${entry.problem ? "opacity-40" : ""}`}>{keyLabel(entry.shortcut)}</Kbd>}
             </button>
           ))}
         </div>

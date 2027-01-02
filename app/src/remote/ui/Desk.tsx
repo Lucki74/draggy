@@ -1,12 +1,17 @@
 import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
+import { createDefaultDockLayout, isDockOpen, openPane, type DockLayout } from "../../app/dockLayout";
 import type { AppMode } from "../../app/modes";
 import { Sidebar } from "../../app/Sidebar";
 import { TitleBar } from "../../app/TitleBar";
+import { useShellLayout } from "../../app/useShellLayout";
 import { forgetOpenEdits } from "../../chat/openEdits";
+import { allSessions, closeSession, setShellBridge } from "../../terminal/terminalSessions";
 import type { ChatSession, GitChangeKind, Workspace } from "../../types";
 import { modHeld, shortcutKey } from "../../ui/shortcuts";
 import type { RemoteChatSummary } from "../protocol";
+import { type ChangeLayout, RemoteDock } from "./RemoteDock";
 import { useRemoteTools } from "./remoteContext";
+import { shellsOf } from "./sources";
 import { type ProjectGit, useGit } from "./useGit";
 
 interface DeskProps {
@@ -22,18 +27,37 @@ interface DeskProps {
   onPage: (page: "models" | "extensions") => void;
   /** The open chat was deleted. */
   onGone: () => void;
-  children: (git: ProjectGit, dock: { open: boolean; show: () => void }) => ReactNode;
+  children: (git: ProjectGit, showFiles: () => void) => ReactNode;
 }
 
 const nothing = () => undefined;
+const EMPTY_DOCK = createDefaultDockLayout();
 
-/** A wide page: the app's own title bar and sidebar around the chat. */
+/** A wide page: the app's own title bar and sidebar around the chat, and its dock beside it. */
 export function Desk({ mode, chats, open, page, running, onMode, onOpen, onNew, onPage, onGone, children }: DeskProps) {
   const { connection, state, t, fail } = useRemoteTools();
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [dockOpen, setDockOpen] = useState(false);
+  // Each project keeps its own tabs, since its files and shells are in them.
+  const [docks, setDocks] = useState<Record<string, DockLayout>>({});
+  const { rightPaneWidth, dockAbove, observeWorkArea, paneResize } = useShellLayout({ canvasPath: null });
   const project = page ? undefined : state.projects.find((one) => one.id === open?.workspaceId);
   const git = useGit(project?.id ?? null, running);
+  const dock = (project && docks[project.id]) || EMPTY_DOCK;
+  const dockOpen = project !== undefined && isDockOpen(dock);
+  const changeDock: ChangeLayout = (change) => {
+    if (project) setDocks((all) => ({ ...all, [project.id]: change(all[project.id] ?? EMPTY_DOCK) }));
+  };
+  const toggleDock = () =>
+    changeDock((now) => {
+      if (now.panes.length) return { ...now, hidden: isDockOpen(now) };
+      return openPane(now, git.status && !git.status.repo ? "files" : "diff");
+    });
+
+  useEffect(() => {
+    setShellBridge(shellsOf(connection, fail));
+    // Without this page nobody could close them, and the computer allows a device only a few.
+    return () => allSessions().forEach(({ id }) => closeSession(id));
+  }, [connection, fail]);
 
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (!modHeld(event) || event.altKey || event.shiftKey) return;
@@ -41,7 +65,7 @@ export function Desk({ mode, chats, open, page, running, onMode, onOpen, onNew, 
     if (key !== "b" && (key !== "j" || !project)) return;
     event.preventDefault();
     if (key === "b") setSidebarOpen(!sidebarOpen);
-    else setDockOpen(!dockOpen);
+    else toggleDock();
   });
   useEffect(() => {
     const listen = (event: KeyboardEvent) => onKey(event);
@@ -73,10 +97,10 @@ export function Desk({ mode, chats, open, page, running, onMode, onOpen, onNew, 
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
         dockOpen={dockOpen}
-        onToggleDock={project && (() => setDockOpen(!dockOpen))}
+        onToggleDock={project && toggleDock}
         title={title}
         diffStats={project && git.status ? { added: count("added", "untracked"), modified: count("modified", "renamed"), removed: count("deleted") } : null}
-        onOpenDiff={() => setDockOpen(true)}
+        onOpenDiff={() => changeDock((now) => openPane(now, "diff"))}
       />
       <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">
         <Sidebar
@@ -120,7 +144,10 @@ export function Desk({ mode, chats, open, page, running, onMode, onOpen, onNew, 
             ],
           }}
         />
-        {children(git, { open: dockOpen, show: () => setDockOpen(true) })}
+        <div ref={observeWorkArea} className={`relative flex min-h-0 min-w-0 flex-1 ${dockAbove ? "flex-col-reverse" : ""}`}>
+          <div className="flex min-h-0 min-w-[min(340px,100%)] flex-1">{children(git, () => changeDock((now) => openPane(now, "files")))}</div>
+          {project && <RemoteDock project={project} git={git} layout={dock} onLayout={changeDock} width={rightPaneWidth} isAbove={dockAbove} resize={paneResize} />}
+        </div>
       </div>
     </>
   );

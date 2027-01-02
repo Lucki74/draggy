@@ -8,11 +8,23 @@ import { useSettled } from "../../chat/useSettled";
 import { Icon } from "../../ui";
 import { ProjectNameContext } from "./remoteContext";
 
+/** Where the call would run, which the person cannot see from another device. */
+function usePlaceNotes({ step: { approval }, t }: ApprovalCardProps): string[] {
+  const project = useContext(ProjectNameContext);
+  if (approval?.sandbox) return [t("remoteOutsideSandbox")];
+  return project ? [t("remoteOnPc").replace("{project}", () => project)] : [];
+}
+
+/** The app's own card, without the answers that stay on the computer. */
+export function DeskApproval(props: ApprovalCardProps) {
+  return <ApprovalCard {...props} remote={{ notes: usePlaceNotes(props) }} />;
+}
+
 /** A tool call waiting for an answer, with buttons a thumb can reach. Lasting approvals stay on the PC. */
 export function RemoteApproval(props: ApprovalCardProps) {
   const { step, t, onAnswer } = props;
-  const project = useContext(ProjectNameContext);
   const approval = step.approval;
+  const placeNotes = usePlaceNotes(props);
   const settled = useSettled(approval?.id ?? "");
   const change = useShownChange(step.answer ? undefined : approval?.change, approval?.target ?? "");
   if (!approval || step.answer || !onAnswer) return <ApprovalCard {...props} />;
@@ -28,7 +40,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
     command && lines > MANY_LINES ? t("approvalLines").replace("{n}", String(lines)) : "",
     command && outside ? t("approvalOutside") : "",
     command && approval.concern ? t(CONCERN_KEY[approval.concern]) : "",
-    approval.sandbox ? t("remoteOutsideSandbox") : project ? t("remoteOnPc").replace("{project}", project) : "",
+    ...placeNotes,
   ].filter(Boolean);
 
   return (

@@ -66,7 +66,8 @@ function ChangedFile({ workspaceId, change, startsOpen, revision }: ChangedFileP
   );
 }
 
-function CommitDialog({ workspaceId, files, onClose, onDone }: { workspaceId: string; files: GitChange[]; onClose: () => void; onDone: () => void }) {
+/** Names the files that go into a commit and asks for its message. */
+export function CommitDialog({ workspaceId, files, onClose, onDone }: { workspaceId: string; files: GitChange[]; onClose: () => void; onDone: () => void }) {
   const { connection, t, fail } = useRemoteTools();
   const [message, setMessage] = useState("");
   // What was there when the dialog opened. A file that changes later is listed without a tick.

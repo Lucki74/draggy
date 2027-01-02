@@ -600,10 +600,9 @@ export function WorkBlock({
   if (step.type === "approval") {
     // The call it allowed shows right after it, so only the verbose view repeats the yes.
     if (step.answer && step.answer !== "no" && !verbose) return null;
-    if (drawApproval) return drawApproval({ step, t, onAnswer: onApproval });
     return (
       <AskedHere key={step.id} id={step.id} t={t}>
-        <ApprovalCard step={step} t={t} onAnswer={onApproval} />
+        {drawApproval ? drawApproval({ step, t, onAnswer: onApproval }) : <ApprovalCard step={step} t={t} onAnswer={onApproval} />}
       </AskedHere>
     );
   }

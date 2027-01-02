@@ -17,6 +17,8 @@ export interface ApprovalCardProps {
   onAnswer?: (approvalId: string, answer: ApprovalAnswer) => void;
   /** The subagent that asks, where the card stands outside its own chat. */
   askedBy?: string;
+  /** On a paired device: where the call runs. Lasting approvals and setting up the sandbox stay on the computer. */
+  remote?: { notes: string[] };
 }
 
 const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = [
@@ -73,14 +75,15 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
 
 /** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
  * this card until a button is pressed, or its number key, as in Claude Code's menus. */
-export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCardProps) {
+export default function ApprovalCard({ step, t, onAnswer, askedBy, remote }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
   // A command that cannot be read safely is never remembered, nor is a post to somebody else's repository, so only
   // "once" is offered for them.
   const remembers = approval?.allows ? approval.allows.length > 0 : !command;
-  const fallback = useHostFallback(approval, t);
-  const offered = fallback?.choices ?? CHOICES.filter((choice) => remembers || choice.answer === "once");
+  const fallback = useHostFallback(remote ? undefined : approval, t);
+  const mayRemember = remembers && !(remote && approval?.sandbox);
+  const offered = fallback?.choices ?? CHOICES.filter(({ answer }) => answer === "once" || (mayRemember && !(remote && answer === "workspace")));
   const answers: ApprovalAnswer[] = [...offered.map((choice) => choice.answer), "no"];
   const pending = Boolean(approval && !step.answer && onAnswer);
   // On a rail the node marks the answer, so the row drops its own icon.
@@ -200,6 +203,10 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
       {askedBy && <p className="line-clamp-2 ps-[26px] text-[0.8125rem] leading-5 wrap-anywhere text-text-secondary">{t("askedBySubagent").replace("{name}", () => plainly(askedBy))}</p>}
       {command && outside && <p className="mt-1 ps-[26px] text-[0.8125rem] leading-5 text-warn">{t("approvalOutside")}</p>}
       {command && approval.concern && <p className="mt-1 ps-[26px] text-[0.8125rem] leading-5 text-text-primary">{t(CONCERN_KEY[approval.concern])}</p>}
+
+      {remote?.notes.map((note) => (
+        <p key={note} className="mt-1 ps-[26px] text-[0.8125rem] leading-5 text-text-secondary">{note}</p>
+      ))}
 
       {typing && target == null ? (
         <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalTaskInputEmpty")}</p>

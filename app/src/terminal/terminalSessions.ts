@@ -37,7 +37,7 @@ let disposers: Array<() => void> = [];
 /** Settles once the listeners are in place. */
 let listening: Promise<unknown> = Promise.resolve();
 
-type ShellEvent = { id: string; data: string } | { id: string; exitCode: number };
+type ShellEvent = { id: string; data: string } | { id: string; exitCode?: number };
 /** Shells being started. Their first output can arrive before the answer that names them. */
 let starting = 0;
 let early: ShellEvent[] = [];
@@ -67,8 +67,16 @@ const notify = () => {
 };
 
 const byId = (id: string) => sessions.find((session) => session.id === id);
-const api = () => window.draggy?.shell;
-type ShellBridge = NonNullable<ReturnType<typeof api>>;
+type OwnShells = NonNullable<Window["draggy"]>["shell"];
+/** Here or on another computer, whose shells end without a code when the link to it goes. */
+export type ShellBridge = Omit<OwnShells, "onExit"> & { onExit: (callback: (event: { id: string; exitCode?: number }) => void) => ReturnType<OwnShells["onExit"]> };
+let remote: ShellBridge | null = null;
+const api = () => remote ?? window.draggy?.shell;
+
+/** Shells on another computer, which a paired device reaches over its link. */
+export function setShellBridge(bridge: ShellBridge): void {
+  remote = bridge;
+}
 
 export const terminalAvailable = (): boolean => Boolean(api());
 
@@ -129,7 +137,8 @@ function receive(event: ShellEvent): void {
   session.exited = true;
   session.exitCode = exitCode;
   logRendererEvent("terminal", "INFO", "session exited", { id, exitCode });
-  show(session, `\r\n[${uiFill("terminalExitCode", { code: exitCode })}]\r\n`);
+  // A shell that went with the link to its computer has no code to tell.
+  if (exitCode !== undefined) show(session, `\r\n[${uiFill("terminalExitCode", { code: exitCode })}]\r\n`);
   notify();
 }
 

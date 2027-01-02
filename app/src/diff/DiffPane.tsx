@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { createViewWatcher, ViewWatcherContext } from "../chat/viewWatcher";
-import { changePath } from "../project/gitView";
+import { CHANGE_COLOR, CHANGE_LETTER, changePath } from "../project/gitView";
 import { FileChanges } from "./FileChanges";
 import { InBlocks } from "./InBlocks";
 import { SplitDiffView } from "./SplitDiffView";
@@ -13,6 +13,9 @@ import { PrCard } from "./PrCard";
 import type { GitBranch, GitCommit, GitFileChange, GitStatus, TaskWorktree } from "../types";
 import { logRendererError, logRendererEvent, logSwallow } from "../logger";
 import { backendError } from "../backendErrors";
+
+/** Where a project on another computer is asked. It knows neither its history nor changes without whitespace. */
+export type GitSource = Pick<NonNullable<Window["draggy"]>["git"], "changes" | "status" | "branches" | "checkout">;
 
 export interface DiffPaneProps {
   workspaceId: string;
@@ -28,6 +31,10 @@ export interface DiffPaneProps {
   onTaskDone?: () => void;
   onOpenParent?: () => void;
   onSendMessage?: (prompt: string) => void;
+  /** Set on a paired device, whose project is on the computer. */
+  source?: GitSource;
+  /** Under the files, such as a commit button. */
+  footer?: ReactNode;
 }
 
 /** How many file rows are built at once, and how tall a closed one is. */
@@ -49,6 +56,7 @@ function FileRow({
   onToggle,
   onOpen,
   load,
+  lettered,
   t,
 }: {
   change: GitFileChange;
@@ -57,6 +65,8 @@ function FileRow({
   onToggle: () => void;
   onOpen?: () => void;
   load: (change: GitFileChange) => Promise<string | null>;
+  /** Says how a file changed while its lines are not counted. */
+  lettered: boolean;
   t: (key: string) => string;
 }) {
   const { path } = change;
@@ -77,6 +87,7 @@ function FileRow({
             {folder}
           </span>
           <span className="flex-shrink-0 flex gap-1 font-mono text-[0.6875rem] tabular-nums">
+            {lettered && change.added === undefined && <span style={{ color: CHANGE_COLOR[change.kind] }}>{CHANGE_LETTER[change.kind]}</span>}
             {change.added !== undefined && <span className="text-ok">+{change.added}</span>}
             {change.removed !== undefined && <span className="text-danger">-{change.removed}</span>}
           </span>
@@ -119,14 +130,17 @@ export function DiffPane({
   onTaskDone,
   onOpenParent,
   onSendMessage,
+  source,
+  footer,
 }: DiffPaneProps) {
+  const git = source ?? window.draggy?.git;
   const [liveGitStatus, setLiveGitStatus] = useState<GitStatus | null>(null);
   const gitStatus = liveGitStatus ?? initialGitStatus ?? null;
 
   const [commit, setCommit] = useState<GitCommit | null>(null);
   const [files, setFiles] = useState<GitFileChange[]>([]);
   const [left, setLeft] = useState({ skipped: 0, uncounted: 0 });
-  const [loading, setLoading] = useState(() => Boolean(window.draggy?.git));
+  const [loading, setLoading] = useState(() => Boolean(git));
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
 
@@ -150,7 +164,6 @@ export function DiffPane({
   }, []);
 
   useEffect(() => {
-    const git = window.draggy?.git;
     if (!git) return;
     let live = true;
     git.changes(workspaceId, { commit: commit?.hash, ignoreWhitespace: hideWhitespace }).then(
@@ -172,10 +185,9 @@ export function DiffPane({
     return () => {
       live = false;
     };
-  }, [workspaceId, commit, hideWhitespace, reloads, t]);
+  }, [git, workspaceId, commit, hideWhitespace, reloads, t]);
 
   useEffect(() => {
-    const git = window.draggy?.git;
     if (!git || reloads === 0) return;
     let live = true;
     git.status(workspaceId).then(
@@ -185,7 +197,7 @@ export function DiffPane({
     return () => {
       live = false;
     };
-  }, [workspaceId, reloads]);
+  }, [git, workspaceId, reloads]);
 
   const refresh = useCallback(() => {
     setLoading(true);
@@ -196,14 +208,14 @@ export function DiffPane({
     async (change: GitFileChange) => {
       const query = { commit: commit?.hash, path: change.path, from: change.from, ignoreWhitespace: hideWhitespace };
       try {
-        const res = await window.draggy?.git.changes(workspaceId, query);
+        const res = await git?.changes(workspaceId, query);
         return res?.files?.find((file) => file.path === change.path)?.diff ?? null;
       } catch (err) {
         logRendererError("diff", "reading one file failed", err);
         return null;
       }
     },
-    [workspaceId, commit, hideWhitespace],
+    [git, workspaceId, commit, hideWhitespace],
   );
 
   const shown = useMemo(() => {
@@ -235,7 +247,7 @@ export function DiffPane({
   };
 
   const loadBranches = () => {
-    window.draggy?.git.branches(workspaceId).then(
+    git?.branches(workspaceId).then(
       (res) => res?.success && setBranches(res.branches ?? []),
       (err) => logSwallow("diff", err, "the branch menu stays empty"),
     );
@@ -243,7 +255,7 @@ export function DiffPane({
 
   const checkout = async (name: string) => {
     try {
-      const res = await window.draggy?.git.checkout(workspaceId, name);
+      const res = await git?.checkout(workspaceId, name);
       if (!res?.success) {
         logRendererEvent("diff", "WARN", "branch switch refused");
         setError(backendError(res?.error) || t("gitSwitchFailed"));
@@ -280,7 +292,7 @@ export function DiffPane({
       disabled: !canSplit,
       onSelect: () => setSplit(!split),
     },
-    { id: "whitespace", label: t("reviewHideWhitespace"), toggle: true, checked: hideWhitespace, onSelect: () => setHideWhitespace(!hideWhitespace) },
+    ...(source ? [] : [{ id: "whitespace", label: t("reviewHideWhitespace"), toggle: true, checked: hideWhitespace, onSelect: () => setHideWhitespace(!hideWhitespace) }]),
     { type: "separator", id: "sep" },
     {
       id: "expand",
@@ -303,6 +315,7 @@ export function DiffPane({
         onToggle={() => toggle(path)}
         onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
         load={loadAlone}
+        lettered={Boolean(source)}
         t={t}
       />
     );
@@ -448,7 +461,8 @@ export function DiffPane({
         </div>
       )}
 
-      <GitGraph workspaceId={workspaceId} t={t} reloadKey={reloads} selected={commit?.hash ?? null} onSelect={showCommit} />
+      {!source && <GitGraph workspaceId={workspaceId} t={t} reloadKey={reloads} selected={commit?.hash ?? null} onSelect={showCommit} />}
+      {footer}
     </div>
   );
 }

@@ -8,7 +8,7 @@ import BrowserPane from "../browser/BrowserPane";
 import { useBrowserAgent } from "../browser/browserAgent";
 import TerminalPane from "../terminal/TerminalPane";
 import { StartPage, type StartPageProps } from "./StartPage";
-import { baseName, isInsideRoot, relativePath } from "../files/tree";
+import { isInsideRoot, relativePath } from "../files/tree";
 import { allSessions, closeSession, subscribeSessions } from "../terminal/terminalSessions";
 import { mentionFile } from "../chat/mentions";
 import {
@@ -27,6 +27,7 @@ import {
   type DockLayout,
   type PaneId,
 } from "./dockLayout";
+import { titlesOf } from "./paneTitles";
 import type { PlanItem } from "../plan/plan";
 import type { GitStatus, TaskWorktree } from "../types";
 
@@ -175,27 +176,7 @@ export function Dock({
     [agent.active, agent.mode],
   );
 
-  const paneTitles = useMemo(() => {
-    const titles: Partial<Record<PaneId, string>> = {
-      start: t("browserNewTab"),
-      plan: t("plan"),
-      diff: t("diffPane"),
-      files: t("projectFiles"),
-      browser: t("browser"),
-    };
-    let terminals = 0;
-    for (const pane of layout.panes) {
-      const path = filePathOf(pane);
-      if (path) titles[pane] = baseName(path);
-      const shellId = terminalIdOf(pane);
-      if (shellId) {
-        const exited = sessions.find((session) => session.id === shellId)?.exited;
-        terminals += 1;
-        titles[pane] = `${t("terminal")}${terminals > 1 ? ` ${terminals}` : ""}${exited ? ` (${t("terminalExited")})` : ""}`;
-      }
-    }
-    return titles;
-  }, [layout.panes, sessions, t]);
+  const paneTitles = useMemo(() => titlesOf(layout.panes, sessions, t), [layout.panes, sessions, t]);
 
   const renderPane = useCallback(
     (pane: PaneId, isSplit = false) => {
