@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use crate::blobs::blob_path;
+use crate::blobs::read_bytes;
 use crate::chats::{chat_messages, read_payload};
 use crate::checkpoints::{COLUMNS, checkpoint_from_row};
 use crate::columns::{number_in, text_in};
@@ -141,8 +141,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// The archive's `chat.json` document, the attachment blobs it names and the counts for the log.
-type SessionChat = (Value, Vec<String>, SessionExport);
+/// The archive's `chat.json` document, the attachment blobs with the name of each, and the counts for the log.
+type SessionChat = (Value, Vec<(String, String)>, SessionExport);
 
 impl Storage {
     /// Writes the chat `chat_id` as a session archive. None when no such chat is stored.
@@ -167,9 +167,12 @@ impl Storage {
             Ok(())
         };
         add(&mut zip, CHAT_FILE.to_owned(), &serde_json::to_vec(&chat)?)?;
-        for hash in &blobs {
+        for (hash, name) in &blobs {
             // A blob file lost from disk loads as empty in the app, so the archive carries it as empty too.
-            let bytes = std::fs::read(blob_path(&self.blob_dir, hash)).unwrap_or_default();
+            let bytes = read_bytes(&self.blob_dir, hash).map_err(|error| {
+                let name = name.clone();
+                StorageError::AttachmentUnread { name, error }
+            })?;
             add(&mut zip, format!("blobs/{hash}"), &bytes)?;
         }
         let manifest = json!({
@@ -216,7 +219,7 @@ impl Storage {
         };
 
         let stored = chat_messages(&conn, Some(chat_id), read_payload)?;
-        let mut blobs: Vec<String> = Vec::new();
+        let mut blobs: Vec<(String, String)> = Vec::new();
         let mut messages = Vec::with_capacity(stored.len());
         for (row_id, payload) in stored {
             let mut message = clean_message(&payload);
@@ -233,8 +236,8 @@ impl Storage {
                 let refs: Vec<Value> = files
                     .into_iter()
                     .map(|(name, kind, hash)| {
-                        if !blobs.contains(&hash) {
-                            blobs.push(hash.clone());
+                        if !blobs.iter().any(|(known, _)| *known == hash) {
+                            blobs.push((hash.clone(), name.clone()));
                         }
                         json!({ "name": name, "type": kind, "blob": hash })
                     })

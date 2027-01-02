@@ -63,6 +63,7 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "That checkpoint does not exist.": "backendCheckpointGone",
   "The chat database is not open.": "backendDatabaseClosed",
   "That chat is not saved yet.": "backendChatNotSaved",
+  "The attachment \"{name}\" could not be read: {error}": "backendAttachmentUnread",
   "The models folder needs a full path": "backendModelsPath",
   "There is no such change to undo.": "backendNoUndo",
   "There is no skill called \"{0}\".": "backendSkillMissing",

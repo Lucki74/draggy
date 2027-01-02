@@ -57,6 +57,8 @@ pub enum StorageError {
     Sql(#[from] rusqlite::Error),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
+    #[error("The attachment \"{name}\" could not be read: {error}")]
+    AttachmentUnread { name: String, error: std::io::Error },
     #[error("archive error: {0}")]
     Zip(#[from] zip::result::ZipError),
     #[error("stored JSON could not be read: {0}")]
