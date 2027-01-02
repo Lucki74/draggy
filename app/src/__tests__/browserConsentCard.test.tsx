@@ -48,12 +48,12 @@ describe("one question", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("names the site and offers once first, then the session and deny", () => {
+  it("names the site and offers once first, then no, and the session last", () => {
     render(<Shell />);
     act(() => push(ask("shop")));
     expect(card("shop")).toBeTruthy();
     const offered = within(card("shop")).getAllByRole("button").map((one) => one.textContent);
-    expect(offered).toEqual(["browserConsentOnce", "browserConsentSession", "browserConsentDeny"].map(t));
+    expect(offered).toEqual(["allowOnce", "approvalNo", "browserConsentSession"].map(t));
     expect(screen.queryByText(/always/i)).toBeNull();
   });
 
@@ -84,11 +84,30 @@ describe("one question", () => {
     }
   });
 
+  it("takes the focus without a button, and no press until it has been there for a moment", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Shell />);
+      act(() => push(ask("shop")));
+      expect(document.activeElement).toBe(card("shop"));
+      const held = () => card("shop").querySelector("button")!.closest("[inert]") !== null;
+      expect(held()).toBe(true);
+      act(() => void vi.advanceTimersByTime(400));
+      fireEvent.keyDown(window, { key: "a" });
+      act(() => void vi.advanceTimersByTime(400));
+      expect(held()).toBe(true);
+      act(() => void vi.advanceTimersByTime(100));
+      expect(held()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sends deny", async () => {
     render(<Shell />);
     act(() => push(ask("shop")));
     await act(async () => {
-      fireEvent.click(button("shop", "browserConsentDeny"));
+      fireEvent.click(button("shop", "approvalNo"));
     });
     expect(answerConsent).toHaveBeenCalledWith("shop", "deny");
   });
@@ -97,7 +116,7 @@ describe("one question", () => {
     answerConsent.mockImplementationOnce(() => new Promise(() => {}));
     render(<Shell />);
     act(() => push(ask("shop")));
-    fireEvent.click(button("shop", "browserConsentOnce"));
+    fireEvent.click(button("shop", "allowOnce"));
     expect(button("shop", "browserConsentSession").disabled).toBe(true);
   });
 
@@ -128,15 +147,15 @@ describe("two chats that ask at once", () => {
     act(() => push(ask("shop")));
     act(() => push(ask("bank", { chatId: "bike" })));
     await act(async () => {
-      fireEvent.click(button("bank", "browserConsentOnce"));
+      fireEvent.click(button("bank", "allowOnce"));
     });
     act(() => push({ id: "bank", settled: true }));
     expect(answerConsent.mock.calls).toEqual([["bank", "once"]]);
     expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
-    expect(button("shop", "browserConsentOnce").disabled).toBe(false);
+    expect(button("shop", "allowOnce").disabled).toBe(false);
   });
 
-  it("leaves the focus on the permission card, where an Enter would otherwise allow the action", () => {
+  it("leaves the focus on the permission card", () => {
     render(
       <>
         <div tabIndex={-1} data-testid="permission" />
@@ -164,11 +183,10 @@ describe("two chats that ask at once", () => {
   it("does not let an answer meant for one question reach the next", async () => {
     render(<Shell />);
     act(() => push(ask("shop")));
-    expect(document.activeElement).toBe(button("shop", "browserConsentOnce"));
     act(() => push(ask("bank", { chatId: "bike" })));
-    expect(document.activeElement).toBe(button("shop", "browserConsentOnce"));
+    expect(document.activeElement).toBe(card("shop"));
     // The second click of a double click, on the card that moved into the place of the answered one.
-    fireEvent.click(button("bank", "browserConsentOnce"), { detail: 2 });
+    fireEvent.click(button("bank", "allowOnce"), { detail: 2 });
     expect(answerConsent).not.toHaveBeenCalled();
   });
 });
