@@ -1,16 +1,19 @@
-import type { AnchorHTMLAttributes } from "react";
+import { useContext, type AnchorHTMLAttributes } from "react";
 import { Icon } from "../ui";
 import { uiFill, uiText } from "../i18n";
 import { localMediaPath, mediaAddress, type MediaItem } from "../media/mediaItem";
-import { useMedia } from "../media/openMedia";
+import { MediaViewerContext, useMedia } from "../media/openMedia";
 
 /** Links and buttons in a chat that open a picture, a video or a sound in the viewer. */
 
 /** A link in an answer. One to a media file is a button, since following it would replace the app's own page. */
 export function AnswerLink({ node: _node, href, children, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & { node?: unknown }) {
   const { openPath } = useMedia();
+  const { workspaceId } = useContext(MediaViewerContext);
   const path = localMediaPath(href ?? "");
-  if (!path) {
+  // In a project an SVG is source as well, and the file pane shows it both ways.
+  const isSource = path !== null && /\.svg$/i.test(path) && !workspaceId.startsWith("chat:");
+  if (!path || isSource) {
     return (
       <a href={href} {...rest}>
         {children}
