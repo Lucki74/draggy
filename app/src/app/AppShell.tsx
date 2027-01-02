@@ -664,34 +664,6 @@ export default function AppShell({
     focusChatBox();
   }, [leaveChatProject]);
 
-  // Global hotkeys for palette, shortcuts, sidebar, new session and settings.
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (!modHeld(e) || e.altKey) return;
-
-      if ((e.key.toLowerCase() === "k" && !e.shiftKey) || (e.key.toLowerCase() === "p" && e.shiftKey)) {
-        e.preventDefault();
-        setPaletteCommands(e.shiftKey);
-        setPaletteOpen((prev) => !prev);
-      } else if (e.key === "/" && !e.shiftKey) {
-        e.preventDefault();
-        setShortcutsOpen((prev) => !prev);
-      } else if (e.key.toLowerCase() === "b" && !e.shiftKey) {
-        e.preventDefault();
-        toggleSidebar();
-      } else if (e.key.toLowerCase() === "n" && !e.shiftKey) {
-        e.preventDefault();
-        handleNewChat();
-      } else if (e.key === "," && !e.shiftKey) {
-        e.preventDefault();
-        // Settings would open behind a dialog, out of sight and with the dialog still holding the keys.
-        if (!topModal()) openSettings("general");
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleSidebar, handleNewChat, openSettings]);
-
   const { showChat } = store;
   const toggleTemporaryChat = () => {
     if (store.getSession(selectedChatId ?? "")?.temporary) return handleNewChat();
@@ -820,6 +792,41 @@ export default function AppShell({
     setSelectedChatId(null);
     setViewMode("chat");
   }, [addProject, enterMode]);
+
+  /** What the first row of the sidebar does, from its key and from the search: a new chat, or a project where Code has none. */
+  const startNew = useCallback(() => {
+    setPaletteOpen(false);
+    if (codeHome) void handleNewProject();
+    else handleNewChat();
+  }, [codeHome, handleNewProject, handleNewChat]);
+
+  // Global hotkeys for palette, shortcuts, sidebar, new session and settings.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!modHeld(e) || e.altKey) return;
+
+      if ((e.key.toLowerCase() === "k" && !e.shiftKey) || (e.key.toLowerCase() === "p" && e.shiftKey)) {
+        e.preventDefault();
+        setPaletteCommands(e.shiftKey);
+        setPaletteOpen((prev) => !prev);
+      } else if (e.key === "/" && !e.shiftKey) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      } else if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.key.toLowerCase() === "n" && !e.shiftKey) {
+        e.preventDefault();
+        if (!e.repeat) startNew();
+      } else if (e.key === "," && !e.shiftKey) {
+        e.preventDefault();
+        // Settings would open behind a dialog, out of sight and with the dialog still holding the keys.
+        if (!topModal()) openSettings("general");
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [toggleSidebar, startNew, openSettings]);
 
   const openChat = useCallback(
     (id: string) => {
@@ -1707,11 +1714,7 @@ export default function AppShell({
         category: t("paletteSectionActions"),
         icon: "plus",
         shortcut: keyLabel("Mod+N"),
-        onSelect: () => {
-          setPaletteOpen(false);
-          if (mode === "code" && codeHome) handleNewProject();
-          else handleNewChat();
-        },
+        onSelect: startNew,
       },
       ...(mode === "code" && codeHome
         ? []
@@ -1940,7 +1943,7 @@ export default function AppShell({
     codeHome,
     t,
     handleNewProject,
-    handleNewChat,
+    startNew,
     toggleSidebar,
     dockUsable,
     toggleDock,
