@@ -106,7 +106,8 @@ jobs:
           curl -fsSL --retry 3 -o vendor/ffmpeg.archive "$url"
           echo "$sha  vendor/ffmpeg.archive" | sha256sum -c -
           case "$url" in
-            *.zip) unzip -q -j vendor/ffmpeg.archive '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' -d vendor/ffmpeg ;;
+            # The tar that comes with Windows reads zip files, and the runner has no unzip.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' ;;
             *) tar -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' ;;
           esac
 
