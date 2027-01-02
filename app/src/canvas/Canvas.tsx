@@ -304,6 +304,7 @@ export default function Canvas({
   /** Writes what the editor shows, unsaved edits included. The open file stays the one being edited. */
   const saveAs = async (text: string) => {
     if (!api) return;
+    setSavedCopy(null);
     const result = await api.saveCopy(baseName(path), text);
     setCopyProblem(result.success ? null : t("canvasCopyNotSaved").replace("{reason}", () => backendError(result.error)));
     setSavedCopy(result.file ?? null);
