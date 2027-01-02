@@ -264,7 +264,8 @@ pub fn current_pid() -> u32 {
     std::process::id()
 }
 
-/// Whether a process with this id is running now. A zombie, ended but not yet waited for, is not.
+/// Whether a process with this id is running now. A zombie (`Z`), ended but not yet waited for, is not, nor is one
+/// that is just being cleared away (`X`).
 #[cfg(target_os = "linux")]
 pub fn pid_alive(pid: u32) -> bool {
     if pid == 0 {
@@ -277,7 +278,7 @@ pub fn pid_alive(pid: u32) -> bool {
             let (_, rest) = stat.rsplit_once(')')?;
             rest.trim_start().chars().next()
         })
-        .is_some_and(|state| state != 'Z')
+        .is_some_and(|state| !matches!(state, 'Z' | 'X'))
 }
 
 /// Whether a process with this id is running now. Signal 0 checks without sending; EPERM means it runs as someone else.
