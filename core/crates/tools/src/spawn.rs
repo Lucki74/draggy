@@ -323,10 +323,12 @@ pub fn pid_alive(_pid: u32) -> bool {
 /// Tests: a junction at `link` to the folder `target`. Unlike a symlink it needs no privilege on Windows.
 #[cfg(all(test, windows))]
 pub(crate) fn make_junction(link: &Path, target: &Path) {
+    // mklink takes a `/` for an option.
+    let named = |path: &Path| path.components().collect::<std::path::PathBuf>();
     let status = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
+        .arg(named(link))
+        .arg(named(target))
         .stdout(std::process::Stdio::null())
         .status()
         .expect("cmd runs");
