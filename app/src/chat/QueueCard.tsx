@@ -98,11 +98,12 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                     <li
                         key={`steer-${index}`}
                         data-steer="true"
-                        className="flex shrink-0 items-center gap-2 ps-3 pe-1 text-[0.8125rem] text-text-secondary"
+                        className="flex shrink-0 flex-wrap items-center gap-x-2 ps-3 pe-1 text-[0.8125rem] text-text-secondary"
                     >
                         <span title={t("steerTip")} className="shrink-0 rounded-xs bg-[var(--accent-soft)] px-1 text-[0.6875rem] text-[var(--accent-ink)]">{t("queueSteer")}</span>
-                        <span className="min-w-0 flex-1 truncate py-1.5">{note}</span>
-                        <span className="flex shrink-0 items-center">
+                        {/* With no room for the words, the buttons go to a line of their own. */}
+                        <span className="min-w-0 flex-[1_1_8rem] truncate py-1.5">{note}</span>
+                        <span className="ms-auto flex shrink-0 items-center">
                             {onSendSteerNow && sendNow(() => onSendSteerNow(index))}
                             {onUnsteer && <IconButton name="pencil-simple" label={t("steerCancel")} size="dense" onClick={() => onUnsteer(index)} />}
                             {onRemoveSteer && <IconButton name="trash" label={t("queueRemove")} size="dense" onClick={() => onRemoveSteer(index)} />}
@@ -131,7 +132,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                             e.preventDefault();
                             onMove(item.id, offset);
                         }}
-                        className={`flex shrink-0 items-center gap-2 ps-3 pe-1 text-[0.8125rem] text-text-primary transition-colors duration-120 hover:bg-surface-tint focus-visible:bg-surface-tint focus-visible:outline-none ${
+                        className={`flex shrink-0 flex-wrap items-center gap-x-2 ps-3 pe-1 text-[0.8125rem] text-text-primary transition-colors duration-120 hover:bg-surface-tint focus-visible:bg-surface-tint focus-visible:outline-none ${
                             dragId === item.id ? "opacity-50" : ""
                         }`}
                     >
@@ -158,7 +159,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                                 className="min-w-0 flex-1 resize-none bg-transparent py-1.5 focus:outline-none"
                             />
                         ) : (
-                            <span className="flex min-w-0 flex-1 items-center gap-2 py-1.5">
+                            <span className="flex min-w-0 flex-[1_1_8rem] items-center gap-2 py-1.5">
                                 {typedLine(item) && <span className="min-w-0 truncate">{typedLine(item)}</span>}
                                 {filesOf(item, t) && (
                                     <span className="flex min-w-16 items-center gap-1 text-text-secondary">
@@ -169,7 +170,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                             </span>
                         )}
                         {editing?.id !== item.id && (
-                            <span className="flex shrink-0 items-center">
+                            <span className="ms-auto flex shrink-0 items-center">
                                 {sendNow(() => onSendNow(item.id))}
                                 {index > 0 && (
                                     <IconButton name="caret-up" label={t("queueMoveUp")} size="dense" onClick={() => onMove(item.id, -1)} />
