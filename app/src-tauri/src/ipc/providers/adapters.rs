@@ -12,6 +12,7 @@ use draggy_providers::http::{
 use draggy_providers::registry::{Keystore, KvStore};
 use draggy_storage::Storage;
 use draggy_web::proxy::Clients;
+use futures_util::stream::{self, StreamExt};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::json;
 use tauri::AppHandle;
@@ -19,6 +20,8 @@ use tauri::AppHandle;
 use crate::ipc::web::keys::with_store;
 
 const FIELD: &str = "apiKey";
+/// The most requests of one batch under way together.
+const AT_ONCE: usize = 8;
 
 /// The registry's records, kept under one kv key. Without an open database nothing is kept.
 pub struct AppKv {
@@ -98,6 +101,11 @@ fn client(url: &str) -> &'static reqwest::Client {
 impl HttpClient for AppHttp {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
         tauri::async_runtime::block_on(send_async(request.clone()))
+    }
+
+    fn send_all(&self, requests: Vec<HttpRequest>) -> Vec<Result<HttpResponse, TransportError>> {
+        let answers = stream::iter(requests).map(send_async).buffered(AT_ONCE);
+        tauri::async_runtime::block_on(answers.collect())
     }
 
     /// Returns once the head is in; the body is read chunk by chunk as it arrives.
@@ -352,6 +360,44 @@ mod tests {
             timeout_ms: None,
             silence_ms: None,
         }
+    }
+
+    #[test]
+    fn a_batch_goes_out_side_by_side_and_comes_back_in_order() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("addr");
+        // Answers nobody until all three have asked, so one request at a time would run out of time.
+        let server = std::thread::spawn(move || {
+            let mut waiting = Vec::new();
+            while waiting.len() < 3 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).expect("request");
+                let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+                let path = head.split(' ').nth(1).expect("path").to_owned();
+                waiting.push((stream, path));
+            }
+            for (mut stream, path) in waiting.into_iter().rev() {
+                let length = path.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{path}"
+                )
+                .expect("write");
+            }
+        });
+        let requests = ["a", "b", "c"].map(|name| HttpRequest {
+            timeout_ms: Some(3000),
+            ..get(format!("http://{address}/{name}"))
+        });
+        let bodies: Vec<String> = AppHttp
+            .send_all(requests.to_vec())
+            .into_iter()
+            .map(|answer| answer.expect("answered").body)
+            .collect();
+        assert_eq!(bodies, ["/a", "/b", "/c"]);
+        server.join().expect("server");
     }
 
     #[test]

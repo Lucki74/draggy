@@ -398,6 +398,142 @@
       }
     },
     {
+      "name": "Ollama Cloud shows each model, and the patterns hold for one it cannot show",
+      "input": {
+        "type": "ollama-cloud",
+        "routes": {
+          "https://ollama.com/v1/models": {
+            "body": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "kimi-k3",
+                  "object": "model",
+                  "owned_by": "ollama"
+                },
+                {
+                  "id": "glm-5.3",
+                  "object": "model",
+                  "owned_by": "ollama"
+                },
+                {
+                  "id": "gpt-oss:120b",
+                  "object": "model",
+                  "owned_by": "ollama"
+                }
+              ]
+            }
+          },
+          "https://ollama.com/api/show": {
+            "byModel": {
+              "kimi-k3": {
+                "body": {
+                  "capabilities": [
+                    "vision",
+                    "thinking",
+                    "completion",
+                    "tools"
+                  ],
+                  "model_info": {
+                    "general.architecture": "kimi-k3",
+                    "kimi-k3.context_length": 1048576
+                  },
+                  "thinking": {
+                    "values": [
+                      false,
+                      "low",
+                      "high",
+                      "max"
+                    ],
+                    "default": "max"
+                  }
+                }
+              },
+              "glm-5.3": {
+                "body": {
+                  "capabilities": [
+                    "completion",
+                    "tools"
+                  ],
+                  "model_info": {
+                    "glm.context_length": 202752
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "glm-5.3",
+            "ref": "@ollama-cloud/glm-5.3",
+            "name": null,
+            "contextLength": 202752,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gpt-oss:120b",
+            "ref": "@ollama-cloud/gpt-oss:120b",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "kimi-k3",
+            "ref": "@ollama-cloud/kimi-k3",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": "max",
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
       "name": "LM Studio's own listing, leaving out embeddings",
       "input": {
         "type": "lmstudio",
@@ -1561,6 +1697,107 @@
             "capabilities": [
               "completion",
               "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Moonshot's listing decides what sees and thinks, and the patterns only where it is silent",
+      "input": {
+        "type": "moonshot",
+        "routes": {
+          "https://api.moonshot.ai/v1/models": {
+            "body": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "kimi-k3",
+                  "object": "model",
+                  "owned_by": "moonshot",
+                  "context_length": 1048576,
+                  "supports_image_in": false,
+                  "supports_video_in": false,
+                  "supports_reasoning": false
+                },
+                {
+                  "id": "kimi-k3.1-pro",
+                  "object": "model",
+                  "owned_by": "moonshot",
+                  "context_length": 1048576
+                },
+                {
+                  "id": "kimi-k9",
+                  "object": "model",
+                  "owned_by": "moonshot",
+                  "context_length": 1048576,
+                  "supports_image_in": true,
+                  "supports_video_in": true,
+                  "supports_reasoning": true
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "kimi-k3",
+            "ref": "@moonshot/kimi-k3",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "kimi-k3.1-pro",
+            "ref": "@moonshot/kimi-k3.1-pro",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "kimi-k9",
+            "ref": "@moonshot/kimi-k9",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
             ],
             "unknown": [],
             "efforts": null,
