@@ -312,6 +312,32 @@ describe("the chat and code switch", () => {
     expect(screen.queryByRole("button", { name: /open a folder/i })).toBeNull();
   });
 
+  const pressNew = () => act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "n", code: "KeyN", ctrlKey: true }));
+
+  it("opens the folder window with Ctrl+N in Code without a project, as the row beside it says", async () => {
+    const pickFolder = vi.fn(async () => ({ success: false, cancelled: true }));
+    Object.assign(window.draggy!.workspaces!, { pickFolder });
+    render(<App />);
+    await act(async () => (await screen.findByRole("radio", { name: "Code" })).click());
+    await pressNew();
+    expect(pickFolder).toHaveBeenCalledOnce();
+  });
+
+  it("closes the search with Ctrl+N and puts the caret in the new chat's box", async () => {
+    render(<App />);
+    const box = await waitFor(() => {
+      const found = document.querySelector<HTMLTextAreaElement>("textarea[data-chat-box]");
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await act(async () => void fireEvent.keyDown(box, { key: "k", code: "KeyK", ctrlKey: true }));
+    const search = await screen.findByRole("dialog");
+    expect(search.contains(document.activeElement)).toBe(true);
+    await pressNew();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.matches("textarea[data-chat-box]")).toBe(true));
+  });
+
   it("switches to Code, which asks for a folder when there is no project", async () => {
     render(<App />);
 
