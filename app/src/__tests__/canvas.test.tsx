@@ -667,6 +667,16 @@ describe("copying the file or saving it elsewhere", () => {
     expect(reveal).toHaveBeenCalledWith("/home/me/Documents/mine.md");
   });
 
+  it("takes the last message away while it asks where to save again", async () => {
+    saveCopy.mockResolvedValueOnce({ success: true, saved: true, file: "/home/me/mine.md" });
+    await open();
+    await choose("canvasSaveAs");
+    expect(screen.getByText("Saved as mine.md.")).toBeTruthy();
+    saveCopy.mockReturnValueOnce(new Promise(() => {}));
+    await choose("canvasSaveAs");
+    expect(screen.queryByText("Saved as mine.md.")).toBeNull();
+  });
+
   it("says why a copy could not be saved, and nothing when the user cancels", async () => {
     await open();
     saveCopy.mockResolvedValueOnce({ success: false, error: "disk $& full" });
