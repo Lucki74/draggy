@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { ExternalLink } from "../ui/ExternalLink";
+import { everyVisible } from "../clock";
 import { logRendererError } from "../logger";
 import type { GithubCheck, GithubPrCard } from "../types";
 import { backendError } from "../backendErrors";
@@ -15,6 +16,9 @@ interface PrCardProps {
   onSendMessage?: (prompt: string) => void;
 }
 
+/** How often the card looks again, since checks finish and pull requests open without the app hearing of it. */
+const REFRESH_MS = 30_000;
+
 const FAILED = new Set(["failure", "timed_out", "startup_failure", "action_required"]);
 
 const failed = (check: GithubCheck) => FAILED.has(check.conclusion ?? "");
@@ -25,23 +29,42 @@ const iconOf = (check: GithubCheck) =>
 /** The open pull request of the project's branch, with its checks and a button that hands a failing log to the agent.
  * Hidden when GitHub is not signed in or the branch has no pull request. */
 export function PrCard({ workspaceId, branch, t, onSendMessage }: PrCardProps) {
-  const [pr, setPr] = useState<GithubPrCard | null>(null);
+  const key = `${workspaceId}\n${branch ?? ""}`;
+  const [found, setFound] = useState<{ key: string; pr: GithubPrCard | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    let live = true;
     const github = window.draggy?.github;
     if (!github) return;
-    github
-      .pr(workspaceId)
-      .then((reply) => live && setPr(reply.success ? (reply.pr ?? null) : null))
-      .catch((error) => logRendererError("diff", "pull request card failed", error));
+    let live = true;
+    let asking = false;
+    const look = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        const reply = await github.pr(workspaceId);
+        // GitHub out of reach for a moment says nothing new, so the card stays as it was.
+        if (live && reply.success) setFound({ key, pr: reply.pr ?? null });
+      } catch (error) {
+        logRendererError("diff", "pull request card failed", error);
+      } finally {
+        asking = false;
+      }
+    };
+    const onFocus = () => void look();
+    onFocus();
+    window.addEventListener("focus", onFocus);
+    const stop = everyVisible(onFocus, REFRESH_MS);
     return () => {
       live = false;
+      stop();
+      window.removeEventListener("focus", onFocus);
     };
-  }, [workspaceId, branch]);
+  }, [workspaceId, key]);
 
+  // What was found for another branch or project is not this one's.
+  const pr = found?.key === key ? found.pr : null;
   if (!pr) return null;
 
   const failing = pr.checks.filter(failed);
