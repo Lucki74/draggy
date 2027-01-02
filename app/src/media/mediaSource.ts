@@ -8,6 +8,9 @@ const MAX_DATA_BYTES = 48_000_000;
 /** Above this a video plays only from draggy://. A phone records about a minute and a half in it. */
 const MAX_COPIED_BYTES = 200 * 1024 * 1024;
 
+/** Newer than the library TypeScript checks against. */
+type Emptied = ArrayBuffer & { transfer?: (size: number) => ArrayBuffer };
+
 /** A blob: must load its start and then play. One that plays while it loads can break off with an error on WebKitGTK. */
 export const startsOnceLoaded = (src: string | null) => src?.startsWith("blob:") ?? false;
 
@@ -32,6 +35,8 @@ async function copyInRanges(url: string, cap: number, left: AbortSignal): Promis
     read += part.byteLength;
   }
   const copy = new Blob(parts, { type });
+  // The pieces would stay beside the copy, as much memory again, until the next clean-up.
+  for (const part of parts as Emptied[]) part.transfer?.(0);
   if (size > MAX_DATA_BYTES) return URL.createObjectURL(copy);
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
