@@ -97,42 +97,58 @@ describe("the app shell", () => {
     expect(overlay?.getAttribute("aria-hidden")).toBe("false");
   });
 
-  it("opens, hides without losing tabs, and reopens the right sidebar with Ctrl+J", async () => {
-    const chat = {
-      id: "trips",
-      title: "Trips",
-      updatedAt: 1,
-      messages: [{ id: "u", role: "user", content: "Do fewer people cycle in the rain?" }],
+  describe("Ctrl+J", () => {
+    const chat = { id: "trips", title: "Trips", updatedAt: 1, messages: [{ id: "u", role: "user", content: "Do fewer people cycle in the rain?" }] };
+    const dock = () => document.querySelector("[data-region=dock]");
+    const press = async (key: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: "j", code: "KeyJ", ctrlKey: true, bubbles: true, cancelable: true, ...key });
+      await act(async () => void (document.activeElement ?? document.body).dispatchEvent(event));
+      return event;
     };
-    Object.assign(window.draggy!.db!, { loadChats: async () => ({ success: true, chats: [chat] }) });
-    render(<App />);
-    // The dock saves its tabs against the chat, so wait until that chat is drawn.
-    await screen.findByText(chat.messages[0].content);
-    const pressCtrlJ = () =>
-      act(async () => void fireEvent.keyDown(window, { key: "j", code: "KeyJ", ctrlKey: true }));
+    const openChat = async () => {
+      Object.assign(window.draggy!.db!, { loadChats: async () => ({ success: true, chats: [chat] }) });
+      render(<App />);
+      await screen.findByText(chat.messages[0].content);
+      // The text is on screen a moment before the key's listener knows of this chat.
+      await act(async () => {});
+    };
 
-    // A press can land before the chat's dock is ready to save, so repeat it
-    // until the dock shows, as the Browser pane request test repeats its emit.
-    await waitFor(async () => {
-      if (!document.querySelector("[data-region=dock]")) await pressCtrlJ();
+    it("opens the right sidebar, hides it without losing its tabs, and brings them back", async () => {
+      await openChat();
+      await press();
       expect(screen.getByRole("tab", { name: translations.en.browserNewTab })).toBeTruthy();
-    }, FIRST_LOAD);
-
-    await act(async () =>
-      void fireEvent.keyDown(window, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true }),
-    );
-    expect(await screen.findByRole("tab", { name: translations.en.browser }, FIRST_LOAD)).toBeTruthy();
-
-    await waitFor(async () => {
-      if (document.querySelector("[data-region=dock]")) await pressCtrlJ();
-      expect(document.querySelector("[data-region=dock]")).toBeNull();
-      expect(screen.queryByRole("tab", { name: translations.en.browser })).toBeNull();
-    }, FIRST_LOAD);
-
-    await waitFor(async () => {
-      if (!document.querySelector("[data-region=dock]")) await pressCtrlJ();
+      await press({ key: "B", code: "KeyB", shiftKey: true });
+      expect(await screen.findByRole("tab", { name: translations.en.browser }, FIRST_LOAD)).toBeTruthy();
+      await press();
+      expect(dock()).toBeNull();
+      await press();
       expect(screen.getByRole("tab", { name: translations.en.browser })).toBeTruthy();
-    }, FIRST_LOAD);
+    });
+
+    it("works on a Cyrillic keyboard, and a held key does not make it flicker", async () => {
+      await openChat();
+      await press({ key: "о" });
+      expect(dock()).toBeTruthy();
+      const repeated = await press({ key: "о", repeat: true });
+      expect(dock()).toBeTruthy();
+      expect(repeated.defaultPrevented).toBe(true);
+    });
+
+    it("puts the caret in the message box when the sidebar goes with the focus in it", async () => {
+      await openChat();
+      await press();
+      act(() => screen.getByRole("tab", { name: translations.en.browserNewTab }).focus());
+      await press();
+      await waitFor(() => expect(document.activeElement).toBe(document.querySelector("textarea[data-chat-box]")));
+    });
+
+    it("does nothing in the settings, and keeps the web view's own use of the key away", async () => {
+      await openChat();
+      await act(async () => screen.getByRole("button", { name: "Settings" }).click());
+      const event = await press();
+      expect(event.defaultPrevented).toBe(true);
+      expect(dock()).toBeNull();
+    });
   });
 
   it("counts a routine from the moment it is switched on", async () => {
