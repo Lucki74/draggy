@@ -86,8 +86,12 @@ pub(crate) fn ensure_columns(conn: &Connection) -> Result<(), StorageError> {
     for (name, definition) in crate::metrics::COST_COLUMNS {
         ensure_column(conn, "metrics", name, definition)?;
     }
-    let (name, definition) = crate::metrics::ABORTED_COLUMN;
-    ensure_column(conn, "metrics", name, definition)?;
+    for (name, definition) in [
+        crate::metrics::ABORTED_COLUMN,
+        crate::metrics::BACKGROUND_COLUMN,
+    ] {
+        ensure_column(conn, "metrics", name, definition)?;
+    }
     Ok(())
 }
 

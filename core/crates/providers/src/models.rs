@@ -81,6 +81,9 @@ pub struct ModelInfo {
     pub tools_stop_thinking: bool,
     #[serde(rename = "override")]
     pub override_flags: Option<ModelOverride>,
+    /// With thinking off, a limit of a few tokens still holds an answer: nothing is thought first and paid for.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub answers_at_once: bool,
 }
 
 /// Answers for an account's models, from its own runtime, which the app wires up.
@@ -483,6 +486,27 @@ fn listed_flags(model: &ListedModel, entry: Option<&CatalogEntry>) -> BTreeMap<&
     flags
 }
 
+/// Whether a model is known to answer without thinking first. Unknown counts as no: a wrong yes costs money for nothing.
+fn answers_at_once(entry: Option<&CatalogEntry>, model: &ListedModel) -> bool {
+    // An account's own program decides how much it thinks and takes no output limit.
+    let Some(entry) = entry.filter(|entry| entry.kind == "cloud") else {
+        return false;
+    };
+    match (entry.protocol.as_str(), entry.id.as_str()) {
+        ("anthropic", _) => anthropic::answers_at_once(&model.id),
+        ("gemini", _) => gemini::answers_at_once(&model.id),
+        // Off is "low" for every newer OpenAI model, which may use up the limit before a word.
+        (_, "openai") => ["gpt-3.5", "gpt-4", "chatgpt-4o"]
+            .iter()
+            .any(|known| model.id.starts_with(known)),
+        (_, "openrouter") => model
+            .supported
+            .as_ref()
+            .is_some_and(|supported| !supported.iter().any(|name| name == "reasoning")),
+        _ => false,
+    }
+}
+
 /// One model's description. The catalog's patterns can only say that a model has something, since they name what was
 /// known when they were written; its listing, its own answers and at last the user can each say yes or no.
 fn describe(
@@ -558,5 +582,6 @@ fn describe(
         noise: is_noise(entry, &model.id, listed),
         tools_stop_thinking: tools_stop_thinking(entry, &model.id),
         override_flags,
+        answers_at_once: answers_at_once(entry, model),
     }
 }

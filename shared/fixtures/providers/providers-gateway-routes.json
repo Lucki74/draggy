@@ -1126,6 +1126,71 @@
       }
     },
     {
+      "name": "a request that asks for one try gets none after a limit, and its own field stays here",
+      "input": {
+        "fn": "gatewayRoutes",
+        "allowedOrigin": "app://draggy",
+        "instances": [
+          {
+            "type": "custom",
+            "baseUrl": "http://up.test/v1",
+            "key": "sk-test"
+          }
+        ],
+        "upstream": [
+          {
+            "status": 429,
+            "body": "{\"error\":{\"message\":\"Rate limit reached\"}}",
+            "headers": {
+              "Retry-After": "0"
+            }
+          },
+          {
+            "body": "{\"choices\":[{\"message\":{\"content\":\"Hello\"}}]}"
+          }
+        ],
+        "request": {
+          "origin": "app://draggy",
+          "body": "{\"model\":\"@custom/m\",\"stream\":false,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"draggy_once\":true}"
+        }
+      },
+      "expected": {
+        "status": 429,
+        "contentType": "application/json",
+        "allowOrigin": "app://draggy",
+        "json": {
+          "error": {
+            "kind": "provider-rate-limited",
+            "status": 429,
+            "message": "Rate limit reached",
+            "providerMessage": "Rate limit reached",
+            "retryAfter": 0,
+            "provider": "Custom (OpenAI-compatible)"
+          }
+        },
+        "upstream": [
+          {
+            "url": "http://up.test/v1/chat/completions",
+            "headers": {
+              "content-type": "application/json",
+              "authorization": "Bearer sk-test"
+            },
+            "body": {
+              "model": "m",
+              "messages": [
+                {
+                  "role": "user",
+                  "content": "hi"
+                }
+              ],
+              "stream": false
+            }
+          }
+        ],
+        "accountCalls": []
+      }
+    },
+    {
       "name": "the non-streaming form answers 502 when the provider cannot be reached",
       "input": {
         "fn": "gatewayRoutes",

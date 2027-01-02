@@ -146,6 +146,12 @@ pub fn can_disable_thinking(model_id: &str) -> bool {
     !matches!(thinking_style(model_id), "adaptive-only" | "between-tools")
 }
 
+/// Whether an answer with thinking off starts at once, so a limit of a few tokens can hold it.
+pub fn answers_at_once(model_id: &str) -> bool {
+    // Later Sonnets refuse "between_tools" and always think.
+    can_disable_thinking(model_id) || model_id.to_lowercase().starts_with("claude-sonnet-5-5")
+}
+
 /// The request for one chat turn of the given model.
 pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> HttpRequest {
     let asked = output_limit(req);

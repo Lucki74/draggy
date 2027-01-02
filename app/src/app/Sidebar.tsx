@@ -117,6 +117,16 @@ function NavRow({
   );
 }
 
+/** A chat's name in its row. One that changes while the row is on screen fades in, in the same place. */
+function ChatTitle({ title }: { title: string }) {
+  const [first] = useState(title);
+  return (
+    <span key={title} className={`truncate flex-1 min-w-0 ${title === first ? "" : "step-fade"}`}>
+      {title}
+    </span>
+  );
+}
+
 // Session navigation sidebar hosting mode switcher, project/time grouping and settings.
 export function Sidebar({
   mode,
@@ -524,7 +534,7 @@ export function Sidebar({
                 <span className="w-2 h-2 rounded-full border border-text-secondary" />
               ) : null}
             </span>
-            <span className="truncate flex-1 min-w-0">{session.title || t("newDiscussion")}</span>
+            <ChatTitle title={session.title || t("newDiscussion")} />
           </button>
         )}
 

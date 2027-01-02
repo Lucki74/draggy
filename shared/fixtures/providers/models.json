@@ -46,7 +46,8 @@
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           },
           {
             "id": "gpt-5.5",
@@ -146,7 +147,8 @@
             "override": {
               "vision": false,
               "thinking": true
-            }
+            },
+            "answersAtOnce": true
           },
           {
             "id": "gpt-5.5",
@@ -293,7 +295,8 @@
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           },
           {
             "id": "b/seeing",
@@ -312,7 +315,8 @@
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           }
         ]
       }
@@ -1607,7 +1611,8 @@
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           },
           {
             "id": "claude-sonnet-5-6",
@@ -2094,6 +2099,767 @@
             "defaultEffort": null,
             "cloud": false,
             "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Anthropic: a chat's name is asked only of a model that answers before it thinks",
+      "input": {
+        "type": "anthropic",
+        "setKey": "sk",
+        "routes": {
+          "https://api.anthropic.com/v1/models?limit=1000": {
+            "body": {
+              "data": [
+                {
+                  "id": "claude-fable-5"
+                },
+                {
+                  "id": "claude-haiku-4-5"
+                },
+                {
+                  "id": "claude-haiku-5-5"
+                },
+                {
+                  "id": "claude-mythos-5"
+                },
+                {
+                  "id": "claude-opus-4-8"
+                },
+                {
+                  "id": "claude-opus-5"
+                },
+                {
+                  "id": "claude-opus-5-5"
+                },
+                {
+                  "id": "claude-opus-5-6"
+                },
+                {
+                  "id": "claude-sonnet-5"
+                },
+                {
+                  "id": "claude-sonnet-5-5"
+                },
+                {
+                  "id": "claude-sonnet-5-6"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "claude-fable-5",
+            "ref": "@anthropic/claude-fable-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-haiku-4-5",
+            "ref": "@anthropic/claude-haiku-4-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-haiku-5-5",
+            "ref": "@anthropic/claude-haiku-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-mythos-5",
+            "ref": "@anthropic/claude-mythos-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-opus-4-8",
+            "ref": "@anthropic/claude-opus-4-8",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-opus-5",
+            "ref": "@anthropic/claude-opus-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-opus-5-5",
+            "ref": "@anthropic/claude-opus-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-opus-5-6",
+            "ref": "@anthropic/claude-opus-5-6",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-sonnet-5",
+            "ref": "@anthropic/claude-sonnet-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-sonnet-5-5",
+            "ref": "@anthropic/claude-sonnet-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-sonnet-5-6",
+            "ref": "@anthropic/claude-sonnet-5-6",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Gemini: only a model whose thinking goes off, or nearly, answers at once; an unknown one counts as no",
+      "input": {
+        "type": "gemini",
+        "setKey": "sk",
+        "routes": {
+          "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000": {
+            "body": {
+              "models": [
+                {
+                  "name": "models/gemini-2.0-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-2.5-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-2.5-pro",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.1-flash-lite",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.1-pro-preview",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.6-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.8-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-4-neon",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-helium",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-next",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "gemini-2.0-flash",
+            "ref": "@gemini/gemini-2.0-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-2.5-flash",
+            "ref": "@gemini/gemini-2.5-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-2.5-pro",
+            "ref": "@gemini/gemini-2.5-pro",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-3.1-flash-lite",
+            "ref": "@gemini/gemini-3.1-flash-lite",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-3.1-pro-preview",
+            "ref": "@gemini/gemini-3.1-pro-preview",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-3.6-flash",
+            "ref": "@gemini/gemini-3.6-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-3.8-flash",
+            "ref": "@gemini/gemini-3.8-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-4-neon",
+            "ref": "@gemini/gemini-4-neon",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-helium",
+            "ref": "@gemini/gemini-helium",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-next",
+            "ref": "@gemini/gemini-next",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "OpenRouter: a model that can reason, or whose listing says nothing, does not answer at once",
+      "input": {
+        "type": "openrouter",
+        "setKey": "sk",
+        "routes": {
+          "https://openrouter.ai/api/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "anthropic/claude-sonnet-5.5",
+                  "supported_parameters": [
+                    "tools",
+                    "reasoning"
+                  ]
+                },
+                {
+                  "id": "meta-llama/llama-3.3-70b-instruct",
+                  "supported_parameters": [
+                    "tools"
+                  ]
+                },
+                {
+                  "id": "openai/gpt-4o",
+                  "supported_parameters": [
+                    "tools"
+                  ]
+                },
+                {
+                  "id": "openai/gpt-5.5",
+                  "supported_parameters": [
+                    "tools",
+                    "reasoning"
+                  ]
+                },
+                {
+                  "id": "says/nothing"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "anthropic/claude-sonnet-5.5",
+            "ref": "@openrouter/anthropic/claude-sonnet-5.5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "meta-llama/llama-3.3-70b-instruct",
+            "ref": "@openrouter/meta-llama/llama-3.3-70b-instruct",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "openai/gpt-4o",
+            "ref": "@openrouter/openai/gpt-4o",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "openai/gpt-5.5",
+            "ref": "@openrouter/openai/gpt-5.5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "says/nothing",
+            "ref": "@openrouter/says/nothing",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "xAI is not known to answer at once",
+      "input": {
+        "type": "xai",
+        "setKey": "sk",
+        "routes": {
+          "https://api.x.ai/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "grok-4.7"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "grok-4.7",
+            "ref": "@xai/grok-4.7",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
             "noise": false,
             "override": null
           }

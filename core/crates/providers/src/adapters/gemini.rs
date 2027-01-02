@@ -145,6 +145,24 @@ fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>>
     Some(config)
 }
 
+/// The models Google documents "minimal" as near-off for. Others refuse it or think first.
+const NEAR_OFF: [&str; 5] = [
+    "gemini-3-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-helium",
+];
+
+/// Whether an answer with thinking off starts at once, so a limit of a few tokens can hold it.
+pub fn answers_at_once(model_id: &str) -> bool {
+    let ModelOf { version, family } = model_of(model_id);
+    let id = model_id.strip_prefix("models/").unwrap_or(model_id);
+    version < 2.5
+        || (version < 3.0 && matches!(family, "flash" | "lite"))
+        || NEAR_OFF.iter().any(|known| id.starts_with(known))
+}
+
 /// The request for one chat turn of the given model. The model name goes into the path escaped.
 pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> HttpRequest {
     let model = model_id.strip_prefix("models/").unwrap_or(model_id);

@@ -150,7 +150,7 @@ import { describeEnded, inputFor, isHarmlessInput } from "../tools/tasks";
 import { cancelRun, completeRun, detachRun, gatherNudge, loopLimit, prepareWire, resumeRunSession, withoutFooter } from "../research/session";
 import { followUpInstruction, holdsFinishedRun } from "../research/command";
 import { toolGrammar } from "./toolGrammar";
-import { callsText, ContextOverflowError, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, windowFilled } from "./contextFit";
+import { callsText, ContextOverflowError, FALLBACK_CHARS_PER_TOKEN, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, windowFilled } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type { HookRunner } from "./hookRunner";
@@ -969,6 +969,80 @@ export async function measureTurn(
   } finally {
     stopWatching();
     options.signal.removeEventListener("abort", abort);
+  }
+}
+
+/** Designs whose template has the thinking switch behind the last message. In others it stands at the top of the prompt,
+ * and turning it for one question would make the engine read the whole chat twice. */
+const THINKING_SWITCH_LAST = /^qwen3/;
+
+/** One question at the end of the chat's own prompt: the engine keeps one, and after another it would read the chat again.
+ * `start` begins the reply, or a small model greets and calls tools. Null whenever asking would hold up a reply. */
+export async function askAtChatEnd(
+  input: TurnInput,
+  question: string,
+  start: string,
+  maxTokens: number,
+  signal: AbortSignal,
+): Promise<{ text: string; promptTokens: number; responseTokens: number; responseMs: number } | null> {
+  if (isRemote(input.model) || isAux(input.model) || llamaIsBusy()) return null;
+  const turn = await prepareTurn(input);
+  const design = turn.info?.architecture;
+  if (!design || turn.colibri || (turn.nativeThinking && !THINKING_SWITCH_LAST.test(design))) return null;
+  const definitions = turn.definitionsAfter([]);
+  const wire: WireMessage[] = [...turn.wire, { role: "user", content: question }, { role: "assistant", content: start }];
+  const chars = estimateChars(wire, turn.nativeTools ? JSON.stringify(definitions).length : 0);
+  const numCtx = peekContextSize(
+    input.model,
+    Math.ceil(chars / FALLBACK_CHARS_PER_TOKEN) + maxTokens,
+    turn.info?.contextLength ?? null,
+    input.settings.fixedContextSize ?? null,
+  );
+  if ((await isLoadedAt(input.model, numCtx)) !== true || signal.aborted || llamaIsBusy()) return null;
+
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener("abort", abort);
+  const stopWatching = onLlamaWork(() => {
+    if (llamaIsBusy()) controller.abort();
+  });
+  try {
+    const response = await loggedFetch(chatEndpoint(input.model), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: ggufModelName(input.model),
+        stream: false,
+        temperature: 0,
+        max_tokens: maxTokens,
+        messages: toLlamaMessages(wire, input.model),
+        cache_prompt: true,
+        stop: ['"', "\n"],
+        // A model cannot think in front of a reply that has begun.
+        ...(turn.canThink !== false ? { think: false, chat_template_kwargs: { enable_thinking: false } } : {}),
+        // The tools stay in the prompt, where the engine has read them, and none may be called.
+        ...(turn.nativeTools ? { tools: definitions, parallel_tool_calls: true, tool_choice: "none" } : {}),
+      }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const body = safeJsonParse<{
+      choices?: { message?: { content?: string | null; tool_calls?: unknown[] } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      timings?: { predicted_ms?: number };
+    }>(await response.text());
+    const reply = body?.choices?.[0]?.message;
+    const text = reply?.content ?? "";
+    return {
+      // A reply that calls a tool is no answer to the question, and nothing here runs one.
+      text: reply?.tool_calls?.length ? "" : text.startsWith(start) ? text.slice(start.length) : text,
+      promptTokens: Number(body?.usage?.prompt_tokens) || 0,
+      responseTokens: Number(body?.usage?.completion_tokens) || 0,
+      responseMs: Number(body?.timings?.predicted_ms) || 0,
+    };
+  } finally {
+    stopWatching();
+    signal.removeEventListener("abort", abort);
   }
 }
 

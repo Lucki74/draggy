@@ -1010,6 +1010,16 @@ fn a_server_that_refuses_the_thinking_switch_is_asked_once_more_without_it() {
 }
 
 #[test]
+fn a_request_for_one_try_is_not_worded_anew_after_a_refusal() {
+    let (registry, id) = enabled("vllm");
+    let net = MistralTokenizer::default();
+    let once = json!({ "draggy_once": true, "chat_template_kwargs": { "enable_thinking": false } });
+    let (reply, learned) = ask(&registry, &net, &format!("@{id}/mistral-5-nano"), 0, once);
+    assert!(reply.contains("error"), "{reply}");
+    assert_eq!((net.sent.borrow().len(), learned.len()), (1, 0));
+}
+
+#[test]
 fn a_server_draggy_does_not_know_gets_no_thinking_switch() {
     let (registry, id) = enabled_at("custom", Some("https://models.example/v1"));
     let net = MistralTokenizer::default();

@@ -1183,6 +1183,8 @@ export interface MetricRow {
   priceUpdatedAt?: string | null;
   /** The user stopped the turn: it counts toward spend and the budget, never toward speed. */
   aborted?: boolean;
+  /** Not a reply but a request beside one, such as the one for a chat's name: tokens and spend count, nothing else. */
+  background?: boolean;
 }
 
 export type GitChangeKind =
@@ -1958,6 +1960,8 @@ export interface ProviderModel {
   /** Its provider takes tools from it only with thinking off, so a turn with tools does not think. */
   toolsStopThinking?: boolean;
   override: Partial<Record<ProviderCapability, boolean>> | null;
+  /** Known to answer without thinking first, so a limit of a few tokens holds an answer. Missing means no. */
+  answersAtOnce?: boolean;
 }
 
 export interface DiscoveredServer {
@@ -2370,6 +2374,8 @@ export interface AppSettings {
   knowsAuto?: boolean;
   /** Where a new chat's thinking level starts: the default level, or where the last chat was left. */
   newChatStart: "defaults" | "last";
+  /** Asks the model for a short name after a chat's first answer. */
+  nameChats: boolean;
   /** Lets Chat use Max, the slowest level. Code always may. */
   allowMaxInChat: boolean;
   /** Lets a slow model (under 3 tokens per second) think; off by default because thinking multiplies the wait. */

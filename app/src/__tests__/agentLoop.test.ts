@@ -80,6 +80,7 @@ const SETTINGS = {
   textSize: 13,
   language: "en",
   modelName: MODEL,
+  nameChats: false,
   customInstructions: [],
   effort: "medium",
   defaultEffort: "medium",
