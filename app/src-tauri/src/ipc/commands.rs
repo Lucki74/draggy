@@ -198,6 +198,8 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     let run_id = text(args.get(1));
     let command = text(args.get(2));
     let options = args.get(3);
+    // Before the first wait, since Stop can be pressed during it.
+    let elevated = flag(options, "elevated").then(|| elevate::Listed::new(&run_id));
 
     let chat_id = opt_text(options, "chatId")
         .or_else(|| (!workspace.is_empty()).then(|| workspace.clone()))
@@ -209,9 +211,9 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
         };
 
     let look = Look::start(&root, &workspace, from_chat.then_some(chat_id.as_str()));
-    if flag(options, "elevated") && !from_chat {
+    if let Some(listed) = elevated.filter(|_| !from_chat) {
         let timeout = option(options, "timeoutMs").and_then(Value::as_f64);
-        let result = elevate::run_elevated(&app, &run_id, &command, &root, timeout).await;
+        let result = elevate::run_elevated(&app, listed, &command, &root, timeout).await;
         if let Some(chunk) = result["output"].as_str().filter(|chunk| !chunk.is_empty()) {
             emit(
                 &app,

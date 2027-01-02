@@ -38,6 +38,7 @@ pub(crate) fn ended(app: &AppHandle, reason: &str, reloadable: bool) {
     }
     // The turn that ran them died with the page; detached tasks are not in this list and keep going.
     crate::terminals::commands::stop_all();
+    crate::terminals::elevate::stop_all();
     crate::terminals::vm::cancel_all();
     match app.get_webview_window("main") {
         Some(window) if reload => {

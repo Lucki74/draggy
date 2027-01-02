@@ -144,8 +144,8 @@ impl AppRunner {
     async fn start(&self, root: PathBuf, request: CommandRequest, live: Live) -> Value {
         if self.elevated {
             let (command, timeout) = (&request.command, request.timeout_ms);
-            let result =
-                elevate::run_elevated(&self.app, &live.run_id, command, &root, timeout).await;
+            let listed = elevate::Listed::new(&live.run_id);
+            let result = elevate::run_elevated(&self.app, listed, command, &root, timeout).await;
             // The window gets an elevated command's output in one piece, when it ends.
             if let Some(chunk) = result["output"].as_str().filter(|chunk| !chunk.is_empty()) {
                 (live.output)(chunk);

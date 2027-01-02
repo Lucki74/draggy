@@ -34,6 +34,9 @@ pub const DECLINED: i64 = 1223;
 /// The runs a stop can reach, by the id of their row.
 static RUNNING: LazyLock<Mutex<HashMap<String, CancelToken>>> = LazyLock::new(Mutex::default);
 
+/// Held while a dialog is open, so that no second one opens over it just as the user presses Run.
+static ASKING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(tokio::sync::Mutex::default);
+
 /// How the elevated run ended.
 #[cfg_attr(not(windows), allow(dead_code))]
 enum Ended {
@@ -58,14 +61,27 @@ pub fn cancel(run_id: &str) -> bool {
     running.get(run_id).map(CancelToken::cancel).is_some()
 }
 
-/// Takes a run off the list however it ends.
-struct Listed(String);
+/// Stops every run that can be stopped, and closes their dialogs, when the page that asked for them is gone.
+pub fn stop_all() {
+    let running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    running.values().for_each(CancelToken::cancel);
+}
+
+/// A run that a stop can reach, until this is dropped. Made before anything is waited for, so that no stop is missed.
+pub struct Listed {
+    run_id: String,
+    cancel: CancelToken,
+}
 
 impl Listed {
-    fn new(run_id: &str, cancel: &CancelToken) -> Self {
+    pub fn new(run_id: &str) -> Self {
+        let cancel = CancelToken::new();
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         running.insert(run_id.to_owned(), cancel.clone());
-        Self(run_id.to_owned())
+        Self {
+            run_id: run_id.to_owned(),
+            cancel,
+        }
     }
 }
 
@@ -77,7 +93,7 @@ fn stoppable(listed: Listed) -> Option<Listed> {
 impl Drop for Listed {
     fn drop(&mut self) {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-        running.remove(&self.0);
+        running.remove(&self.run_id);
     }
 }
 
@@ -183,12 +199,17 @@ fn open(
     });
 }
 
-/// The answer, or no once the run is stopped: a later Run then has nobody to tell. No answer at all is a no.
-async fn agreed(answered: oneshot::Receiver<bool>, cancel: &CancelToken) -> bool {
+/// The answer to the dialog that `ask` opens once no other is open, or no once the run is stopped: a later Run then has
+/// nobody to tell. No answer at all is a no.
+async fn agreed(ask: impl FnOnce() -> oneshot::Receiver<bool>, cancel: &CancelToken) -> bool {
+    let answered = async {
+        let _only = ASKING.lock().await;
+        ask().await.unwrap_or(false)
+    };
     tokio::select! {
         biased;
         () = cancel.cancelled() => false,
-        answer = answered => answer.unwrap_or(false),
+        yes = answered => yes,
     }
 }
 
@@ -350,10 +371,10 @@ fn fingerprint(text: &str) -> Value {
 }
 
 /// Runs `command` in `cwd` as administrator, once the user has seen it and agreed. Resolves with the same shape the
-/// renderer reads for a foreground run. `run_id` names it for `cancel`.
+/// renderer reads for a foreground run. `listed` is its place on the list for `cancel`.
 pub async fn run_elevated(
     app: &AppHandle,
-    run_id: &str,
+    listed: Listed,
     command: &str,
     cwd: &Path,
     timeout_ms: Option<f64>,
@@ -392,9 +413,8 @@ pub async fn run_elevated(
         Ok(shown) => shown,
         Err(error) => return refused(&error.to_string()),
     };
-    let cancel = CancelToken::new();
-    let listed = Listed::new(run_id, &cancel);
-    let agreed = agreed(ask(app, &shown), &cancel).await;
+    let cancel = listed.cancel.clone();
+    let agreed = agreed(|| ask(app, &shown), &cancel).await;
     let _listed = stoppable(listed);
     let started = Instant::now();
     let ran = if cancel.is_cancelled() {
@@ -469,17 +489,60 @@ fn without_result(ended: &Ended) -> Option<Value> {
 mod tests {
     use super::*;
 
+    /// The list and the turn to ask are the app's own, so the tests that use them take turns.
+    static TURN: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(tokio::sync::Mutex::default);
+
     #[tokio::test]
     async fn a_stop_does_not_wait_for_the_dialog_and_a_late_run_starts_nothing() {
+        let _turn = TURN.lock().await;
         let cancel = CancelToken::new();
         let (dialog, answered) = oneshot::channel();
-        cancel.cancel();
-        assert!(!agreed(answered, &cancel).await);
+        let stop = async {
+            tokio::task::yield_now().await;
+            cancel.cancel();
+        };
+        let (yes, ()) = tokio::join!(agreed(|| answered, &cancel), stop);
+        assert!(!yes);
         assert_eq!(dialog.send(true), Err(true));
     }
 
     #[tokio::test]
+    async fn a_run_stopped_before_its_dialog_never_opens_one() {
+        let _turn = TURN.lock().await;
+        let listed = Listed::new("chat-admin-0");
+        assert!(cancel("chat-admin-0"));
+        assert!(!agreed(|| unreachable!("it asked"), &listed.cancel).await);
+    }
+
+    #[tokio::test]
+    async fn a_second_dialog_waits_until_the_first_is_answered() {
+        let _turn = TURN.lock().await;
+        let cancel = CancelToken::new();
+        let opened = std::cell::Cell::new(false);
+        let (first, first_answer) = oneshot::channel();
+        let (second, second_answer) = oneshot::channel();
+        let ask_second = || {
+            opened.set(true);
+            second_answer
+        };
+        let user = async {
+            tokio::task::yield_now().await;
+            assert!(!opened.get());
+            first.send(false).expect("still asked");
+            second.send(true).expect("still waits");
+        };
+        let answers = tokio::join!(
+            agreed(|| first_answer, &cancel),
+            agreed(ask_second, &cancel),
+            user
+        );
+        assert_eq!(answers, (false, true, ()));
+        assert!(opened.get());
+    }
+
+    #[tokio::test]
     async fn only_a_yes_in_the_dialog_is_a_yes() {
+        let _turn = TURN.lock().await;
         let cancel = CancelToken::new();
         for (answer, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
             let (dialog, answered) = oneshot::channel();
@@ -488,7 +551,7 @@ mod tests {
             } else {
                 drop(dialog);
             }
-            assert_eq!(agreed(answered, &cancel).await, expected);
+            assert_eq!(agreed(|| answered, &cancel).await, expected);
         }
     }
 
@@ -525,21 +588,31 @@ mod tests {
 
     #[test]
     fn a_stop_says_yes_only_where_it_can_end_the_run() {
-        let token = CancelToken::new();
-        let _listed = stoppable(Listed::new("chat-admin-3", &token));
+        let _turn = TURN.blocking_lock();
+        let listed = Listed::new("chat-admin-3");
+        let token = listed.cancel.clone();
+        let _listed = stoppable(listed);
         assert_eq!(cancel("chat-admin-3"), cfg!(unix));
         assert_eq!(token.is_cancelled(), cfg!(unix));
     }
 
     #[test]
     fn a_stop_reaches_only_a_run_that_is_listed() {
-        let token = CancelToken::new();
-        let listed = Listed::new("chat-admin-1", &token);
+        let _turn = TURN.blocking_lock();
+        let listed = Listed::new("chat-admin-1");
         assert!(!cancel("chat-admin-2"));
-        assert!(!token.is_cancelled());
+        assert!(!listed.cancel.is_cancelled());
         assert!(cancel("chat-admin-1"));
-        assert!(token.is_cancelled());
+        assert!(listed.cancel.is_cancelled());
         drop(listed);
         assert!(!cancel("chat-admin-1"));
+    }
+
+    #[test]
+    fn every_run_stops_with_the_page_that_asked_for_it() {
+        let _turn = TURN.blocking_lock();
+        let runs = ["chat-admin-4", "chat-admin-5"].map(Listed::new);
+        stop_all();
+        assert!(runs.iter().all(|run| run.cancel.is_cancelled()));
     }
 }
