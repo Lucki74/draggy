@@ -19,6 +19,8 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "The project this task came from is gone.": "backendTaskParentGone",
   "An index run is already in progress.": "backendIndexBusy",
   "That folder no longer exists.": "backendFolderGone",
+  "That folder can't be read, or its drive isn't connected. What was already indexed from it is kept.":
+    "backendFolderNotRead",
   "Those settings could not be read.": "backendStackUnreadable",
   "Embedding stopped: {message}": "backendIndexStopped",
   "The AI engine is not installed yet.": "backendEngineMissing",

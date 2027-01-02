@@ -94,7 +94,7 @@ impl Jobs {
     /// Claims the hash for a new job, or returns the one already running. A failed job may be retried.
     fn begin(&self, hash: &str) -> Result<CancelToken, Status> {
         let mut map = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(existing @ (Status::Running { .. } | Status::Ready)) = map.get(hash) {
+        if let Some(existing @ Status::Running { .. }) = map.get(hash) {
             return Err(existing.clone());
         }
         let cancel = CancelToken::new();
@@ -115,11 +115,14 @@ impl Jobs {
         }
     }
 
+    /// A finished index is not remembered here: the stored one answers, and it goes when the video does.
     fn finish(&self, hash: &str, status: Status) {
-        self.status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(hash.to_owned(), status);
+        let mut map = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(status, Status::Ready) {
+            map.remove(hash);
+        } else {
+            map.insert(hash.to_owned(), status);
+        }
     }
 
     /// Stops a running job. The job itself records the cancelled failure when ffmpeg is gone.
@@ -805,7 +808,25 @@ mod tests {
         assert!(!jobs.cancel(HASH));
         assert!(jobs.begin(HASH).is_ok());
         jobs.finish(HASH, Status::Ready);
-        assert!(matches!(jobs.begin(HASH), Err(Status::Ready)));
+        assert!(jobs.get(HASH).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_video_whose_index_was_removed_is_not_called_ready() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        storage
+            .put_video_index(HASH, i64::from(INDEX_VERSION), "{}")
+            .expect("index");
+        jobs().begin(HASH).expect("starts");
+        jobs().finish(HASH, Status::Ready);
+        assert!(matches!(status_of(&storage, HASH).await, Status::Ready));
+
+        // A row of another version stands for one that is gone: neither may be called ready.
+        storage.put_video_index(HASH, 0, "{}").expect("old index");
+        let status = status_json(&status_of(&storage, HASH).await, HASH);
+        assert_eq!(status["status"], "pending");
+        assert!(jobs().begin(HASH).is_ok());
     }
 
     #[test]

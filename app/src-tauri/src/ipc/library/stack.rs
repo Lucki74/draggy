@@ -235,7 +235,7 @@ pub(super) async fn rebuild(
         if last["success"] != json!(true)
             && last
                 .get("error")
-                .is_some_and(|error| error != super::FOLDER_GONE)
+                .is_some_and(|e| e != super::FOLDER_GONE && e != super::FOLDER_NOT_READ)
         {
             return Ok(last);
         }

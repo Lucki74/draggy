@@ -25,13 +25,14 @@ use crate::AppState;
 use crate::engines::embed_server;
 use crate::engines::{Engines, host_platform};
 use chunk::{CANDIDATE_DEPTH, Chunk, fuse, normalise, rank_chunks};
-use scan::FileInfo;
+use scan::{FileInfo, Walked};
 pub(super) use store::DEFAULT_EMBED_MODEL;
 use store::{DEFAULT_WORKSPACE, FileRow, Hit, MAX_INDEXED_CHUNKS, Store};
 
 const EMBED_BATCH: usize = 16;
 const NOT_AVAILABLE: &str = "embedding model not available";
 const FOLDER_GONE: &str = "That folder no longer exists.";
+const FOLDER_NOT_READ: &str = "That folder can't be read, or its drive isn't connected. What was already indexed from it is kept.";
 
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -317,8 +318,7 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": NOT_AVAILABLE }));
     }
 
-    let meta_model = model.clone();
-    if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
+    if let Err(error) = keep_model(&dir, &model, false).await {
         return Ok(failure(error));
     }
     if let Some(store) = &stack.external
@@ -331,6 +331,11 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Ok(value) => value,
         Err(error) => return Ok(failure(error)),
     };
+    if outcome["success"] == json!(true)
+        && let Err(error) = keep_model(&dir, &model, true).await
+    {
+        return Ok(failure(error));
+    }
     // Folders another model indexed would drop out of the search by meaning, so they follow this one.
     let key = stack.key();
     if outcome["success"] == json!(true)
@@ -347,6 +352,18 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         }
     }
     Ok(outcome)
+}
+
+/// Names the model that searches embed with. A run that did not work leaves the one that indexed the rest.
+async fn keep_model(dir: &Path, model: &str, worked: bool) -> Result<(), String> {
+    let model = model.to_owned();
+    db(dir, move |s| {
+        if worked || s.meta("embed_model")?.is_none() {
+            s.set_meta("embed_model", &model)?;
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// An external collection takes vectors of one size, so it starts over before a new model's first file goes in.
@@ -397,9 +414,13 @@ async fn index_folder(
         return Ok(json!({ "success": false, "error": FOLDER_GONE }));
     }
     let walk_root = root.clone();
-    let files: Vec<FileInfo> = blocking(move || scan::walk(&walk_root))
+    let walked = blocking(move || scan::walk(&walk_root))
         .await
         .map_err(text)?;
+    if !forget_gone_files(dir, stack.external.as_ref(), source_id, &root, &walked).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_NOT_READ }));
+    }
+    let files = walked.files;
     let total = files.len();
     let outcome = index_files(
         dir,
@@ -422,9 +443,39 @@ async fn index_folder(
     Ok(outcome)
 }
 
+/// Drops the rows of files that are gone from disk. False, and nothing dropped, when the folder can't be read or is
+/// as empty as the place of a drive that is not connected.
+async fn forget_gone_files(
+    dir: &Path,
+    external: Option<&VectorStore>,
+    source_id: i64,
+    root: &Path,
+    walked: &Walked,
+) -> Result<bool, String> {
+    let existing = db(dir, move |s| s.existing_files(source_id)).await?;
+    if walked.unread.iter().any(|unread| unread == root) || (walked.bare && !existing.is_empty()) {
+        return Ok(false);
+    }
+    // Compared as the text the rows hold, which a name that is not UTF-8 does not survive unchanged.
+    let stored = |path: &Path| PathBuf::from(path.to_string_lossy().into_owned());
+    let on_disk: HashSet<PathBuf> = walked.files.iter().map(|file| stored(&file.path)).collect();
+    let unread: Vec<PathBuf> = walked.unread.iter().map(|path| stored(path)).collect();
+    for (path, row) in &existing {
+        let path = Path::new(path);
+        if on_disk.contains(path) || unread.iter().any(|unread| path.starts_with(unread)) {
+            continue;
+        }
+        let id = row.id;
+        if let Some(store) = external {
+            store.delete_file(id).await?;
+        }
+        db(dir, move |s| s.drop_file(id)).await?;
+    }
+    Ok(true)
+}
+
 /// Indexes a source's files: unchanged ones keep their rows, and once the library holds `ceiling` passages no new
-/// ones are embedded. Only files gone from disk lose their rows. Stops early when embedding keeps failing, or when
-/// the source was removed meanwhile.
+/// ones are embedded. Stops early when embedding keeps failing, or when the source was removed meanwhile.
 #[allow(clippy::too_many_arguments)]
 async fn index_files<E: Embedder>(
     dir: &Path,
@@ -438,21 +489,6 @@ async fn index_files<E: Embedder>(
 ) -> Result<Value, String> {
     let mut existing: HashMap<String, FileRow> =
         db(dir, move |s| s.existing_files(source_id)).await?;
-    let on_disk: HashSet<String> = files
-        .iter()
-        .map(|file| file.path.to_string_lossy().into_owned())
-        .collect();
-    let gone: Vec<i64> = existing
-        .iter()
-        .filter(|(path, _)| !on_disk.contains(*path))
-        .map(|(_, row)| row.id)
-        .collect();
-    for id in gone {
-        if let Some(store) = external {
-            store.delete_file(id).await?;
-        }
-        db(dir, move |s| s.drop_file(id)).await?;
-    }
 
     let (mut indexed, mut skipped, mut failed, mut chunks) = (0_u64, 0_u64, 0_u64, 0_i64);
     let mut full = false;
