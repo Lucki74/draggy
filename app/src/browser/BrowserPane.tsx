@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import BrowserBar from "../BrowserBar";
 import { EMPTY_BROWSER_STATE, type BrowserState } from "./browserState";
 import BrowserTabStrip from "./BrowserTabStrip";
+import { loadFaultText } from "./loadFault";
 import AgentControlBar from "./AgentControlBar";
 import AgentFooter from "./AgentFooter";
 import AgentSetupCard, { AgentBrowserUnavailableCard } from "./AgentSetupCard";
@@ -161,8 +162,6 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
     void pane?.tabs("select", { index });
   };
 
-  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-
   return (
     <div
       className="flex h-full flex-col bg-surface-canvas"
@@ -222,8 +221,8 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
         {!showAgent && !showSetup && hasPage && page.error && (
           <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <Icon name="warning" size={20} className="text-text-tertiary" />
-            <p className="max-w-72 text-[0.8125rem] leading-5 text-text-secondary">
-              {offline ? t("browserOffline") : t("browserLoadFailed")}
+            <p className="max-w-72 text-[0.8125rem] leading-5 wrap-anywhere text-text-secondary">
+              {loadFaultText(t, page.error, page.url)}
             </p>
             <button
               type="button"

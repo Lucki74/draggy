@@ -20,11 +20,13 @@ pub mod filter_lists;
 pub mod guard;
 pub mod input_watch;
 pub mod keys;
+#[cfg(target_os = "linux")]
+pub mod load_errors;
 #[cfg(target_os = "macos")]
 pub mod load_watch;
 pub mod observe;
 pub mod overlay;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(not(windows), test))]
 pub mod page_load;
 pub mod pages;
 pub mod pane;

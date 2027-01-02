@@ -1,5 +1,43 @@
-//! Where a pane tab's page load stands on macOS, pieced together from what WebKit reports. On Windows the page itself
-//! is asked through the DevTools Protocol.
+//! Where a pane tab's page load stands on macOS and Linux, pieced together from what WebKit reports. On Windows the
+//! page itself is asked through the DevTools Protocol.
+
+/// Why a page could not be loaded, as far as WebKit can tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    NotFound,
+    Refused,
+    Offline,
+    TimedOut,
+    Certificate,
+    Other,
+}
+
+impl Fault {
+    /// The name the pane knows it by.
+    pub fn code(self) -> &'static str {
+        match self {
+            Fault::NotFound => "notFound",
+            Fault::Refused => "refused",
+            Fault::Offline => "offline",
+            Fault::TimedOut => "timedOut",
+            Fault::Certificate => "certificate",
+            Fault::Other => "failed",
+        }
+    }
+
+    /// From a code of Apple's NSURLErrorDomain.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn of_url_error(code: isize) -> Self {
+        match code {
+            -1003 | -1006 => Fault::NotFound,
+            -1004 => Fault::Refused,
+            -1009 => Fault::Offline,
+            -1001 => Fault::TimedOut,
+            -1206..=-1200 => Fault::Certificate,
+            _ => Fault::Other,
+        }
+    }
+}
 
 /// One thing WebKit reported about a tab's page. `request` is the number `PageLoad::ask` gave the load, if it was asked
 /// for rather than begun by a page.
@@ -29,7 +67,7 @@ pub enum LoadStep {
     Failed {
         request: Option<u64>,
         url: String,
-        reason: String,
+        fault: Fault,
     },
 }
 
@@ -42,7 +80,7 @@ enum Request {
     /// WebKit has not begun to load it.
     Waiting,
     Begun,
-    Failed(String),
+    Failed(Fault),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,7 +151,7 @@ impl PageLoad {
             LoadStep::Failed {
                 request,
                 url,
-                reason,
+                fault,
             } => {
                 self.under_way = false;
                 if self.is_pending() && request != Some(self.requests) {
@@ -122,7 +160,7 @@ impl PageLoad {
                 if !url.is_empty() {
                     self.asked = url;
                 }
-                self.request = Request::Failed(reason);
+                self.request = Request::Failed(fault);
             }
         }
     }
@@ -145,9 +183,9 @@ impl PageLoad {
         self.under_way || self.is_pending()
     }
 
-    pub fn failure(&self) -> Option<&str> {
-        match &self.request {
-            Request::Failed(reason) => Some(reason),
+    pub fn failure(&self) -> Option<&'static str> {
+        match self.request {
+            Request::Failed(fault) => Some(fault.code()),
             _ => None,
         }
     }
@@ -212,7 +250,7 @@ mod tests {
         LoadStep::Failed {
             request: request.into(),
             url: url.to_owned(),
-            reason: "no server".to_owned(),
+            fault: Fault::Refused,
         }
     }
 
@@ -229,6 +267,22 @@ mod tests {
     fn state(load: &PageLoad) -> (bool, &str, Option<&str>) {
         // WebKit's own answer is used only for a page that is there.
         (load.loading(), load.address("current"), load.failure())
+    }
+
+    #[test]
+    fn apples_codes_say_what_happened() {
+        for (code, expected) in [
+            (-1003, Fault::NotFound),
+            (-1004, Fault::Refused),
+            (-1009, Fault::Offline),
+            (-1001, Fault::TimedOut),
+            (-1200, Fault::Certificate),
+            (-1202, Fault::Certificate),
+            (-1206, Fault::Certificate),
+            (-1002, Fault::Other),
+        ] {
+            assert_eq!(Fault::of_url_error(code), expected, "{code}");
+        }
     }
 
     #[test]
@@ -255,7 +309,7 @@ mod tests {
         load.step(started(request, BLANK));
         load.step(failed(request, ""));
         // WebKit does not always say which address failed.
-        assert_eq!(state(&load), (false, NEW, Some("no server")));
+        assert_eq!(state(&load), (false, NEW, Some("refused")));
     }
 
     #[test]
@@ -263,7 +317,7 @@ mod tests {
         let mut load = on_a_page();
         load.step(started(None, OLD));
         load.step(failed(None, NEW));
-        assert_eq!(state(&load), (false, NEW, Some("no server")));
+        assert_eq!(state(&load), (false, NEW, Some("refused")));
         assert_eq!(load.missing_address(), Some(NEW));
     }
 

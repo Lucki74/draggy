@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import BrowserPane from "../browser/BrowserPane";
 import { registerOverlay } from "../ui/overlays";
 import { translations } from "../translations";
@@ -222,6 +222,33 @@ describe("BrowserPane", () => {
     await act(async () => screen.getByRole("button", { name: t("browserRetry") }).click());
     expect(draggy.browserBar.action).toHaveBeenCalledWith("navigate", PAGE.url);
     expect(browserNavigate).not.toHaveBeenCalled();
+  });
+
+  it("shows the padlock only beside a page that is there", () => {
+    const { container } = render(<BrowserPane t={t} />);
+    act(() => pushState({ ...PAGE, url: "https://nowhere.example/" }));
+    expect(container.querySelector("form svg.text-ok")).not.toBeNull();
+    act(() => pushState({ ...PAGE, url: "https://nowhere.example/", error: "certificate" }));
+    expect(container.querySelector("form svg.text-ok")).toBeNull();
+  });
+
+  it("keeps the address of a page that failed and says in one sentence what happened", () => {
+    render(<BrowserPane t={t} />);
+    const said = (error: string, url = "https://nowhere.example/a?b=1") => {
+      act(() => pushState({ ...PAGE, url, error }));
+      return within(screen.getByRole("alert")).getByText(/\w/, { selector: "p" }).textContent;
+    };
+    expect(said("notFound")).toBe("No website was found at nowhere.example. Check the address.");
+    expect(screen.queryByDisplayValue("https://nowhere.example/a?b=1")).not.toBeNull();
+    expect(said("refused", "http://localhost:81/")).toBe("Nothing answers at localhost:81. The server may be switched off.");
+    expect(said("certificate")).toContain("The certificate of nowhere.example can't be trusted");
+    expect(said("timedOut")).toBe("nowhere.example took too long to answer.");
+    expect(said("failed")).toBe(t("browserLoadFailed"));
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    expect(said("notFound")).toBe(t("browserOffline"));
+    expect(said("refused", "http://localhost:81/")).toContain("Nothing answers at localhost:81");
+    expect(said("failed", "http://localhost:25/")).toBe(t("browserLoadFailed"));
   });
 
   it("stays put for a layer somewhere else in the window", () => {
