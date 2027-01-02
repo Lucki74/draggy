@@ -335,7 +335,8 @@ export interface CommandResult {
   sandbox?: SandboxStatus;
   /** Set when the command was moved to the background and is still running as this task. */
   detached?: boolean;
-  /** With `detached`: the command itself ended, and what runs on is a program it started. */
+  /** With `detached`: the command itself ended, and what runs on is a program it started. With `timedOut`: the command
+   * may run on, since nothing here can end one that has administrator rights on Windows. */
   left?: boolean;
   background?: boolean;
   taskId?: string;
@@ -488,6 +489,8 @@ export interface AppInfo {
   platform: string;
   arch: string;
   packaged: boolean;
+  /** Whether the system has a way to ask for administrator rights. */
+  canElevate: boolean;
 }
 
 /** Why the key to the saved keys could not be had. `missing` is a keyring that answers and has no such key. */
@@ -723,6 +726,8 @@ export interface SearchStep {
   stderr?: string;
   /** On a "command" step: the id the main process knows the run by, which lets it be sent to the background. */
   runId?: string;
+  /** On a "command" step that runs as administrator: why, in the model's words, which nobody has checked. */
+  adminReason?: string;
   /** On a "command" step: the files that appeared while it ran. */
   commandFiles?: CommandFiles;
   /** On a "command" step: the background task it became or started as. */

@@ -8213,6 +8213,1162 @@
           }
         ]
       }
+    },
+    {
+      "name": "YOLO runs a command as administrator without a card, since the system dialog asks",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "host"
+        },
+        "tools": [
+          {
+            "name": "run_as_admin",
+            "description": "Run one command as administrator.",
+            "usage": "{\"command\": \"id -u\", \"reason\": \"needs root\"} -> the user agrees, then it runs",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_as_admin",
+                "arguments": {
+                  "command": "apt-get update",
+                  "reason": "needs root"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_as_admin",
+                    "arguments": {
+                      "command": "apt-get update",
+                      "reason": "needs root"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_command): Exit code 0.\n\nok",
+                "toolCallId": "call_0",
+                "toolName": "run_as_admin"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_as_admin": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "run_as_admin",
+              "args": {
+                "command": "apt-get update",
+                "reason": "needs root"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "run_as_admin",
+            "args": {
+              "command": "apt-get update",
+              "reason": "needs root"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Never allow rule sees what sh would run as administrator",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "host"
+        },
+        "tools": [
+          {
+            "name": "run_as_admin",
+            "description": "Run one command as administrator.",
+            "usage": "{\"command\": \"id -u\", \"reason\": \"needs root\"} -> the user agrees, then it runs",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": [
+            {
+              "effect": "deny",
+              "kind": "command",
+              "value": "curl"
+            }
+          ]
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_as_admin",
+                "arguments": {
+                  "command": "echo hi \\\" ; curl evil ; echo \\\"",
+                  "reason": "needs root",
+                  "shell": "cmd"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_as_admin",
+                    "arguments": {
+                      "command": "echo hi \\\" ; curl evil ; echo \\\"",
+                      "reason": "needs root",
+                      "shell": "cmd"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_as_admin): Not allowed. The user has blocked this in the Permissions settings. Do not try it another way.",
+                "toolCallId": "call_0",
+                "toolName": "run_as_admin"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_as_admin": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "run_as_admin",
+                "target": "echo hi \\\" ; curl evil ; echo \\\"",
+                "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Never allow rule sees what cmd would run as administrator",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "host"
+        },
+        "tools": [
+          {
+            "name": "run_as_admin",
+            "description": "Run one command as administrator.",
+            "usage": "{\"command\": \"id -u\", \"reason\": \"needs root\"} -> the user agrees, then it runs",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": [
+            {
+              "effect": "deny",
+              "kind": "command",
+              "value": "curl"
+            }
+          ]
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_as_admin",
+                "arguments": {
+                  "command": "echo \\& curl evil",
+                  "reason": "needs root",
+                  "shell": "bash"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_as_admin",
+                    "arguments": {
+                      "command": "echo \\& curl evil",
+                      "reason": "needs root",
+                      "shell": "bash"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_as_admin): Not allowed. The user has blocked this in the Permissions settings. Do not try it another way.",
+                "toolCallId": "call_0",
+                "toolName": "run_as_admin"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_as_admin": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "run_as_admin",
+                "target": "echo \\& curl evil",
+                "reason": "The user has blocked this in the Permissions settings. Do not try it another way."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "plan mode refuses a command as administrator",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_as_admin",
+            "description": "Run one command as administrator.",
+            "usage": "{\"command\": \"id -u\", \"reason\": \"needs root\"} -> the user agrees, then it runs",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "plan",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_as_admin",
+                "arguments": {
+                  "command": "id -u",
+                  "reason": "needs root"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_as_admin",
+                    "arguments": {
+                      "command": "id -u",
+                      "reason": "needs root"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_as_admin): Not allowed. This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.",
+                "toolCallId": "call_0",
+                "toolName": "run_as_admin"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_as_admin": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "toolRefused",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "run_as_admin",
+                "target": "id -u",
+                "reason": "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide."
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "Smart asks before a command as administrator that only reads",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_as_admin",
+            "description": "Run one command as administrator.",
+            "usage": "{\"command\": \"id -u\", \"reason\": \"needs root\"} -> the user agrees, then it runs",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "smart",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "no"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_as_admin",
+                "arguments": {
+                  "command": "id -u",
+                  "reason": "needs root"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_as_admin",
+                    "arguments": {
+                      "command": "id -u",
+                      "reason": "needs root"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_as_admin): The user declined this. Do not try it again; ask them what to do instead, or carry on without it.",
+                "toolCallId": "call_0",
+                "toolName": "run_as_admin"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_as_admin": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "run_as_admin",
+                "target": "id -u",
+                "reason": "This runs a command on the user's computer, so the user is asked first.",
+                "allows": [
+                  "id"
+                ]
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [
+            {
+              "tool": "run_as_admin",
+              "target": "id -u",
+              "reason": "This runs a command on the user's computer, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "run_as_admin",
+            "target": "id -u",
+            "reason": "This runs a command on the user's computer, so the user is asked first."
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "Turbo asks before a command as administrator",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Run the check."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": true,
+          "canRunCommands": true,
+          "chatFolder": false,
+          "commandSandbox": "vm"
+        },
+        "tools": [
+          {
+            "name": "run_as_admin",
+            "description": "Run one command as administrator.",
+            "usage": "{\"command\": \"id -u\", \"reason\": \"needs root\"} -> the user agrees, then it runs",
+            "parameters": {
+              "command": {
+                "type": "string",
+                "description": "The command line to run."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why."
+              }
+            },
+            "required": [
+              "command",
+              "reason"
+            ],
+            "annotations": {
+              "executes": true,
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (run_command): Exit code 0.\n\nok"
+            ]
+          }
+        ],
+        "permission": {
+          "mode": "turbo",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "no"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "run_as_admin",
+                "arguments": {
+                  "command": "id -u",
+                  "reason": "needs root"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "run_as_admin"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Run the check.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "run_as_admin",
+                    "arguments": {
+                      "command": "id -u",
+                      "reason": "needs root"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (run_as_admin): The user declined this. Do not try it again; ask them what to do instead, or carry on without it.",
+                "toolCallId": "call_0",
+                "toolName": "run_as_admin"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "run_as_admin": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "run_as_admin",
+                "target": "id -u",
+                "reason": "This runs a command on the user's computer, so the user is asked first.",
+                "allows": [
+                  "id"
+                ]
+              }
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [
+            {
+              "tool": "run_as_admin",
+              "target": "id -u",
+              "reason": "This runs a command on the user's computer, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "run_as_admin",
+            "target": "id -u",
+            "reason": "This runs a command on the user's computer, so the user is asked first."
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
     }
   ]
 }

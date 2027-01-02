@@ -39,6 +39,8 @@ pub enum Ran {
         notes: Vec<String>,
         /// The files that appeared meanwhile, as the host lists them for the window. The row carries them as they are.
         files: Option<Value>,
+        /// It passed its time limit, but nothing here could end it: a command with administrator rights on Windows.
+        left: bool,
     },
     Moved {
         task_id: String,
@@ -56,6 +58,7 @@ impl Ran {
             output,
             notes: Vec::new(),
             files: None,
+            left: false,
         }
     }
 }
@@ -250,6 +253,10 @@ impl CommandsGroup {
             ..SearchStep::default()
         };
         step.extra.insert("runId".into(), json!(id));
+        if name == RUN_AS_ADMIN {
+            let reason = text(args, "reason").trim();
+            step.extra.insert("adminReason".into(), json!(reason));
+        }
         ctx.steps.push(step);
         ctx.show_steps();
         if let Some(blocks) = &self.blocks {
@@ -326,12 +333,13 @@ impl CommandsGroup {
             self.in_process(None, command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         };
-        let (output, notes, files) = match result {
+        let (output, notes, files, left) = match result {
             Ok(Ran::Ended {
                 output,
                 notes,
                 files,
-            }) => (output, notes, files),
+                left,
+            }) => (output, notes, files, left),
             Ok(Ran::Moved {
                 task_id,
                 output,
@@ -392,7 +400,7 @@ impl CommandsGroup {
                 step.language = Some(output.shell.clone());
             }
         });
-        describe(&output, &notes, seconds, sandboxed)
+        describe(&output, &notes, seconds, sandboxed, left)
     }
 
     /// Runs a command here, in `runner` when there is one, else on this computer. Output that arrives meanwhile
@@ -524,6 +532,7 @@ async fn run_or_hand_over(
                 output,
                 notes: vec![note.to_owned()],
                 files: None,
+                left: false,
             })
         }
     }
@@ -612,6 +621,7 @@ fn describe(
     notes: &[String],
     seconds: f64,
     sandboxed: bool,
+    left: bool,
 ) -> Result<String, String> {
     if output.cancelled {
         return Err("TOOL RESULT (run_command): The user stopped the command.".to_owned());
@@ -622,8 +632,13 @@ fn describe(
         } else {
             ""
         };
+        let end = if left {
+            "and cannot be ended from here, so it may still be running as administrator."
+        } else {
+            "and was stopped."
+        };
         format!(
-            "The command was still running after {} seconds and was stopped.{hint}",
+            "The command was still running after {} seconds {end}{hint}",
             draggy_js::number_to_string(seconds)
         )
     } else {
