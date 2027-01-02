@@ -48,6 +48,25 @@ impl Listing {
             .filter(|there| there.kind == Kind::File)
     }
 
+    /// Files whose names differ only in upper and lower case, each with another one of them.
+    pub(super) fn twins(&self) -> BTreeMap<Name, Name> {
+        let mut first: BTreeMap<String, &Name> = BTreeMap::new();
+        let mut twins = BTreeMap::new();
+        for (name, there) in &self.entries {
+            if there.kind != Kind::File {
+                continue;
+            }
+            let folded = String::from_utf8_lossy(name).to_lowercase();
+            if let Some(other) = first.get(&folded) {
+                twins.insert(name.clone(), (*other).clone());
+                twins.insert((*other).clone(), name.clone());
+            } else {
+                first.insert(folded, name);
+            }
+        }
+        twins
+    }
+
     /// Whether `name` is a link there or lies behind one, so the listing cannot tell what became of it.
     pub(super) fn behind_link(&self, name: &[u8]) -> bool {
         let is_other = |name: &[u8]| {
@@ -282,6 +301,15 @@ mod tests {
         assert!(fresh("19", "21"), "whole seconds say less");
         assert!(!fresh("18", "21"));
         assert!(fresh("90", "21"), "a clock set back");
+    }
+
+    #[test]
+    fn names_that_differ_only_in_case_are_found() {
+        let output = b"//x81a4 0 9 9 ../k.clock\n//x81a4 1 1 1 ./Src/a\n//x81a4 1 1 1 ./src/A\n//x81a4 1 1 1 ./b\n//end 0 0\n";
+        let twins = parse(output, MARK).expect("reads").twins();
+        assert_eq!(twins.len(), 2);
+        assert_eq!(twins[&b"Src/a"[..]], b"src/A");
+        assert_eq!(twins[&b"src/A"[..]], b"Src/a");
     }
 
     #[test]

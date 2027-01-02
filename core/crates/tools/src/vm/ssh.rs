@@ -794,6 +794,7 @@ impl Staged {
             staging: &self.staging,
             clean: self.clean,
             listing,
+            twins: listing.twins(),
         }
     }
 }

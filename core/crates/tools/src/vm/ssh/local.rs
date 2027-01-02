@@ -129,15 +129,32 @@ fn part_of(bytes: &[u8]) -> Option<&OsStr> {
     Some(OsStr::from_bytes(bytes))
 }
 
-/// Windows reads some characters as a drive, a stream or a folder, and drops a dot or a space at the end.
+/// Windows reads some characters as a drive, a stream or a folder, drops a dot or a space at the end, and takes some
+/// names for a device.
 #[cfg(not(unix))]
 fn part_of(bytes: &[u8]) -> Option<&OsStr> {
     let text = std::str::from_utf8(bytes).ok()?;
-    let plain = !text.ends_with(['.', ' '])
+    let plain = !is_device(text)
+        && !text.ends_with(['.', ' '])
         && !text
             .chars()
             .any(|letter| letter.is_control() || r#"<>:"\|?*"#.contains(letter));
     plain.then(|| OsStr::new(text))
+}
+
+/// Whether Windows takes `part` for a device such as the console, whatever its ending and case.
+#[cfg(any(not(unix), test))]
+fn is_device(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default();
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|number| {
+            let mut letters = number.chars();
+            matches!(letters.next(), Some('1'..='9' | '¹' | '²' | '³')) && letters.next().is_none()
+        });
+    numbered || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
 }
 
 /// Whether the host's `name` is the project's git, which is left out of the listing by its usual spelling only.
@@ -228,11 +245,33 @@ pub(super) fn place(staged: &Path, target: &Path, mode: Option<u32>) -> io::Resu
         if let Some(mode) = mode {
             set_mode(&beside, mode)?;
         }
-        fs::rename(&beside, target)
+        replace(&beside, target)
     });
     if placed.is_err() {
         let _ = fs::remove_file(&beside);
     }
+    placed
+}
+
+#[cfg(not(windows))]
+fn replace(beside: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(beside, target)
+}
+
+/// Windows renames nothing over a read-only file, so that mark is taken off for the moment.
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn replace(beside: &Path, target: &Path) -> io::Result<()> {
+    let marked = fs::metadata(target).map(|meta| meta.permissions());
+    let Some(marked) = marked.ok().filter(|marked| marked.readonly()) else {
+        return fs::rename(beside, target);
+    };
+    let mut open = marked.clone();
+    open.set_readonly(false);
+    fs::set_permissions(beside, open.clone())?;
+    fs::set_permissions(target, open)?;
+    let placed = fs::rename(beside, target);
+    fs::set_permissions(target, marked)?;
     placed
 }
 
@@ -309,6 +348,42 @@ mod tests {
         }
         assert_eq!(path_in(root, b"a/b"), Some(root.join("a").join("b")));
         assert!(is_git(b".git/config") && is_git(b".GIT") && !is_git(b"a/.git"));
+    }
+
+    #[test]
+    fn a_name_windows_takes_for_a_device_is_known() {
+        for device in [
+            "con",
+            "NUL",
+            "aux.rs",
+            "Com1",
+            "lpt9.tar.gz",
+            "prn .txt",
+            "COM¹",
+        ] {
+            assert!(is_device(device), "{device}");
+        }
+        for file in [
+            "console", "com", "com0", "com10", "null", "a.con", "lpt.txt", "",
+        ] {
+            assert!(!is_device(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_read_only_file_is_replaced_and_stays_read_only() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (staged, target) = (dir.path().join("new"), dir.path().join("a.txt"));
+        fs::write(&staged, "new").expect("write");
+        fs::write(&target, "old").expect("write");
+        let mut locked = fs::metadata(&target).expect("meta").permissions();
+        locked.set_readonly(true);
+        fs::set_permissions(&target, locked).expect("lock");
+        place(&staged, &target, None).expect("replaces");
+        assert_eq!(fs::read_to_string(&target).expect("read"), "new");
+        let meta = fs::metadata(&target).expect("meta");
+        assert!(meta.permissions().readonly());
+        assert_eq!(fs::read_dir(dir.path()).expect("folder").count(), 2);
     }
 
     #[test]
