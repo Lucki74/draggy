@@ -941,7 +941,7 @@ const GIT_PLAIN = /^(-\d+|-n|--(oneline|graph|all|decorate|cached|staged|no-merg
 
 /** Whether a command searches whole folders with a program that is asked about anyway, so only Smart mode needs to know. */
 export function searchesFolders(command: string): boolean {
-  return /(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[ef]?grep\b[\s\S]*\s-(?:[a-z]*r|-(?:dereference-)?recursive\b)|git\b[\s\S]*\sgrep\b)/i.test(joinLines(command).replace(/["'\\^`]/g, ""));
+  return /(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[a-z]*grep\b[\s\S]*\s-(?:[a-z\d]*r|d\s*rec|-(?:rec|der|di[a-z]*[=\s]\s*rec))|git\b[\s\S]*\sgrep\b)/i.test(joinLines(command).replace(/["'\\^`]/g, ""));
 }
 
 /** Whether a command prints files its words do not name, as a search or a comparison does. */

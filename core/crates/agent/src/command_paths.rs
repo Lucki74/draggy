@@ -2153,7 +2153,7 @@ pub(crate) fn searches_folders(command: &str) -> bool {
     let bare = join_lines(command).replace(['"', '\'', '\\', '^', '`'], "");
     cached(
         &SEARCHES,
-        r"(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[ef]?grep\b[\s\S]*\s-(?:[a-z]*r|-(?:dereference-)?recursive\b)|git\b[\s\S]*\sgrep\b)",
+        r"(?:^|[\s;&|(/])(?:(?:ag|ack|rgrep)\b|[a-z]*grep\b[\s\S]*\s-(?:[a-z\d]*r|d\s*rec|-(?:rec|der|di[a-z]*[=\s]\s*rec))|git\b[\s\S]*\sgrep\b)",
         IGNORE_CASE,
     )
     .is_none_or(|regex| regex.is_match(&bare))

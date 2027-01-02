@@ -4706,6 +4706,151 @@
       }
     },
     {
+      "name": "smart mode: a search that can show a blocked file asks: grep -5r key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -5r key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep --recurs key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep --recurs key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep -d recurse key src",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep -d recurse key src",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: grep --directories=recurse key .",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "grep --directories=recurse key .",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
+      "name": "smart mode: a search that can show a blocked file asks: ugrep -rn key",
+      "input": {
+        "op": "decide",
+        "tool": "run_command",
+        "annotations": {
+          "executes": true,
+          "openWorld": true
+        },
+        "shell": "bash",
+        "mode": "smart",
+        "target": "ugrep -rn key",
+        "rater": {
+          "bands": []
+        },
+        "rules": [
+          {
+            "id": "r1",
+            "effect": "deny",
+            "kind": "path",
+            "value": ".env"
+          }
+        ]
+      },
+      "expected": {
+        "decision": "ask",
+        "reason": "This runs a command on the user's computer, so the user is asked first."
+      }
+    },
+    {
       "name": "smart mode: a search that can show a blocked file asks: git grep key",
       "input": {
         "op": "decide",
