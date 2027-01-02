@@ -384,7 +384,7 @@ impl ChatTurns {
                 Value::Null
             }
             TaskCommand::StopAll => {
-                manager.stop_all();
+                manager.stop_all(&mut ids);
                 Value::Null
             }
             TaskCommand::Regenerate { chat_id, index } => {
