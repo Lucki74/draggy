@@ -6,7 +6,7 @@ import { Toggle } from "../settings/Controls";
 import { addServer } from "../settings/addServer";
 import { removeAnyway } from "../settings/removeAnyway";
 import { useConfirm } from "../settings/useConfirm";
-import { fill } from "../onboarding/text";
+import { counted, fill } from "../onboarding/text";
 import { ExtensionList, ExtensionRow } from "./ExtensionRow";
 import type { McpServerConfig, McpServerState } from "../types";
 import { backendError } from "../backendErrors";
@@ -48,7 +48,7 @@ function statusOf(on: boolean, { asking, state }: Contact, t: (key: string) => s
   if (!on) return { kind: "idle", text: t("mcpDisabled") };
   if (asking || !state) return { kind: "idle", text: t("serverConnecting") };
   if (state.status === "error") return { kind: "danger", text: t("serverNotConnected") };
-  return { kind: "ok", text: `${t("serverConnected")} · ${state.tools.length} ${t("mcpTools")}` };
+  return { kind: "ok", text: `${t("serverConnected")} · ${counted(state.tools.length, t("mcpToolCount_one"), t("mcpToolCount_other"))}` };
 }
 
 /** Remote servers, kept apart from the catalogue because they are the only extensions that send
