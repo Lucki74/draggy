@@ -789,6 +789,33 @@
       }
     },
     {
+      "name": "a long call of a stopped reply is cut between characters",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "steps": [
+            {
+              "id": "s1",
+              "type": "command",
+              "tool": "run_command",
+              "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more",
+              "isComplete": true,
+              "unfinished": true
+            }
+          ],
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "[The user stopped this reply before you had written any of it. Not finished when it stopped: run_command (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…). Do not continue it unless they ask.]"
+      }
+    },
+    {
       "name": "a stopped mark on a user message says nothing",
       "input": {
         "message": {
