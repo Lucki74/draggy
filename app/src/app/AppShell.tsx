@@ -269,7 +269,7 @@ export default function AppShell({
     initialMode(localStorage.getItem(MODE_KEY), localStorage.getItem(ACTIVE_WORKSPACE_KEY)),
   );
   const projects = projectsOf(workspaces.workspaces);
-  const chatProjects = chatProjectsOf(workspaces.workspaces);
+  const chatProjects = useMemo(() => chatProjectsOf(workspaces.workspaces), [workspaces.workspaces]);
   const defaultWorkspace =
     workspaces.workspaces.find((one) => isDefault(one)) ?? fallbackWorkspace();
 
@@ -1641,6 +1641,14 @@ export default function AppShell({
 
   const [paletteQuery, setPaletteQuery] = useState("");
   const paletteHits = useChatRecall(paletteQuery);
+  /** The name of the project a chat is in, of either side. */
+  const projectNameOf = useCallback(
+    (session: ChatSession | undefined) => {
+      const project = session && [...projects, ...chatProjects].find((one) => one.id === workspaceIdOf(session));
+      return project && workspaceLabel(project, t);
+    },
+    [projects, chatProjects, t],
+  );
   const paletteRecall = useMemo<PaletteItem[]>(
     () =>
       paletteHits
@@ -1648,6 +1656,7 @@ export default function AppShell({
             id: `session-${hit.chatId}`,
             label: hit.title || t("newDiscussion"),
             hint: hit.excerpt.replace(/\s+/g, " "),
+            meta: projectNameOf(store.sessions.find((session) => session.id === hit.chatId)),
             category: t("paletteSectionMessages"),
             icon: "chat-circle" as const,
             onSelect: () => {
@@ -1656,25 +1665,22 @@ export default function AppShell({
             },
           }))
         : [],
-    [paletteHits, store.sessions, t, openChat],
+    [paletteHits, store.sessions, projectNameOf, t, openChat],
   );
 
   const chatEntry = useCallback(
-    (session: ChatSession, category: string): PaletteItem => {
-      const project = projects.find((one) => one.id === workspaceIdOf(session));
-      return {
-        id: `session-${session.id}`,
-        label: session.title || t("newDiscussion"),
-        meta: project && workspaceLabel(project, t),
-        category,
-        icon: "chat-circle",
-        onSelect: () => {
-          setPaletteOpen(false);
-          openChat(session.id);
-        },
-      };
-    },
-    [projects, t, openChat],
+    (session: ChatSession, category: string): PaletteItem => ({
+      id: `session-${session.id}`,
+      label: session.title || t("newDiscussion"),
+      meta: projectNameOf(session),
+      category,
+      icon: "chat-circle",
+      onSelect: () => {
+        setPaletteOpen(false);
+        openChat(session.id);
+      },
+    }),
+    [projectNameOf, t, openChat],
   );
 
   const chatOnScreen = viewMode === "chat" && !codeHome ? currentChatId : null;
