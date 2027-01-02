@@ -28,12 +28,8 @@ export function StillFrame({ source, drawing: { page, hasScene }, isStill, heigh
 
   const fit = useCallback(() => {
     if (!frame.current) return;
-    const box = frame.current.parentElement!;
-    const scrolled = box.scrollTop;
     if (frame.current.contentDocument) fitTables(frame.current.contentDocument);
-    const next = drawingHeight(frame.current);
-    box.scrollTop = scrolled;
-    onHeight(next);
+    onHeight(drawingHeight(frame.current));
     // Not at once: this also runs while the engine tells the sizes of things.
     requestAnimationFrame(() => scenes.current?.follow());
   }, [onHeight]);
