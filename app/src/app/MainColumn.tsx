@@ -12,6 +12,7 @@ import { folderName, permissionModeOf } from "../workspaces";
 import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";
 import DownloadBar from "../onboarding/DownloadBar";
+import { noticesOver } from "../ui/notices";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
 import type { ChatPreview } from "./chatLoading";
 import type { AppMode } from "./modes";
@@ -104,6 +105,8 @@ export interface MainColumnProps {
     onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
     dockNode?: React.ReactNode;
+    /** Something lies over the chat, so notices stand in the middle of the window instead. */
+    covered?: boolean;
 }
 
 /* Primary workspace column presenting transcripts, file trees, home or explorer screens. */
@@ -170,6 +173,7 @@ export function MainColumn({
     onPermissionMode,
     onOpenDiff,
     dockNode,
+    covered = false,
 }: MainColumnProps) {
     const workspaceId = active.id;
     const rootPath = active.rootPath;
@@ -186,9 +190,12 @@ export function MainColumn({
         // Rendered at top of main column
     }
 
+    // A chat shares this column with the dock, so notices keep to the chat's own part of it.
+    const showsChat = Boolean(currentChatId) && !codeHome && viewMode === "chat";
+
     return (
         <ComposerQueueContext.Provider value={composerQueue ?? null}>
-        <div inert={viewMode === "settings"} className="flex-1 flex flex-col min-w-0 relative">
+        <div ref={covered || showsChat ? undefined : noticesOver} inert={viewMode === "settings"} className="flex-1 flex flex-col min-w-0 relative">
             {(arrivingModel ?? engineInstall) && viewMode !== "settings" && (
                 <DownloadBar download={(arrivingModel ?? engineInstall)!} placement="top" language={settings.language} t={t} />
             )}
@@ -219,7 +226,7 @@ export function MainColumn({
                 </ErrorHelpContext.Provider>
             ) : currentChatId ? (
                 <div ref={observeWorkArea} className="flex-1 flex min-h-0 min-w-0 relative">
-                    <div className="flex-1 min-w-[340px] flex">
+                    <div ref={covered ? undefined : noticesOver} className="flex-1 min-w-[340px] flex">
                         <OpenDiffContext.Provider value={onOpenDiff ?? null}>
                         <OpenFileContext.Provider value={active.rootPath ? onSelectFile : null}>
                         <ProjectRootContext.Provider value={active.rootPath ?? null}>

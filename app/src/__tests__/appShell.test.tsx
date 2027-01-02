@@ -70,6 +70,18 @@ describe("the app shell", () => {
     expect(overlay?.className).toContain("z-20");
   });
 
+  it("shows a problem over the chat, and in the middle of the window while the settings are open", async () => {
+    Object.assign(window.draggy!.db!, { loadChats: async () => ({ success: true, chats: [] }) });
+    render(<AppShell model="qwen3:8b" settings={defaultSettings} settingsProblem="a reason" onDismissSettingsProblem={() => {}} onUpdateSettings={() => {}} onSelectModel={() => {}} />);
+    await settingsOverlay();
+    const overTheChat = () => screen.getByText(/a reason/).closest<HTMLElement>("[data-toast-host]")!.style.width !== "";
+    expect(overTheChat()).toBe(true);
+
+    await act(async () => screen.getByRole("button", { name: "Settings" }).click());
+
+    expect(overTheChat()).toBe(false);
+  });
+
   it("hides the overlay without unmounting it", async () => {
     render(<App />);
     const overlay = await settingsOverlay();

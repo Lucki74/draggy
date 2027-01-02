@@ -77,6 +77,7 @@ import {
   createDefaultDockLayout,
   filePane,
   isDockOpen,
+  isPaneMaximized,
   migrateFilePane,
   openFilePane,
   openPane,
@@ -1298,6 +1299,8 @@ export default function AppShell({
 
   const dockUsable = panesUsable && !codeHome;
   const dockOpen = dockUsable && isDockOpen(currentDockLayout);
+  const chatCovered =
+    settingsOpen || (dockOpen && (dockOverlay || (currentDockLayout.active !== null && isPaneMaximized(currentDockLayout, currentDockLayout.active))));
   const hideDock = useCallback(() => {
     updateSettings({ dockHidden: true });
     setShownHere([]);
@@ -2096,6 +2099,7 @@ export default function AppShell({
 
         <ErrorBoundary scope="area" resetKey={`${viewMode} ${currentChatId}`} className="flex-1 min-w-0">
         <MainColumn
+          covered={chatCovered}
           arrivingModel={arrivingModel}
           engineInstall={engineInstall}
           settings={settings}
