@@ -1,7 +1,7 @@
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import { ProgressLine } from "../ui/ProgressLine";
-import { formatTransferred } from "../formatBytes";
+import { formatTransferred, sizeUnit } from "../formatBytes";
 import { engineInstallKey, isEngineInstallKey } from "../ai/engineErrors";
 import { downloadErrorText } from "../downloadErrors";
 import { formatRemainingTime } from "../settings/PullProgress";
@@ -41,7 +41,7 @@ export default function DownloadBar({
     percent = model.percent;
     if (model.total > 0) {
       detail = formatTransferred(model.completed, model.total, language);
-      if (model.bytesPerSecond > 0) detail += ` · ${gb.format(model.bytesPerSecond / 1e6)} MB/s`;
+      if (model.bytesPerSecond > 0) detail += ` · ${gb.format(model.bytesPerSecond / 1e6)} ${sizeUnit("MB", language)}/s`;
       const remaining = formatRemainingTime(model.remainingSeconds);
       if (remaining) detail += ` · ${remaining}`;
     } else {

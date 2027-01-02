@@ -5,6 +5,7 @@ import { ModelIcon } from "../providers/ModelIcon";
 import { StatusDot } from "../ui/StatusDot";
 import { Badge } from "./Controls";
 import InView from "../chat/InView";
+import { formatBytes } from "../formatBytes";
 import { describeMemoryLoad, FIT_STATUS } from "../vram";
 import type { PullState } from "./useModelManager";
 import type { LibraryModel } from "../types";
@@ -278,7 +279,7 @@ function Variant({
     <div className="flex items-center gap-3 rounded-sm px-2 py-1.5">
       <StatusDot status={load && load.tone !== "unknown" ? FIT_STATUS[load.tone] : "idle"} />
       <span className="min-w-0 flex-1 truncate font-mono text-[0.75rem] text-text-primary">{label}</span>
-      {load && <span className="flex-shrink-0 text-[0.75rem] tabular-nums text-text-secondary">{load.sizeGB.toFixed(1)} GB</span>}
+      {load && <span className="flex-shrink-0 text-[0.75rem] tabular-nums text-text-secondary">{formatBytes(bytes!)}</span>}
       {phase ? (
         <span
           role="status"

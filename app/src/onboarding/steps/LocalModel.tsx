@@ -7,7 +7,7 @@ import { ggufLadder } from "../../modelRecommendations";
 import { displayModelName } from "../../llama";
 import { fitsOnDisk, type DownloadOption, type FirstDownloadPlan } from "../../boot/bootSequence";
 import { fill } from "../text";
-import { formatBytes } from "../../formatBytes";
+import { formatBytes, sizeUnit } from "../../formatBytes";
 import { Choice, OfflineNotice } from "./Choice";
 import StepHeader from "./StepHeader";
 import StoreModels, { type StoreModelsProps } from "./StoreModels";
@@ -68,7 +68,7 @@ export default function LocalModel({
   }
 
   const { specs } = plan;
-  const memory = (gigabytes: number) => `${number.format(gigabytes)} GB`;
+  const memory = (gigabytes: number) => `${number.format(gigabytes)} ${sizeUnit("GB", language)}`;
   const hardware = [
     specs?.gpu || (specs?.vram ? "" : t("onbNoGpu")),
     specs?.unifiedMemory
