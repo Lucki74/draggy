@@ -22,6 +22,8 @@ export interface ModelInfo {
   quantization: string | null;
   /** A provider's model only; the built-in engine always gets the compact prompt. */
   promptProfile?: PromptProfile;
+  /** A provider's model that is shown a whole 3D scene even in the full prompt. */
+  sceneExample?: boolean;
   /** A provider's model that runs on someone else's servers, and is billed or counted there. */
   cloud?: boolean;
   /** Capabilities nobody has settled yet: tried as if the model had them, and never shown as missing. */
@@ -323,6 +325,7 @@ function detectedModelInfo(model: string): Promise<ModelInfo | null> {
             parameterCount: null,
             quantization: null,
             promptProfile: found.promptProfile,
+            sceneExample: found.sceneExample,
             cloud: found.cloud,
           }
         : null;

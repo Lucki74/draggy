@@ -1322,6 +1322,8 @@ pub struct ModelProfile {
     pub thinking_allowed: bool,
     pub native_vision: bool,
     pub prompt_profile: PromptProfile,
+    /// Whether the full prompt shows a whole 3D scene too.
+    pub scene_example: bool,
     /// The most passes a turn may make; none lets it run until the model answers or it is stopped.
     pub loop_limit: Option<usize>,
     /// The largest window the model reports, when it reports one.
@@ -1596,6 +1598,7 @@ pub fn prepare_turn(
             native_tools,
             native_thinking,
             profile: Some(profile.prompt_profile),
+            scene_example: profile.scene_example,
             no_limits: request.no_limits,
         },
         environment: &environment,

@@ -106,6 +106,7 @@ struct ProfilePayload {
     thinking_allowed: bool,
     native_vision: bool,
     prompt_profile: Profile,
+    scene_example: bool,
     loop_limit: Option<usize>,
     max_context: Option<i64>,
     /// A size in tokens, or `"max"`.
@@ -494,6 +495,7 @@ impl ProfilePayload {
                 Profile::Compact => PromptProfile::Compact,
                 Profile::Full => PromptProfile::Full,
             },
+            scene_example: self.scene_example,
             loop_limit: self.loop_limit,
             max_context: self.max_context,
             fixed_context,
@@ -795,7 +797,7 @@ mod tests {
             "model": "@p/model",
             "profile": {
                 "toolAccess": "native", "canThink": true, "efforts": ["low", "high"], "thinkingAllowed": true,
-                "nativeVision": false, "promptProfile": "full", "loopLimit": null, "maxContext": 32768,
+                "nativeVision": false, "promptProfile": "full", "sceneExample": true, "loopLimit": null, "maxContext": 32768,
                 "fixedContext": "max", "constrainedToolCalls": true, "colibri": false
             },
             "messages": [{"id": "u1", "role": "user", "content": "Hello"}],
@@ -1026,6 +1028,7 @@ mod tests {
         assert_eq!(request.profile.model, "@p/model");
         assert_eq!(request.profile.tool_access, ToolAccess::Native);
         assert_eq!(request.profile.prompt_profile, PromptProfile::Full);
+        assert!(request.profile.scene_example);
         assert_eq!(request.profile.fixed_context, Some(FixedContext::Max));
         assert_eq!(request.settings.effort, Effort::Medium);
         assert_eq!(request.settings.web_mode, WebMode::On);

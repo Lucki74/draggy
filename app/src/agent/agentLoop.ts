@@ -702,7 +702,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const systemPrompt = [
     buildSystemPrompt(
       settings,
-      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact", noLimits: request.noLimits },
+      { nativeTools, nativeThinking, effort: effort.sent, profile: info?.promptProfile ?? "compact", sceneExample: info?.sceneExample, noLimits: request.noLimits },
       environment,
       memory,
       skills,

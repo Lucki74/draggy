@@ -675,6 +675,7 @@ fn profile(access: ToolAccess) -> ModelProfile {
         thinking_allowed: true,
         native_vision: false,
         prompt_profile: PromptProfile::Compact,
+        scene_example: false,
         loop_limit: None,
         max_context: None,
         fixed_context: None,

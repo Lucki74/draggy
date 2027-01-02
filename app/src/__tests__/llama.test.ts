@@ -375,7 +375,7 @@ describe("a provider's model, which the engine never holds", () => {
     const gguf = { listModels: vi.fn() };
     const providers = { models: vi.fn(async () => ({ success: true, models: [{ id: "gpt-x", contextLength: 400000, capabilities: ["completion", "tools", "vision"], cloud: true }] })) };
     vi.stubGlobal("window", { draggy: { gguf, providers } });
-    expect(await getModelInfo("@openai/gpt-x")).toEqual({ contextLength: 400000, capabilities: ["completion", "tools", "vision"], parameterCount: null, quantization: null, promptProfile: "compact", cloud: true, unknown: ["thinking"], efforts: null, defaultEffort: null });
+    expect(await getModelInfo("@openai/gpt-x")).toEqual({ contextLength: 400000, capabilities: ["completion", "tools", "vision"], parameterCount: null, quantization: null, promptProfile: "compact", sceneExample: true, cloud: true, unknown: ["thinking"], efforts: null, defaultEffort: null });
     expect(providers.models).toHaveBeenCalledWith("openai");
     expect(gguf.listModels).not.toHaveBeenCalled();
     forgetModelInfo("@openai/gpt-x");

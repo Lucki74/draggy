@@ -39,7 +39,8 @@ const DRAWING_PARTS_WITH_SCRIPTS = "inline CSS, SVG and scripts, no outside file
 
 /** The last words of the drawing paragraph. The example goes after them, so a project chat, which has no drawings, gets none. */
 const DRAWING_END = "Normal answers stay text.";
-/** The drawing paragraph takes A-Frame as known and small models barely know it, so the compact prompt shows one whole scene. */
+/** The drawing paragraph takes A-Frame as known and small models barely know it, so the compact prompt shows one whole scene,
+ * and so does the full one for a model that is not a big cloud's. */
 const SCENE_EXAMPLE = `How to build in 3D, here a rocket:
 \`\`\`html
 <a-scene>
@@ -287,6 +288,8 @@ export interface PromptMode {
   /** The level the turn sends, after limits. Settings' level is used when absent. */
   effort?: AppSettings["effort"];
   profile?: PromptProfile;
+  /** The full prompt shows a whole 3D scene too. The compact one always does. */
+  sceneExample?: boolean;
   /** The chat has No limits on: Draggy's own content rules are left out. */
   noLimits?: boolean;
 }
@@ -394,7 +397,7 @@ export function buildSystemPrompt(
     environment.drawingScripts ? DRAWING_PARTS_WITH_SCRIPTS : DRAWING_PARTS,
   );
   const parts = [
-    mode.profile === "full" ? capable : capable.replace(DRAWING_END, () => `${DRAWING_END}\n\n${SCENE_EXAMPLE}`),
+    mode.profile === "full" && !mode.sceneExample ? capable : capable.replace(DRAWING_END, () => `${DRAWING_END}\n\n${SCENE_EXAMPLE}`),
     `Today's date: ${new Date().toLocaleDateString()}`,
   ];
   const identity = modelIdentityNote(model, cloud);
