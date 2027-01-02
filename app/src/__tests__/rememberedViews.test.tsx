@@ -252,6 +252,23 @@ describe("the panes", () => {
     expect(screen.getAllByRole("button", { name: `${text.closePane} ${text.terminal}` })).toHaveLength(1);
   });
 
+  it("start a new shell from the shortcut when the open one has ended", async () => {
+    const ended = new Set<(event: { id: string; exitCode: number }) => void>();
+    const bridge = (window as unknown as { draggy: Record<string, Record<string, unknown>> }).draggy;
+    bridge.shell.onExit = (callback: (event: { id: string; exitCode: number }) => void) => {
+      ended.add(callback);
+      return () => void ended.delete(callback);
+    };
+    await open("code");
+    await press("T");
+    await paneShows(text.terminal);
+    act(() => ended.forEach((tell) => tell({ id: `shell-${shells}`, exitCode: 0 })));
+    await paneShows(`${text.terminal} (${text.terminalExited})`);
+    await press("T");
+    await waitFor(() => expect(openShell).toHaveBeenCalledTimes(2));
+    await paneShows(`${text.terminal} 2`);
+  });
+
   it("forget a terminal that cannot start, so it is said once", async () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", openPanes: ["terminal"] }));
     openShell.mockResolvedValue({ success: false, unavailable: true });

@@ -55,7 +55,7 @@ afterEach(() => {
 describe("task store", () => {
   it("follows the events of a task", () => {
     applyTaskEvent({ type: "started", chatId: "chat", task: task() });
-    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "ready\n" });
+    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "ready\n", total: 6 });
     expect(taskSnapshot().tasks).toHaveLength(1);
     expect(taskSnapshot().tails["chat/t1"]).toBe("ready\n");
 
@@ -92,7 +92,7 @@ describe("task store", () => {
 
   it("keeps only the end of a long output", () => {
     applyTaskEvent({ type: "started", chatId: "chat", task: task() });
-    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "x".repeat(9000) });
+    applyTaskEvent({ type: "output", chatId: "chat", uid: "chat/t1", chunk: "x".repeat(9000), total: 9000 });
     expect(taskSnapshot().tails["chat/t1"]).toHaveLength(4000);
   });
 

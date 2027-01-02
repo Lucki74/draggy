@@ -173,6 +173,92 @@ impl Default for CancelToken {
     }
 }
 
+/// How long a program left behind may still finish its output before it counts as left running.
+pub const LEFT_GRACE: Duration = Duration::from_millis(500);
+
+/// How long a stop waits for the output to close, which a program that left the group can hold open for longer.
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Waits until a child has ended, but on macOS and Linux does not collect it: until the caller's own `wait`, the
+/// system gives its number to no other process or group, so what it left in its group can still be ended.
+pub async fn ended(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let Some(pid) = child.id() else { return };
+        let mut changes = signal(SignalKind::child()).ok();
+        while !has_ended(pid) {
+            let changed = async {
+                match &mut changes {
+                    Some(changes) => drop(changes.recv().await),
+                    None => std::future::pending().await,
+                }
+            };
+            // The signal is the quick way; the look every second is for one that got lost.
+            let _ = tokio::time::timeout(Duration::from_secs(1), changed).await;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = child.wait().await;
+}
+
+/// `ended` for a caller on its own thread.
+pub fn ended_blocking(child: &mut StdChild) {
+    #[cfg(unix)]
+    wait_until_ended(child.id());
+    // Windows keeps the number for as long as the handle in `child` is open.
+    #[cfg(not(unix))]
+    let _ = child.wait();
+}
+
+/// `ended_blocking` by pid, for a terminal's child, which this module did not start.
+#[cfg(unix)]
+pub fn wait_until_ended(pid: u32) {
+    while !look(pid, false) {}
+}
+
+#[cfg(unix)]
+fn has_ended(pid: u32) -> bool {
+    look(pid, true)
+}
+
+/// Whether the child has ended, without collecting it. Waits for its end when not `at_once`.
+#[cfg(unix)]
+fn look(pid: u32, at_once: bool) -> bool {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return true;
+    };
+    let mut how = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    if at_once {
+        how |= WaitIdOptions::NOHANG;
+    }
+    match waitid(WaitId::Pid(pid), how) {
+        Ok(state) => state.is_some(),
+        Err(error) => error != rustix::io::Errno::INTR,
+    }
+}
+
+/// Ends a child that `ended` watches and everything it started, also after the child itself has `ended`. Only before
+/// the caller collects the child.
+pub async fn end_watched(pid: u32, ended: bool) {
+    // Windows without an adopter keeps no hold on the number of a child that has ended.
+    kill_tree(pid, cfg!(windows) && ended && ADOPTER.get().is_none()).await;
+}
+
+/// `end_watched` on the calling thread. False when only the slower `kill_tree` can do it.
+pub fn end_now(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        kill_group_blocking(pid);
+        true
+    }
+    #[cfg(not(unix))]
+    end_job(pid)
+}
+
 /// The id of the running process, kept here so the process APIs stay in this file.
 pub fn current_pid() -> u32 {
     std::process::id()
@@ -579,6 +665,68 @@ async fn run_fed<S: AsRef<OsStr>>(
     options: SpawnOptions,
     input: Option<String>,
 ) -> Result<Output, SpawnError> {
+    match drive(program, args, options, input, false).await? {
+        Run::Ended(output) | Run::Left(output, _) => Ok(output),
+    }
+}
+
+/// How `run_or_leave` came back.
+pub enum Run {
+    Ended(Output),
+    /// The command ended by itself, but a program it started still holds its output.
+    Left(Output, Left),
+}
+
+/// `run` for a command that may start a program on purpose and leave it running, such as a dev server. Windows without
+/// an adopter keeps no hold on an ended command, so there it waits for that program up to the time limit.
+pub async fn run_or_leave<S: AsRef<OsStr>>(
+    program: impl AsRef<OsStr>,
+    args: &[S],
+    options: SpawnOptions,
+) -> Result<Run, SpawnError> {
+    let may_leave = cfg!(unix) || ADOPTER.get().is_some();
+    drive(program.as_ref(), args, options, None, may_leave).await
+}
+
+/// What a command left running, with the hold on its group. Dropping it ends the group.
+pub struct Left {
+    group: GroupGuard,
+    child: Box<Child>,
+    chunks: mpsc::UnboundedReceiver<(Stream, Vec<u8>)>,
+}
+
+impl Left {
+    /// The number of the group, which stays its own until this is dropped or `released`.
+    pub(crate) fn pid(&self) -> Option<u32> {
+        self.group.pid
+    }
+
+    /// The next piece of output. None once nothing holds the output any more.
+    pub(crate) async fn next(&mut self) -> Option<String> {
+        let (_, bytes) = self.chunks.recv().await?;
+        Some(decode_read(&bytes))
+    }
+
+    /// Ends what was left, and says how the command itself had ended.
+    pub fn end(self) -> Option<i32> {
+        stop_group(self.group.pid, true);
+        self.release()
+    }
+
+    /// Lets go of the group without ending it, and says how the command itself had ended.
+    pub(crate) fn release(mut self) -> Option<i32> {
+        self.group.disarm();
+        self.child.try_wait().ok().flatten()?.code()
+    }
+}
+
+async fn drive<S: AsRef<OsStr>>(
+    program: &OsStr,
+    args: &[S],
+    options: SpawnOptions,
+    input: Option<String>,
+    may_leave: bool,
+) -> Result<Run, SpawnError> {
     let started = Instant::now();
     let name = program_name(program);
     let SpawnOptions {
@@ -591,7 +739,7 @@ async fn run_fed<S: AsRef<OsStr>>(
     } = options;
     if cancel.is_cancelled() {
         // A stop that came first means the tool never starts.
-        return Ok(Output {
+        return Ok(Run::Ended(Output {
             exit_code: None,
             signal: None,
             timed_out: false,
@@ -599,7 +747,7 @@ async fn run_fed<S: AsRef<OsStr>>(
             stdout: Captured::default(),
             stderr: Captured::default(),
             duration: started.elapsed(),
-        });
+        }));
     }
 
     let setup = |command: &mut Command| {
@@ -645,43 +793,71 @@ async fn run_fed<S: AsRef<OsStr>>(
 
     let mut group = GroupGuard::new(pid);
     let mut collector = Collector::new(merge_output, capture);
-    let mut status: Option<ExitStatus> = None;
+    let mut has_ended = false;
     let mut streams_open = true;
     let mut timed_out = false;
     let mut cancelled = false;
-    let mut stopping = false;
-    let deadline = tokio::time::sleep(timeout);
-    tokio::pin!(deadline);
+    let mut left = false;
+    {
+        let end = ended(&mut child);
+        tokio::pin!(end);
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(deadline);
+        // Set once the command has ended or was stopped: how much longer its output is waited for.
+        let mut patience: Option<Instant> = None;
 
-    while status.is_none() || streams_open {
-        tokio::select! {
-            chunk = rx.recv(), if streams_open => match chunk {
-                Some((stream, bytes)) => collector.push(stream, &bytes),
-                None => streams_open = false,
-            },
-            exit = child.wait(), if status.is_none() => {
-                status = Some(exit.map_err(SpawnError::Wait)?);
-            },
-            () = &mut deadline, if !stopping => {
-                timed_out = true;
-                stopping = true;
-                stop_group(pid, status.is_some());
-            },
-            () = cancel.cancelled(), if !stopping => {
-                cancelled = true;
-                stopping = true;
-                stop_group(pid, status.is_some());
-            },
+        while !has_ended || streams_open {
+            let stopping = timed_out || cancelled;
+            let give_up = async move {
+                match patience {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                chunk = rx.recv(), if streams_open => match chunk {
+                    Some((stream, bytes)) => collector.push(stream, &bytes),
+                    None => streams_open = false,
+                },
+                () = &mut end, if !has_ended => {
+                    has_ended = true;
+                    if stopping {
+                        patience = Some(Instant::now() + STOP_GRACE);
+                    } else if may_leave {
+                        patience = Some(Instant::now() + LEFT_GRACE);
+                    }
+                },
+                () = give_up, if has_ended => {
+                    left = !stopping;
+                    break;
+                },
+                () = &mut deadline, if !stopping => {
+                    timed_out = true;
+                    patience = Some(Instant::now() + STOP_GRACE);
+                    stop_group(pid, has_ended);
+                },
+                () = cancel.cancelled(), if !stopping => {
+                    cancelled = true;
+                    patience = Some(Instant::now() + STOP_GRACE);
+                    stop_group(pid, has_ended);
+                },
+            }
         }
     }
-    group.disarm();
 
+    // Only now is the child collected and its number free for others.
+    let status = if left {
+        None
+    } else {
+        group.disarm();
+        Some(child.wait().await.map_err(SpawnError::Wait)?)
+    };
     let (exit_code, signal) = match &status {
         Some(exit) => (exit.code(), signal_name(exit)),
         None => (None, None),
     };
     let (stdout, stderr) = collector.finish();
-    Ok(Output {
+    let output = Output {
         exit_code,
         signal,
         timed_out,
@@ -689,7 +865,19 @@ async fn run_fed<S: AsRef<OsStr>>(
         stdout,
         stderr,
         duration: started.elapsed(),
-    })
+    };
+    if left {
+        let chunks = rx;
+        return Ok(Run::Left(
+            output,
+            Left {
+                group,
+                child: Box::new(child),
+                chunks,
+            },
+        ));
+    }
+    Ok(Run::Ended(output))
 }
 
 /// Stops a process and everything it started, as platform.cjs killTree does: SIGKILL to the group at once.
@@ -741,11 +929,13 @@ async fn pump<R: AsyncRead + Unpin>(
     }
 }
 
-/// Starts the group stop in the background, so output keeps being read while the group is signalled.
-fn stop_group(pid: Option<u32>, exited: bool) {
-    // TS quirk: killTree returns once the child exited, so a grandchild holding the pipe outlives the timeout.
-    if let Some(pid) = pid {
-        drop(tokio::spawn(kill_tree(pid, exited)));
+/// Ends the group before anything else runs, so not after the child was collected. Only Windows without an adopter
+/// needs a program for it, which runs beside the reading.
+fn stop_group(pid: Option<u32>, has_ended: bool) {
+    if let Some(pid) = pid
+        && !end_now(pid)
+    {
+        drop(tokio::spawn(end_watched(pid, has_ended)));
     }
 }
 
@@ -780,7 +970,7 @@ fn kill_group_round(pid: u32) -> bool {
 
 /// As `kill_tree` does for a group, on the calling thread.
 #[cfg(unix)]
-pub(crate) fn kill_group_blocking(pid: u32) {
+fn kill_group_blocking(pid: u32) {
     for _ in 0..KILL_ROUNDS {
         if !kill_group_round(pid) {
             return;

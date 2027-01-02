@@ -77,7 +77,7 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
   /** A remembered terminal in a chat that has none: shows the project's shell, or starts its first one. */
   const restoreShell = useCallback((inFront: boolean) => openShell(undefined, { inFront }), [openShell]);
 
-  /** The Terminal menu item: bring the shell already open forward, or start the first one. */
+  /** What the "N running" chip opens: the last shell's tab, ended or not, since its Tasks view is what counts. */
   const showTerminal = useCallback(() => {
     const id = activeSessionId(workspaceId);
     if (id && sessionsFor(workspaceId).some((session) => session.id === id)) {

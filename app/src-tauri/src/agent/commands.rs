@@ -65,15 +65,14 @@ pub struct Commands {
     pub elevate: bool,
 }
 
-/// Adds the command tools for `root`, the project's folder or the chat's own, the task tools when `tasks` says the
-/// chat has a project, and the tools of the user's running MCP servers, named apart from every tool `registry` has.
+/// Adds the command and task tools for `root`, the project's folder or the chat's own, and the tools of the user's
+/// running MCP servers, named apart from every tool `registry` has.
 pub fn with_command_tools(
     mut registry: ToolRegistry,
     app: &AppHandle,
     run: &RunContext,
     root: Option<&Path>,
     commands: Commands,
-    tasks: bool,
     workspace_id: &str,
 ) -> ToolRegistry {
     if let Some(root) = root {
@@ -95,12 +94,9 @@ pub fn with_command_tools(
         };
         let group = command_group(workspace, commands, Arc::clone(&backend), runner)
             .with_blocks(Arc::new(WindowBlocks(app.clone())));
-        registry = registry.with_group(group);
-        // A chat without a project has no task tools, as in the window, though a command on this computer still
-        // moves to a task at its limit.
-        if tasks {
-            registry = registry.with_group(TasksGroup::new(backend));
-        }
+        registry = registry
+            .with_group(group)
+            .with_group(TasksGroup::new(backend));
     }
     let taken: HashSet<String> = registry
         .specs()
@@ -323,6 +319,7 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
             task_id: result["taskId"].as_str().unwrap_or_default().to_owned(),
             output: result["output"].as_str().unwrap_or_default().to_owned(),
             shell: result["shell"].as_str().unwrap_or_default().to_owned(),
+            left: result["left"] == true,
         });
     }
     let cancelled = result["cancelled"] == true;
@@ -1390,7 +1387,7 @@ pub(crate) mod tests {
         let moved = json!({ "success": true, "detached": true, "taskId": "t5", "output": "half", "truncated": false, "shell": "pwsh" });
         assert!(matches!(
             command_output(&moved),
-            Ok(Ran::Moved { task_id, output, shell }) if task_id == "t5" && output == "half" && shell == "pwsh"
+            Ok(Ran::Moved { task_id, output, shell, left: false }) if task_id == "t5" && output == "half" && shell == "pwsh"
         ));
         // The model reads the app's own words, as the window hands them on.
         let not_ready = json!({ "success": false, "error": "The sandbox VM is not set up.", "sandbox": { "state": "missing" } });

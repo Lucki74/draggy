@@ -233,6 +233,7 @@ fn a_command_moved_to_a_task_says_where_it_went() {
             task_id: "t4".to_owned(),
             output: "building\n".to_owned(),
             shell: "bash".to_owned(),
+            left: false,
         },
         Some(Arc::clone(&blocks)),
     );
@@ -491,4 +492,57 @@ fn a_flood_of_wide_characters_is_cut_between_characters() {
         .expect("output shown");
     assert_eq!(last.chars().count(), 20_000);
     assert!(last.ends_with("last line\n"));
+}
+
+/// Runs `command` on this computer with room for background tasks, and gives back what the model reads.
+#[cfg(unix)]
+fn with_tasks(manager: &Arc<draggy_tools::tasks::TaskManager>, command: &str) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let workspace = WorkspaceContext::new(dir.path().to_path_buf(), runtime.handle().clone());
+    let tasks =
+        draggy_agent_tools::CoreTaskBackend::new(Arc::clone(manager), "chat", workspace.clone());
+    let mut group = CommandsGroup::new(workspace).with_tasks(Some(Arc::new(tasks)));
+    let (mut steps, mut ids, cancel) = (Vec::new(), Ids(0), CancelSignal::new());
+    let mut ctx = ToolContext {
+        steps: &mut steps,
+        ids: &mut ids,
+        cancel: &cancel,
+        plan: None,
+        images: Vec::new(),
+        show: None,
+    };
+    let args = json!({ "command": command, "shell": "sh" });
+    let text = group
+        .run_outcome("run_command", &args, &mut ctx, &Keys)
+        .text;
+    // The task lives on the runtime that ran the command.
+    std::mem::forget(runtime);
+    text
+}
+
+/// A dev server started with `&` runs on as a task, which can be stopped, until the chat has no place for one more.
+#[cfg(unix)]
+#[test]
+fn a_program_a_command_left_running_becomes_a_task() {
+    let logs = tempfile::tempdir().unwrap();
+    let manager = Arc::new(draggy_tools::tasks::TaskManager::new(logs.path()));
+    for n in 1..=draggy_tools::tasks::MAX_RUNNING {
+        let text = with_tasks(&manager, "sleep 60 & echo ready");
+        let start = format!(
+            "TOOL RESULT (run_command): The command ended, but a program it started is still running. It keeps running as background task t{n}."
+        );
+        assert!(text.starts_with(&start), "{text}");
+        assert!(text.ends_with("\n\nOutput so far:\nready\n"), "{text}");
+    }
+    let text = with_tasks(&manager, "sleep 60 & echo ready; exit 4");
+    assert!(text.starts_with("TOOL RESULT (run_command): Exit code 4.\nA program it started was still running and was ended, because"), "{text}");
+    for task in manager.list("chat") {
+        assert_eq!(task.status, Status::Running);
+        let stopped = manager.stop("chat", &task.id).expect("stops");
+        assert_eq!(stopped.id, task.id);
+        let token = draggy_tools::spawn::CancelToken::new();
+        let ended = manager.wait("chat", &task.id, None, NEVER, &token).unwrap();
+        assert_eq!(ended.info.status, Status::Stopped);
+    }
 }

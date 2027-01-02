@@ -12,7 +12,7 @@ use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
 use draggy_tools::shell::{
     CommandOutput, CommandRequest, HostLookup, MAX_COMMAND_CHARS, ShellError, ShellInvocation,
-    run_command, shell_invocation, timeout_for,
+    run_command, run_command_or_leave, shell_invocation, timeout_for,
 };
 use draggy_tools::spawn::CancelToken;
 use serde_json::{Value, json};
@@ -44,6 +44,8 @@ pub enum Ran {
         task_id: String,
         output: String,
         shell: String,
+        /// The command itself ended; what runs on is a program it started.
+        left: bool,
     },
 }
 
@@ -332,6 +334,7 @@ impl CommandsGroup {
                 task_id,
                 output,
                 shell: ran_in,
+                left,
             }) => {
                 finish(BlockStatus::Stopped, None, Some(&ran_in));
                 patch_step(ctx.steps, &id, |step| {
@@ -344,7 +347,7 @@ impl CommandsGroup {
                     }
                     step.extra.insert("taskId".into(), json!(task_id));
                 });
-                return Ok(moved(&task_id, &output, seconds, sandboxed));
+                return Ok(moved(&task_id, &output, seconds, sandboxed, left));
             }
             Err((why, error)) => return Err(refused(ctx, &why, &error)),
         };
@@ -428,10 +431,14 @@ impl CommandsGroup {
             output,
         };
         let root = &self.workspace.root;
+        let tasks = self.tasks.as_deref();
         let running = async move {
             match runner {
                 Some(runner) => runner.run(root, request, live).await,
-                None => run_command(request).await.map(Ran::ended),
+                None => match tasks {
+                    Some(tasks) => run_or_hand_over(tasks, command, request).await,
+                    None => run_command(request).await.map(Ran::ended),
+                },
             }
         };
         let cancel = ctx.cancel;
@@ -490,9 +497,48 @@ impl CommandsGroup {
     }
 }
 
-/// What the model reads of a command that passed its time limit or that the user sent away: it keeps running as a task.
-fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool) -> String {
-    let hint = if sandboxed {
+/// Runs a command here. A program it leaves running, such as a dev server started with `&`, becomes a task.
+async fn run_or_hand_over(
+    tasks: &dyn TaskBackend,
+    command: &str,
+    request: CommandRequest,
+) -> Result<Ran, ShellError> {
+    let (mut output, left) = run_command_or_leave(request).await?;
+    let Some(left) = left else {
+        return Ok(Ran::ended(output));
+    };
+    match tasks.adopt(command, &output.shell, &output.output, left) {
+        Ok(task) => Ok(Ran::Moved {
+            task_id: task.id,
+            output: output.output,
+            shell: output.shell,
+            left: true,
+        }),
+        Err(left) => {
+            output.exit_code = left.end();
+            output.success = output.exit_code == Some(0);
+            let note = "A program it started was still running and was ended, because this chat cannot take another background task.";
+            Ok(Ran::Ended {
+                output,
+                notes: vec![note.to_owned()],
+                files: None,
+            })
+        }
+    }
+}
+
+/// What the model reads of a command that keeps running as a task: it passed its time limit, the user sent it away, or
+/// it ended and `left` a program running.
+fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool, left: bool) -> String {
+    let what = if left {
+        "The command ended, but a program it started is still running.".to_owned()
+    } else {
+        format!(
+            "The command is still running: it passed its {} second limit or the user sent it away.",
+            draggy_js::number_to_string(seconds)
+        )
+    };
+    let hint = if sandboxed && !left {
         " If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants."
     } else {
         ""
@@ -503,8 +549,7 @@ fn moved(task_id: &str, output: &str, seconds: f64, sandboxed: bool) -> String {
         format!("\n\nOutput so far:\n{output}")
     };
     format!(
-        "TOOL RESULT (run_command): The command is still running: it passed its {} second limit or the user sent it away. It keeps running as background task {task_id}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.{hint}{seen}",
-        draggy_js::number_to_string(seconds)
+        "TOOL RESULT (run_command): {what} It keeps running as background task {task_id}. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.{hint}{seen}"
     )
 }
 
