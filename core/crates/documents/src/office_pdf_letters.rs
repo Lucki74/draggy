@@ -5,6 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream, dictionary};
 
+use crate::office_pdf::page_resources;
+use crate::office_pdf_streams::inflate;
+
 /// The most one table may cost to read, counted by [`add_cost`]. A table that names all 65,536 two-byte codes one by one
 /// costs about 1.3 million.
 const MAX_TABLE_COST: usize = 4 * 1024 * 1024;
@@ -123,8 +126,9 @@ pub(crate) fn limit_tables(document: &mut Document, pages: &[ObjectId]) -> usize
     // None for a table that is left out.
     let mut costs: HashMap<ObjectId, Option<usize>> = HashMap::new();
     let mut readable = pages.len();
+    let mut seen = HashSet::new();
     'pages: for (index, &page) in pages.iter().enumerate() {
-        for font in document.get_page_fonts(page).unwrap_or_default().values() {
+        for font in fonts_of(document, page, &mut seen) {
             let table = font
                 .get(b"ToUnicode")
                 .and_then(|table| document.dereference(table));
@@ -170,12 +174,39 @@ pub(crate) fn limit_tables(document: &mut Document, pages: &[ObjectId]) -> usize
     readable
 }
 
+/// The fonts a page and the forms on it can use, without those of the dictionaries in `seen`.
+fn fonts_of<'a>(
+    document: &'a Document,
+    page: ObjectId,
+    seen: &mut HashSet<*const Dictionary>,
+) -> Vec<&'a Dictionary> {
+    let mut fonts = Vec::new();
+    let mut resources = page_resources(document, page);
+    resources.reverse();
+    while let Some(next) = resources.pop() {
+        if !seen.insert(std::ptr::from_ref(next)) {
+            continue;
+        }
+        let named = |kind: &[u8]| {
+            let named = document.get_dict_in_dict(next, kind).ok();
+            let objects = named.into_iter().flat_map(|named| named.iter());
+            objects.filter_map(|(_, object)| Some(document.dereference(object).ok()?.1))
+        };
+        fonts.extend(named(b"Font").filter_map(|font| font.as_dict().ok()));
+        for object in named(b"XObject") {
+            if let Object::Stream(form) = object {
+                resources.extend(document.get_dict_in_dict(&form.dict, b"Resources").ok());
+            }
+        }
+    }
+    fonts
+}
+
 /// What a table costs, and whether lopdf may read it. For a table left out, that is the cost up to the refusal.
 fn table_cost(table: &Stream) -> (usize, bool) {
-    let Ok(bytes) = table.get_plain_content_with_limit(MAX_TABLE_COST) else {
+    let (Ok(bytes), mut cost) = inflate(table, MAX_TABLE_COST) else {
         return (MAX_TABLE_COST, false);
     };
-    let mut cost = bytes.len();
     let fits = add_cost(&String::from_utf8_lossy(&bytes), MAX_TABLE_COST, &mut cost).is_some();
     (cost, fits)
 }

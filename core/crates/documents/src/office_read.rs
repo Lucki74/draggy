@@ -9,7 +9,8 @@ use regex::Regex;
 use crate::js::{Pattern, captures, compile, trim};
 use crate::office_error::OfficeError;
 use crate::office_files::DOCUMENT_TEXT_LIMIT;
-use crate::office_xml::{decode_xml_entities, xml_to_text};
+use crate::office_number_format::{NumberFormat, date_time_text};
+use crate::office_xml::{decode_xml_entities, without_root_prefix, xml_to_text};
 use crate::office_zip::Package;
 
 static SLIDE_PART: Pattern = LazyLock::new(|| compile(r"^ppt/slides/slide([0-9]+)\.xml$"));
@@ -238,15 +239,15 @@ fn slide_parts(package: &mut Package<'_>) -> Result<Vec<String>, OfficeError> {
 /// The text of a workbook: one section per sheet, each row as a CSV line.
 pub fn read_xlsx(bytes: &[u8]) -> Result<String, OfficeError> {
     let mut package = Package::open(bytes)?;
-    let workbook = package
-        .text("xl/workbook.xml")?
+    let workbook = part(&mut package, "xl/workbook.xml")?
         .ok_or_else(|| OfficeError::Corrupt("the workbook part is missing".to_owned()))?;
-    let relationships = package
-        .text("xl/_rels/workbook.xml.rels")?
-        .unwrap_or_default();
+    let relationships = part(&mut package, "xl/_rels/workbook.xml.rels")?.unwrap_or_default();
     let targets = relationship_targets(&relationships, "xl");
     let strings = shared_strings(&mut package)?;
-    let date_styles = date_styles(&package.text("xl/styles.xml")?.unwrap_or_default());
+    let styles = Styles {
+        formats: number_formats(&part(&mut package, "xl/styles.xml")?.unwrap_or_default()),
+        from_1904: counts_from_1904(&workbook),
+    };
 
     let mut parts = Vec::new();
     // Callers keep the first DOCUMENT_TEXT_LIMIT characters; reading much past that only spends memory.
@@ -260,10 +261,33 @@ pub fn read_xlsx(bytes: &[u8]) -> Result<String, OfficeError> {
             .cloned()
             .unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", index + 1));
         parts.push(format!("--- Sheet: {} ---", sheet.name));
-        let xml = package.text(&target)?.unwrap_or_default();
-        parts.extend(csv_rows(&xml, &strings, &date_styles, &mut budget)?);
+        let xml = part(&mut package, &target)?.unwrap_or_default();
+        parts.extend(csv_rows(&xml, &strings, &styles, &mut budget)?);
     }
     Ok(parts.join("\n"))
+}
+
+/// One part of a workbook. Some programs write every element with a prefix, as in `<x:row>`, which is left out here.
+fn part(package: &mut Package<'_>, name: &str) -> Result<Option<String>, OfficeError> {
+    Ok(package.text(name)?.map(without_root_prefix))
+}
+
+/// How the workbook shows its numbers.
+struct Styles {
+    /// The format of each cell style, by its index in cellXfs.
+    formats: Vec<NumberFormat>,
+    from_1904: bool,
+}
+
+/// Whether the dates of a workbook count from 1904, as older Excel versions for the Mac write them.
+fn counts_from_1904(workbook: &str) -> bool {
+    static PROPERTIES: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"<workbookPr\b[^>]*>").ok());
+    PROPERTIES
+        .as_ref()
+        .and_then(|regex| regex.find(workbook))
+        .and_then(|found| attribute(found.as_str(), "date1904"))
+        .is_some_and(|value| value == "1" || value == "true")
 }
 
 struct SheetTag {
@@ -280,7 +304,7 @@ fn sheet_tags(workbook: &str) -> Vec<SheetTag> {
         .find_iter(workbook)
         .map(|found| SheetTag {
             name: attribute(found.as_str(), "name").unwrap_or_default(),
-            relationship_id: attribute(found.as_str(), "r:id").unwrap_or_default(),
+            relationship_id: prefixed_attribute(found.as_str(), "id").unwrap_or_default(),
         })
         .collect()
 }
@@ -288,13 +312,24 @@ fn sheet_tags(workbook: &str) -> Vec<SheetTag> {
 /// The value of one attribute in a start tag, with its entities decoded. The name must follow a space, so `id`
 /// does not match inside `Target`.
 fn attribute(tag: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
+    attribute_after(tag, name, char::is_whitespace)
+}
+
+/// The value of an attribute like `r:id`, whatever its prefix is.
+fn prefixed_attribute(tag: &str, name: &str) -> Option<String> {
+    attribute_after(tag, name, |ch| ch == ':')
+}
+
+fn attribute_after(tag: &str, name: &str, before: impl Fn(char) -> bool) -> Option<String> {
     let mut rest = tag;
-    while let Some(index) = rest.find(&needle) {
-        let after = &rest[index + needle.len()..];
-        if rest[..index].ends_with(char::is_whitespace) {
-            let end = after.find('"')?;
-            return Some(decode_xml_entities(&after[..end]));
+    while let Some(index) = rest.find(name) {
+        let after = &rest[index + name.len()..];
+        if rest[..index].ends_with(&before)
+            && let Some(value) = after.trim_start().strip_prefix('=').map(str::trim_start)
+            && let Some(quote) = value.chars().next().filter(|ch| matches!(ch, '"' | '\''))
+        {
+            let value = &value[1..];
+            return Some(decode_xml_entities(&value[..value.find(quote)?]));
         }
         rest = after;
     }
@@ -331,7 +366,7 @@ fn shared_strings(package: &mut Package<'_>) -> Result<Vec<String>, OfficeError>
         LazyLock::new(|| Regex::new(r"<rPh\b[^>]*>[\s\S]*?</rPh>").ok());
     static TEXT: LazyLock<Option<Regex>> =
         LazyLock::new(|| Regex::new(r"<t(?:\s[^>]*)?>([\s\S]*?)</t>").ok());
-    let Some(xml) = package.text("xl/sharedStrings.xml")? else {
+    let Some(xml) = part(package, "xl/sharedStrings.xml")? else {
         return Ok(Vec::new());
     };
     let (Some(items), Some(phonetic), Some(texts)) =
@@ -351,8 +386,8 @@ fn shared_strings(package: &mut Package<'_>) -> Result<Vec<String>, OfficeError>
         .collect())
 }
 
-/// Whether each cell style, by its index in cellXfs, shows a date. Custom formats win over the built-in table.
-fn date_styles(styles: &str) -> Vec<bool> {
+/// The number format of each cell style, by its index in cellXfs. Custom formats win over the built-in table.
+fn number_formats(styles: &str) -> Vec<NumberFormat> {
     static NUMBER_FORMAT: LazyLock<Option<Regex>> =
         LazyLock::new(|| Regex::new(r"<numFmt\b[^>]*>").ok());
     static CELL_XFS: LazyLock<Option<Regex>> =
@@ -367,8 +402,7 @@ fn date_styles(styles: &str) -> Vec<bool> {
         .find_iter(styles)
         .filter_map(|found| {
             let id = attribute(found.as_str(), "numFmtId")?.parse::<u64>().ok()?;
-            let code = unescape_format(&attribute(found.as_str(), "formatCode")?);
-            Some((id, code))
+            Some((id, attribute(found.as_str(), "formatCode")?))
         })
         .collect();
     let body = cell_xfs
@@ -386,39 +420,11 @@ fn date_styles(styles: &str) -> Vec<bool> {
                 .map(|(_, code)| code.as_str())
                 .filter(|code| !code.is_empty());
             match code {
-                Some(code) => is_date_format(code),
-                None => matches!(id, 14..=22 | 45..=47),
+                Some(code) => NumberFormat::from_code(code),
+                None => NumberFormat::built_in(id),
             }
         })
         .collect()
-}
-
-/// A custom format code without the backslash escapes, as ExcelJS reads it.
-fn unescape_format(code: &str) -> String {
-    let mut out = String::with_capacity(code.len());
-    let mut chars = code.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\'
-            && let Some(next) = chars.next()
-        {
-            out.push(next);
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
-/// Whether a format code has date or time letters, once bracketed and quoted text is taken out. ExcelJS's rule.
-fn is_date_format(code: &str) -> bool {
-    static BRACKETS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]").ok());
-    static QUOTES: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r#""[^"]*""#).ok());
-    let (Some(brackets), Some(quotes)) = (BRACKETS.as_ref(), QUOTES.as_ref()) else {
-        return false;
-    };
-    let without_brackets = brackets.replace_all(code, "");
-    let plain = quotes.replace_all(&without_brackets, "");
-    plain.contains(['y', 'm', 'd', 'h', 'M', 's', 'b'])
 }
 
 /// The CSV lines of one sheet. A row counts only when one of its cells holds a value. Every column up to the last
@@ -426,7 +432,7 @@ fn is_date_format(code: &str) -> bool {
 fn csv_rows(
     xml: &str,
     strings: &[String],
-    date_styles: &[bool],
+    styles: &Styles,
     budget: &mut usize,
 ) -> Result<Vec<String>, OfficeError> {
     let (Some(rows), Some(cells)) = (ROW.as_ref(), CELL.as_ref()) else {
@@ -443,16 +449,7 @@ fn csv_rows(
             let attributes = cell.get(1).map_or("", |m| m.as_str());
             let inner = cell.get(2).map_or("", |m| m.as_str());
             let style = attribute(attributes, "s").and_then(|style| style.parse::<usize>().ok());
-            let read = cell_read(
-                attributes,
-                inner,
-                strings,
-                style
-                    .and_then(|style| date_styles.get(style))
-                    .copied()
-                    .unwrap_or(false),
-                style.is_some_and(|style| style != 0),
-            )?;
+            let read = cell_read(attributes, inner, strings, styles, style.unwrap_or(0))?;
             let text = match read {
                 // A cell with no value and no style is not in the row at all.
                 CellRead::Absent => continue,
@@ -493,44 +490,39 @@ enum CellRead {
     Text(String),
 }
 
-/// Reads one cell the way the reference's cell parser does: a value by its type, a formula by its cached result.
+/// Reads one cell: a value by its type, a formula by the result kept with it.
 fn cell_read(
     attributes: &str,
     inner: &str,
     strings: &[String],
-    date_style: bool,
-    styled: bool,
+    styles: &Styles,
+    style: usize,
 ) -> Result<CellRead, OfficeError> {
     let kind = attribute(attributes, "t").unwrap_or_default();
-    if has_formula(inner) {
-        let raw = value_of(inner).filter(|raw| !raw.is_empty());
-        return Ok(CellRead::Text(formula_text(
-            &kind,
-            raw.as_deref(),
-            date_style,
-        )));
-    }
     let value = if kind == "inlineStr" {
         inline_text(inner)
     } else {
         value_of(inner)
             .filter(|raw| !raw.is_empty())
-            .map(|raw| typed_text(&kind, &raw, strings, date_style))
+            .map(|raw| typed_text(&kind, &raw, strings, styles, style))
             .transpose()?
     };
     Ok(match value {
         Some(text) => CellRead::Text(text),
-        None if styled => CellRead::Empty,
+        // A formula that was never worked out still counts as a value.
+        None if has_formula(inner) => CellRead::Text(String::new()),
+        None if style != 0 => CellRead::Empty,
         None => CellRead::Absent,
     })
 }
 
-/// The text of a value cell, by its type. A shared string index with no entry is a failure in the reference.
+/// The text of a value, by its type. A shared string index with no entry is a failure in the reference.
 fn typed_text(
     kind: &str,
     raw: &str,
     strings: &[String],
-    date_style: bool,
+    styles: &Styles,
+    style: usize,
 ) -> Result<String, OfficeError> {
     Ok(match kind {
         "s" => {
@@ -550,53 +542,30 @@ fn typed_text(
             "true"
         })
         .to_owned(),
-        "e" => String::new(),
+        // An error is kept under its name, like #DIV/0!.
+        "e" => decode_xml_entities(raw),
+        "d" => date_time_text(raw),
         _ => {
-            let number = js_parse_float(raw);
-            if date_style {
-                excel_date_text(number)?
-            } else {
-                js_number_text(number)
-            }
+            let format = styles.formats.get(style).copied();
+            number_text(raw, format.unwrap_or(NumberFormat::Number), styles)
         }
     })
 }
 
-/// The text of a formula cell: its cached result, or nothing when it has none. A date style turns any result into a
-/// date, and the reference then prints that Date with `String`, not as an ISO day.
-fn formula_text(kind: &str, raw: Option<&str>, date_style: bool) -> String {
-    let Some(raw) = raw else {
-        return String::new();
+/// A number as its format shows it. What is not a number, or not a date the format could show, stays as it is.
+fn number_text(raw: &str, format: NumberFormat, styles: &Styles) -> String {
+    let raw = raw.trim();
+    let Some(number) = raw.parse::<f64>().ok().filter(|number| number.is_finite()) else {
+        return decode_xml_entities(raw);
     };
-    let result = match kind {
-        "str" => FormulaResult::Text(xml_decode_named(&decode_xml_entities(raw))),
-        "b" => FormulaResult::Boolean(js_parse_int(raw) != 0.0),
-        "e" => FormulaResult::Error,
-        _ => FormulaResult::Number(js_parse_float(raw)),
-    };
-    if date_style {
-        let serial = match &result {
-            FormulaResult::Number(number) => *number,
-            FormulaResult::Boolean(flag) => f64::from(u8::from(*flag)),
-            FormulaResult::Text(text) => js_to_number(text),
-            FormulaResult::Error => f64::NAN,
-        };
-        return js_date_string(excel_millis(serial));
+    if let Some(shown) = format.show(number, styles.from_1904) {
+        return shown;
     }
-    match result {
-        FormulaResult::Number(number) => js_number_text(number),
-        FormulaResult::Boolean(flag) => flag.to_string(),
-        FormulaResult::Text(text) => text,
-        FormulaResult::Error => "[object Object]".to_owned(),
+    // A long whole number has more digits than a float can hold.
+    if raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return raw.to_owned();
     }
-}
-
-/// A formula's cached result by its cell type.
-enum FormulaResult {
-    Number(f64),
-    Boolean(bool),
-    Text(String),
-    Error,
+    js_number_text(number)
 }
 
 fn has_formula(inner: &str) -> bool {
@@ -666,98 +635,6 @@ fn column_index(reference: &str) -> Result<usize, OfficeError> {
 /// The number of columns in a worksheet.
 const MAX_COLUMNS: usize = 16384;
 
-/// The milliseconds a serial number stands for, as ExcelJS converts it. None when the date is not representable.
-fn excel_millis(serial: f64) -> Option<f64> {
-    let millis = js_round((serial - 25569.0) * 24.0 * 3600.0 * 1000.0);
-    (millis.is_finite() && millis.abs() <= 8.64e15).then_some(millis)
-}
-
-/// A date cell's text, the UTC day of its serial number. A serial with no date is a failure in the reference.
-fn excel_date_text(serial: f64) -> Result<String, OfficeError> {
-    let millis = excel_millis(serial).ok_or(OfficeError::InvalidDate)?;
-    let (year, month, day) = civil_from_days((millis / 86_400_000.0).floor() as i64);
-    let iso = if (0..=9999).contains(&year) {
-        format!("{year:04}-{month:02}-{day:02}")
-    } else {
-        let sign = if year < 0 { '-' } else { '+' };
-        format!("{sign}{:06}-{month:02}-{day:02}", year.abs())
-    };
-    Ok(iso.chars().take(10).collect())
-}
-
-/// JavaScript's `String(date)` for a date in UTC, the zone the reference runs in here.
-// TS quirk: the reference prints the whole Date, and its zone name depends on the machine. This port fixes it to UTC.
-fn js_date_string(millis: Option<f64>) -> String {
-    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let Some(millis) = millis else {
-        return "Invalid Date".to_owned();
-    };
-    let days = (millis / 86_400_000.0).floor() as i64;
-    let in_day = (millis - days as f64 * 86_400_000.0) as i64;
-    let (year, month, day) = civil_from_days(days);
-    let weekday = WEEKDAYS[(days + 4).rem_euclid(7) as usize];
-    format!(
-        "{weekday} {} {day:02} {year:04} {:02}:{:02}:{:02} GMT+0000 (Coordinated Universal Time)",
-        MONTHS[(month - 1) as usize],
-        in_day / 3_600_000,
-        (in_day / 60_000) % 60,
-        (in_day / 1000) % 60,
-    )
-}
-
-/// The civil date of a count of days since 1970-01-01, proleptic Gregorian.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month as u32, day as u32)
-}
-
-/// JavaScript's `Math.round`: halves go up.
-fn js_round(value: f64) -> f64 {
-    (value + 0.5).floor()
-}
-
-/// JavaScript's `Number(text)` for a string: whitespace around a number is fine, anything else is NaN.
-fn js_to_number(text: &str) -> f64 {
-    static WHOLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(r"^[+-]?(?:Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)$").ok()
-    });
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return 0.0;
-    }
-    match WHOLE.as_ref() {
-        Some(regex) if regex.is_match(trimmed) => trimmed.parse::<f64>().unwrap_or(f64::NAN),
-        _ => f64::NAN,
-    }
-}
-
-/// JavaScript's `parseFloat`: the longest number at the start of the text, or NaN.
-fn js_parse_float(raw: &str) -> f64 {
-    static NUMBER: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        compile(r"^[{S}]*([+-]?(?:Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))")
-    });
-    crate::js::captures(&NUMBER, raw)
-        .and_then(|found| found.get(1))
-        .and_then(|number| number.as_str().parse::<f64>().ok())
-        .unwrap_or(f64::NAN)
-}
-
 /// JavaScript's `parseInt(text, 10)`: the whole number at the start of the text, or NaN.
 fn js_parse_int(raw: &str) -> f64 {
     static INTEGER: LazyLock<Option<Regex>> = LazyLock::new(|| compile(r"^[{S}]*([+-]?[0-9]+)"));
@@ -818,26 +695,6 @@ mod tests {
             Err(OfficeError::ColumnOutOfBounds(letters)) if letters == "XFE"
         ));
         assert!(column_index("ZZZZZZZZZZZZZZZZZZZZ1").is_err());
-    }
-
-    #[test]
-    fn excel_serials_read_as_utc_days() {
-        assert_eq!(excel_date_text(46037.0).ok().as_deref(), Some("2026-01-15"));
-        assert_eq!(excel_date_text(1.0).ok().as_deref(), Some("1899-12-31"));
-        assert_eq!(excel_date_text(60.0).ok().as_deref(), Some("1900-02-28"));
-        assert_eq!(excel_date_text(0.0).ok().as_deref(), Some("1899-12-30"));
-        assert_eq!(
-            excel_date_text(2958466.0).ok().as_deref(),
-            Some("+010000-01")
-        );
-        assert!(excel_date_text(f64::NAN).is_err());
-    }
-
-    #[test]
-    fn js_parse_float_reads_the_prefix() {
-        assert_eq!(js_parse_float("2026-01-15T00:00:00Z"), 2026.0);
-        assert!(js_parse_float("abc").is_nan());
-        assert_eq!(js_parse_float("  -1.5e2x"), -150.0);
     }
 
     #[test]
