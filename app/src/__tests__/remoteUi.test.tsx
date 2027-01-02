@@ -258,6 +258,19 @@ describe("RemoteApproval", () => {
     expect(empty.container.textContent).toContain("approvalTaskInputEmpty");
   });
 
+  it("takes no tap until it has been there for a moment", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<RemoteApproval step={step({ kind: "command" })} t={t} onAnswer={vi.fn()} />);
+      const held = () => container.querySelector(".r-acts")!.hasAttribute("inert");
+      expect(held()).toBe(true);
+      act(() => void vi.advanceTimersByTime(500));
+      expect(held()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("asks in the same words as the computer", () => {
     render(<RemoteApproval step={step({ kind: "command", tool: "run_as_admin" })} t={t} onAnswer={vi.fn()} />);
     expect(screen.getByRole("heading").textContent).toBe("askAdmin");
