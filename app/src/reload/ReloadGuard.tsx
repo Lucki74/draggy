@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
-import { restoreDraftFiles, saveDraftTexts } from "../chat/composerDrafts";
+import { saveDraftTexts } from "../chat/composerDrafts";
 import { uiText } from "../i18n";
 import { Toast } from "../ui/Toast";
 import { onMac } from "../ui/shortcuts";
@@ -64,7 +64,6 @@ export function ReloadGuard() {
       keepPlace();
     };
     window.addEventListener("beforeunload", onLeave);
-    void restoreDraftFiles();
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener(RELOAD_EVENT, onAsked);

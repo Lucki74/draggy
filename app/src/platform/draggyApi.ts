@@ -441,6 +441,8 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       dismissNotice: (chatId, messageId) => ipc.invoke("chats:dismiss-notice", chatId, messageId),
       loadQueues: () => ipc.invoke("chats:queues-load"),
       importQueues: (queues) => ipc.invoke("chats:queues-import", queues),
+      loadDraftFiles: (draft) => ipc.invoke("chats:draft-files-load", draft),
+      saveDraftFiles: (draft, files) => ipc.invoke("chats:draft-files-save", draft, files),
       onState: (callback) => subscribe("chats:state", callback),
     },
     hooks: {

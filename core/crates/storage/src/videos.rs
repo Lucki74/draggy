@@ -62,7 +62,7 @@ fn copy_aside(
     }
 }
 
-/// Hashes named by the video and sound attachments of messages as they are shown.
+/// Hashes named by the video and sound attachments of messages as they are shown, and of unsent ones.
 fn referenced_videos(conn: &Connection, blob_dir: &Path) -> Result<Vec<String>, StorageError> {
     let refs: Vec<String> = {
         let mut statement = conn.prepare(
@@ -76,6 +76,13 @@ fn referenced_videos(conn: &Connection, blob_dir: &Path) -> Result<Vec<String>, 
     for blob in &refs {
         hashes.extend(video_hash_of(&read_blob(blob_dir, blob)?));
     }
+    if table_exists(conn, "draft_files")? {
+        let mut named =
+            conn.prepare("SELECT media_hash FROM draft_files WHERE media_hash IS NOT NULL")?;
+        for hash in named.query_map([], |row| row.get(0))? {
+            hashes.push(hash?);
+        }
+    }
     Ok(hashes)
 }
 
@@ -88,7 +95,7 @@ pub fn video_hash_of(content: &str) -> Option<String> {
 }
 
 /// Videos past their grace period that nothing stored names: no attachment, no earlier version of a message or step in
-/// a payload, and no queued message.
+/// a payload, and no queued or unsent message.
 fn unused_videos(conn: &Connection, blob_dir: &Path) -> Result<Vec<String>, StorageError> {
     let cutoff = now_millis() - UNREFERENCED_GRACE_MS;
     let mut unused: Vec<String> = conn
