@@ -5,13 +5,15 @@ import { ComposerPreview } from "../ui/gallery/ComposerPreview";
 
 /** The model button shows some letters of the name or only the logo, and always says the whole name. */
 
-/** The room the row leaves the name, in px. The name needs 60 and starts 6 behind the logo. */
+/** The room the row leaves the name, in px. The name needs 60, and the button is 40 wider, or 28 in all without it. */
 let room = 0;
+let fontSize = "12px";
 let resized: (() => void)[] = [];
 const isShown = () => !document.querySelector("[data-model-button]")!.className.includes("sr-only");
 
 beforeEach(() => {
   resized = [];
+  fontSize = "12px";
   vi.stubGlobal("ResizeObserver", class {
     constructor(changed: () => void) { resized.push(changed); }
     observe() {}
@@ -21,13 +23,17 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "scrollWidth", "get").mockImplementation(function (this: Element) { return isName(this) ? 60 : 0; });
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) { return isName(this) ? Math.min(room, 60) : 0; });
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    return this.matches("[data-model-button]") ? new DOMRect(100 + room, 0, 28, 28) : new DOMRect(0, 0, 100, 28);
+    const wide = (width: number) => new DOMRect(0, 0, width, 28);
+    if (this.matches("[data-testid=composer-row]")) return wide(140 + room);
+    if (this.matches("[data-testid=composer-tools]")) return wide(100);
+    if (this.querySelector("[data-model-button]")) return wide(isShown() ? 40 + Math.min(room, 60) : 28);
+    return wide(0);
   });
   const real = window.getComputedStyle;
   vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
     const style = real(element, pseudo);
     if (!element.matches("[data-model-button]")) return style;
-    return { fontSize: "12px", columnGap: "6px", getPropertyValue: (name: string) => style.getPropertyValue(name) } as CSSStyleDeclaration;
+    return { fontSize, getPropertyValue: (name: string) => style.getPropertyValue(name) } as CSSStyleDeclaration;
   });
 });
 
@@ -51,9 +57,29 @@ describe("the model's name in the message box", () => {
     expect(isShown()).toBe(true);
     await resizeTo(12);
     expect(isShown()).toBe(false);
-    await resizeTo(48);
+    await resizeTo(41);
     expect(isShown()).toBe(false);
     await resizeTo(80);
+    expect(isShown()).toBe(true);
+  });
+
+  it("settles at every width", async () => {
+    render(<ComposerPreview />);
+    for (const way of [1, -1]) {
+      for (let step = 0; step <= 80; step += 1) {
+        const width = way > 0 ? step : 80 - step;
+        await resizeTo(width);
+        expect(isShown(), `${width} px`).toBe(width >= 42 + (way > 0 ? 1 : 0));
+      }
+    }
+  });
+
+  it("is measured anew when the text changes its size", async () => {
+    room = 30;
+    render(<ComposerPreview />);
+    expect(isShown()).toBe(false);
+    fontSize = "8px";
+    await resizeTo(30);
     expect(isShown()).toBe(true);
   });
 

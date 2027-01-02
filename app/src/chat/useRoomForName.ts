@@ -8,23 +8,30 @@ const LEAST = 3.5;
 export function useRoomForName(selector: string, name: string) {
   const row = useRef<HTMLDivElement>(null);
   const [hasRoom, setHasRoom] = useState(true);
+  // What the name was left when it went, and the space that stood free in the row right after.
+  const atHiding = useRef<{ name: number; free: number | null; fontSize: string } | null>(null);
 
   useLayoutEffect(() => {
     const box = row.current;
     const button = box?.querySelector<HTMLElement>(selector);
     const text = button?.querySelector<HTMLElement>(".truncate");
     if (!box || !button || !text) return;
+    const width = (element: Element) => element.getBoundingClientRect().width;
     const measure = () => {
-      const least = LEAST * parseFloat(getComputedStyle(button).fontSize);
+      const { fontSize } = getComputedStyle(button);
+      const least = Math.min(LEAST * parseFloat(fontSize), text.scrollWidth);
       if (hasRoom) {
-        if (text.scrollWidth > text.clientWidth && text.clientWidth < least) setHasRoom(false);
-        return;
+        if (text.clientWidth >= least) return;
+        atHiding.current = { name: text.clientWidth, free: null, fontSize };
+        return setHasRoom(false);
       }
-      // Without the name the row's free space stands before the button. It is back once the name fits in there.
-      const tools = box.firstElementChild!.getBoundingClientRect();
-      const own = button.getBoundingClientRect();
-      const free = Math.max(own.left - tools.right, tools.left - own.right);
-      if (free > least + 2 * parseFloat(getComputedStyle(button).columnGap || "0")) setHasRoom(true);
+      const before = atHiding.current;
+      // Another size of the text changes every part of the row, so only the name itself can tell.
+      if (!before || before.fontSize !== fontSize) return setHasRoom(true);
+      const free = width(box) - [...box.children].reduce((sum, part) => sum + width(part), 0);
+      before.free ??= free;
+      // Counted from the hiding on, so the same row never finds room for what it just had none for.
+      if (before.name + free - before.free >= least + 1) setHasRoom(true);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
