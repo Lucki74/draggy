@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { isTyping, underLayer } from "../ui/overlays";
 import { composing } from "../ui/shortcuts";
@@ -7,8 +7,28 @@ import { pastes, writes } from "./typeAnywhere";
 const MESSAGE_BOX = "[data-region='composer'] form textarea";
 
 /** While a question is `asked` in the place of the message box, typing is never lost: a letter goes into the
- * question's own field, or into the message box, brought back first when it is `away`. */
-export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject<HTMLElement | null>, bringBack: () => void) {
+ * question's own field, or into the message box, brought back first when it is `away`. Returns whether a digit does too:
+ * the box had the keys when it went away, and the person has not turned to the card since. */
+export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject<HTMLElement | null>, bringBack: () => void): boolean {
+  const [digitsWrite, setDigitsWrite] = useState(false);
+  useLayoutEffect(() => {
+    // Hidden a moment ago, the box still has the focus here.
+    setDigitsWrite(away && (screen.current?.querySelector("[data-region='composer']")?.contains(document.activeElement) ?? false));
+  }, [away, screen]);
+
+  useEffect(() => {
+    const place = screen.current?.querySelector("[data-ask-place]");
+    if (!digitsWrite || !place) return;
+    const turned = (event: Event) => {
+      // The card takes the focus by itself, which says nothing about the person.
+      if (event.type === "pointerdown" || !(event.target as Element).matches("[data-approval]")) setDigitsWrite(false);
+    };
+    for (const type of ["pointerdown", "focusin"]) place.addEventListener(type, turned);
+    return () => {
+      for (const type of ["pointerdown", "focusin"]) place.removeEventListener(type, turned);
+    };
+  }, [digitsWrite, screen]);
+
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat || composing(event)) return;
     if ((!writes(event) && !pastes(event)) || isTyping(event.target)) return;
@@ -17,7 +37,7 @@ export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject
     // With the box on screen, typing from anywhere but the card reaches it without this.
     if (!away && !place.contains(document.activeElement)) return;
     // A digit answers the card. Before the card takes any, it is the start of a message like every other key.
-    if (/\d/.test(event.key) && !place.querySelector("[inert]")) return;
+    if (/\d/.test(event.key) && !digitsWrite && !place.querySelector("[inert]")) return;
     let field = place.querySelector<HTMLTextAreaElement>("textarea");
     if (!field || field.closest("[inert]")) {
       if (away) flushSync(bringBack);
@@ -30,9 +50,10 @@ export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject
 
   useEffect(() => {
     if (!asked) return;
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [asked]);
+    // Ahead of the card while a digit is not its to take.
+    window.addEventListener("keydown", onKeyDown, digitsWrite);
+    return () => window.removeEventListener("keydown", onKeyDown, digitsWrite);
+  }, [asked, digitsWrite]);
 
   // The box takes the focus again when its place is free, unless something else has it.
   const wasAway = useRef(false);
@@ -40,4 +61,6 @@ export function useTypingBeside(asked: boolean, away: boolean, screen: RefObject
     if (!away && wasAway.current && document.activeElement === document.body) screen.current?.querySelector<HTMLElement>(MESSAGE_BOX)?.focus({ preventScroll: true });
     wasAway.current = away;
   }, [away, screen]);
+
+  return digitsWrite;
 }

@@ -387,7 +387,7 @@ export default function ChatScreen({
   if (boxAway && !wasAway) setWasAway(true);
 
   const writeBeside = () => setWritingBeside(asked?.step.id ?? null);
-  useTypingBeside(asked !== undefined, boxAway, toolbarRef, writeBeside);
+  const digitsWrite = useTypingBeside(asked !== undefined, boxAway, toolbarRef, writeBeside);
 
   return (
     <AskPlaceContext value={askIds}>
@@ -450,7 +450,7 @@ export default function ChatScreen({
           {/* Always there, so a screen reader hears when something is asked. */}
           <p role="status" className="sr-only">{asked ? t("askWaiting") : ""}</p>
           <div className={asked ? "px-4 pt-2 pb-4 bg-surface-canvas z-10" : ""}>
-            <div data-ask-place className="mx-auto max-w-[var(--chat-column)]">
+            <div data-ask-place data-digits-write={digitsWrite || undefined} className="mx-auto max-w-[var(--chat-column)]">
               {asked && (
                 <AtMessageBox key={asked.step.id}>
                   {asked.step.type === "question" ? <QuestionCard step={asked.step} t={t} /> : <ApprovalCard step={asked.step} t={t} onAnswer={onApproval} askedBy={asked.by} />}

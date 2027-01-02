@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { Button, Icon } from "../ui";
-import { inPlainView, isTyping, underLayer } from "../ui/overlays";
+import { inPlainView, isTyping, typesInto, underLayer } from "../ui/overlays";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
@@ -121,7 +121,7 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
     if (!pending || !approvalId) return;
     const onKey = (event: KeyboardEvent) => {
       // A digit an open menu, a question or an earlier card took is not an answer here.
-      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typesInto(event)) return;
       const index = Number(event.key) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= answers.length) return;
       if (!inPlainView(heading.current, firstChoice.current)) return;
@@ -191,7 +191,7 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
   const careful = Boolean(outside || approval.concern || approval.sandbox || approval.tool === "run_as_admin");
 
   const digit = (n: number) => (
-    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60">
+    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60 [[data-digits-write]_&]:invisible">
       {n}
     </span>
   );

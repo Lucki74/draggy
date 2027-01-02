@@ -136,6 +136,26 @@ describe("a question while the message box steps aside", () => {
     expect(onApproval).toHaveBeenCalledWith("a", "once");
   });
 
+  it("lets a digit start a message while the box had the keys, until the user turns to the card", () => {
+    const { rerender } = render(chat([]));
+    act(() => box().focus());
+    rerender(chat([command("a", "npm test")]));
+    act(() => box().blur());
+    wait(900);
+    expect(document.activeElement).toBe(card());
+    press("1");
+    expect(onApproval).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(box());
+
+    rerender(chat([{ ...command("a", "npm test"), answer: "no", isComplete: true }]));
+    rerender(chat([command("b", "npm publish")]));
+    act(() => box().blur());
+    wait(900);
+    act(() => card().querySelector<HTMLElement>("pre")!.focus());
+    press("1");
+    expect(onApproval).toHaveBeenCalledWith("b", "once");
+  });
+
   it("asks one after the other, says how many wait, and lets each one settle anew", () => {
     const { rerender } = render(chat([command("a", "npm test"), command("b", "npm publish")]));
     expect(screen.getByText(t("askBehind").replace("{n}", "1"))).toBeTruthy();

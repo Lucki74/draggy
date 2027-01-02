@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { Button, Icon } from "../ui";
-import { escapeIsFree, inPlainView, isTyping } from "../ui/overlays";
+import { escapeIsFree, inPlainView, typesInto } from "../ui/overlays";
 import { AnswerQuestionContext } from "./questionContext";
 import { RailContext } from "./railContext";
 import type { QuestionAnswer, QuestionItem, SearchStep } from "../types";
@@ -86,7 +86,7 @@ export default function QuestionCard({ step, t }: { step: SearchStep; t: (key: s
         answer?.(question.id, null);
         return;
       }
-      if (event.defaultPrevented || event.repeat || isTyping(event.target) || !inPlainView(asked.current)) return;
+      if (event.defaultPrevented || event.repeat || typesInto(event) || !inPlainView(asked.current)) return;
       const option = item.options[Number(event.key) - 1];
       if (option) {
         event.preventDefault();

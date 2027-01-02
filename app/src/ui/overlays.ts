@@ -60,6 +60,9 @@ export const isTyping = (target: EventTarget | null): boolean =>
     target instanceof HTMLElement &&
     (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 
+/** Whether a press is typed text. A listener ahead may have moved the focus to a field, which then gets the character. */
+export const typesInto = (event: KeyboardEvent): boolean => isTyping(event.target) || isTyping(document.activeElement);
+
 /** Whether a layer is open on top of this element, rather than around it as the subagent view is. */
 export function underLayer(element: Element | null): boolean {
     const top = [...layers].at(-1);
