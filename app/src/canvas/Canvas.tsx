@@ -38,7 +38,7 @@ import {
   REHYPE_PLUGINS,
 } from "../chat/markdown";
 import { OpenOutsideContext } from "../chat/openFileContext";
-import { isTab, modHeld } from "../ui/shortcuts";
+import { isTab, letterKey, modHeld } from "../ui/shortcuts";
 import { holdReload } from "../reload/unfinished";
 
 const AUTOSAVE_MS = 800;
@@ -212,7 +212,7 @@ export default function Canvas({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (modHeld(event) && event.key.toLowerCase() === "s") {
+    if (modHeld(event) && !event.altKey && letterKey(event) === "s") {
       event.preventDefault();
       void save();
       return;

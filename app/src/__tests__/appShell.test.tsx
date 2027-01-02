@@ -206,6 +206,16 @@ describe("the app shell", () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it("hears its shortcuts on a Cyrillic keyboard", async () => {
+    render(<App />);
+    const overlay = await settingsOverlay();
+    fireEvent.keyDown(document.body, { key: "л", code: "KeyK", ctrlKey: true });
+    const palette = await screen.findByRole("combobox", { name: translations.en.commandPalettePlaceholder });
+    await act(async () => void fireEvent.keyDown(palette, { key: "Escape" }));
+    await act(async () => void fireEvent.keyDown(document.body, { key: "б", code: "Comma", ctrlKey: true }));
+    expect(overlay?.getAttribute("aria-hidden")).toBe("false");
+  });
+
   it("doesn't open Settings behind a dialog", async () => {
     render(<App />);
     const overlay = await settingsOverlay();

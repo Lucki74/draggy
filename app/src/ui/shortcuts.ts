@@ -17,10 +17,17 @@ export function pressedKey(event: Pick<KeyboardEvent, "key" | "code" | "altKey">
   return event.key.toLowerCase();
 }
 
-/** The Latin letter of a key. A Cyrillic layout has none and WebKitGTK gives its keys no key code, so there the place counts. */
+/** The Latin letter of a key. A Cyrillic layout has none and WebKitGTK gives its keys no key code, so there the place counts.
+ * Dvorak has signs such as the comma where others have letters, and a sign is no letter. */
 export function letterKey(event: Pick<KeyboardEvent, "key" | "code">): string {
-  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  if (/^[\x20-\x7e]$/.test(event.key)) return /[a-z]/i.test(event.key) ? event.key.toLowerCase() : "";
   return /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? "";
+}
+
+/** What a key stands for in a shortcut: its letter as `letterKey` reads it, or its sign. A Cyrillic layout has a letter on the comma. */
+export function shortcutKey(event: Pick<KeyboardEvent, "key" | "code">): string {
+  if (event.code === "Comma" && /^[^\x20-\x7e]$/.test(event.key)) return ",";
+  return letterKey(event) || event.key;
 }
 
 /** Whether a key is Tab, also with Shift, for which WebKitGTK gives a key code and no name. */

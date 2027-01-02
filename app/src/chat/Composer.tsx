@@ -59,7 +59,7 @@ import type {
     ProviderInstance,
 } from "../types";
 import { effectiveEffort, nextEffort, supportedEfforts } from "../ai/effort";
-import { composing, isTab, keyLabel, modHeld } from "../ui/shortcuts";
+import { composing, isTab, keyLabel, letterKey, modHeld } from "../ui/shortcuts";
 import { useUnfinished } from "../reload/unfinished";
 
 const MAX_INPUT_HEIGHT = 200;
@@ -436,7 +436,7 @@ export function Composer({
             if (!modHeld(event) || !event.shiftKey || event.altKey) return;
             // An open dialog, such as the YOLO confirmation, is answered first.
             if (document.querySelector('[aria-modal="true"]')) return;
-            const key = event.key.toLowerCase();
+            const key = letterKey(event);
             if (key === "e") {
                 event.preventDefault();
                 cycleEffort();

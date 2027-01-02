@@ -142,7 +142,7 @@ import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
 import { runsDrawingScripts } from "../chat/drawing/scripts";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
-import { isTab, keyLabel, letterKey, modHeld, pressedKey } from "../ui/shortcuts";
+import { isTab, keyLabel, letterKey, modHeld, pressedKey, shortcutKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -798,20 +798,21 @@ export default function AppShell({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!modHeld(e) || e.altKey) return;
 
-      if ((e.key.toLowerCase() === "k" && !e.shiftKey) || (e.key.toLowerCase() === "p" && e.shiftKey)) {
+      const key = shortcutKey(e);
+      if ((key === "k" && !e.shiftKey) || (key === "p" && e.shiftKey)) {
         e.preventDefault();
         setPaletteCommands(e.shiftKey);
         setPaletteOpen((prev) => !prev);
-      } else if (e.key === "/" && !e.shiftKey) {
+      } else if (key === "/" && !e.shiftKey) {
         e.preventDefault();
         setShortcutsOpen((prev) => !prev);
-      } else if (e.key.toLowerCase() === "b" && !e.shiftKey) {
+      } else if (key === "b" && !e.shiftKey) {
         e.preventDefault();
         toggleSidebar();
-      } else if (e.key.toLowerCase() === "n" && !e.shiftKey) {
+      } else if (key === "n" && !e.shiftKey) {
         e.preventDefault();
         if (!e.repeat) startNew();
-      } else if (e.key === "," && !e.shiftKey) {
+      } else if (key === "," && !e.shiftKey) {
         e.preventDefault();
         // Settings would open behind a dialog, out of sight and with the dialog still holding the keys.
         if (!topModal()) openSettings("general");
@@ -1240,7 +1241,7 @@ export default function AppShell({
   useEffect(() => {
     if (!canChangeView) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!modHeld(e) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "o") return;
+      if (!modHeld(e) || e.altKey || e.shiftKey || letterKey(e) !== "o") return;
       e.preventDefault();
       const next = nextView(transcriptView);
       setTranscriptView(next);
@@ -1602,7 +1603,7 @@ export default function AppShell({
   useEffect(() => {
     const handleShortcuts = (e: KeyboardEvent) => {
       if (!modHeld(e) || !e.shiftKey || e.altKey) return;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       const togglePane = (pane: PaneId, open: () => void) => {
         e.preventDefault();
         // A held key repeats, and each repeat would flip the dock.
@@ -1634,7 +1635,7 @@ export default function AppShell({
   // Ctrl+Shift+T opens a new terminal; the backtick needs AltGr on AZERTY.
   useEffect(() => {
     const handleTerminal = (e: KeyboardEvent) => {
-      if (!modHeld(e) || e.altKey || !e.shiftKey || e.key.toLowerCase() !== "t" || !active.rootPath) return;
+      if (!modHeld(e) || e.altKey || !e.shiftKey || letterKey(e) !== "t" || !active.rootPath) return;
       e.preventDefault();
       void handleOpenTerminal();
     };
