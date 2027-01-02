@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use client_support::{Fake, FakeHttp, FakeProvisioner, Recorder, ports};
 use draggy_mcp::child_process::StdioLauncher;
 use draggy_mcp::definition::ServerConfig;
+use draggy_mcp::net::MAX_ANSWER_BYTES;
 use draggy_mcp::server::{CallOptions, CallOutcome, Limits, Servers};
 use serde_json::{Map, Value, json};
 use tokio::task::{JoinHandle, JoinSet};
@@ -20,7 +21,7 @@ const PARALLEL_CALLS: usize = 16;
 const PROMPTLY: Duration = Duration::from_secs(20);
 
 /// Runs `wait` calls side by side and `queue` calls one by one. `hang` never answers, and neither does a second
-/// `tools/list`, which `announce` asks for.
+/// `tools/list`, which `announce` asks for. `large` answers with more than is read, then answers the call `hold` left waiting.
 const SERVER: &str = r#"
 listed=
 while read -r line; do
@@ -35,6 +36,12 @@ while read -r line; do
     *'"name":"wait"'*) (sleep "$seconds"; say "$seconds") & ;;
     *'"name":"queue"'*) sleep "$seconds"; say "$seconds" ;;
     *'"name":"hang"'*) echo hang >> "$SEEN" ;;
+    *'"name":"hold"'*) held=$id; echo hold >> "$SEEN" ;;
+    *'"name":"large"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":"' "$id"
+      head -c "$SIZE" /dev/zero | tr '\0' a
+      printf '"}\n'
+      id=$held; say held ;;
     *'"name":"announce"'*) printf '{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}\n'; say announced ;;
     *'"name":"crash"'*) exit 7 ;;
     *'"name":"mute"'*) exec >&- ;;
@@ -59,7 +66,10 @@ impl Running {
         let config = ServerConfig {
             command: Some("/bin/sh".to_owned()),
             args: Some(vec!["-c".to_owned(), SERVER.to_owned()]),
-            env: Map::from_iter([("SEEN".to_owned(), json!(seen.display().to_string()))]),
+            env: Map::from_iter([
+                ("SEEN".to_owned(), json!(seen.display().to_string())),
+                ("SIZE".to_owned(), json!(MAX_ANSWER_BYTES.to_string())),
+            ]),
             ..ServerConfig::default()
         };
         let http = FakeHttp {
@@ -209,6 +219,20 @@ async fn a_call_given_up_on_is_cancelled_alone() {
     assert_eq!(outcome(sibling).await.text.as_deref(), Some("0.5"));
     let next = running.call("wait", seconds("0")).await;
     assert_eq!(outcome(next).await.text.as_deref(), Some("0"));
+    running.servers.stop_all().await;
+}
+
+#[tokio::test]
+async fn an_answer_over_the_limit_fails_its_own_call_alone() {
+    let mut running = Running::start("large", Limits::default()).await;
+    let sibling = running.call("hold", json!({})).await;
+    running.saw("hold", 1).await;
+
+    let large = running.call("large", json!({})).await;
+
+    let error = outcome(large).await.error.unwrap_or_default();
+    assert!(error.contains("larger than 32 MB"), "{error}");
+    assert_eq!(outcome(sibling).await.text.as_deref(), Some("held"));
     running.servers.stop_all().await;
 }
 

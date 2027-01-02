@@ -24,7 +24,7 @@ use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
 use crate::lines::LineBuffer;
 use crate::log::{Level, Log};
 use crate::names::{qualified_name, scope_for};
-use crate::net::Http;
+use crate::net::{Http, NetError, answer_too_large};
 use crate::ports::Ports;
 use crate::process::{Launcher, Process};
 use crate::provision::InstallCommand;
@@ -173,6 +173,8 @@ impl CallOutcome {
 struct LinkError {
     message: String,
     status: Option<u16>,
+    /// The answer was not read to its end. The transport does not know the server's name, so the caller adds it.
+    too_large: bool,
 }
 
 impl LinkError {
@@ -180,6 +182,7 @@ impl LinkError {
         Self {
             message,
             status: None,
+            too_large: false,
         }
     }
 
@@ -191,6 +194,7 @@ impl LinkError {
         Self {
             message: error.to_string(),
             status,
+            too_large: matches!(error, TransportError::Net(NetError::TooLarge)),
         }
     }
 }
@@ -358,8 +362,13 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
         let mut pause = LISTEN_PAUSE;
         let mut broken = false;
         loop {
-            let request = match &*self.link {
-                Link::Http(transport) => transport.lock().await.listen_request(self.limit).await,
+            let (request, replies) = match &*self.link {
+                Link::Http(transport) => {
+                    let transport = transport.lock().await;
+                    let request = transport.listen_request(self.limit).await;
+                    let replies = transport.replies(&request);
+                    (request, replies)
+                }
                 _ => return,
             };
             let lines = Mutex::new(LineBuffer::default());
@@ -368,9 +377,11 @@ impl<H: Http + Clone + 'static, P: Process> ToolWatch<H, P> {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(text);
-                let mut messages = complete.iter().filter_map(|line| message_of_line(line));
-                if messages.any(|message| announces_tools(&message)) {
-                    self.stale.notify_one();
+                for message in complete.iter().filter_map(|line| message_of_line(line)) {
+                    if announces_tools(&message) {
+                        self.stale.notify_one();
+                    }
+                    replies.answer(&message);
                 }
             };
             let opened = tokio::time::Instant::now();
@@ -586,7 +597,13 @@ impl<H: Http + Clone + 'static, P: Process> LinkHandle<H, P> {
             _ = stopped.wait_for(|stop| *stop) => {
                 Err(LinkError::plain(was_stopped(&self.id)))
             }
-            result = link.request(method, params, self.limits.call) => result,
+            result = link.request(method, params, self.limits.call) => result.map_err(|error| {
+                if error.too_large {
+                    LinkError::plain(answer_too_large(&self.id))
+                } else {
+                    error
+                }
+            }),
         }
     }
 

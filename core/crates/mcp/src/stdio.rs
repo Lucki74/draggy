@@ -11,11 +11,12 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::http::{CANCELLED, announces_tools};
+use crate::http::{CANCELLED, announces_tools, reply_to};
 use crate::js::{stringify, to_js_string, trim, truthy, utf16_len, utf16_prefix};
 use crate::lines::{LineBuffer, Parsed, parse_line};
 use crate::log::{Level, Log};
 use crate::names::scope_for;
+use crate::net::answer_too_large;
 use crate::process::{Event, Process};
 
 /// Stderr kept as text for the handshake error, and as lines for a crash report.
@@ -218,11 +219,8 @@ impl<P: Process> Conn<P> {
             cancellable: method != "initialize",
         };
 
-        let line = format!(
-            "{}\n",
-            stringify(
-                &json!({"jsonrpc": "2.0", "id": message_id, "method": method, "params": params})
-            )
+        let line = stringify(
+            &json!({"jsonrpc": "2.0", "id": message_id, "method": method, "params": params}),
         );
         // The reader may have seen the exit after the check above and drained before this waiter was added.
         if !self.is_live() || !self.process.write_line(line) {
@@ -271,10 +269,7 @@ impl<P: Process> Conn<P> {
             return;
         }
 
-        let line = format!(
-            "{}\n",
-            stringify(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
-        );
+        let line = stringify(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
         self.process.write_line(line);
     }
 
@@ -322,7 +317,12 @@ async fn pump<P: Process>(shared: Arc<Shared>, process: Arc<P>) {
         match process.next_event().await {
             Event::Stdout(chunk) => {
                 for line in lines.push(&chunk) {
-                    handle_line(&shared, &line);
+                    if let Some(reply) = handle_line(&shared, &line) {
+                        process.write_line(stringify(&reply));
+                    }
+                }
+                if let Some(answer) = lines.take_overlong() {
+                    refuse_answer(&shared, answer.id().as_ref().and_then(message_id));
                 }
             }
             Event::Stderr(chunk) => record_stderr(&shared, &chunk),
@@ -335,7 +335,32 @@ async fn pump<P: Process>(shared: Arc<Shared>, process: Arc<P>) {
     }
 }
 
-fn handle_line(shared: &Shared, raw: &str) {
+/// An answer too long to read. Its request is told, or every waiting one when it does not say whose it is.
+/// The server itself goes on.
+fn refuse_answer(shared: &Shared, request: Option<u64>) {
+    let reason = answer_too_large(&shared.id);
+    shared.emit(
+        Level::Warn,
+        "answer too large",
+        json!({"server": shared.id, "transport": "stdio", "reason": reason}),
+    );
+    let Some(request) = request else {
+        return tell_waiting(shared, &reason);
+    };
+    if let Some(waiter) = shared.settle(request) {
+        let _ = waiter.answer.send(Err(reason));
+    }
+}
+
+fn tell_waiting(shared: &Shared, reason: &str) {
+    let waiting: Vec<Waiter> = shared.pending().drain().map(|(_, waiter)| waiter).collect();
+    for waiter in waiting {
+        let _ = waiter.answer.send(Err(reason.to_owned()));
+    }
+}
+
+/// Takes one line from the server, and gives back what to reply when it is a request.
+fn handle_line(shared: &Shared, raw: &str) -> Option<Value> {
     match parse_line(raw) {
         Parsed::Blank => {}
         Parsed::Message { value, bytes } => {
@@ -353,6 +378,7 @@ fn handle_line(shared: &Shared, raw: &str) {
                 );
             } else {
                 deliver(shared, &value);
+                return reply_to(&value);
             }
         }
         Parsed::Junk { bytes } => shared.emit(
@@ -361,6 +387,7 @@ fn handle_line(shared: &Shared, raw: &str) {
             json!({"server": shared.id, "transport": "stdio", "bytes": bytes}),
         ),
     }
+    None
 }
 
 /// Hands an answer to the request waiting for its id. Messages without an id, and answers nobody waits for, are dropped.
@@ -437,11 +464,7 @@ fn fail(shared: &Shared, reason: &str) {
         json!({"server": shared.id, "transport": "stdio", "reason": reason}),
     );
     *shared.failure() = Some(reason.to_owned());
-
-    let waiting: Vec<Waiter> = shared.pending().drain().map(|(_, waiter)| waiter).collect();
-    for waiter in waiting {
-        let _ = waiter.answer.send(Err(reason.to_owned()));
-    }
+    tell_waiting(shared, reason);
 }
 
 /// The exit: logged as a crash unless a stop asked for it, then every waiting request is told the process is gone.

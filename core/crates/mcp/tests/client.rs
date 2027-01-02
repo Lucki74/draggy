@@ -1241,6 +1241,41 @@ fn a_change_a_remote_server_announces_on_its_own_stream_is_heard() {
 }
 
 #[test]
+fn a_ping_on_a_remote_servers_own_stream_is_answered_in_the_session() {
+    run(async {
+        let text = format!(
+            "data: {}\n\ndata: {CHANGED}\n\n",
+            r#"{"jsonrpc":"2.0","id":"p-1","method":"ping"}"#
+        );
+        let (fake, servers) = announcing(
+            json!([list(&["old"]), list(&["new"])]),
+            vec![stream(200, &text, 86_400)],
+        );
+        servers.start("docs", &remote_config()).await;
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+
+        let answers: Vec<Value> = fake
+            .wire()
+            .into_iter()
+            .map(|sent| sent["message"].clone())
+            .collect();
+        assert!(
+            answers.contains(&json!({"jsonrpc": "2.0", "id": "p-1", "result": {}})),
+            "{answers:?}"
+        );
+        assert!(
+            fake.posts()
+                .iter()
+                .skip(1)
+                .all(|(session, _)| session.as_deref() == Some("s-1"))
+        );
+        // What comes behind the ping is heard as well.
+        assert_eq!(tool_names(&servers), ["docs__new"]);
+    });
+}
+
+#[test]
 fn a_stream_the_server_ends_is_opened_again_and_a_missed_change_is_found() {
     run(async {
         let (fake, servers) = announcing(
