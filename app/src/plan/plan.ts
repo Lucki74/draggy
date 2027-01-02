@@ -161,6 +161,25 @@ export function moveItem(
   return renumber(next);
 }
 
+/** Where a step stands after the plan was written again, or null when it is gone. A step with new
+ * words is known by its place between the steps that kept theirs. */
+export function followStep(before: PlanItem[], after: PlanItem[], index: number): number | null {
+  const { text } = before[index];
+  const sameWords = (list: PlanItem[]) => list.flatMap((item, at) => (item.text === text ? [at] : []));
+  const found = sameWords(after);
+  if (found.length > 0) return found[sameWords(before).indexOf(index)] ?? null;
+
+  const placeOf = (item: PlanItem) => after.findIndex((other) => other.text === item.text);
+  const above = before.findLastIndex((item, at) => at < index && placeOf(item) !== -1);
+  const below = before.findIndex((item, at) => at > index && placeOf(item) !== -1);
+  const from = above === -1 ? -1 : placeOf(before[above]);
+  const to = below === -1 ? after.length : placeOf(before[below]);
+  if (to - from !== (below === -1 ? before.length : below) - above) return null;
+
+  const at = from + index - above;
+  return before.some((item) => item.text === after[at].text) ? null : at;
+}
+
 /** What the model is told when the user has changed the plan under it. */
 export function describeEdit(items: PlanItem[]): string {
   if (items.length === 0) {

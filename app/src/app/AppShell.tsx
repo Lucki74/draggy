@@ -2068,6 +2068,7 @@ export default function AppShell({
               }}
               canvasPath={canvasPath}
               hasPlan={hasPlan}
+              chatId={currentChatId ?? null}
               planItems={currentSession?.plan}
               isRunning={runs.running.includes(currentChatId!)}
               width={currentDockLayout.width}
