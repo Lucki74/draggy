@@ -298,9 +298,17 @@ pub(crate) async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let reply = match action {
         "list" => json!({ "ok": true, "tabs": tab_rows(&app).await }),
-        "new" => agent_step(&app, "navigating", None, |_| new_tab(&app, &options)).await,
-        "select" => agent_step(&app, "navigating", None, |_| select_tab(&app, &options)).await,
-        "close" => agent_step(&app, "navigating", None, |_| close_tab(&app, &options)).await,
+        "new" | "select" | "close" => {
+            agent_step(&app, "navigating", None, |_| async {
+                let done = match action {
+                    "new" => new_tab(&app, &options).await,
+                    "select" => select_tab(&app, &options).await,
+                    _ => close_tab(&app, &options).await,
+                };
+                pane::tabs_after(done, tab_rows(&app)).await
+            })
+            .await
+        }
         _ => pages::failure("invalid_input", Some(TABS_ACTION)),
     };
     Ok(reply)
@@ -359,41 +367,34 @@ fn chrome(app: &AppHandle) -> Arc<ChromeSession> {
 }
 
 #[cfg(not(windows))]
-async fn new_tab(app: &AppHandle, options: &Value) -> Value {
+async fn new_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     let target = match options.get("url") {
         Some(raw) => match policy::check(raw.as_str().unwrap_or("")) {
             Ok(url) => Some(url),
-            Err(message) => return pages::failure("refused_url", Some(message)),
+            Err(message) => return Err(pages::failure("refused_url", Some(message))),
         },
         None => None,
     };
-    let page = match chrome(app).new_tab().await {
-        Ok(page) => page,
-        Err(failed) => return failed,
-    };
+    let page = chrome(app).new_tab().await?;
     if let Some(url) = target {
         let _ = pages::navigate(&page, url.as_str(), NAVIGATE_PACE).await;
     }
-    json!({ "ok": true })
+    Ok(())
 }
 
 #[cfg(not(windows))]
-async fn select_tab(app: &AppHandle, options: &Value) -> Value {
+async fn select_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     match index_of(options.get("index")) {
-        Some(at) if chrome(app).select_tab(at) => json!({ "ok": true }),
-        _ => pages::failure("invalid_tab", None),
+        Some(at) if chrome(app).select_tab(at) => Ok(()),
+        _ => Err(pages::failure("invalid_tab", None)),
     }
 }
 
 #[cfg(not(windows))]
-async fn close_tab(app: &AppHandle, options: &Value) -> Value {
-    let Some(at) = index_of(options.get("index")) else {
-        return pages::failure("invalid_tab", None);
-    };
-    if chrome(app).close_tab(at).await {
-        json!({ "ok": true })
-    } else {
-        pages::failure("invalid_tab", None)
+async fn close_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
+    match index_of(options.get("index")) {
+        Some(at) if chrome(app).close_tab(at).await => Ok(()),
+        _ => Err(pages::failure("invalid_tab", None)),
     }
 }
 
@@ -403,33 +404,27 @@ async fn tab_rows(app: &AppHandle) -> Vec<Value> {
 }
 
 #[cfg(windows)]
-async fn new_tab(app: &AppHandle, options: &Value) -> Value {
+async fn new_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     let target = match options.get("url") {
         Some(raw) => match policy::check(raw.as_str().unwrap_or("")) {
             Ok(url) => Some(url),
-            Err(message) => return pages::failure("refused_url", Some(message)),
+            Err(message) => return Err(pages::failure("refused_url", Some(message))),
         },
         None => None,
     };
-    if let Err(failed) = add_tab(app, TabOwner::Agent) {
-        return failed;
-    }
-    if let Err(failed) = show(app, TabOwner::Agent).await {
-        return failed;
-    }
+    add_tab(app, TabOwner::Agent)?;
+    show(app, TabOwner::Agent).await?;
     if let (Some(url), Some(webview)) = (target, front_webview(app, TabOwner::Agent)) {
-        if let Err(failed) = guarded(&webview).await {
-            return failed;
-        }
+        guarded(&webview).await?;
         let _ = load(&webview, &url).await;
     }
-    json!({ "ok": true })
+    Ok(())
 }
 
 #[cfg(windows)]
-async fn select_tab(app: &AppHandle, options: &Value) -> Value {
+async fn select_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     let Some(at) = index_of(options.get("index")) else {
-        return pages::failure("invalid_tab", None);
+        return Err(pages::failure("invalid_tab", None));
     };
     let selected = app
         .state::<Panes>()
@@ -437,20 +432,17 @@ async fn select_tab(app: &AppHandle, options: &Value) -> Value {
         .of_mut(TabOwner::Agent)
         .select(at);
     if !selected {
-        return pages::failure("invalid_tab", None);
+        return Err(pages::failure("invalid_tab", None));
     }
     apply_layout(&app.state::<Panes>());
-    match show(app, TabOwner::Agent).await {
-        Ok(()) => json!({ "ok": true }),
-        Err(failed) => failed,
-    }
+    show(app, TabOwner::Agent).await
 }
 
 #[cfg(windows)]
-async fn close_tab(app: &AppHandle, options: &Value) -> Value {
+async fn close_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     match index_of(options.get("index")) {
-        Some(at) if close_pane_tab(app, TabOwner::Agent, at) => json!({ "ok": true }),
-        _ => pages::failure("invalid_tab", None),
+        Some(at) if close_pane_tab(app, TabOwner::Agent, at) => Ok(()),
+        _ => Err(pages::failure("invalid_tab", None)),
     }
 }
 

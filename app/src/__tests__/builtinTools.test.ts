@@ -378,6 +378,7 @@ describe("browser input tools", () => {
   });
 
   it("lists, opens, switches and closes tabs", async () => {
+    // The same rows as in the test of `tabs_after` in Rust, which answers all four actions.
     const tabs = [
       { index: 0, active: false, title: "A", url: "https://a.test/" },
       { index: 1, active: true, title: "B", url: "https://b.test/" },
@@ -385,16 +386,18 @@ describe("browser input tools", () => {
     const browserTabs = vi.fn().mockResolvedValue({ ok: true, tabs });
     stub({ browserTabs });
     const ctx = allowed();
-    const listed = await runTool("browser_tabs", { action: "list" }, ctx, ACTIONS_ON);
-    await runTool("browser_tabs", { action: "new", url: "https://c.test/" }, ctx, ACTIONS_ON);
-    await runTool("browser_tabs", { action: "select", index: 0 }, ctx, ACTIONS_ON);
-    await runTool("browser_tabs", { action: "close", index: 1 }, ctx, ACTIONS_ON);
+    const answers = [
+      await runTool("browser_tabs", { action: "list" }, ctx, ACTIONS_ON),
+      await runTool("browser_tabs", { action: "new", url: "https://c.test/" }, ctx, ACTIONS_ON),
+      await runTool("browser_tabs", { action: "select", index: 0 }, ctx, ACTIONS_ON),
+      await runTool("browser_tabs", { action: "close", index: 1 }, ctx, ACTIONS_ON),
+    ];
     expect(browserTabs).toHaveBeenNthCalledWith(1, "list", { index: undefined, url: undefined });
     expect(browserTabs).toHaveBeenNthCalledWith(2, "new", { index: undefined, url: "https://c.test/" });
     expect(browserTabs).toHaveBeenNthCalledWith(3, "select", { index: 0, url: undefined });
     expect(browserTabs).toHaveBeenNthCalledWith(4, "close", { index: 1, url: undefined });
-    expect(listed).toContain("1 (open)");
-    expect(listed).toContain("https://b.test/");
+    const rows = 'TOOL RESULT (browser_tabs): 0: "A" at https://a.test/\n1 (open): "B" at https://b.test/';
+    expect(answers).toEqual([rows, rows, rows, rows]);
   });
 
   it("answers a dialog, and works without Browser actions", async () => {
