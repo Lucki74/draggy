@@ -236,30 +236,39 @@ async function loadForRecording(onProgress: (progress: RecordingProgress) => voi
   }
 }
 
+let recordings = 0;
+let engineWasLoaded = false;
+
 /** Writes down a recording in whatever language it is, piece by piece, so it can say how far it is and stop. */
 export async function transcribeRecording(
   recording: Blob,
   onProgress: (progress: RecordingProgress) => void,
   signal: AbortSignal,
 ): Promise<HeardRecording> {
-  const samples = await decodeToMono(recording);
-  const pieces = cutAtPauses(samples);
-  await loadForRecording(onProgress, signal);
-  const words: string[] = [];
-  let language: string | null = null;
-  for (const [index, piece] of pieces.entries()) {
-    // Dictation may have put its own model in between two pieces.
-    await prepareSpeech(({ percent }) => onProgress({ stage: "loading", percent }), null);
-    signal.throwIfAborted();
-    onProgress({ stage: "writing", percent: (index / pieces.length) * 100 });
-    if (piece.length < MIN_SAMPLES || loudest(piece) < SILENT_PEAK) continue;
-    const reply = await askWorker(piece, language);
-    signal.throwIfAborted();
-    if (!reply.text) continue;
-    words.push(reply.text);
-    language ??= reply.language ?? null;
+  if (recordings++ === 0) engineWasLoaded = worker !== null;
+  try {
+    const samples = await decodeToMono(recording);
+    const pieces = cutAtPauses(samples);
+    await loadForRecording(onProgress, signal);
+    const words: string[] = [];
+    let language: string | null = null;
+    for (const [index, piece] of pieces.entries()) {
+      // Dictation may have put its own model in between two pieces.
+      await prepareSpeech(({ percent }) => onProgress({ stage: "loading", percent }), null);
+      signal.throwIfAborted();
+      onProgress({ stage: "writing", percent: (index / pieces.length) * 100 });
+      if (piece.length < MIN_SAMPLES || loudest(piece) < SILENT_PEAK) continue;
+      const reply = await askWorker(piece, language);
+      signal.throwIfAborted();
+      if (!reply.text) continue;
+      words.push(reply.text);
+      language ??= reply.language ?? null;
+    }
+    return { words: words.join(" "), seconds: samples.length / SAMPLE_RATE };
+  } finally {
+    // The engine holds a lot of memory. Dictation keeps its own loaded; a recording is rarely followed by another.
+    if (--recordings === 0 && !engineWasLoaded && pending.size === 0) dropWorker();
   }
-  return { words: words.join(" "), seconds: samples.length / SAMPLE_RATE };
 }
 
 /** What Whisper is made of on each device, as speechWorker.ts asks for it, and about how much that is to download. */

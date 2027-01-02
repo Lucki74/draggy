@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cutAtPauses, speechDownloadBytes, transcribeRecording, type RecordingProgress } from "../speech";
+import { cutAtPauses, prepareSpeech, speechDownloadBytes, transcribeRecording, type RecordingProgress } from "../speech";
 
 const RATE = 16000;
 const asked: { language: string | null; samples: Float32Array }[] = [];
 let samples: Float32Array;
 let answers: { text: string; language: string | null }[];
+const terminate = vi.fn();
 
 /** Sound that never pauses, except in the second that starts at each of `pauses`. */
 const speech = (seconds: number, pauses: number[] = []) =>
@@ -12,6 +13,7 @@ const speech = (seconds: number, pauses: number[] = []) =>
 
 beforeEach(() => {
   asked.length = 0;
+  terminate.mockClear();
   vi.stubGlobal("fetch", async () => new Response(null, { status: 200 }));
   vi.stubGlobal("window", globalThis);
   vi.stubGlobal("document", { baseURI: "http://localhost/" });
@@ -26,6 +28,7 @@ beforeEach(() => {
     "Worker",
     class {
       onmessage: (event: { data: unknown }) => void = () => {};
+      terminate = terminate;
       postMessage(request: { type: string; id: number; language: string | null; samples: Float32Array }) {
         if (request.type === "transcribe") asked.push(request);
         const reply = request.type === "transcribe" ? { type: "result", ...answers.shift() } : { type: "ready" };
@@ -72,6 +75,21 @@ describe("the words of a recording", () => {
     samples = new Float32Array(10 * RATE);
     expect(await write()).toEqual({ words: "", seconds: 10 });
     expect(asked).toEqual([]);
+  });
+
+  it("give the memory of speech recognition back after the last recording", async () => {
+    samples = speech(2);
+    answers = [{ text: "one", language: "en" }, { text: "two", language: "en" }];
+    await Promise.all([write(), write()]);
+    expect(terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("leave it loaded where dictation had it already", async () => {
+    await prepareSpeech();
+    samples = speech(2);
+    answers = [{ text: "one", language: "en" }];
+    await write();
+    expect(terminate).not.toHaveBeenCalled();
   });
 
   it("stop coming when nobody waits any more", async () => {
