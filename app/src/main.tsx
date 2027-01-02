@@ -21,6 +21,7 @@ import { watchModelLoads } from "./chat/modelLoad";
 import type { AppSettings } from "./types";
 import { installGlobalHandlers } from "./logger";
 import { keepFocus } from "./platform/keepFocus";
+import { dropRemovedCursor } from "./platform/removedField";
 import { sendModifierClicksOut } from "./platform/externalLinks";
 import { stayInApp } from "./platform/stayInApp";
 import { undoByKey } from "./platform/undoKeys";
@@ -31,6 +32,7 @@ stayInApp();
 sendModifierClicksOut();
 undoByKey();
 keepFocus();
+dropRemovedCursor();
 
 /** The browser toolbar is its own window, not the app. Rendering it through `App` would start the
  * session store and updater for three buttons. */
