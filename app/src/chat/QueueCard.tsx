@@ -100,7 +100,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                         data-steer="true"
                         className="flex shrink-0 items-center gap-2 ps-3 pe-1 text-[0.8125rem] text-text-secondary"
                     >
-                        <span className="shrink-0 rounded-xs bg-[var(--accent-soft)] px-1 text-[0.6875rem] text-[var(--accent-ink)]">{t("queueSteer")}</span>
+                        <span title={t("steerTip")} className="shrink-0 rounded-xs bg-[var(--accent-soft)] px-1 text-[0.6875rem] text-[var(--accent-ink)]">{t("queueSteer")}</span>
                         <span className="min-w-0 flex-1 truncate py-1.5">{note}</span>
                         <span className="flex shrink-0 items-center">
                             {onSendSteerNow && sendNow(() => onSendSteerNow(index))}
