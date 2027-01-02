@@ -13,6 +13,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "logs:write" => logs_write);
     register!(registry, "logs:batch" => logs_write);
     register!(registry, "app:saves-flushed" => saves_flushed);
+    #[cfg(target_os = "macos")]
+    register!(registry, "window:page-zoom" => crate::top_row::page_zoom);
 }
 
 /// Same fields as the Electron answer; the `electron` and `node` ones are empty until the UI drops them.

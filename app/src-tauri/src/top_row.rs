@@ -11,6 +11,12 @@ use objc2_app_kit::{
     NSWindowWillEnterFullScreenNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter};
+use objc2_web_kit::WKWebView;
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager};
+use tokio::sync::oneshot;
+
+use crate::ipc::IpcError;
 
 /// Gives the window its empty toolbar. Full screen has no buttons and would show the toolbar as a bar over the page,
 /// so it hides for that time.
@@ -28,6 +34,25 @@ pub fn center_window_buttons(window: &tauri::WebviewWindow) -> tauri::Result<()>
         window.setToolbar(Some(&NSToolbar::init(NSToolbar::alloc(main_thread))));
         WATCH_FULL_SCREEN.call_once(watch_full_screen);
     })
+}
+
+/// The main page's zoom. The toolbar keeps its size when the page zooms, so the page sizes its top row by this.
+pub(crate) async fn page_zoom(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| IpcError::Failed("the main window is closed".to_owned()))?;
+    let (sender, receiver) = oneshot::channel();
+    window
+        .with_webview(move |platform| {
+            // SAFETY: on macOS the platform webview is a live WKWebView, used on the main thread.
+            let view = unsafe { &*(platform.inner() as *const WKWebView) };
+            let _ = sender.send(unsafe { view.pageZoom() });
+        })
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    let zoom = receiver
+        .await
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!(zoom))
 }
 
 /// Watches every window at once: an observer of a single one would outlive it and answer for the next at its address.
