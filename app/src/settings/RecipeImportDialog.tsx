@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FIELD } from "./Controls";
+import { addServer } from "./addServer";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { serverConfig, startingValues } from "../routines/recipes";
@@ -86,9 +87,9 @@ export function RecipeImportDialog({
         if (installed?.has(id)) await api.skills?.setEnabled(id, true);
       }
       for (const [id, server] of serverEntries) {
-        if (!servers.has(id)) continue;
-        const saved = await api.mcp?.save(id, serverConfig(server));
-        if (saved && !saved.success) {
+        if (!api.mcp || !servers.has(id)) continue;
+        const saved = await addServer(api.mcp, id, serverConfig(server), { once: true });
+        if (!saved.success) {
           setError(backendError(saved.error) || t("recipeImportFailed"));
           return;
         }

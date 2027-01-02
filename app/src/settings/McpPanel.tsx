@@ -11,6 +11,7 @@ import { ExtensionList, ExtensionRow } from "../extensions/ExtensionRow";
 import { fill } from "../onboarding/text";
 import { Toggle } from "./Controls";
 import { ListUnread } from "./ListUnread";
+import { addServer } from "./addServer";
 import { removeAnyway } from "./removeAnyway";
 import { useConfirm } from "./useConfirm";
 import { hostnameOf, hueFor, siteLabel } from "./../utils";
@@ -301,13 +302,14 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
   /** Adds a server from the registry. One that is there already, under whatever id, keeps its id, settings and keys, and
    * only learns which fields it has. */
   const addFromRegistry = async (entry: RegistryEntry) => {
+    if (!api) return;
     const isSame = (one: McpServerConfig) =>
       entry.package ? one.package === entry.package : Boolean(entry.url) && one.url === entry.url;
     const [id, stored] = Object.entries(config).find(([, one]) => isSame(one)) ?? [entry.id, undefined];
     const fields = entry.env ?? [];
     const ownFields = (stored?.envDeclarations ?? []).filter((one) => !fields.some((field) => field.key === one.key));
     const name = stored?.name ?? entry.name;
-    const saved = await api?.save(id, {
+    const server = {
       enabled: false,
       env: {},
       arguments: {},
@@ -324,8 +326,9 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
           }
         : {}),
       ...(entry.url ? { url: entry.url, name } : {}),
-    });
-    if (saved && !saved.success) {
+    };
+    const saved = await (stored ? api.save(id, server) : addServer(api, id, server));
+    if (!saved.success) {
       setRegistryError(backendError(saved.error) || t("couldNotAddServer"));
       return;
     }
@@ -335,7 +338,8 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
 
   const addLocal = async (server: LocalServer) => {
     const slug = server.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "server";
-    const saved = await api?.save(`local-${slug}`, {
+    if (!api) return;
+    const saved = await addServer(api, `local-${slug}`, {
       enabled: false,
       env: server.env,
       arguments: {},
@@ -344,7 +348,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
       args: server.args,
       cwd: server.cwd,
     });
-    if (saved && !saved.success) {
+    if (!saved.success) {
       setLocalError(backendError(saved.error) || t("couldNotAddServer"));
       return;
     }

@@ -97,6 +97,8 @@ describe("RecipeImportDialog", () => {
         },
       },
       mcp: {
+        config: async () => ({ success: true, config: {} }),
+        catalogue: async () => ({ success: true, servers: [] }),
         save: async (id: string) => {
           saved.push(id);
           return { success: true };

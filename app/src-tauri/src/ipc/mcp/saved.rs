@@ -85,6 +85,20 @@ pub fn add_new(
     })
 }
 
+/// Saves one server. `plan` is told which server has the id at that moment, and nothing changes when it refuses.
+pub fn save_one(
+    db: &Storage,
+    list: &List,
+    id: String,
+    plan: impl FnOnce(Option<&Value>) -> Result<Value, String>,
+) -> Result<Result<(), String>, Failure> {
+    change(db, list, |stored| {
+        let entry = plan(stored.get(&id))?;
+        stored.insert(id, entry);
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -142,6 +156,31 @@ mod tests {
         let stored = read(&db, &MCP_SERVERS).expect("read");
         assert_eq!(stored["files"], json!({ "enabled": true }));
         assert_eq!(stored["notes"], json!({ "command": "notes" }));
+    }
+
+    #[test]
+    fn a_refused_server_leaves_the_one_that_has_its_id() {
+        let (_dir, db) = open();
+        add(&db, "files").expect("saved");
+        let only_when_free = |id: &str| {
+            save_one(
+                &db,
+                &MCP_SERVERS,
+                id.to_owned(),
+                |existing| match existing {
+                    Some(_) => Err("taken".to_owned()),
+                    None => Ok(json!({ "command": "npx" })),
+                },
+            )
+            .expect("read")
+        };
+
+        assert_eq!(only_when_free("files"), Err("taken".to_owned()));
+        assert_eq!(only_when_free("files-2"), Ok(()));
+
+        let stored = read(&db, &MCP_SERVERS).expect("read");
+        assert_eq!(stored["files"], json!({ "enabled": true }));
+        assert_eq!(stored["files-2"], json!({ "command": "npx" }));
     }
 
     #[test]

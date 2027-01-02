@@ -1620,6 +1620,8 @@ export interface McpServerConfig {
   envDeclarations?: McpRequirement[];
   /** Its saved keys could not be read, so `env` lacks them. Sent back with a save, it keeps them. */
   keysUnread?: boolean;
+  /** Sent with a server that is being added, which is then never saved over another one. */
+  isNew?: boolean;
   /** Its sign-in could not be saved and lasts until Draggy closes. */
   signInUnsaved?: boolean;
 }
