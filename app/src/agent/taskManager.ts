@@ -1791,13 +1791,10 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
   function stopAll() {
     reading.clear();
-    for (const chatId of runs.keys()) refuseWaiting(chatId);
-    for (const controller of runs.values()) controller.abort();
-    for (const chatId of runs.keys()) setLiveTurn(chatId, null);
-    const hadRuns = runs.size > 0;
-    turnOwner.clear();
-    runs.clear();
-    if (hadRuns) host.onIdle?.();
+    // Each reply is marked as stopped, as by the Stop button. No waiting chat takes the engine that this frees.
+    const running = [...runs.keys()];
+    for (const chatId of running) halt(chatId);
+    if (running.length > 0) host.onIdle?.();
     for (const fold of folds.values()) fold.controller.abort();
     folds.clear();
     notify();

@@ -908,22 +908,12 @@ impl TaskManager {
         self.set_queue(chat_id, Vec::new());
     }
 
-    /// Stops every turn and fold, and refuses the calls waiting in the chats that were running. The sessions keep
-    /// their generating flag, as the reference does.
-    pub fn stop_all(&mut self) {
-        // TS quirk: sessions keep isGenerating after a stop-all, since no finish follows it.
+    /// Stops every turn, each marked as by `stop`, and every fold. No waiting chat takes the engine that this frees.
+    pub fn stop_all(&mut self, ids: &mut dyn FnMut() -> String) {
         let chats: Vec<String> = self.runs.iter().map(|run| run.chat_id.clone()).collect();
         for chat_id in &chats {
-            let refused = self.refuse_waiting(chat_id);
-            self.effects.refused.extend(refused);
+            self.halt(chat_id, ids);
         }
-        for run in &self.runs {
-            run.signal.abort();
-        }
-        for chat_id in &chats {
-            self.live.set(chat_id, None);
-        }
-        self.runs.clear();
 
         for fold in self.folds.values() {
             fold.signal.abort();
