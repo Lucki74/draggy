@@ -46,7 +46,11 @@ describe("Ctrl+K in the app", () => {
   });
 
   const press = (key: string, more: KeyboardEventInit = {}) => act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { key, ctrlKey: true, ...more }));
-  const opened = (id: string) => waitFor(() => expect(document.querySelector("[data-session-row][aria-current=page]")?.getAttribute("data-session-row")).toBe(id));
+  const opened = async (id: string) => {
+    await waitFor(() => expect(document.querySelector("[data-session-row][aria-current=page]")?.getAttribute("data-session-row")).toBe(id));
+    // The row is there a moment before the keys know of it.
+    await act(() => new Promise<void>((go) => setTimeout(go)));
+  };
   const rows = () => within(screen.getByRole("dialog")).getAllByRole("option").map((row) => row.textContent);
 
   it("offers the other chats, newest first, and Enter goes back and forth between two", async () => {
