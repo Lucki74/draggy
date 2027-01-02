@@ -258,6 +258,9 @@ async fn db_set(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
                 Some(json!({ "changed": changed })),
             );
         }
+        if changed.contains_key("language") {
+            crate::tray::follow_language(&app, &value);
+        }
         apply_theme(&app, &value);
     } else if result["success"] == true {
         diag.info(
