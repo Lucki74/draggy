@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
-import { saveDraftTexts } from "../chat/composerDrafts";
+import { keepDraftFiles, saveDraftTexts } from "../chat/composerDrafts";
 import { uiText } from "../i18n";
 import { Toast } from "../ui/Toast";
 import { onMac } from "../ui/shortcuts";
@@ -64,7 +64,13 @@ export function ReloadGuard() {
       keepPlace();
     };
     window.addEventListener("beforeunload", onLeave);
+    // A file attached just before quitting may still be on its way to the disk.
+    const stopQuit = window.draggy?.onBeforeQuit?.(async () => {
+      saveDraftTexts();
+      await keepDraftFiles();
+    });
     return () => {
+      stopQuit?.();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener(RELOAD_EVENT, onAsked);
       stopMenu?.();

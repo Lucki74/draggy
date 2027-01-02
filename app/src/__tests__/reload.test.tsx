@@ -310,6 +310,22 @@ describe("the app after a reload", () => {
     await vi.waitFor(() => expect(readDraft("draft_old").files.map((each) => each.name)).toEqual(["plan.txt"]));
   });
 
+  it("keeps a file attached just before quitting", async () => {
+    let quit = async () => {};
+    Object.assign(window.draggy!, { onBeforeQuit: (save: () => Promise<void>) => ((quit = save), () => {}) });
+    render(<ReloadGuard />);
+    fake.draftFiles.clear();
+    const store = window.draggy!.chats!.saveDraftFiles;
+    let written = () => {};
+    const disk = new Promise<void>((resolve) => (written = resolve));
+    Object.assign(window.draggy!.chats!, { saveDraftFiles: async (...args: Parameters<typeof store>) => (await disk, store(...args)) });
+    act(() => updateDraft("draft_old", () => ({ files: [{ name: "plan.txt", type: "text/plain", content: "plan" }] })));
+    const quitting = quit();
+    setTimeout(written, 20);
+    await quitting;
+    expect([...fake.draftFiles.values()].flat().map((each) => each.name)).toEqual(["plan.txt"]);
+  });
+
   it("opens on the newest chat when it was closed and started again", async () => {
     const before = open();
     fireEvent.click(await row("Older"));
