@@ -64,7 +64,7 @@ impl List {
         if !(self.is_damaged)(&text) {
             return Ok(Some(text));
         }
-        let kept = self.new_file(db.folder());
+        let kept = new_file(self.file, db.folder());
         write_private_atomic_with(&Disk, &kept, text.as_bytes())?;
         if let Err(error) = db.set_value(self.key, "{}") {
             // The damaged list is still in the database, so the next read moves it.
@@ -75,23 +75,56 @@ impl List {
         Ok(None)
     }
 
-    fn new_file(&self, folder: &Path) -> PathBuf {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_millis());
-        folder.join(format!("{}.unreadable-{stamp}", self.file))
-    }
-
     /// Where the last damaged list is kept, if one still is.
     pub fn kept(&self, folder: &Path) -> Option<PathBuf> {
-        let prefix = format!("{}.unreadable-", self.file);
-        let names = std::fs::read_dir(folder).ok()?.flatten();
-        let last = names
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.starts_with(&prefix))
-            .max()?;
-        Some(folder.join(last))
+        last_kept(self.file, folder)
     }
+}
+
+const PROJECTS_FILE: &str = "projects.json";
+
+/// Sets aside the damaged settings and permissions of projects. The projects themselves stay.
+pub fn projects(db: &Storage) -> Result<(), StorageError> {
+    let mut kept = None;
+    let cleared = db.clear_damaged_workspaces(|text| {
+        let file = new_file(PROJECTS_FILE, db.folder());
+        write_private_atomic_with(&Disk, &file, text.as_bytes())?;
+        kept = Some(file);
+        Ok(())
+    });
+    match (&cleared, kept) {
+        (Ok(()), Some(_)) => {
+            tracing::warn!(target: "storage", "damaged settings of projects are set aside");
+        }
+        (Err(_), Some(file)) => {
+            // They are still in the database, so the next read moves them.
+            let _ = std::fs::remove_file(file);
+        }
+        (_, None) => {}
+    }
+    cleared
+}
+
+/// Where the last damaged settings of projects are kept.
+pub fn kept_projects(folder: &Path) -> Option<PathBuf> {
+    last_kept(PROJECTS_FILE, folder)
+}
+
+fn new_file(name: &str, folder: &Path) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    folder.join(format!("{name}.unreadable-{stamp}"))
+}
+
+fn last_kept(name: &str, folder: &Path) -> Option<PathBuf> {
+    let prefix = format!("{name}.unreadable-");
+    let names = std::fs::read_dir(folder).ok()?.flatten();
+    let last = names
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.starts_with(&prefix))
+        .max()?;
+    Some(folder.join(last))
 }
 
 #[cfg(test)]
@@ -143,6 +176,28 @@ mod tests {
 
         assert_eq!(MCP_SERVERS.read(&db).expect("read").as_deref(), Some(whole));
         assert_eq!(MCP_SERVERS.kept(dir.path()), None);
+    }
+
+    #[test]
+    fn damaged_permissions_of_a_project_are_kept_in_a_file() {
+        let (dir, db) = open();
+        projects(&db).expect("nothing to do");
+        assert_eq!(kept_projects(dir.path()), None);
+        let other = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("other");
+        let damage = "UPDATE workspaces SET grants = '[{\"tool\":\"read_file' WHERE id = 'default'";
+        other.execute_batch(damage).expect("damaged");
+        let refuse = "CREATE TRIGGER refuse BEFORE UPDATE ON workspaces BEGIN SELECT RAISE(ABORT, 'full'); END";
+        other.execute_batch(refuse).expect("trigger");
+
+        assert!(projects(&db).is_err());
+        assert_eq!(kept_projects(dir.path()), None);
+
+        other.execute_batch("DROP TRIGGER refuse").expect("dropped");
+        projects(&db).expect("set aside");
+        let kept = kept_projects(dir.path()).expect("kept");
+        let text = std::fs::read_to_string(kept).expect("file");
+        assert!(text.contains("read_file"), "{text}");
+        assert_eq!(db.list_workspaces().expect("read").len(), 1);
     }
 
     #[test]

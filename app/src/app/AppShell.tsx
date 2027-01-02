@@ -61,7 +61,7 @@ import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
 import { trustForTask } from "../agent/projectHooks";
 import { useRecheckOnline } from "./useRecheckOnline";
-import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
+import { ACTIVE_WORKSPACE_KEY, projectsProblemText, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
 import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
@@ -529,7 +529,7 @@ export default function AppShell({
     indexedWorkspaces,
     settings,
     updateSettings,
-    ready: store.hydrated && workspaces.workspaces.length > 0 && !settingsUnread,
+    ready: store.hydrated && workspaces.ready && !settingsUnread,
     t,
   });
   useKeepAwake(settings.keepAwake && store.sessions.some((one) => one.isGenerating));
@@ -545,7 +545,7 @@ export default function AppShell({
     updateSettings,
     model,
     selectChatModel: onSelectModel,
-    ready: store.hydrated && workspaces.workspaces.length > 0,
+    ready: store.hydrated && workspaces.ready,
   });
   // Under "core" replies run in Rust, and the reloaded window finds them there.
   useUnfinished("reply", coreRuntime ? 0 : runs.running.length, runs.stopAll);
@@ -1886,6 +1886,13 @@ export default function AppShell({
           onClose={onDismissSettingsProblem}
           tone="danger"
           title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => backendError(settingsProblem)) : undefined}
+        />
+
+        <Toast
+          open={Boolean(workspaces.problem) && !settingsProblem && !store.chatStorageProblem && !store.storageWarning}
+          onClose={workspaces.dismissProblem}
+          tone="danger"
+          title={workspaces.problem ? projectsProblemText(workspaces.problem, t) : undefined}
         />
 
         {typeof viewToast === "string" && <Toast key={viewToast} open onClose={closeViewToast} duration={1500} title={viewToast} />}

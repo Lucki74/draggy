@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::agent_tasks::{chat_owner, deleting, unless_held};
-use super::aside::{List, MCP_ENABLED, MCP_SERVERS, PROVIDERS, SETTINGS};
+use super::aside::{self, List, MCP_ENABLED, MCP_SERVERS, PROVIDERS, SETTINGS};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::storage::checkpoints::{RecycleBin, Store};
@@ -325,11 +325,21 @@ async fn db_open_notice(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
 async fn db_set_aside(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let folder = app.state::<AppState>().storage.data_dir().to_path_buf();
     blocking(move || {
+        let shown = |file: PathBuf| file.display().to_string();
         let kept = |lists: &[&List]| -> Vec<String> {
             let files = lists.iter().filter_map(|list| list.kept(&folder));
-            files.map(|file| file.display().to_string()).collect()
+            files.map(shown).collect()
         };
-        json!({ "providers": kept(&[&PROVIDERS]), "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]), "settings": kept(&[&SETTINGS]) })
+        let projects: Vec<String> = aside::kept_projects(&folder)
+            .into_iter()
+            .map(shown)
+            .collect();
+        json!({
+            "providers": kept(&[&PROVIDERS]),
+            "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]),
+            "settings": kept(&[&SETTINGS]),
+            "projects": projects,
+        })
     })
     .await
 }
@@ -724,8 +734,9 @@ async fn metrics_clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 }
 
 async fn workspace_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let empty = json!({ "success": true, "workspaces": [] });
-    with_storage(&app, "workspace", empty, |storage| {
+    // A closed database is reported, not read as an empty one, or a stand-in would be saved over the projects.
+    with_storage(&app, "workspace", closed(), |storage| {
+        aside::projects(storage)?;
         Ok(json!({ "success": true, "workspaces": storage.list_workspaces()? }))
     })
     .await
