@@ -480,6 +480,38 @@ pub struct Opened {
     pub utf8: bool,
 }
 
+/// A picture, a video or a sound on disk, for a player that reads it piece by piece.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaFile {
+    pub path: PathBuf,
+    pub mime: &'static str,
+    pub bytes: u64,
+}
+
+impl MediaFile {
+    /// Describes the file at a path whose place the caller has checked.
+    pub fn at(path: PathBuf) -> Result<Self, FileError> {
+        let Some(mime) = media_mime(&path) else {
+            return Err(refused("That is not a picture, a video or a sound."));
+        };
+        let meta = fs::metadata(&path)?;
+        if !meta.is_file() {
+            return Err(refused("That is a folder, not a file."));
+        }
+        Ok(Self {
+            path,
+            mime,
+            bytes: meta.len(),
+        })
+    }
+}
+
+/// The type of a picture, a video or a sound by its extension.
+pub fn media_mime(path: &Path) -> Option<&'static str> {
+    let ext = extension_of(path);
+    lookup(&IMAGE_MIME, &ext).or_else(|| lookup(&MEDIA_MIME, &ext))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub path: PathBuf,
@@ -848,6 +880,11 @@ where
         self.store.read(hash).ok_or_else(|| refused(NOT_STORED))
     }
 
+    /// Finds a media file under the rules of `read`, whatever its size. A player asks for every piece, so it isn't logged.
+    pub fn media(&self, workspace: &str, requested: &str) -> Result<MediaFile, FileError> {
+        MediaFile::at(self.resolve(workspace, requested, with_op(MUST_EXIST, "read"))?)
+    }
+
     /// The full path of an existing file or folder, for handing to the system shell.
     pub fn locate(&self, workspace: &str, requested: &str) -> Result<PathBuf, FileError> {
         self.observe(
@@ -970,7 +1007,7 @@ where
         let resolved = self.resolve(workspace, requested, with_op(MUST_EXIST, "read"))?;
         let ext = extension_of(&resolved);
 
-        let Some(mime) = lookup(&IMAGE_MIME, &ext).or_else(|| lookup(&MEDIA_MIME, &ext)) else {
+        let Some(mime) = media_mime(&resolved) else {
             let text = fs_guard::read_text(&resolved, MAX_READ_BYTES, "read")?;
             return Ok(Opened {
                 path: resolved,

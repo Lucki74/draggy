@@ -84,9 +84,9 @@ describe("the image card", () => {
     expect(screen.queryByText(/seed/i)).toBeNull();
   });
 
-  it("reads a project picture through the file tools, inside the conversation's folder", async () => {
-    const read = vi.fn(async () => ({ success: true, dataUrl: "data:image/png;base64,AAAA", isImage: true }));
-    bridge().files.read = read;
+  it("asks the app for a project picture, inside the conversation's folder", async () => {
+    const open = vi.fn(async () => ({ success: true, address: "media/logo", path: "C:/p/public/logo.png", bytes: 1 }));
+    Object.assign(bridge(), { media: { open } });
 
     render(
       <ImageCard
@@ -95,8 +95,8 @@ describe("the image card", () => {
       />,
     );
     await waitFor(() => openRow());
-    expect(screen.getByAltText("logo")).toBeTruthy();
-    expect(read).toHaveBeenCalledWith("w1", "C:/p/public/logo.png");
+    expect(screen.getByAltText("logo").getAttribute("src")).toBe("draggy://media/logo");
+    expect(open).toHaveBeenCalledWith("w1", "C:/p/public/logo.png");
   });
 
   it("shows a failure in words, with its link", () => {

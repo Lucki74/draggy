@@ -211,6 +211,10 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     revealCreatedFile: (filepath) => ipc.invoke("reveal-created-file", filepath),
     deleteCreatedFile: (filepath) => ipc.invoke("delete-created-file", filepath),
     readDocument: (filename, data) => ipc.invoke("read-document", filename, toBase64(data)),
+    media: {
+      open: (workspaceId, path) => ipc.invoke("media:open", { workspaceId, path }),
+      save: (name, source) => ipc.invoke("media:save", { name, source }),
+    },
     video: {
       pick: () => ipc.invoke("video:pick"),
       import: (path, name) => ipc.invoke("video:import", { path, name }),

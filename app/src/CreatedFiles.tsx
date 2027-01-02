@@ -10,9 +10,10 @@ import { SpeechActions } from "./chat/SpeechActions";
 import { WordPreview } from "./chat/WordPreview";
 import { logRendererError, swallowed } from "./logger";
 import { OpenOutsideContext } from "./chat/openFileContext";
-import { isVector, mediaAddress, type MediaItem } from "./media/mediaItem";
+import { mediaKindOf, type MediaItem } from "./media/mediaItem";
 import { useMediaSource } from "./media/mediaSource";
-import { MediaViewerContext } from "./media/openMedia";
+import { ChatMediaContext, MediaViewerContext } from "./media/openMedia";
+import { MediaChip } from "./chat/MediaLink";
 
 /** Everything the model wrote, read from the folder rather than a list in the app: a file deleted
  * from the desktop simply stops appearing here. */
@@ -47,10 +48,10 @@ const ICONS: Record<FileKind, IconName> = {
   other: "file",
 };
 
-/** The picture a created file holds, or null for a file of another type and for a type the app cannot load yet. */
-function pictureOf({ name, path }: CreatedFile): MediaItem | null {
-  const item: MediaItem = { kind: "image", name, source: { from: "created", file: name, path } };
-  return mediaAddress(item) || isVector(item) ? item : null;
+/** The picture, video or sound a created file holds, or null for a file of another type. */
+function mediaOf({ name, path }: CreatedFile): MediaItem | null {
+  const kind = mediaKindOf(name);
+  return kind && { kind, name, source: { from: "created", file: name, path } };
 }
 
 /** A created picture in its open row. A press shows it large. */
@@ -140,7 +141,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
     return groupFiles(visible, listedAt || 0);
   }, [files, query, listedAt]);
 
-  const pictures = () => groups.flatMap((group) => group.files.map(pictureOf)).filter((item) => item !== null);
+  const allMedia = useCallback(() => groups.flatMap((group) => group.files.map(mediaOf)).filter((item) => item !== null), [groups]);
   const visibleCount = groups.reduce((total, group) => total + group.files.length, 0);
 
   const showFile = (path: string | null) => {
@@ -157,7 +158,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
 
     showFile(file.path);
     setWordFailed(false);
-    if (pictureOf(file)) return;
+    if (mediaOf(file)) return;
 
     const outcome = await window.draggy?.readCreatedFile(file.path);
     if (openNow.current !== file.path) return;
@@ -252,7 +253,7 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
 
               {bucket.map((file) => {
                 const isOpen = openPath === file.path;
-                const picture = pictureOf(file);
+                const media = mediaOf(file);
 
                 return (
                   <div key={file.path} className="group/file border-b border-rule last:border-b-0">
@@ -308,12 +309,18 @@ export default function CreatedFiles({ settings }: CreatedFilesProps) {
                             <SpeechActions text={spoken.text} settings={settings} t={t} />
                           </div>
                         )}
-                        {picture ? (
+                        {media?.kind === "image" ? (
                           <PicturePreview
-                            item={picture}
+                            item={media}
                             unavailable={t("previewUnavailable")}
-                            onOpen={(opener) => viewer.open(picture, opener, pictures())}
+                            onOpen={(opener) => viewer.open(media, opener, allMedia())}
                           />
+                        ) : media ? (
+                          <div className="p-3">
+                            <ChatMediaContext value={allMedia}>
+                              <MediaChip item={media} />
+                            </ChatMediaContext>
+                          </div>
                         ) : preview === null ? (
                           <p className="p-4 text-[0.8125rem] text-text-secondary">{t("loading")}</p>
                         ) : preview.data && !wordFailed ? (

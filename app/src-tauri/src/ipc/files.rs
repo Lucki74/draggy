@@ -19,8 +19,8 @@ use draggy_documents::office_files::{
 };
 use draggy_storage::{Checkpoint as StoredCheckpoint, CheckpointInput, Storage};
 use draggy_tools::files::{
-    Action, Checkpoint, CheckpointStore, ContentKind, FileOps, NewCheckpoint, Query, Recycler,
-    StoreError, content_hash, keep_blob,
+    Action, Checkpoint, CheckpointStore, ContentKind, FileOps, MediaFile, NewCheckpoint, Query,
+    Recycler, StoreError, content_hash, keep_blob,
 };
 use draggy_tools::fs_guard::{self, Guard, ResolveOptions};
 use serde_json::{Value, json};
@@ -1217,6 +1217,37 @@ pub(crate) fn created_file_path(data: &Path, raw: &str) -> Option<PathBuf> {
     is_inside(&dir, &resolved).then_some(resolved)
 }
 
+/// A media file of a workspace under the rules of `fs:read`, or of the created files when there is no workspace.
+pub(crate) fn media_file(workspace: Option<&str>, target: &str) -> Result<MediaFile, String> {
+    let services = services()?;
+    match workspace {
+        Some(workspace) => services
+            .ops
+            .media(workspace, target)
+            .map_err(|e| e.to_string()),
+        None => created_media(&services.data, target),
+    }
+}
+
+/// A created file by its full path or its bare name. A link in the folder that leads elsewhere is refused.
+fn created_media(data: &Path, raw: &str) -> Result<MediaFile, String> {
+    let outside = || "That file is outside the output folder.".to_owned();
+    let mut parts = Path::new(raw).components();
+    let bare = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    let asked = if bare {
+        created_dir(data).join(raw).to_string_lossy().into_owned()
+    } else {
+        raw.to_owned()
+    };
+    let path = created_file_path(data, &asked).ok_or_else(outside)?;
+    let real = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let folder = fs::canonicalize(created_dir(data)).map_err(|e| e.to_string())?;
+    if !is_inside(&folder, &real) {
+        return Err(outside());
+    }
+    MediaFile::at(real).map_err(|e| e.to_string())
+}
+
 /// `path.resolve` for an absolute or cwd-relative path. An odd path resolves to something outside and is refused.
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
@@ -1650,6 +1681,42 @@ mod tests {
         );
         assert!(created_file_path(&data, r"C:\Users\x\Documents\a.txt").is_none());
         assert!(created_file_path(&data, "").is_none());
+    }
+
+    #[test]
+    fn created_media_is_found_by_name_or_path_and_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = created_dir(dir.path());
+        fs::create_dir_all(&made).unwrap();
+        fs::write(made.join("song.mp3"), "sound").unwrap();
+        fs::write(made.join("notes.txt"), "text").unwrap();
+        fs::write(dir.path().join("secret.png"), "picture").unwrap();
+
+        let found = created_media(dir.path(), "song.mp3").unwrap();
+        assert_eq!((found.mime, found.bytes), ("audio/mpeg", 5));
+        let by_path = made.join("song.mp3");
+        assert!(created_media(dir.path(), &by_path.to_string_lossy()).is_ok());
+
+        let outside = dir.path().join("secret.png");
+        for refused in [
+            "notes.txt",
+            "gone.mp3",
+            "../secret.png",
+            &outside.to_string_lossy(),
+        ] {
+            assert!(created_media(dir.path(), refused).is_err(), "{refused}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_among_the_created_files_leads_nowhere_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = created_dir(dir.path());
+        fs::create_dir_all(&made).unwrap();
+        fs::write(dir.path().join("secret.png"), "picture").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret.png"), made.join("a.png")).unwrap();
+        assert!(created_media(dir.path(), "a.png").is_err());
     }
 
     #[test]

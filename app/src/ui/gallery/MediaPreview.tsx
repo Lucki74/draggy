@@ -29,15 +29,11 @@ function tone(): string {
   return `data:audio/wav;base64,${btoa(`RIFF${number(36 + rate, 4)}WAVEfmt ${format}data${number(rate, 4)}${samples}`)}`;
 }
 
-const inProject = (kind: MediaItem["kind"], name: string, dataUrl: string): MediaItem => ({
-  kind,
-  name,
-  source: { from: "project", workspaceId: "gallery", path: `/plans/${name}`, dataUrl },
-});
+const held = (kind: MediaItem["kind"], name: string, dataUrl: string): MediaItem => ({ kind, name, source: { from: "inline", dataUrl } });
 // Not in the store, so opening it shows what an unplayable file looks like.
 const LOST: VideoRef = { kind: "video", hash: "0".repeat(64), name: "take-off.mp4", meta: null };
-const PHOTO: MediaItem = { kind: "image", name: "harbour.png", source: { from: "inline", dataUrl: HARBOUR } };
-const CHAT = [PHOTO, videoItem(LOST), inProject("image", "plane.svg", PLANE), inProject("audio", "radio-check.wav", tone())];
+const PHOTO = held("image", "harbour.png", HARBOUR);
+const CHAT = [PHOTO, videoItem(LOST), held("image", "plane.svg", PLANE), held("audio", "radio-check.wav", tone())];
 const ANSWER = "I drew the glider in [plane.svg](plane.svg) and cut the radio call out as [radio-check.wav](radio-check.wav).\n\n![Glider, seen from above](plane.svg)";
 
 /** Every way a chat shows media: a sent picture and video, links in an answer and a picture placed in it. */
