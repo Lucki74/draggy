@@ -16,11 +16,15 @@ use crate::catalog::tools_stop_thinking;
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
 use crate::js::{json_text, to_string, truthy};
+use crate::routing;
 use crate::types::{
     ChatMessage, ChatRequest, CompletedToolCall, Completion, FinishReason, ProviderError,
     StreamEvent, Usage,
 };
 use crate::usage::from_openai;
+
+/// In bytes. No Claude model caches a prompt under 512 tokens, and a token is seldom under two bytes.
+const SHORTEST_CACHED: usize = 1024;
 
 /// The request for one chat turn of the given model.
 pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> HttpRequest {
@@ -152,6 +156,13 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
     if let Some(routed) = routed {
         payload.extend(routed.fields);
     }
+    let on_openrouter = conn
+        .entry
+        .as_ref()
+        .is_some_and(|entry| entry.id == routing::PROVIDER);
+    if on_openrouter && model.starts_with("anthropic/") {
+        mark_for_cache(&mut payload);
+    }
 
     let mut headers = conn.headers.clone();
     headers.insert("Content-Type".to_owned(), "application/json".to_owned());
@@ -168,6 +179,47 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
         silence_ms: None,
+    }
+}
+
+/// Has a Claude model on OpenRouter cache the tools with the system prompt, then up to each of the user's last two
+/// messages. The mark on the request itself follows the last message. Four marks are the most Anthropic takes.
+fn mark_for_cache(payload: &mut Map<String, Value>) {
+    let mut size = payload
+        .get("tools")
+        .map_or(0, |tools| json_text(tools).len());
+    let Some(Value::Array(messages)) = payload.get_mut("messages") else {
+        return;
+    };
+    let latest = |role: &str, count: usize| -> Vec<usize> {
+        let of_role = |index: &usize| messages[*index]["role"] == role;
+        (0..messages.len())
+            .rev()
+            .filter(of_role)
+            .take(count)
+            .collect()
+    };
+    let chosen = [latest("system", 1), latest("user", 2)].concat();
+    for (index, message) in messages.iter_mut().enumerate() {
+        size += json_text(message).len();
+        if size >= SHORTEST_CACHED && chosen.contains(&index) {
+            mark_text(&mut message["content"]);
+        }
+    }
+    if size >= SHORTEST_CACHED {
+        payload.insert("cache_control".to_owned(), json!({ "type": "ephemeral" }));
+    }
+}
+
+/// Marks a message's last text. Anthropic refuses a mark on an empty one.
+fn mark_text(content: &mut Value) {
+    let written = |text: &Value| text.as_str().is_some_and(|text| !text.trim().is_empty());
+    if written(content) {
+        *content = json!([{ "type": "text", "text": content.take() }]);
+    }
+    let texts = content.as_array_mut().into_iter().flatten();
+    if let Some(part) = texts.rev().find(|part| written(&part["text"])) {
+        part["cache_control"] = json!({ "type": "ephemeral" });
     }
 }
 
