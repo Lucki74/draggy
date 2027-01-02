@@ -758,7 +758,7 @@ export function Sidebar({
           </div>
 
           {/* Sessions list area */}
-          <div ref={listRef} className="flex-1 overflow-y-auto px-2 py-2 space-y-3 min-h-0">
+          <div ref={listRef} className="flex flex-1 flex-col overflow-y-auto px-2 py-2 space-y-3 min-h-0">
             {filtering && (
               <div className="space-y-1 px-2">
                 <Chip
@@ -816,7 +816,7 @@ export function Sidebar({
               />
             )}
             {sections ? (
-              <div {...(mode === "chat" ? dropTarget(null) : {})} className={`space-y-3 min-h-16 rounded-sm ${dropPlace === null ? DROP_MARK : ""}`}>
+              <div {...(mode === "chat" ? dropTarget(null) : {})} className={`grow space-y-3 min-h-16 rounded-sm ${dropPlace === null ? DROP_MARK : ""}`}>
                 {sections.length === 0 && <div className="flex justify-end">{viewMenu}</div>}
                 {sections.map((section, index) => (
                   <div key={section.id} className="space-y-1">
