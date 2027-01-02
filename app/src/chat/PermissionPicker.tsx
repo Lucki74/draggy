@@ -30,6 +30,15 @@ const SHIELD: Record<PermissionMode, IconName> = {
   auto: "shield-warning",
 };
 
+/** Each mode in a few words. */
+const SHORT: Record<PermissionMode, string> = {
+  plan: "permissionPlanShort",
+  ask: "permissionAskShort",
+  acceptEdits: "permissionAcceptEditsShort",
+  turbo: "permissionTurboShort",
+  auto: "permissionAutoShort",
+};
+
 // The Code composer's permission shield: how much the model may do in this project without asking.
 export default function PermissionPicker({
   mode,
@@ -49,6 +58,27 @@ export default function PermissionPicker({
   const title = `${t("permissionMode")}: ${t(current.label)} (${keyLabel("Mod+Shift+M")})${toolsUnavailable ? `. ${t("needsToolModel")}` : ""}`;
   const warn = mode === "turbo" || mode === "auto";
 
+  // One line each. A finger has nothing to highlight a row with, so there every row keeps its sentence.
+  const row = ({ id, label, hint }: (typeof modes)[number]) => (
+    <>
+      <span className="flex items-baseline gap-3">
+        <span className="flex-shrink-0">{t(label)}</span>
+        <span aria-hidden="true" className="ms-auto truncate text-[0.75rem] text-text-secondary pointer-coarse:hidden">{t(SHORT[id === "turbo" && onTheMac ? "acceptEdits" : id])}</span>
+      </span>{" "}
+      <span className="sr-only whitespace-normal text-[0.75rem] leading-4 text-text-secondary pointer-coarse:not-sr-only pointer-coarse:block">{t(hint)}</span>
+    </>
+  );
+  // All sentences lie on one another, so the menu is as high as the longest and never jumps.
+  const about = (highlighted: string) => (
+    <div aria-hidden="true" className="mt-1 grid border-t border-rule px-3 pt-2 pb-1.5 text-[0.75rem] leading-4 text-text-secondary pointer-coarse:hidden">
+      {modes.map((option) => (
+        <p key={option.id} className={`col-start-1 row-start-1 ${option.id === highlighted ? "" : "invisible"}`}>
+          {t(option.hint)}
+        </p>
+      ))}
+    </div>
+  );
+
   const items: MenuEntry[] = modes.map((option) => {
     const needsTools = toolsUnavailable && option.id !== "plan";
     const pick = () => {
@@ -58,8 +88,8 @@ export default function PermissionPicker({
     };
     return {
       id: option.id,
-      label: t(option.label),
-      description: t(option.hint),
+      label: row(option),
+      icon: <Icon name={SHIELD[option.id]} size={16} className={option.id === "turbo" || option.id === "auto" ? "text-warn" : ""} />,
       checked: option.id === mode,
       title: needsTools ? t("needsToolModel") : undefined,
       onSelect: () => (needsTools ? onEnableTools(pick) : pick()),
@@ -72,7 +102,10 @@ export default function PermissionPicker({
         label={t("permissionMode")}
         side="top"
         align="start"
-        className="w-72"
+        className="w-[28rem]"
+        fitWindow
+        overAll
+        about={about}
         open={open}
         onOpenChange={onOpenChange}
         items={items}
