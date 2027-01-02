@@ -39,7 +39,7 @@ interface World {
 }
 
 function world({ installed = [local("blind.gguf"), local("eyes.gguf", "vision")], loaded = "blind.gguf", instances = [], models = {}, picked }: World = {}) {
-  const files = picked?.map((file) => ({ name: file.name, path: `/home/me/${file.name}`, size: PIXELS.length, data: btoa(PIXELS) }));
+  const files = picked?.map((file) => ({ name: file.name, path: `/home/me/${file.name}`, size: PIXELS.length }));
   const start = vi.fn();
   (window as unknown as { draggy: unknown }).draggy = {
     getSystemSpecs: async () => ({ cpu: "AMD", ram: 16, vram: 8 }),
@@ -48,7 +48,7 @@ function world({ installed = [local("blind.gguf"), local("eyes.gguf", "vision")]
       list: async () => instances,
       models: async (id: string) => (models[id] ? { success: true, models: models[id] } : { success: false }),
     },
-    ...(files && { video: { pick: async () => ({ success: true, files }) } }),
+    ...(files && { video: { pick: async () => ({ success: true, files }), readPicked: async () => ({ success: true, data: btoa(PIXELS) }) } }),
   };
   return { start };
 }

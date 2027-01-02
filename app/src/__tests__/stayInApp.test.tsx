@@ -37,15 +37,15 @@ const follows = (keys: MouseEventInit = {}) => fireEvent.click(document.querySel
 
 describe("a link in an answer", () => {
   it.each([
-    ["[plane](plane.svg)", "plane.svg"],
-    ["[plane](./out/plane.png)", "./out/plane.png"],
+    ["[plane](plane.html)", "plane.html"],
+    ["[plane](./out/plane.html)", "./out/plane.html"],
     ["[page](report.html?print=1#top)", "report.html"],
-    ["[plane](/home/me/plane.svg)", "/home/me/plane.svg"],
-    ["[plane](my%20plane.svg)", "my plane.svg"],
-    ["[plane](100%.svg)", "100%.svg"],
-    [`[plane](${location.origin}/plane.svg)`, "plane.svg"],
+    ["[plane](/home/me/plane.html)", "/home/me/plane.html"],
+    ["[plane](my%20plane.html)", "my plane.html"],
+    ["[plane](100%.html)", "100%.html"],
+    [`[plane](${location.origin}/plane.html)`, "plane.html"],
     // An empty address means the page itself, which would reload the app.
-    ["[plane.svg]()", "plane.svg"],
+    ["[plane.html]()", "plane.html"],
   ])("%s opens the file and never loads over the app", (text, path) => {
     answer(text);
     expect(follows()).toBe(false);
@@ -53,7 +53,7 @@ describe("a link in an answer", () => {
   });
 
   it("stays in the app with any modifier, the middle button and a handler that stops the click", () => {
-    answer("[plane](plane.svg)");
+    answer("[plane](plane.html)");
     const link = screen.getByRole("link");
     link.addEventListener("click", (event) => event.stopPropagation());
     for (const keys of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }]) expect(follows(keys)).toBe(false);
@@ -64,19 +64,19 @@ describe("a link in an answer", () => {
   });
 
   it("opens nothing for the right button, which asks for the menu", () => {
-    answer("[plane](plane.svg)");
+    answer("[plane](plane.html)");
     fireEvent(screen.getByRole("link"), new MouseEvent("auxclick", { button: 2, bubbles: true, cancelable: true }));
     expect(opened).not.toHaveBeenCalled();
   });
 
   it("does nothing when no one opens files", () => {
     stops.pop()?.();
-    answer("[plane](plane.svg)");
+    answer("[plane](plane.html)");
     expect(follows()).toBe(false);
   });
 
   // On Windows the app's own page is http as well, so only the host tells them apart.
-  it.each(["https://example.com/plane.svg", "http://example.com/plane.svg", "//example.com/plane.svg"])("still leads to the web page %s", (address) => {
+  it.each(["https://example.com/plane.html", "http://example.com/plane.html", "//example.com/plane.html"])("still leads to the web page %s", (address) => {
     answer(`[site](${address})`);
     expect(follows()).toBe(true);
     expect(opened).not.toHaveBeenCalled();
@@ -93,13 +93,13 @@ describe("a link in an answer", () => {
   it("is caught inside a drawing too", () => {
     render(
       <svg>
-        <a href="plane.svg">
+        <a href="plane.html">
           <text>plane</text>
         </a>
       </svg>,
     );
     expect(fireEvent.click(screen.getByText("plane"))).toBe(false);
-    expect(opened).toHaveBeenCalledWith("plane.svg");
+    expect(opened).toHaveBeenCalledWith("plane.html");
   });
 });
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { registerOverlay, topModal, wholeWindow } from "./overlays";
 import { composing } from "./shortcuts";
 
-const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], audio[controls], [tabindex]:not([tabindex="-1"])';
 
 /** The keyboard side of a modal layer. Focus moves into the box, Tab stays inside, Escape closes, and
  * focus goes to `returnTo`, or back to whatever had it before. */
@@ -42,7 +42,9 @@ export function useModal(
             const tail = nodes[nodes.length - 1];
             // Focus falls to the page when the focused button goes away or is switched off, so Tab brings it back in.
             const outside = !box.contains(document.activeElement) || document.activeElement === box;
-            if (event.shiftKey && (outside || document.activeElement === head)) {
+            // What takes the first focus may itself be no stop, and going back from it would leave the box.
+            const first = !outside && Boolean(head.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_PRECEDING);
+            if (event.shiftKey && (outside || first || document.activeElement === head)) {
                 event.preventDefault();
                 tail.focus();
             } else if (!event.shiftKey && (outside || document.activeElement === tail)) {

@@ -93,7 +93,7 @@ describe("a picture the answer does not show", () => {
   });
 
   it("is read from the project when it was saved there", async () => {
-    vi.stubGlobal("draggy", { files: { read: async (_: string, path: string) => ({ success: true, dataUrl: `data:image/png;base64,/${path}` }) } });
+    vi.stubGlobal("draggy", { media: { open: async (_: string, path: string) => ({ success: true, path, address: `media/${path}` }) } });
     render(show([asked, reply("Here.", [drew("logo.png", { location: "project", workspaceId: "site", path: "logo.png" })])]));
     await waitFor(() => expect(seen()).toEqual(["Here.", "logo.png"]));
   });

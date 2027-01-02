@@ -1,6 +1,6 @@
 import { workerThreads } from "./voice/threads";
 import { createFileProgressTracker } from "./utils";
-import { logSwallow } from "./logger";
+import { speechDevice, type SpeechDevice } from "./speechDevice";
 import { atStage, completePipeline, type SpeechLibrary } from "./speechPipeline";
 import { ShownFailure, failureReply } from "./shownFailure";
 
@@ -31,19 +31,27 @@ type Request = InitRequest | TranscribeRequest;
 
 let transcriber: Transcriber | null = null;
 let loadedModel = "";
-let device: "webgpu" | "wasm" = "wasm";
+let device: SpeechDevice = "wasm";
 
 const isWhisper = () => loadedModel.includes("whisper");
 
-async function detectDevice(): Promise<"webgpu" | "wasm"> {
-  try {
-    if (!navigator.gpu) return "wasm";
-    const adapter = await navigator.gpu.requestAdapter();
-    return adapter ? "webgpu" : "wasm";
-  } catch (error) {
-    logSwallow("speech", error, "webgpu probe failed, using wasm");
-    return "wasm";
-  }
+/** The parts of a loaded Whisper that name the language of a recording. */
+interface WhisperParts {
+  processor(samples: Float32Array): Promise<{ input_features: unknown }>;
+  tokenizer: { decode(tokens: number[]): string };
+  model: {
+    generation_config: { decoder_start_token_id: number };
+    generate(options: Record<string, unknown>): Promise<{ tolist(): (number | bigint)[][] }>;
+  };
+}
+
+/** The language Whisper hears: the first token it writes when it is given none. The library itself would assume English. */
+async function heardLanguage(whisper: WhisperParts, samples: Float32Array): Promise<string | null> {
+  const { input_features } = await whisper.processor(samples);
+  const start = whisper.model.generation_config.decoder_start_token_id;
+  const written = await whisper.model.generate({ inputs: input_features, decoder_input_ids: [start], max_new_tokens: 1 });
+  const token = whisper.tokenizer.decode([Number(written.tolist()[0].at(-1))]);
+  return /^<\|([a-z]+)\|>$/.exec(token)?.[1] ?? null;
 }
 
 async function load(request: InitRequest): Promise<void> {
@@ -62,7 +70,7 @@ async function load(request: InitRequest): Promise<void> {
     wasmBackend.wasmPaths = request.wasmPath;
   }
 
-  device = await detectDevice();
+  device = await speechDevice();
   const track = createFileProgressTracker();
   transcriber = null;
   loadedModel = "";
@@ -123,13 +131,17 @@ self.onmessage = async (event: MessageEvent<Request>) => {
     if (!transcriber) throw new ShownFailure("speechNotReady");
 
     const samples = request.samples;
+    const run = transcriber;
+    const language =
+      request.language ??
+      (isWhisper() ? await atStage("transcribe", () => heardLanguage(run as unknown as WhisperParts, samples)) : null);
 
     // Telling Whisper the language up front skips its detection pass and stops
     // it from switching language halfway through a conversation.
     // Moonshine takes no language, task or chunking options; they are Whisper's.
     const options: Record<string, unknown> = isWhisper() ? { return_timestamps: false } : {};
-    if (isWhisper() && request.language) {
-      options.language = request.language;
+    if (isWhisper() && language) {
+      options.language = language;
       options.task = "transcribe";
     }
     if (isWhisper() && samples.length > CHUNKING_THRESHOLD) {
@@ -137,13 +149,13 @@ self.onmessage = async (event: MessageEvent<Request>) => {
       options.stride_length_s = 5;
     }
 
-    const run = transcriber;
     const result = await atStage("transcribe", () => run(samples, options));
 
     self.postMessage({
       type: "result",
       id: request.id,
       text: (result?.text || "").trim(),
+      language,
     });
   } catch (error) {
     self.postMessage({

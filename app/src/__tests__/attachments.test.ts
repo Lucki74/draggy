@@ -6,6 +6,7 @@ import {
   MAX_DOCUMENT_BYTES,
   MAX_IMAGE_BYTES,
   MAX_TEXT_FILE_BYTES,
+  MAX_SOUND_BYTES,
   MAX_VIDEO_BYTES,
   extensionOf,
   looksLikeImage,
@@ -287,5 +288,16 @@ describe("video attachments", () => {
       kind: "video",
       extension: "mp4",
     });
+  });
+});
+
+describe("sound attachments", () => {
+  it("recognises a recording by its extension or its MIME type, whatever the model can do", () => {
+    expect(planAttachment(file("memo.M4A", 100), blind)).toEqual({ kind: "sound", extension: "m4a" });
+    expect(planAttachment(file("memo", 100, "audio/ogg"), blind).kind).toBe("sound");
+  });
+
+  it("refuses one over the cap", () => {
+    expect(planAttachment(file("long.mp3", MAX_SOUND_BYTES + 1), blind)).toEqual({ kind: "reject", reason: "fileTooLarge" });
   });
 });

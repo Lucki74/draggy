@@ -329,6 +329,7 @@ export default function ChatScreen({
       input={session.input}
       setInput={session.setInput}
       attachedFiles={session.attachedFiles}
+      readingFiles={session.readingFiles}
       fileErrors={[...session.fileErrors, ...agentErrors]}
       notice={session.notice}
       micState={session.micState}

@@ -211,12 +211,18 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     revealCreatedFile: (filepath) => ipc.invoke("reveal-created-file", filepath),
     deleteCreatedFile: (filepath) => ipc.invoke("delete-created-file", filepath),
     readDocument: (filename, data) => ipc.invoke("read-document", filename, toBase64(data)),
+    media: {
+      open: (workspaceId, path) => ipc.invoke("media:open", { workspaceId, path }),
+      save: (name, source) => ipc.invoke("media:save", { name, source }),
+    },
     video: {
       pick: () => ipc.invoke("video:pick"),
+      readPicked: (path) => ipc.invoke("video:read-picked", { path }),
       import: (path, name) => ipc.invoke("video:import", { path, name }),
       importFromProject: (project, path) => ipc.invoke("video:import-from-project", { project, path }),
       importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes) }),
       keep: (hashes) => ipc.invoke("video:keep", { hashes }),
+      importSound: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes), sound: true }),
       index: (hash) => ipc.invoke("video:index", { hash }),
       indexStatus: (hash) => ipc.invoke("video:index-status", { hash }),
       getIndex: (hash) => ipc.invoke("video:get-index", { hash }),

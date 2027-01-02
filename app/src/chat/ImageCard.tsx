@@ -1,50 +1,19 @@
-import { draggyUrl } from "../appUrl";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import type { ImageStepInfo, SearchStep } from "../types";
 import { INLINE_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
-import { swallowed } from "../logger";
 import { StepLine } from "./StepLine";
 import { useRow } from "./transcriptView";
 import { NoiseThumb } from "./NoiseThumb";
-import { ImageViewer } from "./ImageViewer";
+import { generatedItem, type MediaItem } from "../media/mediaItem";
+import { useMediaSource } from "../media/mediaSource";
+import { useMedia } from "../media/openMedia";
 import ErrorHelpButton from "./ErrorHelpButton";
 
 /** A picture from the local image engine as one step of the work: a line saying what it is doing, a small
  * placeholder while it draws, then the thumbnail that opens it full screen. */
 
 const RUNNING: ImageStepInfo["status"][] = ["loading-model", "queued", "generating"];
-
-function imageSource(info: ImageStepInfo): string | null {
-  if (info.status !== "done" || !info.filename || info.location !== "created") return null;
-  return draggyUrl(`images/${encodeURIComponent(info.filename)}`);
-}
-
-/** A project picture goes through the file tools, so it is only read from inside the conversation's folder. */
-function useProjectImage(info: ImageStepInfo | undefined): string | null {
-  const [dataUrl, setDataUrl] = useState<string | null>(null);
-  const status = info?.status;
-  const location = info?.location;
-  const path = info?.path;
-  const workspaceId = info?.workspaceId;
-  useEffect(() => {
-    if (status !== "done" || location !== "project" || !path) return;
-    let cancelled = false;
-    window.draggy?.files
-      .read(workspaceId || "default", path)
-      .then((result) => {
-        if (!cancelled && result?.success && result.dataUrl) setDataUrl(result.dataUrl);
-      })
-      .catch(swallowed("chat", "the main process already logged this call"));
-    return () => {
-      cancelled = true;
-    };
-  }, [status, location, path, workspaceId]);
-  return dataUrl;
-}
-
-/** The short name shown on the picture: the title the model gave it, else its ID in the chat. */
-const imageTitle = (info: ImageStepInfo) => info.title || info.imageId || info.prompt;
 
 interface ImageCardProps {
   step: SearchStep;
@@ -55,21 +24,19 @@ interface ImageCardProps {
 
 export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
   const info = step.image;
-  const projectSrc = useProjectImage(info);
-  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const { open } = useMedia();
+  const made = info ? generatedItem(info) : null;
+  const item: MediaItem | null = made && previewSrc ? { ...made, source: { from: "inline", dataUrl: previewSrc } } : made;
+  // A picture the page cannot load is never drawn as a broken-image icon.
+  const { src, failed: unloadable, onError } = useMediaSource(item);
   // The picture fades in from the cloud only when it arrives, never when an old chat is opened.
   const [reveal] = useState(() => Boolean(info && RUNNING.includes(info.status)));
-  const [origin, setOrigin] = useState<HTMLElement | null>(null);
   // The answer shows the picture itself, so the step keeps its thumbnail folded away until asked.
   const row = useRow("quiet");
 
   if (!info) return null;
 
   const running = RUNNING.includes(info.status);
-  const candidate = previewSrc ?? imageSource(info) ?? projectSrc;
-  // A picture the page cannot load is never drawn as a broken-image icon.
-  const unloadable = candidate !== null && candidate === brokenSrc;
-  const src = unloadable ? null : candidate;
   const interrupted = info.status === "cancelled" && info.finishedAt === undefined;
 
   const verb =
@@ -85,18 +52,17 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
               ? t("imageStepStopped")
               : t("imageStepDone");
   const target = info.status === "loading-model" || info.status === "queued" ? undefined : info.prompt;
-  const meta = interrupted ? t("imageInterrupted") : info.status === "done" && unloadable ? t("imageUnavailable") : undefined;
-  const title = imageTitle(info);
+  const meta = interrupted ? t("imageInterrupted") : unloadable ? t("imageUnavailable") : undefined;
   const shownThumb =
-    info.status === "done" && src ? (
+    item && src ? (
       <button
         type="button"
         className={`img-thumb${reveal ? " reveal" : ""}`}
-        aria-label={`${t("imageEnlarge")}: ${title}`}
-        onClick={(event) => setOrigin(event.currentTarget)}
+        aria-label={`${t("imageEnlarge")}: ${item.name}`}
+        onClick={(event) => open(item, event.currentTarget)}
       >
-        <img src={src} alt={info.prompt} onError={() => setBrokenSrc(src)} />
-        <span className="htitle">{title}</span>
+        <img src={src} alt={info.prompt} onError={onError} />
+        <span className="htitle">{item.name}</span>
       </button>
     ) : undefined;
 
@@ -140,10 +106,6 @@ export default function ImageCard({ step, t, previewSrc }: ImageCardProps) {
           </ReactMarkdown>
           <ErrorHelpButton text={info.error} t={t} />
         </div>
-      )}
-
-      {origin && src && (
-        <ImageViewer image={{ src, title, path: info.path, recipe: { prompt: info.prompt, seed: info.seed, width: info.width, height: info.height } }} origin={origin} onClose={() => setOrigin(null)} t={t} />
       )}
     </div>
   );

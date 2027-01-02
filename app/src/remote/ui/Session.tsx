@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { AppMode } from "../../app/modes";
 import { defaultSettings } from "../../app/settings";
 import type { ApprovalCardProps } from "../../chat/ApprovalCard";
@@ -8,6 +8,7 @@ import { forgetOpenEdits } from "../../chat/openEdits";
 import { AnswerQuestionContext } from "../../chat/questionContext";
 import { Transcript } from "../../chat/Transcript";
 import Logo from "../../Logo";
+import { MediaProvider } from "../../media/MediaProvider";
 import type { ChatSession, UserReply } from "../../types";
 import { Button, Dialog, Icon, Menu } from "../../ui";
 import type { RemoteChatSummary } from "../protocol";
@@ -159,6 +160,8 @@ export function Session(props: SessionProps) {
     [connection, fail],
   );
 
+  const notifyProblem = useCallback((problem: string) => fail(new Error(problem)), [fail]);
+
   const onMessage = (index: number, act: (messageId: string) => Promise<unknown>) => {
     const messageId = chat?.messages[index]?.id;
     if (messageId) act(messageId).catch(fail);
@@ -243,7 +246,9 @@ export function Session(props: SessionProps) {
           <ProjectNameContext value={project?.name ?? ""}>
             <ApprovalCardContext value={drawApproval}>
               <AnswerQuestionContext value={answer}>
-                <EnterSendsContext value={enterSends}>{thread}</EnterSendsContext>
+                <MediaProvider workspaceId={workspaceId} notify={notifyProblem}>
+                  <EnterSendsContext value={enterSends}>{thread}</EnterSendsContext>
+                </MediaProvider>
               </AnswerQuestionContext>
             </ApprovalCardContext>
           </ProjectNameContext>

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MadeThings } from "../chat/MadeThings";
 import { OpenOutsideContext } from "../chat/openFileContext";
+import { MediaViewerContext } from "../media/openMedia";
 import type { SearchStep } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 
@@ -14,15 +15,19 @@ const ran = (id: string, paths: string[], more?: boolean): SearchStep => ({
   commandFiles: { files: paths.map((path) => ({ path, workspaceId: "p1" })), ...(more ? { more } : {}) },
 });
 
-const PICTURE = "data:image/png;base64,AAAA";
 const open = vi.fn();
 
-function show(steps: SearchStep[], read = async (_workspace: string, _path: string) => ({ success: true, dataUrl: PICTURE }) as object) {
+const found = vi.fn(async (_workspace: string | null, path: string) => ({ success: true, address: `media${path}`, path }) as object);
+const viewed = vi.fn();
+
+function show(steps: SearchStep[], find: (workspace: string | null, path: string) => Promise<object> = found) {
   installFakeDraggyApi();
-  Object.assign(window.draggy!.files, { read });
+  Object.assign(window.draggy!, { media: { open: find } });
   render(
     <OpenOutsideContext value={open}>
-      <MadeThings messageId="m" steps={steps} drawn={[]} />
+      <MediaViewerContext value={{ open: viewed, workspaceId: "p1", notify: () => {} }}>
+        <MadeThings messageId="m" steps={steps} drawn={[]} />
+      </MediaViewerContext>
     </OpenOutsideContext>,
   );
 }
@@ -31,6 +36,8 @@ afterEach(() => {
   cleanup();
   clearFakeDraggyApi();
   open.mockReset();
+  found.mockClear();
+  viewed.mockReset();
 });
 
 describe("files that appeared while a reply's commands ran", () => {
@@ -53,11 +60,17 @@ describe("files that appeared while a reply's commands ran", () => {
   });
 
   it("are drawn when they are pictures, but an SVG is only named", async () => {
-    const read = vi.fn(async () => ({ success: true, dataUrl: PICTURE }));
-    show([ran("a", ["/p/chart.png", "/p/logo.svg"])], read);
-    expect((await screen.findByRole("img", { name: "chart.png" })).getAttribute("src")).toBe(PICTURE);
+    show([ran("a", ["/p/chart.png", "/p/logo.svg"])]);
+    expect((await screen.findByRole("img", { name: "chart.png" })).getAttribute("src")).toMatch(/media\/p\/chart\.png$/);
     expect(screen.getByText("logo.svg")).toBeTruthy();
-    expect(read.mock.calls).toEqual([["p1", "/p/chart.png"]]);
+    expect(found.mock.calls).toEqual([["p1", "/p/chart.png"]]);
+  });
+
+  it("play in the viewer when they are a sound or a video", () => {
+    show([ran("a", ["/p/song.mp3"])]);
+    fireEvent.click(screen.getByRole("button", { name: "Open: song.mp3" }));
+    expect(viewed.mock.calls[0][0]).toMatchObject({ kind: "audio", source: { from: "project", workspaceId: "p1", path: "/p/song.mp3" } });
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("say so when a picture is gone, instead of drawing a broken one", async () => {

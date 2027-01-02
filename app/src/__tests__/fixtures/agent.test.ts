@@ -51,6 +51,7 @@ import type { ProjectMemory } from "../../project/memory";
 import { renderProjectFiles, type ProjectFiles } from "../../project/projectFiles";
 import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
+import { renderTranscript } from "../../agent/compaction";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
 import { offerWorktree, wantsWorktree, worktreeNote } from "../../tools/subagent";
 import { toWireMessage } from "../../agent/agentLoop";
@@ -420,6 +421,11 @@ function runSubagentWorktree(input: Fixture): unknown {
   }
 }
 
+function runSoundText(input: Fixture): unknown {
+  const message = input.message as Message;
+  return input.op === "wire" ? toWireMessage(message, true).content : renderTranscript([message]);
+}
+
 function runVideoHandle(input: Fixture): unknown {
   const vision = input.vision === true;
   switch (input.op) {
@@ -564,6 +570,8 @@ function run(file: string, input: Fixture): unknown {
       return renderProjectFiles(input.files as ProjectFiles, input.canSearch as boolean);
     case "videoHandle":
       return runVideoHandle(input);
+    case "soundText":
+      return runSoundText(input);
     case "subagentWorktree":
       return runSubagentWorktree(input);
     case "effort":

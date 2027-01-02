@@ -2,6 +2,7 @@ import {
   extensionOf,
   MAX_DOCUMENT_BYTES,
   MAX_IMAGE_BYTES,
+  MAX_SOUND_BYTES,
   MAX_TEXT_FILE_BYTES,
   MAX_VIDEO_BYTES,
   planAttachment,
@@ -18,6 +19,7 @@ const LIMITS: Record<AttachmentKind, { bytes: number; sentence: string }> = {
   document: { bytes: MAX_DOCUMENT_BYTES, sentence: "documentTooLarge" },
   image: { bytes: MAX_IMAGE_BYTES, sentence: "pictureTooLarge" },
   video: { bytes: MAX_VIDEO_BYTES, sentence: "videoTooLarge" },
+  sound: { bytes: MAX_SOUND_BYTES, sentence: "soundTooLarge" },
 };
 
 function amount(value: number, unit: "megabyte" | "gigabyte"): string {

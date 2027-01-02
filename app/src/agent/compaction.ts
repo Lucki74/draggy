@@ -6,6 +6,7 @@ import { chatEndpoint, isRemote } from "../ai/providers";
 import { stripThought } from "../toolParsing";
 import { loggedFetch, logRendererEvent, logSwallow } from "../logger";
 import { FALLBACK_CHARS_PER_TOKEN, shrinkText } from "./contextFit";
+import { isSound, soundRefOf } from "../chat/soundRef";
 
 /** Folds the older part of a chat into notes, so it never hits the context wall. Appends rather
  * than rewrites, triggers off the model's maximum, and runs after a turn. */
@@ -176,10 +177,11 @@ export function planCompaction(
   return { foldFrom, foldThrough };
 }
 
-/** Whether an attachment's content is words the summariser can read, not a picture, a video or bytes. */
-function isTextFile(file: Attachment): boolean {
-  if (/^(image|video)\//.test(file.type) || !file.content?.trim()) return false;
-  return !file.content.startsWith("data:") && !isBinary(file.content);
+/** The words of an attachment the summariser can read: a file's text or what was said in a sound. A picture, a video and bytes have none. */
+function wordsOf(file: Attachment): string {
+  if (isSound(file)) return soundRefOf(file)?.words ?? "";
+  if (/^(image|video)\//.test(file.type) || !file.content || file.content.startsWith("data:") || isBinary(file.content)) return "";
+  return file.content.trim();
 }
 
 /** One message for the summariser, at most about `roomChars` long. Files and tool output come as excerpts, since the
@@ -188,13 +190,13 @@ function renderMessage(message: Message, roomChars: number): string {
   const who = message.role === "user" ? "User" : "Assistant";
   const body = shrinkText((message.content || "").trim(), TRANSCRIPT_MESSAGE_LIMIT);
   const files = message.attachments || [];
-  const texts = files.filter(isTextFile);
+  const texts = files.map((file) => ({ name: file.name, words: wordsOf(file) })).filter(({ words }) => words);
   const results = (message.toolResults || []).filter((result) => result.trim());
 
   const parts = [`${who}: ${body || "(no text)"}`];
   if (files.length > 0) parts.push(`[attached: ${files.map((file) => file.name).join(", ")}]`);
-  for (const file of texts) {
-    parts.push(`[from ${file.name}]\n${shrinkText(file.content.trim(), Math.floor(TRANSCRIPT_FILES_LIMIT / texts.length))}`);
+  for (const { name, words } of texts) {
+    parts.push(`[from ${name}]\n${shrinkText(words, Math.floor(TRANSCRIPT_FILES_LIMIT / texts.length))}`);
   }
   for (const result of results) {
     parts.push(`[tool output]\n${shrinkText(result.trim(), Math.floor(TRANSCRIPT_RESULTS_LIMIT / results.length))}`);

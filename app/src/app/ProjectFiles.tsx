@@ -97,7 +97,7 @@ export function ProjectFiles({ ref, projectId, model, fixedContext, embedModel, 
 
   const addOne = async (to: NonNullable<typeof api>, file: PickedFile): Promise<FileRefusal | "failed" | null> => {
     const data = await file.read();
-    if (data === null) return "type";
+    if (data === null) return "failed";
     const added = await to.add(projectId, file.name, data);
     return added.success ? null : (added.refused ?? "failed");
   };
@@ -129,12 +129,17 @@ export function ProjectFiles({ ref, projectId, model, fixedContext, embedModel, 
   }));
 
   const pick = async () => {
-    const picked = await window.draggy?.video?.pick().catch((failure: unknown) => {
+    const picker = window.draggy?.video;
+    const picked = await picker?.pick().catch((failure: unknown) => {
       logRendererError("project", "file picker failed", failure);
       return { success: false as const, cancelled: false };
     });
-    if (!picked) return;
-    if (picked.success) await add(picked.files.map((file) => ({ name: file.name, size: file.size, read: async () => file.data })));
+    if (!picker || !picked) return;
+    const contentsOf = async (path: string) => {
+      const read = await picker.readPicked(path);
+      return read.success ? read.data : null;
+    };
+    if (picked.success) await add(picked.files.map(({ path, name, size }) => ({ name, size, read: () => contentsOf(path) })));
     else if (!picked.cancelled) setRefused([t("filePickerFailed")]);
   };
 

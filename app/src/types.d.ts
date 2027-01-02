@@ -80,7 +80,8 @@ export interface SystemSpecs {
   arch?: string;
 }
 
-/** `content` of a `video/*` attachment is `draggy-video:` followed by a `VideoRef` as JSON; the bytes stay in storage. */
+/** `content` of a `video/*` or `audio/*` attachment is `draggy-video:` followed by a `VideoRef` or `SoundRef` as JSON;
+ * the bytes stay in storage. */
 export interface Attachment {
   name: string;
   type: string;
@@ -104,6 +105,16 @@ export interface VideoRef {
   hash: string;
   name: string;
   meta: VideoMeta | null;
+}
+
+export interface SoundRef {
+  kind: "sound";
+  hash: string;
+  name: string;
+  /** Null where the file does not say. */
+  duration_s: number | null;
+  /** What speech recognition heard. Absent while nobody wrote it down, empty when there were no words. */
+  words?: string;
 }
 
 export type VideoSegmentKind = "static" | "motion";
@@ -2780,9 +2791,25 @@ declare global {
         data: Uint8Array,
         /** `truncated` means only the start was read; the text ends by saying so. */
       ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
+      media: {
+        /** Finds a picture, a video or a sound under the rules of `files.read`; without a workspace among the created
+         * files. `address` goes through draggyUrl, and is looked up again for every piece that is read. */
+        open: (
+          workspaceId: string | null,
+          path: string,
+        ) => Promise<{ success: true; address: string; path: string; bytes: number } | { success: false; error: string }>;
+        /** Asks where to and writes a copy there. `data` is base64, for a picture that lies in a message. */
+        save: (
+          name: string,
+          source: { workspaceId: string | null; path: string } | { hash: string } | { data: string },
+        ) => Promise<{ success: true; saved: boolean } | { success: false; error: string }>;
+      };
+
       video: {
-        /** The Add files dialog, with every file on offer; `data` is base64, absent for files over 25MB. */
-        pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
+        /** The Add files dialog, with every file on offer. */
+        pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number }[] }>>;
+        /** The bytes of a picked file of at most 25MB, as base64. */
+        readPicked: (path: string) => Promise<VideoReply<{ data: string }>>;
         import: (
           path: string,
           name?: string,
@@ -2798,6 +2825,8 @@ declare global {
         ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
         /** Names the videos that only unsent messages hold, so deleting a chat does not remove them. */
         keep: (hashes: string[]) => Promise<VideoReply<object>>;
+        /** Keeps a sound where the videos are. Nothing looks into it, so only one that played goes in. */
+        importSound: (name: string, bytes: Uint8Array) => Promise<VideoReply<{ hash: string; name: string; size: number }>>;
         index: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         indexStatus: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         getIndex: (hash: string) => Promise<VideoReply<{ index: VideoIndex | null }>>;

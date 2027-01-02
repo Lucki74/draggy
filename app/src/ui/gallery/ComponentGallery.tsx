@@ -26,6 +26,7 @@ import { ModelsPreview, SettingsPreview } from "./SettingsPreview";
 import { UpdatesPreview } from "./UpdatesPreview";
 import { TitleBarPreview } from "./TitleBarPreview";
 import { ImagePreview } from "./ImagePreview";
+import { MediaPreview } from "./MediaPreview";
 import BrowserPane from "../../browser/BrowserPane";
 import ExtensionsPanel from "../../extensions/ExtensionsPanel";
 import { StatisticsPage } from "./StatisticsPreview";
@@ -390,6 +391,13 @@ function Gallery() {
           </div>
           <div className="rounded-lg bg-surface-canvas" data-gallery="transcript-long">
             <LongTranscriptPreview />
+          </div>
+        </section>
+
+        <section className="space-y-3" data-gallery="media">
+          <h2 className="text-sm font-semibold text-text-secondary">Pictures, video and sound</h2>
+          <div className="rounded-lg bg-surface-canvas">
+            <MediaPreview />
           </div>
         </section>
 

@@ -12,6 +12,8 @@ import { MarkdownBlockquote } from "./MarkdownAlert";
 import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
+import { AnswerLink } from "./MediaLink";
+import { rehypeMediaTags } from "./mediaTags";
 import { rehypeSafeStyle } from "./safeCss";
 import { HtmlPre } from "./HtmlBlock";
 import { remarkRawHtml } from "./rawHtml";
@@ -47,6 +49,7 @@ const SANITIZE_SCHEMA = {
     // Only what the plugins write: any other class would be one of the app's own. No space, or one could hide behind a language.
     code: [["className", /^language-\S+$/, "math-inline", "math-display"]],
     div: [...(defaultSchema.attributes?.div ?? []), ["className", "math-display"]],
+    img: [...(defaultSchema.attributes?.img ?? []), ["dataKind", "video", "audio"]],
     span: [["className", "math-inline", "math-display"]],
     "*": [...(defaultSchema.attributes?.["*"] ?? []), "style", "align"],
   },
@@ -97,6 +100,7 @@ function rehypeCitations() {
 
 export const REHYPE_PLUGINS = [
   rehypeRaw,
+  rehypeMediaTags,
   [rehypeSanitize, SANITIZE_SCHEMA],
   rehypeSafeStyle,
   rehypeKatex,
@@ -104,7 +108,7 @@ export const REHYPE_PLUGINS = [
 ] as never;
 
 /** For plain Markdown without the chat's code blocks. A web picture still waits for a click. */
-export const PLAIN_COMPONENTS = { img: AnswerImage };
+export const PLAIN_COMPONENTS = { a: AnswerLink, img: AnswerImage };
 
 /** Markdown rendered inside a line of prose, where a paragraph would break it. */
 export const INLINE_COMPONENTS = {
@@ -117,6 +121,7 @@ export const MARKDOWN_COMPONENTS = {
   code: MarkdownCode,
   blockquote: MarkdownBlockquote,
   "draggy-cite": CiteChip,
+  a: AnswerLink,
   img: AnswerImage,
 };
 

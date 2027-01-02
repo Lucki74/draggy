@@ -1,13 +1,16 @@
 //! The `draggy` scheme: created pictures, site icons and cached model files for the renderer. Ports Electron's
 //! `protocol.handle("draggy")` (main.cjs serveCachedModelFile, imageIpc.cjs, favicon.cjs, modelCache.cjs).
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_models::download::{
-    HttpClient, Reply, ReqwestBody, ReqwestClient, read_all, read_start_by, read_whole_by,
+    Body, HttpClient, Reply, ReqwestBody, ReqwestClient, read_start_by, read_whole_by,
 };
 use regex::Regex;
 use tauri::http::{Response, header};
@@ -36,6 +39,7 @@ const HOST_ALIASES: &[(&str, &str)] = &[("spotify.com", "open.spotify.com")];
 enum Route {
     Favicon(String),
     Images(String),
+    Media(String),
     Models(String),
     Video(String),
     Unknown,
@@ -51,7 +55,8 @@ pub fn handle(
 ) {
     tauri::async_runtime::spawn(async move {
         let response = match route(&uri) {
-            Route::Video(hash) => video(&app, &hash, range.as_deref()).await,
+            Route::Video(hash) => video(&app, &hash, range).await,
+            Route::Media(name) => media(name, range).await,
             _ => serve(&app, &uri).await,
         };
         responder.respond(with_cors_origin(response, origin.as_deref()));
@@ -66,8 +71,22 @@ async fn serve(app: &AppHandle, uri: &str) -> Response<Vec<u8>> {
         Route::Models(relative) if uri.ends_with("?stored") => {
             stored(&data.join("model-cache"), &relative)
         }
+        Route::Models(folder) if uri.ends_with("?arrived") => text(
+            200,
+            &arrivals_in(&folder)
+                .iter()
+                .map(|one| one.bytes.load(Ordering::Relaxed))
+                .sum::<u64>()
+                .to_string(),
+        ),
+        Route::Models(folder) if uri.ends_with("?stop") => {
+            for one in arrivals_in(&folder) {
+                one.stopped.store(true, Ordering::Relaxed);
+            }
+            text(200, "")
+        }
         Route::Models(relative) => model(app, &data.join("model-cache"), &relative).await,
-        Route::Video(_) | Route::Unknown => text(404, "Not found"),
+        Route::Media(_) | Route::Video(_) | Route::Unknown => text(404, "Not found"),
     }
 }
 
@@ -92,6 +111,7 @@ fn route(uri: &str) -> Route {
     match kind {
         "favicon" => Route::Favicon(name),
         "images" => Route::Images(name),
+        "media" => Route::Media(name),
         "models" => Route::Models(name),
         "video" => Route::Video(name),
         _ => Route::Unknown,
@@ -166,6 +186,38 @@ fn stored(root: &Path, relative: &str) -> Response<Vec<u8>> {
     }
 }
 
+/// A model file on its way here. The page gets it in one piece at the end, so it asks here how far it is.
+#[derive(Default)]
+struct Arrival {
+    bytes: AtomicU64,
+    stopped: AtomicBool,
+}
+
+/// The latest download of each model file since the app started.
+static ARRIVALS: Mutex<BTreeMap<String, Arc<Arrival>>> = Mutex::new(BTreeMap::new());
+
+fn arrivals_in(folder: &str) -> Vec<Arc<Arrival>> {
+    let arrivals = ARRIVALS.lock().unwrap_or_else(PoisonError::into_inner);
+    arrivals
+        .iter()
+        .filter(|(file, _)| Path::new(file).starts_with(folder))
+        .map(|(_, arrival)| Arc::clone(arrival))
+        .collect()
+}
+
+/// A whole model file. None when it broke off or was stopped.
+async fn receive<B: Body>(body: &mut B, arrival: &Arrival) -> Option<Vec<u8>> {
+    let mut whole = Vec::new();
+    while !arrival.stopped.load(Ordering::Relaxed) {
+        let Some(chunk) = body.next_chunk().await.ok()? else {
+            return Some(whole);
+        };
+        whole.extend_from_slice(&chunk);
+        arrival.bytes.store(whole.len() as u64, Ordering::Relaxed);
+    }
+    None
+}
+
 async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>> {
     let Some(target) = cached_path(root, relative) else {
         return text(400, "Bad request");
@@ -179,6 +231,11 @@ async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>
     let Some(client) = client() else {
         return text(502, "Upstream unreachable");
     };
+    let arrival = Arc::new(Arrival::default());
+    ARRIVALS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(relative.to_owned(), Arc::clone(&arrival));
     let Some(mut reply) = fetch(
         app,
         client,
@@ -192,7 +249,7 @@ async fn model(app: &AppHandle, root: &Path, relative: &str) -> Response<Vec<u8>
     if !(200..300).contains(&reply.status) {
         return text(reply.status, "Fetch refused");
     }
-    let Ok(bytes) = read_all(&mut reply.body).await else {
+    let Some(bytes) = receive(&mut reply.body, &arrival).await else {
         return text(502, "Download failed");
     };
     store(&target, &bytes);
@@ -547,36 +604,101 @@ fn byte_range(header: Option<&str>, size: u64) -> Option<(u64, u64)> {
     (start <= end && start < size).then(|| (start, end.min(start + VIDEO_CHUNK - 1)))
 }
 
-/// A stored video, served in ranges so the player can seek. Only a hash the store knows is ever opened.
-async fn video(app: &AppHandle, hash: &str, range: Option<&str>) -> Response<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
+/// What a stored file is by its first bytes. A sound served as a video does not play everywhere.
+fn stored_type(head: &[u8]) -> &'static str {
+    let at = |from: usize, mark: &[u8]| head.get(from..).is_some_and(|rest| rest.starts_with(mark));
+    if at(0, b"OggS") {
+        return "audio/ogg";
+    }
+    if at(0, b"fLaC") {
+        return "audio/flac";
+    }
+    if at(0, b"RIFF") && at(8, b"WAVE") {
+        return "audio/wav";
+    }
+    if at(4, b"ftypM4A") {
+        return "audio/mp4";
+    }
+    match head {
+        [b'I', b'D', b'3', ..] => "audio/mpeg",
+        [0xff, second, ..] if second & 0xf6 == 0xf0 => "audio/aac",
+        [0xff, second, ..] if second & 0xe0 == 0xe0 => "audio/mpeg",
+        _ => "video/mp4",
+    }
+}
+
+/// A stored video or sound, served in ranges so the player can seek. Only a hash the store knows is ever opened.
+async fn video(app: &AppHandle, hash: &str, range: Option<String>) -> Response<Vec<u8>> {
     let Some(storage) = app.state::<AppState>().storage.handle() else {
         return text(404, "Not found");
     };
     let key = hash.to_owned();
-    let range = range.map(str::to_owned);
-    let answer = tauri::async_runtime::spawn_blocking(move || {
+    answer_with(move || {
         let path = storage.video_path(&key).ok().flatten()?;
-        let mut file = fs::File::open(path).ok()?;
-        let size = file.metadata().ok()?.len();
-        let Some((start, end)) = byte_range(range.as_deref(), size) else {
-            return Some((416, size, 0, Vec::new()));
-        };
-        file.seek(SeekFrom::Start(start)).ok()?;
-        let mut bytes = Vec::new();
-        file.take(end - start + 1).read_to_end(&mut bytes).ok()?;
-        Some((206, size, start, bytes))
+        let mut head = Vec::new();
+        let file = fs::File::open(&path).ok()?;
+        file.take(12).read_to_end(&mut head).ok()?;
+        piece(&path, stored_type(&head), range.as_deref())
     })
     .await
-    .ok()
-    .flatten();
-    let Some((status, size, start, bytes)) = answer else {
-        return text(404, "Not found");
-    };
-    video_response(status, size, start, bytes)
 }
 
-fn video_response(status: u16, size: u64, start: u64, bytes: Vec<u8>) -> Response<Vec<u8>> {
+/// The largest picture served, since an `<img>` takes the whole of it at once.
+const MAX_PICTURE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// A file the page opened. Its place is checked again for every piece, so one that is moved or blocked stops there.
+async fn media(name: String, range: Option<String>) -> Response<Vec<u8>> {
+    answer_with(move || {
+        let file = crate::ipc::media::opened(&name)?;
+        if !file.mime.starts_with("image/") {
+            return piece(&file.path, file.mime, range.as_deref());
+        }
+        let bytes = (file.bytes <= MAX_PICTURE_BYTES).then(|| fs::read(&file.path).ok())??;
+        let mut response = respond(200, file.mime, bytes);
+        // An SVG may hold scripts and addresses. In an <img> neither works, and with this nowhere else either.
+        // Pictures and fonts it carries inside itself are allowed.
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            tauri::http::HeaderValue::from_static(
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:",
+            ),
+        );
+        Some(response)
+    })
+    .await
+}
+
+async fn answer_with(
+    work: impl FnOnce() -> Option<Response<Vec<u8>>> + Send + 'static,
+) -> Response<Vec<u8>> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| text(404, "Not found"))
+}
+
+/// The part of a file a player asked for.
+fn piece(path: &Path, mime: &str, range: Option<&str>) -> Option<Response<Vec<u8>>> {
+    use std::io::{Seek, SeekFrom};
+    let mut file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let Some((start, end)) = byte_range(range, size) else {
+        return Some(piece_response(mime, 416, size, 0, Vec::new()));
+    };
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(end - start + 1).read_to_end(&mut bytes).ok()?;
+    Some(piece_response(mime, 206, size, start, bytes))
+}
+
+fn piece_response(
+    mime: &str,
+    status: u16,
+    size: u64,
+    start: u64,
+    bytes: Vec<u8>,
+) -> Response<Vec<u8>> {
     let content_range = if status == 416 {
         format!("bytes */{size}")
     } else {
@@ -584,10 +706,10 @@ fn video_response(status: u16, size: u64, start: u64, bytes: Vec<u8>) -> Respons
     };
     let builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, "video/mp4")
+        .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_RANGE, content_range)
-        // The page reads the size from Content-Range when it copies a video WebKitGTK's player cannot open.
+        // The page reads the size from Content-Range when it copies a file WebKitGTK's player cannot open.
         .header("Access-Control-Expose-Headers", "Content-Range");
     with_common(builder, bytes)
 }
@@ -602,6 +724,8 @@ fn text(status: u16, body: &str) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use draggy_models::download::TransportError;
+
     use super::*;
 
     #[test]
@@ -642,6 +766,36 @@ mod tests {
     }
 
     #[test]
+    fn an_opened_file_is_named_by_its_address_alone() {
+        assert_eq!(route("draggy://media/0af1"), Route::Media("0af1".into()));
+        assert_eq!(
+            route("http://draggy.localhost/media/0af1"),
+            Route::Media("0af1".into())
+        );
+    }
+
+    #[test]
+    fn a_sound_is_served_in_the_part_asked_for_and_under_its_own_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.mp3");
+        fs::write(&path, "0123456789").unwrap();
+        let part = piece(&path, "audio/mpeg", Some("bytes=2-4")).unwrap();
+        assert_eq!(
+            (part.status().as_u16(), part.body().as_slice()),
+            (206, &b"234"[..])
+        );
+        assert_eq!(part.headers()[header::CONTENT_TYPE], "audio/mpeg");
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(
+            piece(&path, "audio/mpeg", Some("bytes=10-"))
+                .unwrap()
+                .status(),
+            416
+        );
+        assert!(piece(&dir.path().join("gone.mp3"), "audio/mpeg", None).is_none());
+    }
+
+    #[test]
     fn an_unknown_host_is_not_found() {
         assert_eq!(route("draggy://nowhere/a.png"), Route::Unknown);
         assert_eq!(
@@ -649,6 +803,25 @@ mod tests {
             Route::Video("abc".into())
         );
         assert_eq!(text(404, "Not found").status(), 404);
+    }
+
+    /// A download that somebody stops when its second piece is there.
+    struct Stopped<'a>(u8, &'a Arrival);
+
+    impl Body for Stopped<'_> {
+        async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+            self.0 += 1;
+            self.1.stopped.store(self.0 == 2, Ordering::Relaxed);
+            assert!(self.0 < 3, "nothing is read after the stop");
+            Ok(Some(vec![0; 10]))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stopped_model_is_read_no_further() {
+        let arrival = Arrival::default();
+        assert!(receive(&mut Stopped(0, &arrival), &arrival).await.is_none());
+        assert_eq!(arrival.bytes.load(Ordering::Relaxed), 20);
     }
 
     #[test]
@@ -732,11 +905,29 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_sound_is_served_as_the_sound_it_is() {
+        for (head, mime) in [
+            (&b"OggS\0\x02\0\0"[..], "audio/ogg"),
+            (b"fLaC\0\0\0\x22", "audio/flac"),
+            (b"RIFF\x24\x08\0\0WAVE", "audio/wav"),
+            (b"RIFF\x24\x08\0\0AVI ", "video/mp4"),
+            (b"\0\0\0\x1cftypM4A ", "audio/mp4"),
+            (b"\0\0\0\x1cftypisom", "video/mp4"),
+            (b"ID3\x04\0", "audio/mpeg"),
+            (b"\xff\xfb\x90\x64", "audio/mpeg"),
+            (b"\xff\xf1\x50\x80", "audio/aac"),
+            (b"", "video/mp4"),
+        ] {
+            assert_eq!(stored_type(head), mime, "{head:?}");
+        }
+    }
+
+    #[test]
     fn a_video_range_names_its_span_and_the_size_to_the_page() {
         let header = |response: &Response<Vec<u8>>, name: &str| {
             response.headers()[name].to_str().unwrap().to_owned()
         };
-        let part = video_response(206, 100, 10, vec![0; 5]);
+        let part = piece_response("video/mp4", 206, 100, 10, vec![0; 5]);
         assert_eq!(part.status(), 206);
         assert_eq!(header(&part, "content-range"), "bytes 10-14/100");
         assert_eq!(header(&part, "content-length"), "5");
@@ -746,7 +937,7 @@ mod tests {
             header(&part, "access-control-expose-headers"),
             "Content-Range"
         );
-        let past_end = video_response(416, 100, 0, Vec::new());
+        let past_end = piece_response("video/mp4", 416, 100, 0, Vec::new());
         assert_eq!(header(&past_end, "content-range"), "bytes */100");
     }
 

@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Icon } from "./icons/Icon";
-import { uiText } from "../i18n";
+import { uiFill, uiText } from "../i18n";
 
 type TileSize = "sm" | "md" | "lg";
 
@@ -8,6 +8,8 @@ interface ImagePreviewProps {
     src: string;
     alt: string;
     onDelete?: () => void;
+    /** Shows the picture large. */
+    onOpen?: (event: MouseEvent<HTMLButtonElement>) => void;
     size?: TileSize;
 }
 
@@ -44,10 +46,43 @@ export function MediaTile({
     );
 }
 
-export function ImagePreview({ src, alt, onDelete, size = "md" }: ImagePreviewProps) {
+/** Holds the place of a file that is still being read. */
+export function ReadingTile({ name }: { name: string }) {
+    return (
+        <MediaTile>
+            {(className) => (
+                <span
+                    role="status"
+                    title={uiFill("fileReading", { name })}
+                    className={`${className} flex flex-col items-center justify-center gap-1.5 bg-surface-tint p-1.5 text-text-secondary`}
+                >
+                    <Icon name="circle-notch" size={20} className="animate-spin" />
+                    <span className="sr-only">{uiFill("fileReading", { name })}</span>
+                    <span aria-hidden="true" className="w-full truncate text-center text-[0.6875rem]">{name}</span>
+                </span>
+            )}
+        </MediaTile>
+    );
+}
+
+export function ImagePreview({ src, alt, onDelete, onOpen, size = "md" }: ImagePreviewProps) {
     return (
         <MediaTile onDelete={onDelete} size={size}>
-            {(className) => <img src={src} alt={alt} className={className} />}
+            {(className) => {
+                const picture = <img src={src} alt={alt} className={className} />;
+                if (!onOpen) return picture;
+                return (
+                    <button
+                        type="button"
+                        onClick={onOpen}
+                        title={alt}
+                        aria-label={`${uiText("imageEnlarge")}: ${alt}`}
+                        className="block cursor-zoom-in rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
+                    >
+                        {picture}
+                    </button>
+                );
+            }}
         </MediaTile>
     );
 }

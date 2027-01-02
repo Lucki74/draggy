@@ -1,0 +1,125 @@
+{
+  "area": "agent",
+  "description": "What a turn and a summary say about an attached sound (app/src/chat/soundRef.ts, core/crates/agent/src/sound_text.rs).",
+  "cases": [
+    {
+      "name": "the words of a sound go to the model, which is told it cannot hear",
+      "input": {
+        "op": "wire",
+        "message": {
+          "id": "m1",
+          "role": "user",
+          "content": "What did they ask for?",
+          "attachments": [
+            {
+              "name": "memo.m4a",
+              "type": "audio/mp4",
+              "content": "draggy-video:{\"kind\":\"sound\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"name\":\"memo.m4a\",\"duration_s\":11.2,\"words\":\"Bring two bags of oats.\\nAnd call me back.\"}"
+            }
+          ]
+        }
+      },
+      "expected": "What did they ask for?\n\n--- ATTACHED SOUND: memo.m4a (11s) ---\nYou cannot hear this file. Speech recognition on the user's computer wrote down these words, and some may be wrong:\nBring two bags of oats.\nAnd call me back.\n--- END ATTACHED SOUND ---"
+    },
+    {
+      "name": "a sound of unknown length is named without one",
+      "input": {
+        "op": "wire",
+        "message": {
+          "id": "m1",
+          "role": "user",
+          "content": "What did they ask for?",
+          "attachments": [
+            {
+              "name": "memo.m4a",
+              "type": "audio/mp4",
+              "content": "draggy-video:{\"kind\":\"sound\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"name\":\"memo.m4a\",\"duration_s\":null,\"words\":\"Allô ?\"}"
+            }
+          ]
+        }
+      },
+      "expected": "What did they ask for?\n\n--- ATTACHED SOUND: memo.m4a ---\nYou cannot hear this file. Speech recognition on the user's computer wrote down these words, and some may be wrong:\nAllô ?\n--- END ATTACHED SOUND ---"
+    },
+    {
+      "name": "a sound without words says so",
+      "input": {
+        "op": "wire",
+        "message": {
+          "id": "m1",
+          "role": "user",
+          "content": "What did they ask for?",
+          "attachments": [
+            {
+              "name": "birds.ogg",
+              "type": "audio/ogg",
+              "content": "draggy-video:{\"kind\":\"sound\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"name\":\"birds.ogg\",\"duration_s\":125,\"words\":\"\"}"
+            }
+          ]
+        }
+      },
+      "expected": "What did they ask for?\n\n[Attached sound: birds.ogg (2m05s). You cannot hear it and speech recognition found no words in it, so say that instead of guessing its contents.]"
+    },
+    {
+      "name": "a sound whose words were not written down says so",
+      "input": {
+        "op": "wire",
+        "message": {
+          "id": "m1",
+          "role": "user",
+          "content": "What did they ask for?",
+          "attachments": [
+            {
+              "name": "memo.m4a",
+              "type": "audio/mp4",
+              "content": "draggy-video:{\"kind\":\"sound\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"name\":\"memo.m4a\",\"duration_s\":11.2}"
+            }
+          ]
+        }
+      },
+      "expected": "What did they ask for?\n\n[Attached sound: memo.m4a (11s). You cannot hear it and its words were not written down, so say that instead of guessing its contents.]"
+    },
+    {
+      "name": "a sound without a stored reference is not sent as text",
+      "input": {
+        "op": "wire",
+        "message": {
+          "id": "m1",
+          "role": "user",
+          "content": "What did they ask for?",
+          "attachments": [
+            {
+              "name": "memo.m4a",
+              "type": "audio/mp4",
+              "content": "AAAA"
+            }
+          ]
+        }
+      },
+      "expected": "What did they ask for?\n\n[Attached sound: memo.m4a. It could not be read.]"
+    },
+    {
+      "name": "a summary keeps the words of a sound and nothing of how it is stored",
+      "input": {
+        "op": "summary",
+        "message": {
+          "id": "m1",
+          "role": "user",
+          "content": "What did they ask for?",
+          "attachments": [
+            {
+              "name": "memo.m4a",
+              "type": "audio/mp4",
+              "content": "draggy-video:{\"kind\":\"sound\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"name\":\"memo.m4a\",\"duration_s\":11.2,\"words\":\"Bring two bags of oats.\\nAnd call me back.\"}"
+            },
+            {
+              "name": "birds.ogg",
+              "type": "audio/mp4",
+              "content": "draggy-video:{\"kind\":\"sound\",\"hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"name\":\"birds.ogg\",\"duration_s\":11.2,\"words\":\"\"}"
+            }
+          ]
+        }
+      },
+      "expected": "User: What did they ask for?\n[attached: memo.m4a, birds.ogg]\n[from memo.m4a]\nBring two bags of oats.\nAnd call me back."
+    }
+  ]
+}

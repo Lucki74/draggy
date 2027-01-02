@@ -29,7 +29,7 @@ import { bareCommand, chipSegments, parseSlashArgument } from "./slashCommands";
 import { useTypeAnywhere } from "./typeAnywhere";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import type { MicState } from "./useChatSession";
-import { ImagePreview } from "../ui/ImagePreview";
+import { ImagePreview, ReadingTile } from "../ui/ImagePreview";
 import { Chip, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard, type SendMode } from "./QueueCard";
 import { ComposerQueueContext, typedLine } from "./composerQueue";
@@ -40,6 +40,11 @@ import { PastedCard } from "./PastedCard";
 import { isPasted } from "./pastedText";
 import { replaceSelection } from "./replaceSelection";
 import { videoRefOf } from "./videoRef";
+import { SoundTile } from "./SoundAttachment";
+import { attachmentItem } from "../media/mediaItem";
+import { ChatMediaContext, MediaViewerContext } from "../media/openMedia";
+import { soundRefOf } from "./soundRef";
+import { useWritingWords } from "./soundWords";
 import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
 import type { CompactOutcome } from "../agent/taskManager";
@@ -103,6 +108,8 @@ export interface ComposerProps {
     input: string;
     setInput: React.Dispatch<React.SetStateAction<string>>;
     attachedFiles: Attachment[];
+    /** The names of files that are still being read or copied. */
+    readingFiles?: string[];
     fileErrors: string[];
     notice: string | null;
     micState: MicState;
@@ -185,8 +192,8 @@ export interface WorkContext {
     missingFolder?: string;
 }
 
-/** Images and stored videos get a square tile; everything else a chip. */
-const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefOf(file) !== null;
+/** Images, stored videos and sounds get a tile; everything else a chip. */
+const isTile = (file: Attachment) => file.type.startsWith("image/") || videoRefOf(file) !== null || soundRefOf(file) !== null;
 
 /** Keeps the highlighted option of a menu in view, only when the highlight moves. A ref callback
  * ran on every render and pulled the list back while a reply streamed, so it could not be scrolled. */
@@ -219,6 +226,7 @@ export function Composer({
     input,
     setInput,
     attachedFiles,
+    readingFiles = [],
     fileErrors,
     notice,
     micState,
@@ -468,6 +476,13 @@ export function Composer({
         if (bare) pickSlash(bare);
         return bare !== null;
     };
+    const viewer = useContext(MediaViewerContext);
+    /** What the viewer steps through from here: the files of this message, and not those of the chat above. */
+    const waitingMedia = () => attachedFiles.map(attachmentItem).filter((item) => item !== null);
+
+    // A message sent now would go without these files, or without the words of its recording.
+    const writingWords = useWritingWords(attachedFiles);
+    const isReading = readingFiles.length > 0;
 
     // Without a queue to hand the text to, typing during a reply keeps its old meaning: stop.
     const sendWhileGenerating = (mode: SendMode) => {
@@ -478,6 +493,7 @@ export function Composer({
             onStopGeneration();
             return;
         }
+        if (isReading || writingWords) return;
         const { content, typedText } = expandTyped(line);
         if (!content && attachedFiles.length === 0) return;
         // A steer note is text alone, so files and a command, which may run as an agent, fall back to the queue.
@@ -525,7 +541,7 @@ export function Composer({
         const line = withoutControlChars(input).trim();
         // Before the model check: with none loaded, /model is how to pick one.
         if (ranCommand(line)) return;
-        if (unavailable) return;
+        if (unavailable || isReading || writingWords) return;
         if (!line && attachedFiles.length === 0) return;
 
         const { content, typedText } = expandTyped(line);
@@ -681,7 +697,7 @@ export function Composer({
     );
 
     const hasDraft = input.trim() !== "" || attachedFiles.length > 0;
-    const canSend = hasDraft && !unavailable && !photosUnseen;
+    const canSend = hasDraft && !unavailable && !photosUnseen && !isReading && !writingWords;
 
     const steers = queued?.pendingSteers ?? [];
     const unsteer = queued?.unsteer;
@@ -862,21 +878,32 @@ export function Composer({
                             />
                         )}
 
-                        {(notice || fileErrors.length > 0 || attachedFiles.length > 0) && (
+                        {(notice || fileErrors.length > 0 || attachedFiles.length > 0 || isReading) && (
                             <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
-                                {/* Image and video tiles */}
-                                {attachedFiles.some(isTile) && (
-                                    <div className="flex flex-wrap gap-2">
-                                        {attachedFiles.filter(isTile).map((file, idx) => {
-                                            const video = videoRefOf(file);
-                                            const onDelete = () => removeFile(attachedFiles.indexOf(file));
-                                            return video ? (
-                                                <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />
-                                            ) : (
-                                                <ImagePreview key={`tile-${idx}`} src={file.content} alt={file.name} onDelete={onDelete} size="md" />
-                                            );
-                                        })}
-                                    </div>
+                                {/* Image, video and sound tiles */}
+                                {(attachedFiles.some(isTile) || isReading) && (
+                                    <ChatMediaContext value={waitingMedia}>
+                                        <div className="flex flex-wrap gap-2">
+                                            {attachedFiles.filter(isTile).map((file, idx) => {
+                                                const video = videoRefOf(file);
+                                                const onDelete = () => removeFile(attachedFiles.indexOf(file));
+                                                const sound = soundRefOf(file);
+                                                if (sound) return <SoundTile key={`tile-${idx}`} sound={sound} t={t} onDelete={onDelete} />;
+                                                if (video) return <VideoTile key={`tile-${idx}`} video={video} t={t} onDelete={onDelete} />;
+                                                const item = attachmentItem(file);
+                                                return (
+                                                    <ImagePreview
+                                                        key={`tile-${idx}`}
+                                                        src={file.content}
+                                                        alt={file.name}
+                                                        onDelete={onDelete}
+                                                        onOpen={item ? (event) => viewer.open(item, event.currentTarget, waitingMedia()) : undefined}
+                                                    />
+                                                );
+                                            })}
+                                            {readingFiles.map((name, idx) => <ReadingTile key={`reading-${idx}`} name={name} />)}
+                                        </div>
+                                    </ChatMediaContext>
                                 )}
                                 {photosUnseen && (
                                     <UnseenPhotos
@@ -1211,7 +1238,7 @@ export function Composer({
                                     label={t("send")}
                                     variant={canSend ? "primary" : "ghost"}
                                     disabled={!canSend}
-                                    title={unavailable ?? t(photosUnseen ? "photoNeedsEyes" : "send")}
+                                    title={unavailable ?? t(photosUnseen ? "photoNeedsEyes" : isReading ? "filesWait" : writingWords ? "soundWait" : "send")}
                                     className={`!size-9 shrink-0 ${canSend ? "" : "bg-surface-tint"}`}
                                 />
                             )}

@@ -30,6 +30,7 @@ import { setUiLanguage, useTranslator } from "../i18n";
 import { ProjectRulesContext } from "../chat/projectRulesContext";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
+import { MediaProvider } from "../media/MediaProvider";
 import type { ComposerQueue } from "../chat/composerQueue";
 import { draftKeyFor, forgetDraft, returnToDraft, updateDraft } from "../chat/composerDrafts";
 import { forgetOpenEdits } from "../chat/openEdits";
@@ -1543,6 +1544,12 @@ export default function AppShell({
   );
   useEffect(() => provideFileLinkOpener((path) => void openFileLink(path)), [openFileLink]);
 
+  /** The same for a picture, a video or a sound. It is made anew for each chat, so a late answer knows where it was asked. */
+  const sayMediaProblem = useCallback(
+    (problem: string) => sayFileProblem(problem, `${viewMode} ${currentChatId}`),
+    [currentChatId, sayFileProblem, viewMode],
+  );
+
   const handleOpenBrowser = useCallback(() => pickPane("browser"), [pickPane]);
 
   // Each shell is a dock tab. A Run button in a code block also lands here, with a command for a prompt.
@@ -1965,6 +1972,7 @@ export default function AppShell({
     <ProjectRulesContext.Provider value={projectRules}>
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
+    <MediaProvider workspaceId={active.rootPath ? active.id : `chat:${currentChatId}`} notify={sayMediaProblem}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
     <div className="app-shell w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
@@ -2469,6 +2477,7 @@ export default function AppShell({
       />
     </div>
     </TranscriptViewRevisionContext.Provider>
+    </MediaProvider>
     </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
     </ProjectRulesContext.Provider>
