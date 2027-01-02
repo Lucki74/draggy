@@ -23,6 +23,7 @@ import type { ChatSession, Workspace } from "../types";
 import { awaitsApproval } from "../agent/allSteps";
 import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, viewOf, type TranscriptView } from "../chat/transcriptView";
 import type { SettingsTab } from "../settings/pages";
+import { focusChatBox, isChatBox } from "../chat/typeAnywhere";
 import { topModal } from "../ui/overlays";
 import { composing, keyLabel } from "../ui/shortcuts";
 import { SIDEBAR_EDGE, SIDEBAR_SURFACE } from "./windowChrome";
@@ -350,21 +351,24 @@ export function Sidebar({
     setRenameDraft(session.title || "");
   };
 
-  // Alt (Option on macOS) with Up or Down opens the chat above or below. A field with text in it, a terminal, a
-  // dialog and the settings keep the keys.
+  // Alt (Option on macOS) with Up or Down opens the chat above or below, also from the message box, which keeps its draft.
+  // Any other field with text in it, a terminal, a dialog and the settings keep the keys.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      if (covered || topModal()) return;
+      if (covered || topModal() || composing(e)) return;
       const target = e.target as Element;
+      const isWriting = isChatBox(target);
       const text = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.value : target.closest("[contenteditable]")?.textContent;
-      if (text || target.closest('.xterm, [role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if ((text && !isWriting) || target.closest('.xterm, [role="dialog"], [role="menu"], [role="listbox"]')) return;
       const index = visibleIds.indexOf(currentChatId ?? "");
       const next = visibleIds[index < 0 ? 0 : index + (e.key === "ArrowUp" ? -1 : 1)];
+      // At either end of the list the caret would jump in the text instead.
+      if (next || isWriting) e.preventDefault();
       if (!next) return;
-      e.preventDefault();
       onSelectChat(next);
+      if (isWriting) focusChatBox();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

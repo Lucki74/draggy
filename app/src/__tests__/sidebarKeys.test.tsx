@@ -82,6 +82,22 @@ describe("the session list", () => {
     field.remove();
   });
 
+  it("goes on through the chats from a message box with text in it, and not from a list that is open there", () => {
+    const onSelectChat = vi.fn();
+    show({ currentChatId: "s2", onSelectChat });
+    const box = document.body.appendChild(document.createElement("textarea"));
+    box.dataset.chatBox = "";
+    box.value = "a draft";
+    expect(fireEvent.keyDown(box, { key: "ArrowDown", altKey: true })).toBe(false);
+    expect(onSelectChat.mock.calls).toEqual([["s3"]]);
+
+    box.addEventListener("keydown", (event) => event.preventDefault(), { once: true });
+    fireEvent.keyDown(box, { key: "ArrowDown", altKey: true });
+    fireEvent.keyDown(box, { key: "ArrowDown", altKey: true, isComposing: true });
+    expect(onSelectChat).toHaveBeenCalledTimes(1);
+    box.remove();
+  });
+
   it("leaves Alt and an arrow alone in the settings and under a dialog", () => {
     const onSelectChat = vi.fn();
     show({ covered: true, currentChatId: "s2", onSelectChat });

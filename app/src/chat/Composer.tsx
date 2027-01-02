@@ -944,6 +944,7 @@ export function Composer({
                             )}
                             <textarea
                                 ref={inputRef}
+                                data-chat-box
                                 value={input}
                                 aria-label={t("messageModel")}
                                 aria-describedby={photosUnseen ? unseenId : undefined}
@@ -1006,7 +1007,7 @@ export function Composer({
                                             return;
                                         }
                                     }
-                                    if (e.key === "ArrowUp" && !input && queue.length > 0) {
+                                    if (e.key === "ArrowUp" && !e.altKey && !input && queue.length > 0) {
                                         e.preventDefault();
                                         const last = queue[queue.length - 1];
                                         setEditing({ id: last.id, text: typedLine(last) });

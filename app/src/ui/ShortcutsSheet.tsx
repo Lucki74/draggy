@@ -41,6 +41,7 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: `${t("chatMode")} / ${t("codeMode")}`, keys: [keyLabel("Mod+Shift+X")] },
         { label: t("nextSession"), keys: [keyLabel("Ctrl+Tab")] },
         { label: t("previousSession"), keys: [keyLabel("Ctrl+Shift+Tab")] },
+        { label: t("sessionAboveBelow"), keys: [keyLabel("Alt+↑/↓")] },
         { label: t("viewMode"), keys: [keyLabel("Mod+O")] },
       ],
     },
