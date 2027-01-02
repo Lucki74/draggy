@@ -680,6 +680,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       removeKey: (id, slot) => ipc.invoke("providers:remove-key", id, slot),
       test: (id) => ipc.invoke("providers:test", id),
       models: (id, options) => ipc.invoke("providers:models", id, options),
+      refresh: () => ipc.invoke("providers:refresh"),
       hosts: (id) => ipc.invoke("providers:hosts", id),
       levelPicked: (model, level) => ipc.invoke("providers:level-picked", model, level),
       scan: () => ipc.invoke("providers:scan"),

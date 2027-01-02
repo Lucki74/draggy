@@ -3591,6 +3591,8 @@ declare global {
         removeKey: (id: string, slot: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         test: (id: string) => Promise<ProviderResult<{ count: number }>>;
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
+        /** Asks every provider that is on for its models in the background; `onModelsChanged` tells what is new. */
+        refresh: () => Promise<void>;
         /** OpenRouter only: the hosts its routing rules can name. */
         hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
         /** Forgets that the model, named `@instance/model`, refused this thinking level. */

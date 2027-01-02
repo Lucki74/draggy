@@ -6,9 +6,9 @@ pub(crate) mod account;
 pub(crate) mod adapters;
 mod scan;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use draggy_diagnostics::Diagnostics;
@@ -18,7 +18,8 @@ use draggy_providers::discovery::{Discovery, targets};
 use draggy_providers::gateway::parse_ref;
 use draggy_providers::models::{ListError, ModelInfo, ModelLister};
 use draggy_providers::registry::{
-    AddArgs, KEY_NOT_REMOVED, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
+    AddArgs, KEY_NOT_REMOVED, Keystore, KvStore, Patch, ProviderView, Registry as Providers,
+    RegistryError,
 };
 use draggy_providers::remote_catalog::{InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog};
 use draggy_providers::routing::RoutingRules;
@@ -35,8 +36,12 @@ const FIRST_REFRESH: Duration = Duration::from_secs(30);
 const EVERY_REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
 const MODELS_CHANGED: &str = "providers:models-changed";
 const SCAN_PROGRESS: &str = "providers:scan-progress";
-/// A focus refresh is skipped when the last one was this recent.
-const FOCUS_GAP: Duration = Duration::from_secs(60);
+/// A provider asked for its models this recently is not asked again by a round or by the window coming back.
+const ROUND_GAP: Duration = Duration::from_secs(60);
+/// The same for a new chat: shorter, since it is where somebody looks for the model they have just added.
+const CHAT_GAP: Duration = Duration::from_secs(15);
+/// A service with a key gains models rarely and need not hear of every new chat.
+const SERVICE_GAP: Duration = Duration::from_secs(60 * 60);
 /// The remote catalog is checked hourly; the file itself is fetched at most once a day.
 const REMOTE_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -52,8 +57,8 @@ const LISTING_WAIT: Duration = Duration::from_secs(3);
 static LAST_IDS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 /// The bundled catalog with the signed remote file laid over it, once one has been accepted.
 static ACTIVE_CATALOG: RwLock<Option<Catalog>> = RwLock::new(None);
-/// When the last focus refresh started. None until the first.
-static LAST_FOCUS: Mutex<Option<Instant>> = Mutex::new(None);
+/// When each provider was last asked in the background, and whether it still owes the answer.
+static ASKED: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
 /// Providers whose last listing to land had failed.
 static FAILING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -67,6 +72,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "providers:add-key" => add_key);
     register!(registry, "providers:remove-key" => remove_key);
     register!(registry, "providers:models" => models);
+    register!(registry, "providers:refresh" => refresh);
     register!(registry, "providers:hosts" => hosts);
     register!(registry, "providers:level-picked" => level_picked);
     register!(registry, "providers:test" => test);
@@ -351,7 +357,7 @@ pub(crate) fn start_auto_refresh(app: &AppHandle) {
             let round_app = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 account::update_runtimes(&round_app);
-                refresh_round(&round_app, &[false, true])
+                refresh_round(&round_app, |_| Some(ROUND_GAP));
             })
             .await;
             tokio::time::sleep(EVERY_REFRESH).await;
@@ -359,46 +365,85 @@ pub(crate) fn start_auto_refresh(app: &AppHandle) {
     });
 }
 
-/// Refreshes local servers when the main window gains focus, from launch on.
+/// Asks the servers, which need no key, when the main window gains focus, from launch on.
 pub(crate) fn attach_focus_refresh(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let focus_app = app.clone();
         window.on_window_event(move |event| {
             if matches!(event, WindowEvent::Focused(true)) {
-                focus_refresh(&focus_app);
+                refresh_round(&focus_app, |view| {
+                    (!view.needs_key && view.kind != "account").then_some(ROUND_GAP)
+                });
             }
         });
     }
 }
 
-/// Cloud providers first, then local servers, as the reference does. Accounts refresh with the rest.
-fn refresh_round(app: &AppHandle, kinds: &[bool]) {
-    let mut providers = store(app);
-    for &local in kinds {
-        for view in providers.list().unwrap_or_default() {
-            if !view.enabled || (view.kind == "local") != local {
+/// The app or a new chat has opened. Answers at once; what the providers say reaches the menus as an event. Accounts
+/// wait for the next round, since asking one starts its own program.
+async fn refresh(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    refresh_round(&app, chat_gap);
+    Ok(Value::Null)
+}
+
+fn chat_gap(view: &ProviderView) -> Option<Duration> {
+    match (view.kind.as_str(), view.needs_key) {
+        ("account", _) => None,
+        (_, true) => Some(SERVICE_GAP),
+        (_, false) => Some(CHAT_GAP),
+    }
+}
+
+/// Asks the providers that are switched on, all at the same time, so one that is slow or off holds up no other. `gap`
+/// says how long ago each was last asked at least, or None to leave it out.
+fn refresh_round(app: &AppHandle, gap: fn(&ProviderView) -> Option<Duration>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        for view in store(&app).list().unwrap_or_default() {
+            if !view.enabled || !gap(&view).is_some_and(|gap| claim(&view.id, gap)) {
                 continue;
             }
-            let _ = refresh_one(app, &mut providers, &view.id);
+            let (worker, id) = (app.clone(), view.id.clone());
+            let asking = tauri::async_runtime::spawn_blocking(move || refresh_one(&worker, &id));
+            tauri::async_runtime::spawn(async move {
+                let _ = asking.await;
+                if let Some(asked) = lock(&ASKED).get_mut(&view.id) {
+                    asked.waiting = false;
+                }
+            });
         }
-    }
+    });
 }
 
-/// The window coming back refreshes local servers only, at most once a minute.
-fn focus_refresh(app: &AppHandle) {
-    {
-        let mut last = LAST_FOCUS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !focus_due(*last, Instant::now()) {
-            return;
-        }
-        *last = Some(Instant::now());
-    }
-    let app = app.clone();
-    tauri::async_runtime::spawn_blocking(move || refresh_round(&app, &[true]));
+#[derive(Clone, Copy)]
+struct Asked {
+    at: Instant,
+    waiting: bool,
 }
 
-fn focus_due(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|at| now.saturating_duration_since(at) >= FOCUS_GAP)
+/// Whether a provider may be asked now; if so, it counts as asked.
+fn claim(id: &str, gap: Duration) -> bool {
+    let mut asked = lock(&ASKED);
+    let now = Instant::now();
+    let is_due = due(asked.get(id), gap, now);
+    if is_due {
+        asked.insert(
+            id.to_owned(),
+            Asked {
+                at: now,
+                waiting: true,
+            },
+        );
+    }
+    is_due
+}
+
+fn due(last: Option<&Asked>, gap: Duration, now: Instant) -> bool {
+    last.is_none_or(|last| !last.waiting && now.saturating_duration_since(last.at) >= gap)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The stored remote file is laid over the bundled catalog at start, checked again as if just fetched.
@@ -470,10 +515,19 @@ fn set_active_catalog(catalog: Catalog) {
         .unwrap_or_else(PoisonError::into_inner) = Some(catalog);
 }
 
-fn refresh_one(app: &AppHandle, providers: &mut Store, id: &str) -> Option<()> {
-    let listed = with_lister(id, |lister| lister.list(providers, id, true, now_ms())).ok()?;
+/// Asks one provider and keeps its answer. One that gives none changes nothing: its known models stay as they are.
+fn refresh_one(app: &AppHandle, id: &str) -> Option<()> {
+    let mut providers = store(app);
+    let asked = providers.connection_for(id)?;
+    // With a lister of its own, so a chat that needs the list meanwhile has the last one without waiting.
+    let mut lister = new_lister();
+    let listed = lister.list(&mut providers, id, true, now_ms()).ok()?;
     let ids: Vec<String> = listed.into_iter().map(|model| model.id).collect();
     let conn = providers.connection_for(id)?;
+    if (&conn.base_url, &conn.api_key) != (&asked.base_url, &asked.api_key) {
+        return None;
+    }
+    with_lister(id, |shared| shared.take_over(lister));
     let mut added = Vec::new();
     // Planned from the list as it is saved now: the person may have ticked a model while the provider answered.
     let _ = providers.update_with(id, |stored| {
@@ -482,14 +536,16 @@ fn refresh_one(app: &AppHandle, providers: &mut Store, id: &str) -> Option<()> {
             &ids,
             &stored.pinned_models,
             stored.seen_models.as_deref(),
+            conn.is_server(),
         );
+        let pins_changed = plan.pinned_models != stored.pinned_models;
         let seen_changed = stored
             .seen_models
             .as_ref()
             .is_none_or(|seen| seen.len() != plan.seen_models.len());
         added = plan.added;
-        (!added.is_empty() || seen_changed).then(|| Patch {
-            pinned_models: (!added.is_empty()).then_some(plan.pinned_models),
+        (pins_changed || seen_changed).then(|| Patch {
+            pinned_models: pins_changed.then_some(plan.pinned_models),
             seen_models: Some(plan.seen_models),
             ..Patch::default()
         })
@@ -604,19 +660,22 @@ fn log_failure(app: &AppHandle, kind: &str) {
     );
 }
 
+fn new_lister() -> Lister {
+    ModelLister::new(AppHttp)
+        .with_account("claude", Box::new(account::Claude))
+        .with_account("codex", Box::new(account::Codex))
+}
+
 fn with_lister<T>(id: &str, work: impl FnOnce(&mut Lister) -> T) -> T {
     let lister = {
         let mut all = LISTERS
             .get_or_init(Default::default)
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(all.entry(id.to_owned()).or_insert_with(|| {
-            Arc::new(Mutex::new(
-                ModelLister::new(AppHttp)
-                    .with_account("claude", Box::new(account::Claude))
-                    .with_account("codex", Box::new(account::Codex)),
-            ))
-        }))
+        Arc::clone(
+            all.entry(id.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(new_lister()))),
+        )
     };
     let mut guard = lister.lock().unwrap_or_else(PoisonError::into_inner);
     work(&mut guard)
@@ -1022,11 +1081,17 @@ mod tests {
     }
 
     #[test]
-    fn a_focus_refresh_waits_out_the_gap() {
-        let now = Instant::now();
-        assert!(focus_due(None, now));
-        assert!(!focus_due(Some(now), now + Duration::from_secs(59)));
-        assert!(focus_due(Some(now), now + FOCUS_GAP));
+    fn a_provider_is_asked_again_only_after_its_answer_and_the_gap() {
+        let at = Instant::now();
+        let (answered, waiting) = (Asked { at, waiting: false }, Asked { at, waiting: true });
+        assert!(due(None, CHAT_GAP, at));
+        assert!(!due(
+            Some(&answered),
+            CHAT_GAP,
+            at + Duration::from_secs(14)
+        ));
+        assert!(due(Some(&answered), CHAT_GAP, at + CHAT_GAP));
+        assert!(!due(Some(&waiting), CHAT_GAP, at + CHAT_GAP * 9));
     }
 
     #[test]
