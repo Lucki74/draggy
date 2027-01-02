@@ -61,7 +61,7 @@ function BrowserConsentCard({ ask, from, alone, onSettled, t }: CardProps) {
       aria-label={t("approvalNeeded")}
       aria-describedby={askedId}
       data-consent={ask.id}
-      className="shrink-0 rounded-lg border border-rule bg-surface-base p-4 shadow-elev-1 outline-none"
+      className="shrink-0 rounded-lg border border-rule bg-surface-base p-4 outline-none"
     >
       <div id={askedId}>
         <p className="flex items-start gap-2 text-[0.9375rem] leading-6 font-medium text-text-primary">
