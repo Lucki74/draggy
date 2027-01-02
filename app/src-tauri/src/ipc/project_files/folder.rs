@@ -22,6 +22,7 @@ pub(super) struct Kept {
     pub text: Arc<str>,
     pub chars: usize,
     pub whole: bool,
+    pub unreadable: bool,
 }
 
 /// A project's folder, or None for an id that could name anything else.
@@ -76,6 +77,7 @@ pub(super) fn kept(folder: &Path, window: Option<usize>) -> io::Result<Vec<Kept>
             name,
             chars: text.as_ref().map_or(0, |text| text.chars().count()),
             whole: text.is_some(),
+            unreadable: text.is_none(),
             text: text.unwrap_or_default(),
         });
     }
@@ -357,6 +359,8 @@ mod tests {
         fs::write(dir.path().join("broken.pdf"), b"not a pdf").expect("write");
         assert_eq!(names(dir.path(), false), ["broken.pdf"]);
         assert!(names(dir.path(), true).is_empty());
+        let files = kept(dir.path(), None).expect("kept");
+        assert!(files[0].unreadable);
     }
 
     #[test]
