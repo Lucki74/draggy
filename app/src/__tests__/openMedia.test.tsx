@@ -161,6 +161,11 @@ describe("a file an answer places", () => {
     expect(container.querySelector("video, audio, img")).toBeNull();
   });
 
+  it("never takes the answer down when its web address is none", () => {
+    answer("Before ![](https://%zz/a.png) ![](<https://a b.org/x.mp4>) after");
+    expect(screen.getByText(/Before/).textContent).toContain("after");
+  });
+
   it("gets a width when it is a drawing, which may name none of its own", async () => {
     onDisk({ "plane.svg": "plane", "chart.png": "chart" });
     answer("![](plane.svg)\n\n![](chart.png)");

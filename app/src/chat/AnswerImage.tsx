@@ -81,6 +81,16 @@ function isTrustedImageHost(src: string): boolean {
     return false;
   }
 }
+
+/** The kind a web address names by its path, or null. A model can also write one that is no address at all. */
+function webKindOf(src: string): MediaKind | null {
+  try {
+    return mediaKindOf(new URL(src).pathname);
+  } catch {
+    return null;
+  }
+}
+
 // A picture a cloud account drew and saved to the created files: {image}created/<file>{image}.
 const CREATED = /^created\/([^\\/]+)$/;
 
@@ -156,7 +166,7 @@ export function AnswerImage({ src, title, "data-kind": tag }: { src?: string; al
   const wanted = String(src ?? "").trim();
   if (WEB.test(wanted)) {
     const host = hostnameOf(wanted);
-    const kind = tag ?? mediaKindOf(new URL(wanted, location.href).pathname);
+    const kind = tag ?? webKindOf(wanted);
     // The page may play nothing from the web, so the browser does.
     if (kind === "video" || kind === "audio")
       return (
