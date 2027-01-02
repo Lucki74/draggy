@@ -32,7 +32,7 @@ it("shows on the Models page why the image engine could not be set up", async ()
   render(<App />);
   await vi.waitFor(() => expect(setupEngine).toHaveBeenCalledTimes(1));
 
-  const manager = { installed: [], incomplete: [], loaded: [], pulls: [], error: "", vram: 0, ram: 16 } as unknown as ModelManager;
+  const manager = { installed: [], unfinished: [], loaded: [], pulls: [], error: "", vram: 0, ram: 16 } as unknown as ModelManager;
   render(<ModelsPage manager={manager} settings={defaultSettings} chatModel="" onUpdate={vi.fn()} t={t} />);
   expect(await screen.findByText(/needs the library libgomp\.so\.1, and this computer does not have it/)).toBeTruthy();
   expect(setupEngine).toHaveBeenCalledTimes(1);

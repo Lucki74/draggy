@@ -1,7 +1,7 @@
 //! The models folder: which GGUF files are on disk, what each says about itself, and deleting a model with its companions.
 //! Downloads are in download.rs.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use tracing::{debug, info, warn};
 
+use crate::download::{TEMP_SUFFIX, remove_partial, temp_path};
 use crate::draft_model::{draft_companion_name, is_companion_draft};
 use crate::gguf::{
     capabilities_from_template, is_embedding_architecture, read_chat_template, read_header,
@@ -29,7 +30,7 @@ pub struct ModelEntry {
     pub capabilities: Vec<String>,
     /// Base model repo ids from the header (`org/name`), nearest first.
     pub base_models: Vec<String>,
-    /// A split model without all its parts. It cannot load, so it is only listed to be deleted.
+    /// A split model without all its parts. It cannot load, so it counts as an unfinished download.
     pub parts_missing: bool,
 }
 
@@ -215,6 +216,108 @@ pub fn delete_gguf_model(models_dir: &Path, filename: &str) -> io::Result<bool> 
         remove_if_present(&models_dir.join(name))?;
     }
     info!(target: "engine.models", file = %safe, "model deleted");
+    Ok(true)
+}
+
+/// A model whose download stopped before all its files were there, by the name of its first file. An installed copy of the
+/// same model is not part of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfinishedModel {
+    pub filename: String,
+    /// What its files take on the disk.
+    pub size: u64,
+}
+
+/// The files each unfinished model has in the folder, partial ones and finished ones alike.
+fn unfinished_files(models_dir: &Path) -> io::Result<BTreeMap<String, Vec<PathBuf>>> {
+    if !models_dir.exists() {
+        return Ok(BTreeMap::new());
+    }
+    // A name that can't be read fails the whole list: without it, a complete split model would pass for unfinished.
+    let names = fs::read_dir(models_dir)?
+        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .collect::<io::Result<HashSet<String>>>()?;
+    let is_companion = |name: &str| is_companion_file(name) || is_companion_draft(name);
+    let first_of = |name: &str| shard_names(name).swap_remove(0);
+    let mut found: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    let mut companions = Vec::new();
+    for name in &names {
+        if let Some(model) = name.strip_suffix(TEMP_SUFFIX) {
+            if !model.to_lowercase().ends_with(".gguf") {
+                continue;
+            }
+            if is_companion(model) {
+                companions.push(model);
+            } else {
+                let files = found.entry(first_of(model)).or_default();
+                files.push(models_dir.join(name));
+            }
+        } else if parse_shard(name).is_some()
+            && !is_companion(name)
+            && shard_names(name).iter().any(|part| !names.contains(part))
+        {
+            let files = found.entry(first_of(name)).or_default();
+            files.push(models_dir.join(name));
+        }
+    }
+    // A projector or draft joins the model it is named after, and stands alone when only it is left.
+    for name in companions {
+        let model = found
+            .keys()
+            .find(|model| companion_name(model) == name || draft_companion_name(model) == name)
+            .cloned()
+            .unwrap_or_else(|| name.to_owned());
+        let files = found.entry(model).or_default();
+        files.push(temp_path(&models_dir.join(name)));
+    }
+    Ok(found)
+}
+
+/// Whether any file of this model is being downloaded, also one that has nothing on disk yet.
+fn is_downloading(models_dir: &Path, filename: &str, running: &impl Fn(&Path) -> bool) -> bool {
+    let mut files = shard_names(filename);
+    files.push(companion_name(filename));
+    files.push(draft_companion_name(filename));
+    files.iter().any(|name| running(&models_dir.join(name)))
+}
+
+/// Lists the unfinished models, leaving out those `running` says are being downloaded now.
+pub fn list_unfinished_models(
+    models_dir: &Path,
+    running: impl Fn(&Path) -> bool,
+) -> io::Result<Vec<UnfinishedModel>> {
+    let models = unfinished_files(models_dir)?
+        .into_iter()
+        .filter(|(filename, _)| !is_downloading(models_dir, filename, &running))
+        .map(|(filename, files)| UnfinishedModel {
+            filename,
+            size: files
+                .iter()
+                .filter_map(|file| fs::metadata(file).ok())
+                .map(|meta| meta.len())
+                .sum(),
+        })
+        .collect();
+    Ok(models)
+}
+
+/// Deletes what an unfinished model has on disk. Returns false when there is no such model or it is being downloaded.
+pub fn delete_unfinished_model(
+    models_dir: &Path,
+    filename: &str,
+    running: impl Fn(&Path) -> bool,
+) -> io::Result<bool> {
+    let safe = basename(filename);
+    let Some(files) = unfinished_files(models_dir)?.remove(safe) else {
+        return Ok(false);
+    };
+    if is_downloading(models_dir, safe, &running) {
+        return Ok(false);
+    }
+    for file in files {
+        remove_partial(&file)?;
+    }
+    info!(target: "engine.models", file = %safe, "unfinished model deleted");
     Ok(true)
 }
 

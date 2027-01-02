@@ -26,7 +26,7 @@ const PARTIAL_MAX_AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_REDIRECTS: u32 = 5;
 const RETRIES: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_millis(1500);
-const TEMP_SUFFIX: &str = ".download";
+pub(crate) const TEMP_SUFFIX: &str = ".download";
 const PROGRESS_INTERVAL_MS: u64 = 100;
 const SPEED_SAMPLE_MS: u64 = 500;
 /// Progress a joined caller may fall this far behind by before the oldest events are dropped.
@@ -560,7 +560,7 @@ fn take_final_name(temp: &Path, dest: &Path) -> io::Result<()> {
 }
 
 /// Removes a partial and the validator kept beside it.
-fn remove_partial(temp: &Path) -> io::Result<()> {
+pub(crate) fn remove_partial(temp: &Path) -> io::Result<()> {
     remove_if_present(temp)?;
     remove_if_present(&validator_path(temp))
 }
@@ -759,6 +759,11 @@ impl<C: HttpClient, E: Env> Downloader<C, E> {
 
     fn allowed(&self, url: &str) -> bool {
         locked(&self.policy).is_fetchable_url(url, false)
+    }
+
+    /// Whether this file is being downloaded now.
+    pub fn is_running(&self, dest: &Path) -> bool {
+        locked(&self.active).contains_key(dest)
     }
 
     /// The running download of `dest` when there is one (joined = true), otherwise a new entry the caller now owns.

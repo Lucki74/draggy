@@ -26,7 +26,7 @@ async function pickFrom(needsMacos: number | null, name: string, capability: str
     models: [{ name, repo: `someone/${name}-GGUF`, description: "", capabilities: [capability], sizes: ["Q4_K_M"] }],
   });
   const startPull = vi.fn(async () => true);
-  const manager = { installed: [], incomplete: [], loaded: [], pulls: [], startPull, error: "", vram: 16, ram: 16, unifiedMemory: true } as unknown as ModelManager;
+  const manager = { installed: [], unfinished: [], loaded: [], pulls: [], startPull, error: "", vram: 16, ram: 16, unifiedMemory: true } as unknown as ModelManager;
   render(<ModelsPage manager={manager} settings={defaultSettings} chatModel="" onUpdate={vi.fn()} t={t} />);
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(name) }, { timeout: 3000 }));
   fireEvent.click(await screen.findByRole("button", { name: t("download") }));
