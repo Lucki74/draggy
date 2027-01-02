@@ -1739,6 +1739,7 @@ fn a_replaced_turn_writes_nothing_and_the_window_does_not_hear_it() {
                     model: MODEL.to_owned(),
                     budgets: None,
                     overridden: false,
+                    temporary: false,
                 },
                 None,
                 Arc::new(budget::TestMoney::default()),
@@ -3319,4 +3320,31 @@ fn a_resumed_turn_shows_the_research_card_first_and_its_stop_acts_on_the_run() {
     assert_eq!(saved[0].kind, "research_run", "{saved:?}");
     let shown = saved[0].extra["researchRun"]["gathering"].clone();
     assert_eq!(shown, json!(false), "the card shows the Stop took");
+}
+
+#[test]
+fn temporary_chat_never_writes_to_storage() {
+    let harness = Harness::new(vec![]);
+    let mut temp = ChatSession {
+        id: CHAT.to_owned(),
+        title: "Temporary".to_owned(),
+        workspace_id: None,
+        messages: vec![],
+        updated_at: 0.0,
+        is_generating: false,
+        is_out_of_context: false,
+        compaction: None,
+        plan: None,
+        out_of_context_info: None,
+        extra: Default::default(),
+    };
+    temp.extra.insert("temporary".to_owned(), json!(true));
+    assert!(is_temporary(&temp));
+    assert!(harness.turns.store(&temp, None, None).is_ok());
+    assert!(harness.storage.load_chat(CHAT).expect("read").is_none());
+    assert!(harness.storage.load_queues().expect("queues").is_empty());
+
+    let mut normal = temp;
+    normal.extra.insert("temporary".to_owned(), json!(false));
+    assert!(!is_temporary(&normal));
 }
