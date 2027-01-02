@@ -508,17 +508,22 @@ describe("a project's files", () => {
     expect(indexed).toEqual([]);
   });
 
-  it("come from the picker too, and a file too large to read is named", async () => {
+  it("come from the picker too, and a file that is too large or gone is named", async () => {
     const files = [
-      { path: "/home/me/a.md", name: "a.md", size: 1, data: btoa("A") },
-      { path: "/home/me/huge.pdf", name: "huge.pdf", size: 9e9, data: null },
+      { path: "/home/me/a.md", name: "a.md", size: 1 },
+      { path: "/home/me/huge.pdf", name: "huge.pdf", size: 9e9 },
+      { path: "/home/me/gone.md", name: "gone.md", size: 1 },
     ];
-    window.draggy!.video = { pick: async () => ({ success: true, files }) } as unknown as NonNullable<typeof window.draggy>["video"];
+    const readPicked = vi.fn(async (path: string) => (path === "/home/me/a.md" ? { success: true, data: btoa("A") } : { success: false, error: "gone" }));
+    window.draggy!.video = { pick: async () => ({ success: true, files }), readPicked } as unknown as NonNullable<typeof window.draggy>["video"];
     await openThesis();
     await press(within(listing()).getByRole("button", { name: words.addFiles }));
     expect(await within(listing()).findByText("a.md")).toBeTruthy();
     expect(added).toEqual([["thesis", "a.md", "A"]]);
-    expect(within(listing()).getByRole("alert").textContent).toBe("huge.pdf is 9 GB, but a document can be at most 20 MB.");
+    const problems = within(listing()).getByRole("alert").textContent;
+    expect(problems).toContain("huge.pdf is 9 GB, but a document can be at most 20 MB.");
+    expect(problems).toContain(`gone.md - ${words.projectFileNotAdded}`);
+    expect(readPicked).not.toHaveBeenCalledWith("/home/me/huge.pdf");
   });
 
   it("are listed as the chosen model would get them", async () => {

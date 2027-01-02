@@ -1,7 +1,7 @@
 //! Video attachments: import into the blob store, background indexing, and frames for the video tools.
 //! Bytes go in by path where possible, so a large video never crosses IPC; frames come back as base64 JPEG.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -27,11 +27,12 @@ const MAX_IMPORT_BYTES: usize = 200 * 1024 * 1024;
 const INDEX_SLOTS: usize = 2;
 const POSTER_SIDE: u32 = 320;
 const PROGRESS_EVENT: &str = "video-index-progress";
-/// The renderer's largest cap for a file it reads into memory (documents); bigger files come back as paths only.
+/// The renderer's largest cap for a file it reads into memory (documents); bigger files go by their path only.
 const MAX_PICK_READ_BYTES: u64 = 25 * 1024 * 1024;
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "video:pick" => pick);
+    register!(registry, "video:read-picked" => read_picked);
     register!(registry, "video:import" => import);
     register!(registry, "video:import-from-project" => import_from_project);
     register!(registry, "video:import-bytes" => import_bytes);
@@ -345,17 +346,44 @@ async fn pick(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     })
 }
 
+/// The files the user chose in the picker, which are the only ones the page may ask the bytes of.
+static PICKED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Says what was chosen at once. The bytes come with `video:read-picked`, so the page can show the names meanwhile.
 fn picked_file(path: &Path) -> Value {
     let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-    let data = (size <= MAX_PICK_READ_BYTES)
-        .then(|| std::fs::read(path).ok())
-        .flatten()
-        .map(|bytes| STANDARD.encode(bytes));
+    let mut picked = PICKED.lock().unwrap_or_else(PoisonError::into_inner);
+    picked.insert(path.to_owned());
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    json!({ "path": path.to_string_lossy(), "name": name, "size": size, "data": data })
+    json!({ "path": path.to_string_lossy(), "name": name, "size": size })
+}
+
+/// The bytes of a file the user just picked, once.
+fn picked_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let mut picked = PICKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !picked.remove(path) {
+        return Err("That file was not picked.".to_owned());
+    }
+    drop(picked);
+    let size = std::fs::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size > MAX_PICK_READ_BYTES {
+        return Err("That file is too large to read.".to_owned());
+    }
+    std::fs::read(path).map_err(|error| error.to_string())
+}
+
+async fn read_picked(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let path = PathBuf::from(request(&args)["path"].as_str().unwrap_or_default());
+    super::storage::blocking(move || match picked_bytes(&path) {
+        Ok(bytes) => json!({ "success": true, "data": STANDARD.encode(bytes) }),
+        Err(error) => failed("E_IO", &error),
+    })
+    .await
 }
 
 async fn import(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -747,6 +775,17 @@ async fn cancel(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_the_user_picked_is_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (chosen, other) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        std::fs::write(&chosen, "a").expect("a");
+        std::fs::write(&other, "b").expect("b");
+        assert_eq!(picked_file(&chosen)["size"], 1);
+        assert!(picked_bytes(&other).is_err());
+        assert_eq!(picked_bytes(&chosen).expect("the bytes"), b"a");
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
