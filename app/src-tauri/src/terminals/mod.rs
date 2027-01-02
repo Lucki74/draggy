@@ -3,6 +3,7 @@
 pub mod commands;
 pub mod elevate;
 pub mod launch;
+pub mod new_files;
 pub mod pipe;
 mod processes;
 pub mod pty;

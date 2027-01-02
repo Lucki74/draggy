@@ -273,6 +273,7 @@ function shape(step: SearchStep) {
     ...(step.failed ? { failed: true } : {}),
     ...(step.stdout !== undefined ? { stdout: step.stdout } : {}),
     ...(step.taskId ? { taskId: step.taskId } : {}),
+    ...(step.commandFiles ? { commandFiles: step.commandFiles } : {}),
   };
 }
 

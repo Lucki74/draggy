@@ -749,6 +749,52 @@
         ],
         "text": "TOOL RESULT (run_command): Exit code 0.\nbash is not installed, so commands run in pwsh instead. Change the default shell in Settings.\n\n(no output)"
       }
+    },
+    {
+      "name": "files that appeared meanwhile stay with the row and out of the result",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "python chart.py"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "ok\n",
+          "shell": "bash",
+          "files": {
+            "files": [
+              {
+                "path": "/work/chart.png",
+                "workspaceId": "project-7"
+              }
+            ],
+            "more": true
+          }
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `python chart.py`",
+            "isComplete": true,
+            "stdout": "ok\n",
+            "commandFiles": {
+              "files": [
+                {
+                  "path": "/work/chart.png",
+                  "workspaceId": "project-7"
+                }
+              ],
+              "more": true
+            }
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\nok\n"
+      }
     }
   ]
 }

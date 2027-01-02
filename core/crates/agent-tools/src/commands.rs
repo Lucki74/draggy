@@ -37,6 +37,8 @@ pub enum Ran {
     Ended {
         output: CommandOutput,
         notes: Vec<String>,
+        /// The files that appeared meanwhile, as the host lists them for the window. The row carries them as they are.
+        files: Option<Value>,
     },
     Moved {
         task_id: String,
@@ -51,6 +53,7 @@ impl Ran {
         Self::Ended {
             output,
             notes: Vec::new(),
+            files: None,
         }
     }
 }
@@ -319,8 +322,12 @@ impl CommandsGroup {
             self.in_process(None, command, shell, asked, &id, ctx)
                 .map_err(|error| refusal_words(&error, lookup))
         };
-        let (output, notes) = match result {
-            Ok(Ran::Ended { output, notes }) => (output, notes),
+        let (output, notes, files) = match result {
+            Ok(Ran::Ended {
+                output,
+                notes,
+                files,
+            }) => (output, notes, files),
             Ok(Ran::Moved {
                 task_id,
                 output,
@@ -373,6 +380,9 @@ impl CommandsGroup {
                 step.extra.insert("failed".into(), json!(true));
             }
             step.stdout = Some(output.output.clone());
+            if let Some(files) = files.filter(|_| output.success) {
+                step.extra.insert("commandFiles".into(), files);
+            }
             if !output.shell.is_empty() {
                 step.language = Some(output.shell.clone());
             }
