@@ -45,7 +45,6 @@
 .r-session,
 .r-page,
 .r-thread,
-.r-aside,
 .r-terminal {
   display: flex;
   flex-direction: column;
@@ -755,59 +754,85 @@
   display: none;
 }
 
-/* Laptop: the app's title bar and sidebar around the session */
-.r-aside {
-  width: 380px;
-  padding-bottom: env(safe-area-inset-bottom);
-  border-inline-start: 1px solid var(--rule);
-  background: var(--surface-canvas);
-}
-/* With no room for three columns the project lies over the end of the chat. */
-@media (max-width: 1179px) {
-  .r-aside {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    z-index: 20;
-    box-shadow: var(--elev-1);
-  }
-}
-.r-aside > .r-sub {
-  padding-top: 10px;
-}
-.r-wide .r-row {
-  min-height: 38px;
-  padding: 5px 14px;
-  font-size: 0.875rem;
-}
-.r-wide .r-group {
-  padding: 14px 14px 4px;
-  font-size: 0.8125rem;
-}
-.r-aside .r-sub {
-  padding-inline: 12px;
-}
-.r-wide .r-seg button {
-  height: 32px;
-}
-.r-wide .r-none {
-  padding-inline: 14px;
-  font-size: 0.875rem;
-}
-.r-wide .r-big {
-  padding-inline: 14px;
+/* Laptop: the page is the app's own, and its models and extensions have the sizes of the app's settings. */
+.r-wide .r-page {
+  padding: 24px;
 }
 .r-wide .r-page > * {
-  max-width: 660px;
+  max-width: 720px;
   margin-inline: auto;
 }
-.r-wide .r-acts:not([data-once]) {
-  grid-template-columns: 1.3fr 1.4fr 1fr;
+.r-wide .r-big {
+  padding: 0;
+  font-size: 1.375rem;
+  letter-spacing: normal;
+  line-height: 2rem;
 }
-.r-wide .r-acts .r-btn {
-  min-height: 38px;
-  grid-column: auto;
+.r-wide .r-sub {
+  padding: 12px 0 0;
+}
+.r-wide .r-seg {
+  display: inline-flex;
+  border: 1px solid var(--rule);
+}
+.r-wide .r-seg button {
+  height: 28px;
+  padding-inline: 12px;
+  font-size: 0.75rem;
+}
+.r-wide .r-group {
+  padding: 24px 0 8px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.r-wide .r-row {
+  min-height: 56px;
+  padding: 8px;
+  border-top: 1px solid var(--rule);
   font-size: 0.875rem;
+}
+.r-wide .r-row > svg {
+  width: 18px;
+  height: 18px;
+}
+.r-wide .r-t small {
+  margin-top: 2px;
+  font-size: 0.75rem;
+}
+.r-wide .r-sw {
+  width: 36px;
+  height: 20px;
+}
+.r-wide .r-sw::after {
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--surface-base);
+}
+.r-wide [aria-checked="true"] > .r-sw {
+  background: var(--accent-ink);
+}
+.r-wide [aria-checked="true"] > .r-sw::after {
+  translate: 16px;
+}
+.r-wide .r-search {
+  height: 32px;
+  margin: 16px 0 0;
+  padding-inline: 12px;
+}
+.r-wide .r-search input {
+  font-size: 0.8125rem;
+}
+.r-wide .r-none {
+  padding-inline: 0;
+  font-size: 0.875rem;
+}
+/* A finger on a wide screen still gets room for an answer that matters. */
+@media (hover: none) {
+  .r-wide [data-approval] button {
+    min-height: 44px;
+  }
 }
 
 @media (hover: hover) {

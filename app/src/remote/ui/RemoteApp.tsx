@@ -178,7 +178,7 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
     ) : route.tab === "extensions" ? (
       <ExtensionsPage />
     ) : null;
-  const session = (git: ProjectGit, dock?: { open: boolean; show: () => void }) => open && (
+  const session = (git: ProjectGit, showFiles?: () => void) => open && (
     <Session
       mode={mode}
       chatId={open.chatId}
@@ -188,8 +188,7 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
       draft={drafts[draftKey] ?? EMPTY_DRAFT}
       git={git}
       wide={wide}
-      dockOpen={dock?.open ?? false}
-      onShowDock={() => dock?.show()}
+      onShowFiles={showFiles}
       onDraft={(next) => setDraft(draftKey, next)}
       chatFailed={chatFailed}
       onRetry={retry}
@@ -244,9 +243,9 @@ export function RemoteApp({ connection }: { connection: RemoteConnection }) {
             onPage={openPage}
             onGone={() => show({ tab: mode, open: null }, "replace")}
           >
-            {(git, dock) => (
+            {(git, showFiles) => (
               <ErrorBoundary scope="area" resetKey={place} className="r-session">
-                {session(git, dock) ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}
+                {session(git, showFiles) ?? <main className="r-session">{page ?? <p className="r-none r-middle">{t("remoteNoProjects")}</p>}</main>}
               </ErrorBoundary>
             )}
           </Desk>

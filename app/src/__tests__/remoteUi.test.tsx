@@ -9,11 +9,12 @@ import { Changes } from "../remote/ui/Changes";
 import type { Draft } from "../remote/ui/draft";
 import { photoAttachment } from "../remote/ui/photo";
 import { RemoteApp } from "../remote/ui/RemoteApp";
-import { RemoteApproval } from "../remote/ui/RemoteApproval";
+import { DeskApproval, RemoteApproval } from "../remote/ui/RemoteApproval";
 import { RemoteComposer } from "../remote/ui/RemoteComposer";
 import { RemoteContext, type RemoteTools } from "../remote/ui/remoteContext";
 import { useRoute } from "../remote/ui/route";
 import { Session } from "../remote/ui/Session";
+import { shellsOf } from "../remote/ui/sources";
 import { withControl } from "../remote/ui/terminalKeys";
 import { applyPatch, useRemote } from "../remote/ui/useRemote";
 import { refusalText, shortAge } from "../remote/ui/words";
@@ -33,10 +34,10 @@ const patch = (id: string, order: string[], sent: string[], content = "text") =>
 /** A stand-in for the encrypted link that answers from `answers` and lets a test change its status. */
 function link(answers: Record<string, unknown>) {
   const listeners = new Map<string, (value: never) => void>();
-  const changed = new Set<() => void>();
+  const changed = new Set<(status: ConnectionStatus) => void>();
   const connection = {
     status: "connected" as ConnectionStatus,
-    onStatus: (listener: () => void) => {
+    onStatus: (listener: (status: ConnectionStatus) => void) => {
       changed.add(listener);
       return () => changed.delete(listener);
     },
@@ -56,7 +57,7 @@ function link(answers: Record<string, unknown>) {
     emit: (name: string, value: unknown) => listeners.get(name)?.(value as never),
     turn: (status: ConnectionStatus) => {
       connection.status = status;
-      changed.forEach((listener) => listener());
+      changed.forEach((listener) => listener(status));
     },
   };
 }
@@ -223,6 +224,42 @@ describe("RemoteApp", () => {
     vi.unstubAllGlobals();
   });
 
+  it("asks at the message box of a wide page, and shows the project in the app's dock without ways to change a file", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query !== "(prefers-color-scheme: dark)", addEventListener: ignore, removeEventListener: ignore }));
+    const composer = { model: "", effort: "medium", webMode: "off" };
+    const state = { language: "en", defaultWorkspaceId: "default", projects: [{ id: "p1", name: "recipe-box", permissionMode: "ask" }], commandsOutside: false, composer: { chat: composer, code: composer } };
+    const summary = { id: "c1", title: "Packages", workspaceId: "p1", updatedAt: 1, status: "waiting" };
+    const step = { id: "a1", type: "approval", content: "", isComplete: false, approval: { id: "a1", kind: "command", tool: "run_command", target: "npm install", allows: ["npm install"] } };
+    const chat = {
+      chat: { ...summary, running: true, outOfContext: false, queue: [] },
+      order: ["m1", "m2"],
+      messages: [{ id: "m1", role: "user", content: "Update them" }, { id: "m2", role: "assistant", content: "", steps: [step] }],
+    };
+    const remote = link({
+      start: { state, chats: [summary] },
+      "models.list": [],
+      "chats.open": chat,
+      "chats.approve": null,
+      "git.status": { repo: true, branch: "main", ahead: 0, behind: 0, files: [{ path: "src/app.ts", kind: "modified", staged: false, unstaged: true }] },
+      "git.diff": "--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1 +1,2 @@\n-old line\n+new line\n+one more\n",
+      "files.read": { path: "src/app.ts", text: "new line\none more\n", dataUrl: "" },
+    });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    await act(async () => fireEvent.click(screen.getByRole("radio", { name: translations.en.codeMode })));
+    await act(async () => fireEvent.click(screen.getByText("Packages")));
+
+    const card = document.querySelectorAll<HTMLElement>("[data-approval]");
+    expect(card).toHaveLength(1);
+    expect(card[0].closest("[data-ask-place]")).toBeTruthy();
+    await act(async () => fireEvent.keyDown(document.body, { key: "j", code: "KeyJ", ctrlKey: true }));
+    const dock = within(document.querySelector<HTMLElement>("[data-region=dock]")!);
+    expect(dock.getByText("+2")).toBeTruthy();
+    expect(dock.getByText("one more")).toBeTruthy();
+    await act(async () => fireEvent.click(dock.getByRole("button", { name: translations.en.openFile })));
+    expect(dock.getByRole<HTMLTextAreaElement>("textbox", { name: "app.ts" }).readOnly).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
   it("shows a research plan that waits, and sends the answer", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: ignore, removeEventListener: ignore }));
     const composer = { model: "", effort: "medium", webMode: "off" };
@@ -281,6 +318,17 @@ describe("RemoteApproval", () => {
     expect(buttons.map((button) => button.textContent)).toEqual(["allowOnce", "allowForTask", "approvalNo"]);
     buttons.forEach((button) => fireEvent.click(button));
     expect(onAnswer.mock.calls).toEqual([["a1", "once"], ["a1", "task"], ["a1", "no"]]);
+  });
+
+  it("keeps lasting approvals and the sandbox's setup off the laptop's card too", () => {
+    const words = () => screen.getAllByRole("button").map((button) => button.textContent?.replace(/\d$/, ""));
+    render(<DeskApproval step={step({ kind: "command", allows: ["npm test"] })} t={t} onAnswer={vi.fn()} />);
+    fireEvent.click(screen.getByText("more"));
+    expect(words()).toEqual(["allowOnce", "approvalNo", "more", "allowForTask"]);
+    cleanup();
+    render(<DeskApproval step={step({ kind: "command", allows: ["npm test"], sandbox: "notSetUp" })} t={t} onAnswer={vi.fn()} />);
+    expect(words()).toEqual(["allowOnce", "approvalNo"]);
+    expect(screen.getByText("remoteOutsideSandbox")).toBeTruthy();
   });
 
   it("offers no approval for the whole task for a post to somebody else's repository", () => {
@@ -378,6 +426,19 @@ describe("words", () => {
 });
 
 describe("terminal and files", () => {
+  it("ends the computer's shells when the link goes, and sends nothing to them after", async () => {
+    const remote = link({ "terminal.open": { terminalId: "t1" } });
+    const shells = shellsOf(remote.connection, ignore);
+    const ended = vi.fn();
+    shells.onExit(ended);
+    await shells.open("p1");
+    remote.turn("offline");
+    expect(ended).toHaveBeenCalledWith({ id: "t1" });
+    remote.call.mockClear();
+    shells.write("t1", "ls");
+    expect(remote.call).not.toHaveBeenCalled();
+  });
+
   it("turns a letter into its control byte and leaves digits alone", () => {
     expect([withControl("c"), withControl("D"), withControl("1"), withControl("")]).toEqual(["\x03", "\x04", "1", ""]);
   });
@@ -522,7 +583,7 @@ describe("Enter on the phone's page", () => {
       fail: ignore,
     } as unknown as RemoteTools;
     const onSend = vi.fn();
-    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, git: { status: null, failed: false, revision: 0, refresh: ignore }, wide: false, dockOpen: false, onShowDock: ignore };
+    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, git: { status: null, failed: false, revision: 0, refresh: ignore }, wide: false };
     render(
       <RemoteContext.Provider value={tools}>
         <Session {...(props as unknown as Parameters<typeof Session>[0])} onRetry={ignore} onDraft={ignore} onSend={onSend} onBack={ignore} />

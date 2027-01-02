@@ -5,6 +5,7 @@ import { Icon } from "../ui/icons/Icon";
 import { Menu } from "../ui/Menu";
 import { Toast } from "../ui/Toast";
 import type { MenuEntry } from "../ui/Menu";
+import type { FileSource } from "../files/FileTree";
 import { baseName } from "../files/tree";
 import { ConfirmDialog } from "../settings/Controls";
 import {
@@ -65,6 +66,8 @@ interface CanvasProps {
   onRename?: (newName: string) => void | Promise<void>;
   allowExternal?: boolean;
   onOpenBrowser?: (url: string) => void;
+  /** Where a file on another computer is read. It can be looked at and copied there, and not changed. */
+  source?: FileSource;
 }
 
 /** A project file beside the chat that both the user and the model edit. Saves use the guarded
@@ -78,6 +81,7 @@ export default function Canvas({
   onRename,
   allowExternal = true,
   onOpenBrowser,
+  source,
 }: CanvasProps) {
   const [state, setState] = useState<CanvasState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -114,7 +118,8 @@ export default function Canvas({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const api = window.draggy?.files;
+  const disk = window.draggy?.files;
+  const api = source ?? disk;
   const latest = useRef<{ state: CanvasState | null; deleting: boolean }>({ state: null, deleting: false });
   /** The text of the save under way. */
   const writingText = useRef<string | null>(null);
@@ -189,14 +194,14 @@ export default function Canvas({
   }, [api, workspaceId, path]);
 
   const save = async () => {
-    if (!api || !state || notUtf8 || saving || deleting || moving) return;
+    if (!disk || source || !state || notUtf8 || saving || deleting || moving) return;
 
     const text = state.draft;
     writingText.current = text;
     setSaving(true);
 
     try {
-      const result = await writeInTurn(workspaceId, path, () => api.write(workspaceId, path, text));
+      const result = await writeInTurn(workspaceId, path, () => disk.write(workspaceId, path, text));
 
       if (!result?.success) {
         setProblem(backendError(result?.error) || t("canvasCouldNotOpen"));
@@ -217,7 +222,7 @@ export default function Canvas({
       void save();
       return;
     }
-    if (isTab(event) && !notUtf8) {
+    if (isTab(event) && !notUtf8 && !source) {
       event.preventDefault();
       // Typed by the browser: a value set from code would empty its undo history.
       document.execCommand("insertText", false, "  ");
@@ -246,7 +251,7 @@ export default function Canvas({
     return () => {
       const { state: last, deleting: beingDeleted } = latest.current;
       const moved = movedTo.current ?? takeMove(workspaceId, path);
-      if (!api || !last || deleted.current) return;
+      if (!disk || !last || deleted.current) return;
       const writing = writingText.current;
       if (!isDirty(last) && (writing ?? last.draft) === last.draft) return;
       // A save under way decides what will be on disk, also when the user has since taken that text back.
@@ -256,7 +261,7 @@ export default function Canvas({
       const writeTo = async (target: string) => {
         const earlier = writesEnded(workspaceId, path);
         const result = await writeInTurn(workspaceId, target, () =>
-          earlier.then(() => api.write(workspaceId, target, left.draft)),
+          earlier.then(() => disk.write(workspaceId, target, left.draft)),
         );
         if (!result?.success) throw new Error(result?.error);
         forgetUnsaved(workspaceId, target, left);
@@ -271,7 +276,7 @@ export default function Canvas({
         logSwallow("canvas", error, "the edits wait until the file is opened again"),
       );
     };
-  }, [api, workspaceId, path]);
+  }, [disk, workspaceId, path]);
 
   const canAutosave = dirty && state?.conflict === null && !saving && !deleting && !moving;
   useEffect(() => {
@@ -303,9 +308,9 @@ export default function Canvas({
 
   /** Writes what the editor shows, unsaved edits included. The open file stays the one being edited. */
   const saveAs = async (text: string) => {
-    if (!api) return;
+    if (!disk) return;
     setSavedCopy(null);
-    const result = await api.saveCopy(baseName(path), text);
+    const result = await disk.saveCopy(baseName(path), text);
     setCopyProblem(result.success ? null : t("canvasCopyNotSaved").replace("{reason}", () => backendError(result.error)));
     setSavedCopy(result.file ?? null);
   };
@@ -315,7 +320,7 @@ export default function Canvas({
       ? ([
           {
             id: "edit",
-            label: t("edit"),
+            label: t(source ? "source" : "edit"),
             checked: activeMode === "edit",
             onSelect: () => setViewMode("edit"),
           },
@@ -328,7 +333,7 @@ export default function Canvas({
           { type: "separator", id: "sep-view" },
         ] as MenuEntry[])
       : []),
-    ...(isHtml
+    ...(isHtml && !source
       ? [
           {
             id: "browser",
@@ -341,7 +346,7 @@ export default function Canvas({
           } as MenuEntry,
         ]
       : []),
-    ...(allowExternal
+    ...(allowExternal && !source
       ? [
           {
             id: "open",
@@ -362,7 +367,7 @@ export default function Canvas({
         ]
       : []),
     // Text read with losses must not be written anywhere.
-    ...(state && (!isImage || isSvg) && !isMedia && !notUtf8
+    ...(state && (!isImage || isSvg) && !isMedia && !notUtf8 && !source
       ? [
           {
             id: "save-as",
@@ -438,6 +443,7 @@ export default function Canvas({
 
   return (
     <div dir="ltr" className="relative flex h-full min-w-0 flex-col bg-surface-canvas">
+      {menuItems.length > 0 && (
       <div className="absolute right-3 top-2 z-10">
         <Menu
           label={t("more")}
@@ -456,6 +462,7 @@ export default function Canvas({
           )}
         />
       </div>
+      )}
 
       {renaming && (
         <div className="absolute left-3 top-2 z-10 w-56">
@@ -532,13 +539,17 @@ export default function Canvas({
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 bg-surface-base text-text-secondary">
           <Icon name="file-text" size={32} className="text-text-tertiary" />
           <span className="text-xs">{baseName(path)}</span>
-          <button
-            type="button"
-            onClick={() => openOutside(path, workspaceId)}
-            className="rounded-sm border border-rule-control px-3 h-7 text-xs text-text-primary hover:bg-surface-raised cursor-pointer"
-          >
-            {t("openInEditor")}
-          </button>
+          {source ? (
+            <span className="text-xs text-text-tertiary">{t("canvasCouldNotOpen")}</span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openOutside(path, workspaceId)}
+              className="rounded-sm border border-rule-control px-3 h-7 text-xs text-text-primary hover:bg-surface-raised cursor-pointer"
+            >
+              {t("openInEditor")}
+            </button>
+          )}
         </div>
       ) : isMedia ? (
         <div className="flex flex-1 items-center justify-center p-6 bg-surface-base">
@@ -658,7 +669,7 @@ export default function Canvas({
                     );
                   }}
                   onKeyDown={onKeyDown}
-                  readOnly={notUtf8}
+                  readOnly={notUtf8 || Boolean(source)}
                   spellCheck={false}
                   wrap="soft"
                   aria-label={baseName(path)}

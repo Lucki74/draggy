@@ -20,12 +20,14 @@ interface TerminalPaneProps {
   sessionId: string;
   /** The title of a chat that is not the one on screen. */
   otherChatTitle?: (chatId: string) => string | undefined;
+  /** On a paired device, which hears nothing of the agent's commands and tasks. */
+  shellOnly?: boolean;
   t: (key: string) => string;
 }
 
 /** One interactive shell, and under it what the agent ran. The person types into the shell; the
  * agent's commands are shown here but never typed into. */
-export default function TerminalPane({ sessionId, otherChatTitle, t }: TerminalPaneProps) {
+export default function TerminalPane({ sessionId, otherChatTitle, shellOnly = false, t }: TerminalPaneProps) {
   const sessions = useSyncExternalStore(subscribeSessions, allSessions);
   const blocks = useSyncExternalStore(subscribeAgentBlocks, agentBlocks);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -86,7 +88,7 @@ export default function TerminalPane({ sessionId, otherChatTitle, t }: TerminalP
 
   return (
     <div className="terminal-pane">
-      {tabs}
+      {!shellOnly && tabs}
       {view === "tasks" ? <TasksView otherChatTitle={otherChatTitle} t={t} /> : null}
       <div ref={bodyRef} className="terminal-body" data-terminal-body hidden={view === "tasks"} />
       {view === "shell" && blocks.length ? (

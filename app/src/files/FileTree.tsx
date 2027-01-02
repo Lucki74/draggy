@@ -3,12 +3,16 @@ import { backendError } from "../backendErrors";
 import { Icon } from "../ui/icons/Icon";
 import { baseName, foldersToReload, joinPath, parentOf, partitionEntries, relativePath } from "./tree";
 import type { FileAction } from "./useFileAction";
+import { copyText } from "../utils";
 import { Button } from "../ui/Button";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { isCodeFile, isImageFile, isMarkdownFile } from "../canvas/drafts";
 import type { DirectoryEntry, GitChange, GitChangeKind, GitStatus } from "../types";
 import { useConfirm } from "../settings/useConfirm";
 import { OpenOutsideContext } from "../chat/openFileContext";
+
+/** Where the files of a project on another computer are read. Nothing there can be changed or opened in an editor. */
+export type FileSource = Pick<NonNullable<Window["draggy"]>["files"], "list" | "read"> & { onChanged?: NonNullable<Window["draggy"]>["files"]["onChanged"] };
 
 interface FileTreeProps {
   workspaceId: string;
@@ -22,6 +26,9 @@ interface FileTreeProps {
   revision?: number;
   gitStatus?: GitStatus | null;
   onAttachContext?: (path: string) => void;
+  source?: FileSource;
+  /** The project's name, when `root` is not a path that ends in it. */
+  rootName?: string;
 }
 
 type Loaded = Record<string, DirectoryEntry[]>;
@@ -84,7 +91,10 @@ export default function FileTree({
   revision = 0,
   gitStatus,
   onAttachContext,
+  source,
+  rootName,
 }: FileTreeProps) {
+  const files = source ?? window.draggy?.files;
   /** Folders already read, stamped with the disk revision they match. A stamp avoids clearing the
    * cache, which would be a write during render. */
   const [cache, setCache] = useState<{ revision: number; dirs: Loaded }>({
@@ -153,30 +163,38 @@ export default function FileTree({
           },
         ]
       : []),
-    {
-      id: "editor",
-      label: t("openInEditor"),
-      icon: <Icon name="arrow-square-out" size={14} />,
-      onSelect: () => openOutside(path, workspaceId),
-    },
-    {
-      id: "reveal",
-      label: t("revealInFileManager"),
-      icon: <Icon name="folder-simple" size={14} />,
-      onSelect: () => void window.draggy?.files?.reveal?.(workspaceId, path),
-    },
+    ...(source
+      ? []
+      : [
+          {
+            id: "editor",
+            label: t("openInEditor"),
+            icon: <Icon name="arrow-square-out" size={14} />,
+            onSelect: () => openOutside(path, workspaceId),
+          },
+          {
+            id: "reveal",
+            label: t("revealInFileManager"),
+            icon: <Icon name="folder-simple" size={14} />,
+            onSelect: () => void window.draggy?.files?.reveal?.(workspaceId, path),
+          },
+        ]),
     {
       id: "copy",
       label: t("copyPath"),
       icon: <Icon name="copy" size={14} />,
-      onSelect: () => void navigator.clipboard?.writeText(path),
+      onSelect: () => void copyText(path),
     },
-    {
-      id: "delete",
-      label: t("delete"),
-      icon: <Icon name="trash" size={14} />,
-      onSelect: () => removeEntry(entry),
-    },
+    ...(source
+      ? []
+      : [
+          {
+            id: "delete",
+            label: t("delete"),
+            icon: <Icon name="trash" size={14} />,
+            onSelect: () => removeEntry(entry),
+          },
+        ]),
   ];
   };
 
@@ -192,11 +210,10 @@ export default function FileTree({
 
   const load = useCallback(
     async (folder: string) => {
-      const api = window.draggy?.files;
-      if (!api) return;
+      if (!files) return;
       const read = ++lastRead.current;
 
-      const result = await api
+      const result = await files
         .list(workspaceId, folder)
         .catch((error: unknown) => ({ success: false, path: undefined, entries: undefined, error: error instanceof Error ? error.message : String(error) }));
       if (read < (answered.current.get(folder) ?? 0)) return;
@@ -221,7 +238,7 @@ export default function FileTree({
         };
       });
     },
-    [workspaceId, root, revision, forgetFailure],
+    [files, workspaceId, root, revision, forgetFailure],
   );
 
   // Reloads all open folders when the disk changed, since `load` is rebuilt per revision.
@@ -242,8 +259,7 @@ export default function FileTree({
 
   // The first change shows at once. A burst after it, such as a checkout, is gathered into one reload per interval.
   useEffect(() => {
-    const api = window.draggy?.files;
-    if (!api) return;
+    if (!files) return;
 
     const due = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -256,7 +272,7 @@ export default function FileTree({
       timer = setTimeout(reload, RELOAD_INTERVAL_MS);
     };
 
-    const stop = api.onChanged?.((change: { workspaceId?: string; path?: string; from?: string }) => {
+    const stop = files.onChanged?.((change: { workspaceId?: string; path?: string; from?: string }) => {
       if (change.workspaceId && change.workspaceId !== workspaceId) return;
       for (const folder of foldersToReload(open, [root, realRoot.current], change)) due.add(folder);
       if (timer === undefined) reload();
@@ -266,7 +282,7 @@ export default function FileTree({
       clearTimeout(timer);
       stop?.();
     };
-  }, [workspaceId, root, open, load]);
+  }, [files, workspaceId, root, open, load]);
 
   const toggle = (folder: string) => {
     setOpen((prev) => {
@@ -350,7 +366,7 @@ export default function FileTree({
                   setContextMenu({ x: e.clientX, y: e.clientY, entry });
                 }}
                 title={entry.name}
-                draggable
+                draggable={!source}
                 onDragStart={(e) => {
                   e.dataTransfer.setData("text/plain", entry.path);
                   e.dataTransfer.effectAllowed = "move";
@@ -468,7 +484,7 @@ export default function FileTree({
           size={16}
           className="text-text-secondary flex-shrink-0"
         />
-        <span className="truncate">{joinPath("", root).split(/[\\/]/).pop()}</span>
+        <span className="truncate">{rootName ?? joinPath("", root).split(/[\\/]/).pop()}</span>
       </button>
 
       {open.has(root) && renderLevel(root, 1)}
