@@ -81,16 +81,14 @@ describe("the composer's keys while a reply generates", () => {
     ["macOS", MAC, ["↩", "⌘↩", "⇧⌘↩"]],
     ["Windows", WINDOWS, ["Enter", "Ctrl+Enter", "Ctrl+Shift+Enter"]],
     ["Linux", LINUX, ["Enter", "Ctrl+Enter", "Ctrl+Shift+Enter"]],
-  ])("on %s each hint shows the keys that do what it says", (_system, userAgent, labels) => {
+  ])("on %s each key does what it says", (_system, userAgent, labels) => {
     runOn(userAgent);
     const actions = ["steer", "enqueue", "sendNow"] as const;
     actions.forEach((action, index) => {
       const queue = queueFixture();
       const field = renderGenerating(queue);
-      const hints = [...document.querySelectorAll("form button kbd")].map((kbd) => kbd.textContent);
-      expect(hints).toEqual(labels);
 
-      fireEvent.keyDown(field, pressesFor(hints[index]!));
+      fireEvent.keyDown(field, pressesFor(labels[index]!));
 
       for (const other of actions) expect(queue[other]).toHaveBeenCalledTimes(other === action ? 1 : 0);
       cleanup();

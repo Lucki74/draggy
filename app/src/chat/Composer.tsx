@@ -486,12 +486,6 @@ export function Composer({
         inputRef.current?.focus();
     };
 
-    // The button goes dead once the text is sent, which would leave the focus nowhere.
-    const sendFromButton = (mode: SendMode) => {
-        sendWhileGenerating(mode);
-        inputRef.current?.focus();
-    };
-
     const removePasted = (file: Attachment) => {
         removeFile(attachedFiles.indexOf(file), inputRef.current);
         inputRef.current?.focus();
@@ -825,7 +819,7 @@ export function Composer({
                             <StarNotice key={chat.id} generating={chat.isGenerating} messages={chat.messages} t={t} />
                         </div>
 
-                        {queued && (queue.length > 0 || steers.length > 0 || queued.running) && (
+                        {queued && (queue.length > 0 || steers.length > 0) && (
                             <QueueCard
                                 queue={queue}
                                 editing={editing}
@@ -835,15 +829,16 @@ export function Composer({
                                 onSendNow={queued.sendQueuedNow}
                                 onRemove={queued.removeQueued}
                                 onClear={() => {
+                                    const notes: string[] = [];
+                                    // From the last, so the others keep their place. A note the turn has read by now stays sent.
+                                    for (let i = steers.length - 1; i >= 0; i -= 1) if (unsteer?.(i)) notes.unshift(steers[i]);
                                     queue.forEach((item) => queued.removeQueued(item.id));
-                                    queued.onCleared?.(queue);
+                                    if (queue.length + notes.length > 0) queued.onCleared?.(queue, notes);
                                 }}
                                 steers={steers}
                                 onUnsteer={unsteer && takeBackSteer}
                                 onSendSteerNow={unsteer && sendSteerNow}
                                 onRemoveSteer={unsteer}
-                                canSend={hasDraft && !needsImageModel && !photosUnseen}
-                                onSend={queued.running ? sendFromButton : undefined}
                                 t={t}
                             />
                         )}

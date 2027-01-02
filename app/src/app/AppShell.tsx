@@ -316,7 +316,7 @@ export default function AppShell({
     setViewMode("chat");
   }, []);
 
-  const [viewToast, setViewToast] = useState<string | { chatId: string; cleared: QueuedMessage[] } | null>(null);
+  const [viewToast, setViewToast] = useState<string | { id: string; chatId: string; cleared: QueuedMessage[]; notes: string[] } | null>(null);
   // Stable, as the notice counts its time anew when this changes, and a running reply renders this often.
   const closeViewToast = useCallback(() => setViewToast(null), []);
 
@@ -930,6 +930,7 @@ export default function AppShell({
   useUnsentVideos(runs.queues);
   const measureConversation = runs.measure;
   const queueChatId = currentChatId ?? null;
+  const clearedCount = viewToast && typeof viewToast !== "string" ? viewToast.cleared.length + viewToast.notes.length : 0;
   const composerQueue: ComposerQueue | undefined = queueChatId
     ? {
         chatId: queueChatId,
@@ -948,9 +949,9 @@ export default function AppShell({
           ),
         editQueued: (id, content, typedText) => withAgent(typedText, (agent) => runs.editQueued(queueChatId, id, content, typedText, agent)),
         removeQueued: (id) => runs.removeQueued(queueChatId, id),
-        onCleared: (cleared) => {
+        onCleared: (cleared, notes) => {
           setFinishedChatId(null);
-          setViewToast({ chatId: queueChatId, cleared });
+          setViewToast({ id: generateId(), chatId: queueChatId, cleared, notes });
         },
         moveQueued: (id, offset) => runs.moveQueued(queueChatId, id, offset),
         sendQueuedNow: (id) => runs.sendQueuedNow(queueChatId, id),
@@ -1970,15 +1971,19 @@ export default function AppShell({
         {typeof viewToast === "string" && <Toast key={viewToast} open onClose={closeViewToast} duration={1500} title={viewToast} />}
         {viewToast && typeof viewToast !== "string" && (
           <Toast
-            key={viewToast.cleared[0].id}
+            key={viewToast.id}
             open
             onClose={closeViewToast}
             duration={8000}
-            title={viewToast.cleared.length === 1 ? t("queueClearedOne") : t("queueCleared").replace("{count}", String(viewToast.cleared.length))}
+            title={clearedCount === 1 ? t("queueClearedOne") : t("queueCleared").replace("{count}", String(clearedCount))}
             action={{
               label: t("undoChange"),
               onClick: () => {
-                runs.restoreQueued(viewToast.chatId, viewToast.cleared);
+                const { chatId, cleared, notes } = viewToast;
+                // With the reply over, notes wait in the queue like any it left unread.
+                const replying = runs.running.includes(chatId);
+                if (replying) notes.forEach((note) => runs.steer(chatId, note));
+                runs.restoreQueued(chatId, replying ? cleared : [...notes.map((content) => ({ id: generateId(), content })), ...cleared]);
                 closeViewToast();
               },
             }}

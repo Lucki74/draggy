@@ -179,35 +179,33 @@ describe("send now in the running app", () => {
     expect(document.querySelector("form li")?.getAttribute("aria-label")).toBe("1. Queued question");
   });
 
-  describe("the row of ways to send", () => {
-    const row = () => screen.queryByRole("button", { name: /^Add to the queue/ });
+  describe("no queue strip while nothing waits", () => {
+    const strip = () => screen.queryByRole("region", { name: "Queued messages" });
 
-    it("is there while a reply is made and gone once it ends", async () => {
-      expect(row()).toBeNull();
+    it("stays out while a reply is made and once it ends", async () => {
+      expect(strip()).toBeNull();
       await type("First question");
-      expect(row()).not.toBeNull();
+      expect(strip()).toBeNull();
       await say(asked[0], "The whole answer");
-      expect(row()).not.toBeNull();
+      expect(strip()).toBeNull();
 
       await act(async () => asked[0].end("stop"));
-      await vi.waitFor(() => expect(row()).toBeNull());
+      await vi.waitFor(() => expect(strip()).toBeNull());
       await vi.waitFor(() => expect(shown()).toContain("The whole answer"));
-      // With nothing waiting either, no empty strip is left above the field.
-      expect(screen.queryByRole("region", { name: "Queued messages" })).toBeNull();
     });
 
-    it("goes when the reply is stopped", async () => {
+    it("is not left when the reply is stopped", async () => {
       await type("First question");
       await say(asked[0], "Half an answer");
       await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Stop/ })));
       await settle();
-      expect(row()).toBeNull();
+      expect(strip()).toBeNull();
     });
 
-    it("goes when the reply fails", async () => {
+    it("is not left when the reply fails", async () => {
       await type(REFUSED);
       await vi.waitFor(() => expect(shown()).toContain("the engine refused"));
-      expect(row()).toBeNull();
+      expect(strip()).toBeNull();
     });
 
     it("is not in a chat whose message waits behind another chat's reply", async () => {
@@ -215,14 +213,14 @@ describe("send now in the running app", () => {
       await say(asked[0], "Half an answer");
       await act(async () => fireEvent.click(screen.getAllByRole("button", { name: /New chat/i })[0]));
       await settle();
-      expect(row()).toBeNull();
+      expect(strip()).toBeNull();
       await type("Other chat");
-      expect(row()).toBeNull();
+      expect(strip()).toBeNull();
 
       await act(async () => asked[0].end("stop"));
       await vi.waitFor(() => expect(asked).toHaveLength(2));
       await settle();
-      expect(row()).not.toBeNull();
+      expect(strip()).toBeNull();
     });
   });
 });

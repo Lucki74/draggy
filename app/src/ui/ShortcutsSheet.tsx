@@ -67,6 +67,9 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: t("model"), keys: [keyLabel("Mod+Shift+I")] },
         { label: t("effort"), keys: [keyLabel("Mod+Shift+E")] },
         { label: t("mentionFiles"), keys: ["@"] },
+        { label: t("queueSendNext"), keys: [keyLabel("Enter")] },
+        { label: t("queueAdd"), keys: [keyLabel("Mod+Enter")] },
+        { label: t("queueSendNow"), keys: [keyLabel("Mod+Shift+Enter")] },
       ],
     },
   ];
