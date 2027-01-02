@@ -763,6 +763,8 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   const memoryChars = memory ? renderMemory(memory).length : 0;
   const skillChars = describeSkills(skills).length;
   const loadedSkillChars = loadedSection.length;
+  // A project's files go with every message too, beside the system prompt and not in it.
+  const files = projectFiles && renderProjectFiles(projectFiles, environment.libraryReady);
   const catalogueChars = (nativeTools ? 0 : describeToolsForPrompt(environment).length) + describeDeferredTools(environment).length;
 
   const promptParts: PromptParts = {
@@ -771,7 +773,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
       systemPrompt.length - memoryChars - skillChars - loadedSkillChars - catalogueChars,
     ),
     toolChars: (nativeTools ? JSON.stringify(definitions).length : 0) + catalogueChars,
-    memoryChars,
+    memoryChars: memoryChars + (files?.length ?? 0),
     skillChars,
     summaryChars: compaction ? renderCompactionBlock(compaction).length : 0,
     loadedSkillChars,
@@ -787,7 +789,6 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
   const sendsThinkingBack = nativeThinking || isRemote(model);
   const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
-  const files = projectFiles && renderProjectFiles(projectFiles, environment.libraryReady);
   if (files) wire.push({ role: "user", content: files, pinned: true });
   if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction), pinned: true });
   // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
