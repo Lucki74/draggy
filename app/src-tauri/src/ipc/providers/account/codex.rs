@@ -516,7 +516,7 @@ impl Unpack for Zip {
                 .read_to_end(&mut data)
                 .map_err(|_| UNPACK_FAILED.to_owned())?;
             let target = Path::new(dir).join(name);
-            fs.write_file(&target.to_string_lossy(), &data);
+            fs.write_file(&target.to_string_lossy(), &data)?;
         }
         Ok(())
     }

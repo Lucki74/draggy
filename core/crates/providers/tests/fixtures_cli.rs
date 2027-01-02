@@ -861,15 +861,17 @@ impl FileView for Folder {
 }
 
 impl InstallFs for Folder {
-    fn write_file(&mut self, path: &str, bytes: &[u8]) {
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.insert(key(path), bytes.to_vec());
+        Ok(())
     }
 
-    fn append_file(&mut self, path: &str, bytes: &[u8]) {
+    fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.files
             .entry(key(path))
             .or_default()
             .extend_from_slice(bytes);
+        Ok(())
     }
 
     fn make_dir(&mut self, path: &str) {
@@ -974,8 +976,7 @@ impl codex_binary::Unpack for Unpacker {
         fs.write_file(
             &format!("{dir}/codex-app-server-x86_64-unknown-linux-musl"),
             b"app",
-        );
-        Ok(())
+        )
     }
 }
 
@@ -992,7 +993,9 @@ fn text_list(input: &Value, key: &str) -> Vec<String> {
 fn seeded(input: &Value) -> Folder {
     let mut folder = Folder::default();
     for file in text_list(input, "existing") {
-        folder.write_file(&format!("{APP}/{file}"), b"old");
+        folder
+            .write_file(&format!("{APP}/{file}"), b"old")
+            .expect("written");
     }
     folder
 }

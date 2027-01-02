@@ -645,6 +645,69 @@ fn a_signed_file_is_fetched_once_a_day_and_then_asked_with_its_etag() {
 }
 
 #[test]
+fn a_provider_the_list_drops_stays_over_restarts_and_may_come_back() {
+    let (pair, pem) = signing_key();
+    let kv = Kv::default();
+    let net = FakeNet::default();
+    let serve = |provider: Value| {
+        let body = signed_file(provider);
+        net.answer(URL_JSON, 200, &body);
+        net.answer(&format!("{URL_JSON}.sig"), 200, &signed(&pair, &body));
+    };
+    let day = |count: u64| 1_000_000_000_000 + count * 24 * 60 * 60 * 1000;
+    let mut in_use = cloud_enabled();
+    in_use.push(InstanceUse {
+        provider_type: "newcloud".to_owned(),
+        kind: "cloud".to_owned(),
+        enabled: true,
+    });
+    // Every step is a start of its own: only what is stored carries over.
+    let start = || RemoteCatalog::new(kv.clone(), net.clone(), pem.clone());
+    let address = |catalog: Option<Catalog>| Some(catalog?.find("newcloud")?.base_url.clone());
+    let own = newcloud()["baseUrl"].as_str().map(str::to_owned);
+    let mut other = newcloud();
+    other["id"] = json!("othercloud");
+
+    serve(newcloud());
+    let added = start().refresh(day(0), &cloud_enabled());
+    assert!(matches!(added, Refresh::Updated(_)));
+    for (count, models) in [(1, "first"), (2, "second")] {
+        other["defaultModels"] = json!([models]);
+        serve(other.clone());
+        let dropped = start().refresh(day(count), &in_use);
+        assert!(matches!(dropped, Refresh::Updated(_)), "{dropped:?}");
+        assert_eq!(address(start().load(&in_use)), own, "after file {count}");
+    }
+
+    let mut moved = newcloud();
+    moved["baseUrl"] = json!("https://api.elsewhere.example/v1");
+    serve(moved);
+    assert_eq!(
+        start().refresh(day(3), &in_use),
+        Refresh::Failed("newcloud is in use and changes its address".to_owned())
+    );
+
+    let stored = kv.get(STORE).expect("stored");
+    kv.clone()
+        .set(STORE, &stored.replace("api.newcloud", "api.evil"));
+    assert_eq!(address(start().load(&in_use)), None, "an edit on disk");
+    other["defaultModels"] = json!(["third"]);
+    serve(other);
+    let Refresh::Updated(catalog) = start().refresh(day(4), &in_use) else {
+        panic!("the new list is accepted");
+    };
+    assert_eq!(address(Some(catalog)), None, "an edit on disk, refreshed");
+    kv.clone().set(STORE, &stored);
+
+    serve(newcloud());
+    let back = start().refresh(day(4), &in_use);
+    assert!(matches!(back, Refresh::Updated(_)), "{back:?}");
+    assert_eq!(address(start().load(&in_use)), own);
+    let stored: Value = serde_json::from_str(&kv.get(STORE).expect("stored")).expect("JSON");
+    assert_eq!(stored["earlier"], json!([]), "nothing is kept without need");
+}
+
+#[test]
 fn a_tampered_file_is_refused_and_the_bundled_catalog_stays() {
     let (pair, pem) = signing_key();
     let good = signed_file(newcloud());

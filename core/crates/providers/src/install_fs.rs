@@ -18,9 +18,10 @@ pub trait FileView {
 
 /// The writes an install makes, in the order it makes them.
 pub trait InstallFs: FileView {
-    fn write_file(&mut self, path: &str, bytes: &[u8]);
+    /// Both writes say why they failed in words for the user, a full disk above all.
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// Adds bytes to the end of a file, which a download does one chunk at a time.
-    fn append_file(&mut self, path: &str, bytes: &[u8]);
+    fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
     fn make_dir(&mut self, path: &str);
     /// Removes a folder and everything in it. Removing what is not there is not an error.
     fn remove_tree(&mut self, path: &str);
@@ -44,11 +45,16 @@ pub fn stream_to_file(
     fs: &mut dyn InstallFs,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<u64, TransportError> {
-    fs.write_file(file, &[]);
+    let not_written = |message| TransportError {
+        message,
+        cause_message: None,
+        code: None,
+    };
+    fs.write_file(file, &[]).map_err(not_written)?;
     let mut completed = 0u64;
     while let Some(chunk) = body.next_chunk()? {
         completed += chunk.len() as u64;
-        fs.append_file(file, &chunk);
+        fs.append_file(file, &chunk).map_err(not_written)?;
         on_progress(Progress {
             completed,
             total,
@@ -258,7 +264,11 @@ pub(crate) mod memory {
         pub dirs: BTreeSet<String>,
         pub links: BTreeMap<String, String>,
         pub executable: BTreeSet<String>,
+        /// How many bytes the files may hold together; without it the disk is never full.
+        pub room: Option<usize>,
     }
+
+    pub(crate) const FULL: &str = "The disk is full.";
 
     /// A path built the way the installers build theirs, so a test's expectation matches on any platform.
     pub(crate) fn joined(first: &str, rest: &[&str]) -> String {
@@ -284,6 +294,14 @@ pub(crate) mod memory {
     }
 
     impl MemFs {
+        fn has_room(&self, bytes: &[u8]) -> Result<(), String> {
+            let used: usize = self.files.values().map(Vec::len).sum();
+            match self.room {
+                Some(room) if used + bytes.len() > room => Err(FULL.to_owned()),
+                _ => Ok(()),
+            }
+        }
+
         pub fn is_executable(&self, path: &str) -> bool {
             self.executable.contains(&key(path))
         }
@@ -325,15 +343,19 @@ pub(crate) mod memory {
     }
 
     impl InstallFs for MemFs {
-        fn write_file(&mut self, path: &str, bytes: &[u8]) {
+        fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+            self.has_room(bytes)?;
             self.files.insert(key(path), bytes.to_vec());
+            Ok(())
         }
 
-        fn append_file(&mut self, path: &str, bytes: &[u8]) {
+        fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+            self.has_room(bytes)?;
             self.files
                 .entry(key(path))
                 .or_default()
                 .extend_from_slice(bytes);
+            Ok(())
         }
 
         fn make_dir(&mut self, path: &str) {

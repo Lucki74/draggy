@@ -446,7 +446,7 @@ mod tests {
     use super::*;
     use crate::install_fs::Progress;
     use crate::install_fs::SingleFlight;
-    use crate::install_fs::memory::{ChunkedDownload, MemFs, joined};
+    use crate::install_fs::memory::{ChunkedDownload, FULL, MemFs, joined};
     use crate::install_fs::sha256_hex;
 
     const APP: &str = "/data/Draggy";
@@ -485,7 +485,8 @@ mod tests {
         let table = [("linux-x64", sha.as_str(), 13_u64)];
         let mut fs = MemFs::default();
         fs.make_dir(&format!("{APP}/claude/bin/2.1.200"));
-        fs.write_file(&format!("{APP}/claude/bin/2.1.200/claude"), b"old");
+        fs.write_file(&format!("{APP}/claude/bin/2.1.200/claude"), b"old")
+            .expect("written");
         let mut download = ChunkedDownload {
             chunks: vec![bytes[..5].to_vec(), bytes[5..].to_vec()],
             ..ChunkedDownload::default()
@@ -551,6 +552,31 @@ mod tests {
         );
         assert!(!fs.has_tree(&install_dir(APP)));
         assert!(installed_binary(APP, &fs).is_none());
+    }
+
+    #[test]
+    fn a_full_disk_is_named_and_the_part_that_arrived_is_removed() {
+        let table = [("linux-x64", "0", 6_u64)];
+        let mut fs = MemFs {
+            room: Some(4),
+            ..MemFs::default()
+        };
+        let mut download = ChunkedDownload {
+            chunks: vec![b"abc".to_vec(), b"def".to_vec()],
+            ..ChunkedDownload::default()
+        };
+        let result = install_with(
+            &table,
+            APP,
+            "linux",
+            "x64",
+            false,
+            &mut download,
+            &mut fs,
+            &mut |_| {},
+        );
+        assert_eq!(result, Err(RuntimeUnavailable(FULL.to_owned())));
+        assert!(!fs.has_tree(&format!("{}.part", install_dir(APP))));
     }
 
     #[test]
@@ -661,7 +687,8 @@ mod tests {
     fn an_earlier_pin_answers_for_its_user_until_the_new_one_is_installed() {
         let mut fs = MemFs::default();
         fs.make_dir(&format!("{APP}/claude/bin/2.1.200"));
-        fs.write_file(&format!("{APP}/claude/bin/2.1.200/claude"), b"old");
+        fs.write_file(&format!("{APP}/claude/bin/2.1.200/claude"), b"old")
+            .expect("written");
         fs.make_dir(&format!("{APP}/claude/bin/2.1.300.part"));
         assert_eq!(
             previous_binary(APP, &fs),
@@ -669,7 +696,8 @@ mod tests {
         );
         assert_eq!(installed_binary(APP, &fs), None);
         fs.make_dir(&install_dir(APP));
-        fs.write_file(&format!("{}/claude", install_dir(APP)), b"new");
+        fs.write_file(&format!("{}/claude", install_dir(APP)), b"new")
+            .expect("written");
         assert_eq!(
             installed_binary(APP, &fs),
             Some(joined(&install_dir(APP), &["claude"]))
@@ -714,7 +742,8 @@ mod tests {
         let sha = sha256_hex(&bytes);
         let mut fs = MemFs::default();
         fs.make_dir(&install_dir(APP));
-        fs.write_file(&format!("{}/claude", install_dir(APP)), b"pin");
+        fs.write_file(&format!("{}/claude", install_dir(APP)), b"pin")
+            .expect("written");
         let release = Release {
             version: "9.0.0".to_owned(),
             assets: vec![("linux-x64".to_owned(), sha.clone(), 13)],
