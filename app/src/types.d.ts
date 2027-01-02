@@ -1885,6 +1885,8 @@ export interface ProviderInstance {
   baseUrl: string;
   enabled: boolean;
   pinnedModels: string[];
+  /** Models that were listed once already, so an unticked one is not ticked again by itself. */
+  seenModels?: string[];
   promptProfile: "auto" | "compact" | "full";
   modelOverrides: Record<string, Partial<Record<ProviderCapability, boolean>>>;
   headers?: Record<string, string>;
@@ -3580,7 +3582,7 @@ declare global {
         catalog: () => Promise<ProviderCatalogEntry[]>;
         list: () => Promise<ProviderInstance[]>;
         add: (input: { type: string; label?: string; baseUrl?: string; headers?: Record<string, string> }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
+        update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "seenModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         /** `anyway` lets the provider go without removing a key that could not be removed. */
         remove: (id: string, anyway?: boolean) => Promise<ProviderResult<object>>;
         /** Write-only: an empty key removes it and switches the provider off. */

@@ -57,6 +57,7 @@ afterEach(() => {
   delete (window as unknown as { draggy?: unknown }).draggy;
 });
 
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 const page = () => render(<ProvidersPage engineModels={[{ name: "a.gguf", size: 1 }, { name: "b.gguf", size: 1 }, { name: "c.gguf", size: 1 }] as never} t={en} />);
 const expand = async (label: string) => fireEvent.click((await screen.findAllByRole("button", { name: label }))[0]);
 
@@ -76,13 +77,42 @@ describe("the Providers page", () => {
     expect(api.scan).toHaveBeenCalledTimes(1);
   });
 
-  it("adds a found server with its address, then switches it on", async () => {
-    const api = stubMain({ servers: [{ type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false, needsKey: false }] });
+  const lmStudio = { type: "lmstudio", name: "LM Studio", port: 1234, baseUrl: "http://127.0.0.1:1234/v1", guessed: false, needsKey: false };
+  const ticks = () => screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-checked") ?? String((box as HTMLInputElement).checked));
+
+  it("adds a found server with its address, switches it on, and ticks its models for the menu", async () => {
+    const api = stubMain({ servers: [lmStudio] });
     page();
     await expand("LM Studio");
     fireEvent.click(await screen.findByRole("button", { name: "Use LM Studio" }));
     await waitFor(() => expect(api.update).toHaveBeenCalledWith("lmstudio", { enabled: true }));
     expect(api.add).toHaveBeenCalledWith({ type: "lmstudio", baseUrl: "http://127.0.0.1:1234/v1" });
+    await waitFor(() => expect(ticks()).toEqual(["true", "true"]));
+    expect((await api.list())[0].pinnedModels).toEqual(["m-1", "m-2"]);
+  });
+
+  it("switches a server on and ticks its models once the key it was waiting for is saved", async () => {
+    const api = stubMain({ instances: [instance("custom", { needsKey: false, baseUrl: "http://127.0.0.1:8000/v1" })], catalog: [entry("custom", { needsKey: false })] });
+    page();
+    await expand("custom");
+    const field = await screen.findByLabelText("API key custom");
+    fireEvent.change(field, { target: { value: "local-key-1" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { enabled: true, pinnedModels: ["m-1", "m-2"] }));
+  });
+
+  it("leaves the ticks the user took away when the server is switched off and on again", async () => {
+    const api = stubMain({ instances: [instance("lmstudio", { kind: "local", needsKey: false, enabled: true, pinnedModels: ["m-1"] })] });
+    page();
+    await expand("lmstudio");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "m-1" }));
+    await waitFor(async () => expect((await api.list())[0].pinnedModels).toEqual([]));
+    for (const on of ["false", "true"]) {
+      fireEvent.click(screen.getByRole("switch", { name: "lmstudio" }));
+      await waitFor(() => expect(screen.getByRole("switch", { name: "lmstudio" }).getAttribute("aria-checked")).toBe(on));
+    }
+    await settled();
+    expect((await api.list())[0].pinnedModels).toEqual([]);
   });
 
   it("shows the scan's progress as ports are checked, then that it found nothing", async () => {
@@ -248,7 +278,7 @@ describe("the Providers page", () => {
     await waitFor(() => expect((screen.getByRole("checkbox", { name: "m-2" }) as HTMLInputElement).checked).toBe(true));
     expect(api.update).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByText("m-2"));
-    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("openai", { pinnedModels: [] }));
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("openai", { pinnedModels: [], seenModels: ["m-1", "m-2"] }));
     expect(api.update).toHaveBeenCalledTimes(2);
   });
 
@@ -462,7 +492,6 @@ describe("the Providers page", () => {
     success: true,
     models: [...ids, ...noise].map((id) => ({ id, ref: `@custom/${id}`, capabilities: ["completion"], cloud: false, pinned: false, noise: noise.includes(id), override: null })),
   });
-  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
   it("switches an added provider on with the chat models it lists ticked, and no embedding model", async () => {
     const api = stubMain({ catalog: [customEntry()] });
@@ -498,12 +527,9 @@ describe("the Providers page", () => {
     expect(api.update).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["is already on", { enabled: true }],
-    ["already has a model ticked", { pinnedModels: ["m-1"] }],
-  ])("leaves an added provider alone when it %s", async (_, over) => {
+  it("leaves an added provider alone when it already has a model ticked", async () => {
     const api = stubMain({ catalog: [customEntry()] });
-    api.add.mockImplementation(async () => ({ success: true, instance: instance("custom", { kind: "local", needsKey: false, ...over }) }) as never);
+    api.add.mockImplementation(async () => ({ success: true, instance: instance("custom", { kind: "local", needsKey: false, pinnedModels: ["m-1"] }) }) as never);
     page();
     await addCustom();
     await waitFor(() => expect(api.add).toHaveBeenCalled());
@@ -521,9 +547,13 @@ describe("the Providers page", () => {
     await waitFor(() => expect(api.models).toHaveBeenCalled());
     fireEvent.click(await screen.findByRole("switch", { name: "custom" }));
     await waitFor(() => expect(api.update).toHaveBeenCalledWith("custom", { enabled: true }));
+    fireEvent.click(screen.getByRole("switch", { name: "custom" }));
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("custom", { enabled: false }));
+    const changes = api.update.mock.calls.length;
+    await api.update("custom", { pinnedModels: ["m-2"] });
     answer(listed(["m-1", "m-2"]));
     await settled();
-    expect(api.update).toHaveBeenCalledTimes(1);
+    expect(api.update).toHaveBeenCalledTimes(changes + 1);
   });
 
   it("does not switch on a keyed provider that has no key yet, even when it lists models", async () => {

@@ -55,15 +55,17 @@ export function InstanceRow({
     [instance.id],
   );
 
-  // Listed only once there is something to show: a provider switched on, or a row opened.
+  const pinned = instance.pinnedModels.length;
+  const anyPinned = pinned > 0;
+  // Listed only once there is something to show: a provider switched on, or a row opened. Again when the first ticks
+  // come, since Draggy sets those of a new server itself.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch updates state when models arrive
     if (instance.enabled || open) void listModels();
-  }, [instance.enabled, open, instance.hasKey, instance.baseUrl, listModels]);
+  }, [instance.enabled, open, instance.hasKey, instance.baseUrl, anyPinned, listModels]);
 
   const local = instance.kind === "local";
   const blocked = instance.needsKey && (!instance.hasKey || entry?.available === false);
-  const pinned = instance.pinnedModels.length;
   const subtitle = [
     local ? hostOf(instance.baseUrl) : instance.hasKey ? `•••• ${instance.keyHint}` : instance.needsKey ? t("noKeyYet") : hostOf(instance.baseUrl),
     local && running === false ? t("serverNotRunning") : models ? fill(t("pinnedOfModels"), { pinned: String(pinned), count: String(models.length) }) : null,
