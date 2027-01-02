@@ -805,7 +805,7 @@ pub(crate) mod tests {
             "content": full["content"],
             "isComplete": full["isComplete"],
         });
-        for field in ["failed", "stdout", "taskId", "commandFiles"] {
+        for field in ["failed", "stdout", "taskId", "commandFiles", "adminReason"] {
             if !full[field].is_null() {
                 shape[field] = full[field].clone();
             }

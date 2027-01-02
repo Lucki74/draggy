@@ -248,6 +248,10 @@ impl CommandsGroup {
             ..SearchStep::default()
         };
         step.extra.insert("runId".into(), json!(id));
+        if name == RUN_AS_ADMIN {
+            let reason = text(args, "reason").trim();
+            step.extra.insert("adminReason".into(), json!(reason));
+        }
         ctx.steps.push(step);
         ctx.show_steps();
         if let Some(blocks) = &self.blocks {

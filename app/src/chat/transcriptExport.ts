@@ -148,6 +148,7 @@ function stepView(step: SearchStep, prose: (text: string) => string): StepView {
   if (step.checkpointId !== undefined) rows.push(["Checkpoint", String(step.checkpointId)]);
   if (step.change) rows.push(["Change", step.change]);
   if (step.reason) rows.push(["Error", step.reason]);
+  if (step.adminReason) rows.push(["Reason given by the model", step.adminReason]);
   if (step.image) {
     const image = step.image;
     rows.push(["Prompt", image.prompt], ["Status", image.status]);

@@ -694,6 +694,11 @@ export function WorkBlock({
     </span>
   );
 
+  const [beforeReason, afterReason] = t("adminReason").split("{reason}");
+  const note = step.adminReason ? <>{beforeReason}<bdi>{step.adminReason}</bdi>{afterReason}</> : undefined;
+  // Nothing can send an administrator command to the background.
+  const canLeave = isActive && step.type === "command" && step.runId && step.adminReason === undefined;
+
   const actions = (
     <>
       {step.checkpointId !== undefined && onRevert && rowUndo && (
@@ -718,7 +723,7 @@ export function WorkBlock({
           )}
         </>
       )}
-      {isActive && step.type === "command" && step.runId && (
+      {canLeave && (
         <button
           type="button"
           onClick={() => void window.draggy?.commands?.detach(step.runId as string)}
@@ -733,7 +738,7 @@ export function WorkBlock({
   const hasActions =
     (step.checkpointId !== undefined && onRevert && rowUndo) ||
     (failed && step.retryUrl) ||
-    (isActive && step.type === "command" && step.runId);
+    canLeave;
 
   return (
     <StepLine
@@ -743,6 +748,7 @@ export function WorkBlock({
       mono={mono}
       repeatTarget
       meta={reason ? undefined : failed ? (view?.result ?? t("stepFailed")) : view?.result}
+      note={note}
       reason={reason}
       failed={failed}
       active={isActive}

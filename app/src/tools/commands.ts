@@ -117,6 +117,7 @@ async function runInBox(
       fileContent: command,
       language: shell,
       runId: `${ctx.chatId ?? "turn"}-${stepId}`,
+      ...(elevated ? { adminReason: String(args.reason ?? "").trim() } : {}),
     });
 
     if (!api || !ctx.workspaceId) {

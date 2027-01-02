@@ -15,6 +15,8 @@ interface StepLineProps {
   repeatTarget?: boolean;
   /** One quiet note on how it went, shown once the step is done. */
   meta?: string;
+  /** A quiet line of its own under the step, from its start. */
+  note?: React.ReactNode;
   /** Why the step failed, in red on a line of its own under the step. */
   reason?: string;
   failed?: boolean;
@@ -32,7 +34,7 @@ interface StepLineProps {
 }
 
 /** A thought or a step as one line: what it did, how it went, and a caret that opens a box with the rest. */
-export function StepLine({ row, verb, target, mono, repeatTarget, meta, reason, failed, active, time, actions, details, whole, hoverCaret, t }: StepLineProps) {
+export function StepLine({ row, verb, target, mono, repeatTarget, meta, note, reason, failed, active, time, actions, details, whole, hoverCaret, t }: StepLineProps) {
   const id = useId();
   const line = useRef<HTMLButtonElement>(null);
   const shown = useRef<HTMLSpanElement>(null);
@@ -81,6 +83,7 @@ export function StepLine({ row, verb, target, mono, repeatTarget, meta, reason, 
         </button>
         {actions && <span className="flex flex-none items-center gap-3 ps-1">{actions}</span>}
       </div>
+      {note && <p className="m-0 break-words text-[0.75rem] text-text-tertiary">{note}</p>}
       {showReason && (
         <p id={`${id}-reason`} className="m-0 break-words text-[0.75rem] text-danger">
           {reason}

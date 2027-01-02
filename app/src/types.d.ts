@@ -714,6 +714,8 @@ export interface SearchStep {
   stderr?: string;
   /** On a "command" step: the id the main process knows the run by, which lets it be sent to the background. */
   runId?: string;
+  /** On a "command" step that runs as administrator: why, in the model's words, which nobody has checked. */
+  adminReason?: string;
   /** On a "command" step: the files that appeared while it ran. */
   commandFiles?: CommandFiles;
   /** On a "command" step: the background task it became or started as. */

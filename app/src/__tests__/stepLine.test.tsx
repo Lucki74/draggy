@@ -36,3 +36,22 @@ describe("a failed step's row", () => {
     expect(firstLine().textContent).toContain("subagentToolCount · subagentCanEdit");
   });
 });
+
+describe("a command that runs as administrator", () => {
+  const step = { id: "a", type: "command", isComplete: false, content: "Running `id -u`", runId: "r", adminReason: "needs root" } as SearchStep;
+  const words = (key: string) => (key === "adminReason" ? "The model says: “{reason}”" : key);
+
+  it("says why in the model's words while the dialog is open", () => {
+    render(<WorkBlock step={step} t={words} />);
+    expect(screen.getByText(/The model says/).textContent).toBe("The model says: “needs root”");
+  });
+
+  it("cannot be sent to the background, as another command can", () => {
+    render(<WorkBlock step={step} t={words} />);
+    expect(screen.queryByText("sendToBackground")).toBeNull();
+    cleanup();
+    render(<WorkBlock step={{ ...step, adminReason: undefined }} t={words} />);
+    expect(screen.getByText("sendToBackground")).toBeTruthy();
+    expect(screen.queryByText(/The model says/)).toBeNull();
+  });
+});

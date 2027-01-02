@@ -281,6 +281,7 @@ function shape(step: SearchStep) {
     ...(step.stdout !== undefined ? { stdout: step.stdout } : {}),
     ...(step.taskId ? { taskId: step.taskId } : {}),
     ...(step.commandFiles ? { commandFiles: step.commandFiles } : {}),
+    ...(step.adminReason !== undefined ? { adminReason: step.adminReason } : {}),
   };
 }
 
