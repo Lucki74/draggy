@@ -358,6 +358,25 @@ fn page_content(text: &str) -> String {
     format!("<page_content>\n{text}\n</page_content>")
 }
 
+fn snapshot_options(args: &Value) -> Value {
+    options(vec![
+        ("scope", text_arg(args.get("scope")).map(Value::from)),
+        ("more", Some(json!(args.get("more") == Some(&json!(true))))),
+    ])
+}
+
+/// The listed elements, then the pane's own note on what it left out, outside the page's text.
+fn snapshot_text(result: Option<&Value>) -> String {
+    let Some(reply) = result.filter(|_| succeeded(result)) else {
+        return format!("Failed: {}", failure(result));
+    };
+    let listed = page_content(&js_text(reply.get("text")));
+    match reply.get("note").and_then(Value::as_str) {
+        Some(note) => format!("\n{listed}\n{note}"),
+        None => format!("\n{listed}"),
+    }
+}
+
 fn list(reply: Option<&Value>, key: &str) -> Vec<Value> {
     reply
         .and_then(|reply| reply.get(key))
@@ -599,20 +618,9 @@ impl BrowserGroup {
 
     fn snapshot(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {
         let id = push_step(ctx, "scanned", text.text("scanningPage"));
-        let max_items =
-            Some(js_number(args.get("maxItems"))).filter(|max| max.is_finite() && *max > 0.0);
-        let call = options(vec![
-            ("scope", text_arg(args.get("scope")).map(Value::from)),
-            ("maxItems", max_items.map(number_value)),
-        ]);
-        let result = self.call(pane::snapshot, vec![call]);
+        let result = self.call(pane::snapshot, vec![snapshot_options(args)]);
         finish_step(ctx, &id, Done::Snapshot, result.as_ref(), text);
-        match &result {
-            Some(reply) if succeeded(result.as_ref()) => {
-                format!("\n{}", page_content(&js_text(reply.get("text"))))
-            }
-            _ => format!("Failed: {}", failure(result.as_ref())),
-        }
+        snapshot_text(result.as_ref())
     }
 
     fn screenshot(&self, args: &Value, ctx: &mut ToolContext<'_>, text: &dyn TextLookup) -> String {

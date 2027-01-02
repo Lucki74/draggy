@@ -10,6 +10,7 @@ import type { SearchStep } from "../types";
 import { stepView } from "../chat/stepView";
 import { summarizeWork } from "../chat/workSummary";
 import browserClosed from "../../../shared/fixtures/tools/browser-closed.json";
+import browserSnapshots from "../../../shared/fixtures/tools/browser-snapshot.json";
 import browserSteps from "../../../shared/fixtures/tools/browser-steps.json";
 import libraryCitations from "../../../shared/fixtures/tools/library-citations.json";
 
@@ -165,13 +166,14 @@ describe("browser snapshot and screenshot tools", () => {
     vi.stubGlobal("window", { draggy: methods });
   }
 
-  it("hands the model the snapshot text", async () => {
-    const browserSnapshot = vi.fn().mockResolvedValue({ ok: true, title: "Shop", url: "https://shop.test/", text: 'e1 button "Buy"', total: 1, omitted: 0 });
-    stubBrowser({ browserSnapshot });
-    const { context } = harness();
-    const result = await runTool("browser_snapshot", { scope: "e4", maxItems: 20 }, context, ALL_ON);
-    expect(browserSnapshot).toHaveBeenCalledWith({ scope: "e4", maxItems: 20 });
-    expect(result).toContain('e1 button "Buy"');
+  it("asks for a snapshot and reads it to the model as the shared fixture says", async () => {
+    for (const { name, input, expected } of browserSnapshots.cases) {
+      const browserSnapshot = vi.fn().mockResolvedValue(input.reply);
+      stubBrowser({ browserSnapshot });
+      const { context } = harness();
+      expect(await runTool("browser_snapshot", input.args, context, ALL_ON), name).toBe(expected.text);
+      expect(browserSnapshot, name).toHaveBeenCalledWith(expected.options);
+    }
   });
 
   it("reads console lines and failed requests", async () => {

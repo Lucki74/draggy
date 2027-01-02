@@ -2587,8 +2587,8 @@ declare global {
         target: number | string | null,
         options?: { x?: number; y?: number; button?: string; count?: number; modifiers?: string[] },
       ) => Promise<BrowserResult<{ title: string; url: string; changed?: string }>>;
-      browserSnapshot: (options?: { scope?: string; maxItems?: number }) => Promise<
-        BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number }>
+      browserSnapshot: (options?: { scope?: string; more?: boolean }) => Promise<
+        BrowserResult<{ title: string; url: string; text: string; total: number; omitted: number; note?: string }>
       >;
       browserScreenshot: (options?: { mode?: "viewport" | "full" | "element"; ref?: string; marks?: boolean }) => Promise<
         BrowserResult<{ data: string; width: number; height: number; scale?: number; cssWidth?: number; cssHeight?: number; url: string }>
