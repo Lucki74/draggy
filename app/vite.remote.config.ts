@@ -49,6 +49,7 @@ export default defineConfig({
       { find: /^.*\/platform\/externalLinks$/, replacement: path.join(source, "remote/ui/links.ts") },
       // The browser draws the window here, so the title bar keeps no room for its buttons.
       { find: /^.*\/(?:windowChrome|WindowControls)$/, replacement: path.join(source, "remote/ui/noWindow.ts") },
+      { find: /^.*\/logos$/, replacement: path.join(source, "remote/ui/noServerLogos.ts") },
       // Speech runs on the PC and its workers cannot live inside one module.
       { find: /^.*\/(?:SpeechActions|speech)$/, replacement: path.join(source, "remote/ui/noSpeech.ts") },
     ],

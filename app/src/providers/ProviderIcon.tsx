@@ -1,9 +1,8 @@
 import { hueFor } from "../utils";
+import { LOGOS } from "./logos";
 import { logoFile } from "./modelLogo";
 
-// A few projects publish their logo only as a bitmap.
-const FILES = import.meta.glob<string>("./icons/*.{svg,png}", { eager: true, query: "?url", import: "default" });
-const url = (name: string) => FILES[`./icons/${name}.svg`] ?? FILES[`./icons/${name}.png`];
+const url = (name: string) => LOGOS[`./icons/${name}.svg`] ?? LOGOS[`./icons/${name}.png`];
 
 /** One-colour logos: painted with the text colour so they stay visible in both themes. */
 const MONO = new Set([
