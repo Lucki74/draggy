@@ -323,7 +323,9 @@ async fn a_task_whose_work_is_already_on_the_branch_has_nothing_to_merge() {
     };
     let root = dir.path();
     fs::remove_file(task.path.join("added.txt")).unwrap();
-    fs::copy(task.path.join("notes.txt"), root.join("notes.txt")).unwrap();
+    // Not a copy: that keeps the file's time on Windows, and git may then see no change in a file of the same size.
+    let work = fs::read(task.path.join("notes.txt")).unwrap();
+    fs::write(root.join("notes.txt"), work).unwrap();
     git(root, &["commit", "-q", "-m", "same", "--", "notes.txt"]).await;
     let before = state(root).await;
     assert_eq!(
