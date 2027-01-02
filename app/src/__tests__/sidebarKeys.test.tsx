@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import Sidebar, { type SidebarProps } from "../app/Sidebar";
 import { arrangeSessions } from "../app/sessionView";
 import { translations } from "../translations";
+import { escapeIsFree } from "../ui/overlays";
 import type { ChatSession, Workspace } from "../types";
 
 /** The session list works from the keyboard, and deleting asks first. */
@@ -307,5 +308,87 @@ describe("the code view menu", () => {
     expect(screen.getByRole("menuitem", { name: /Group by/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: /Sort by/ }));
     expect(screen.getByRole("menuitemradio", { name: "Title" })).toBeTruthy();
+  });
+
+  const item = (name: RegExp) => screen.getByRole("menuitem", { name });
+  const focused = () => document.activeElement?.textContent;
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  const openMenu = () => {
+    localStorage.removeItem("draggy_session_view");
+    show({ mode: "code" });
+    fireEvent.click(screen.getByRole("button", { name: "View options" }));
+  };
+
+  it("goes into the side menu with Enter, onto the current choice", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    // Enter on a button arrives as a click that counts no presses.
+    fireEvent.click(item(/Sort by/), { detail: 0 });
+    expect(focused()).toBe("Last activity");
+    press("ArrowDown");
+    expect(focused()).toBe("Title");
+    fireEvent.click(document.activeElement!, { detail: 0 });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "View options" }));
+
+    fireEvent.click(document.activeElement!);
+    act(() => item(/Sort by/).focus());
+    fireEvent.click(item(/Sort by/), { detail: 0 });
+    expect(focused()).toBe("Title");
+  });
+
+  it("leaves the focus on the row for a mouse", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    fireEvent.click(item(/Sort by/), { detail: 1 });
+    expect(document.activeElement).toBe(item(/Sort by/));
+  });
+
+  it("goes in with ArrowRight and back with ArrowLeft, also after the mouse showed the other one", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    fireEvent.mouseEnter(item(/Group by/));
+    press("ArrowRight");
+    expect(focused()).toBe("Last activity");
+    press("ArrowRight");
+    expect(focused()).toBe("Last activity");
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(item(/Sort by/));
+    press("ArrowUp");
+    expect(document.activeElement).toBe(item(/Group by/));
+  });
+
+  it("swaps the two arrows in a right-to-left layout", () => {
+    openMenu();
+    act(() => item(/Sort by/).focus());
+    // Set on both menus, since jsdom does not hand it down from the page.
+    for (const menu of screen.getAllByRole("menu")) menu.style.direction = "rtl";
+    press("ArrowRight");
+    expect(document.activeElement).toBe(item(/Sort by/));
+    press("ArrowLeft");
+    expect(focused()).toBe("Last activity");
+    press("ArrowRight");
+    expect(document.activeElement).toBe(item(/Sort by/));
+  });
+
+  it("goes back one step for each Escape, and never stops a running answer", () => {
+    const stop = vi.fn();
+    const onKey = (event: KeyboardEvent) => void (event.key === "Escape" && escapeIsFree(event) && stop());
+    document.addEventListener("keydown", onKey);
+    try {
+      openMenu();
+      act(() => item(/Sort by/).focus());
+      press("ArrowRight");
+      press("Escape");
+      expect(document.activeElement).toBe(item(/Sort by/));
+      press("Escape");
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "View options" }));
+      expect(stop).not.toHaveBeenCalled();
+      press("Escape");
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", onKey);
+    }
   });
 });
