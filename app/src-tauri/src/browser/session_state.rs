@@ -138,6 +138,14 @@ impl AgentSession {
         self.snapshot.mode == AgentMode::Closed
     }
 
+    /// Whether the agent waits while the user has paused it, has taken over or is asked to.
+    pub fn held_by_person(&self) -> bool {
+        matches!(
+            self.snapshot.mode,
+            AgentMode::Paused | AgentMode::Takeover | AgentMode::NeedsUser
+        )
+    }
+
     fn set_mode(&mut self, mode: AgentMode) {
         self.snapshot.mode = mode;
         self.snapshot.active = !matches!(mode, AgentMode::Idle | AgentMode::Closed);

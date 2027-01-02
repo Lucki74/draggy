@@ -121,11 +121,12 @@ pub struct Panes {
 
 impl Panes {
     pub fn new(data_dir: &Path) -> Self {
+        let agent = watch::Sender::new(AgentSession::new(cfg!(not(windows))));
         Self {
             data_dir: data_dir.to_path_buf(),
             installer: Arc::default(),
             #[cfg(not(windows))]
-            chrome: Arc::new(ChromeSession::new(data_dir)),
+            chrome: Arc::new(ChromeSession::new(data_dir, agent.subscribe())),
             tabs: Mutex::default(),
             labels: AtomicU64::default(),
             observer: Arc::default(),
@@ -136,7 +137,7 @@ impl Panes {
             consent_seq: AtomicU64::default(),
             #[cfg(windows)]
             dialogs: Mutex::default(),
-            agent: watch::Sender::new(AgentSession::new(cfg!(not(windows)))),
+            agent,
             traces: Mutex::default(),
             halted_until: Mutex::default(),
             #[cfg(windows)]
