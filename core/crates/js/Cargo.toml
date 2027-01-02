@@ -11,3 +11,4 @@ workspace = true
 
 [dependencies]
 serde_json = "1"
+unicode-normalization = "0.1"
