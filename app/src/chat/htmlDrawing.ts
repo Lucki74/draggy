@@ -222,6 +222,13 @@ function isInFlow(element: Element, view: Window): boolean {
   return true;
 }
 
+/** What is scrolled around an element, and how far. */
+function scrolledAround(element: Element): [Element, number][] {
+  const scrolled: [Element, number][] = [];
+  for (let at = element.parentElement; at; at = at.parentElement) if (at.scrollTop !== 0) scrolled.push([at, at.scrollTop]);
+  return scrolled;
+}
+
 /** How tall the page is by itself, or 0 while its frame has no width, which can last on a busy computer. */
 export function drawingHeight(frame: HTMLIFrameElement): number {
   const page = frame.contentDocument;
@@ -229,6 +236,8 @@ export function drawingHeight(frame: HTMLIFrameElement): number {
   if (!page || !view?.innerWidth) return 0;
   const root = page.documentElement;
   const { overflow } = root.style;
+  // The chat is shorter while this measures, which would take it away from its end.
+  const scrolled = scrolledAround(frame);
   // A scrollbar would take width while this measures, and a picture as wide as the page would come out too low.
   root.style.overflow = "hidden";
   try {
@@ -241,6 +250,7 @@ export function drawingHeight(frame: HTMLIFrameElement): number {
     return heightAlone(frame, root, view);
   } finally {
     root.style.overflow = overflow;
+    for (const [element, top] of scrolled) if (element.scrollTop !== top) element.scrollTop = top;
   }
 }
 
