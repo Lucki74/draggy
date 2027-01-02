@@ -59,7 +59,7 @@ The Documents page indexes a folder of documents by meaning, so searches in Chat
 
 | Page | Holds |
 | --- | --- |
-| Permissions | The mode new projects start in, **Smart approvals**, and what is always or never allowed: see [Permissions](doc:permissions) |
+| Permissions | The mode new projects start in, the risk model of **Smart**, and what is always or never allowed: see [Permissions](doc:permissions) |
 | Sandbox | Whether commands run in a sandbox, which one, and what is installed in it: see [Permissions](doc:permissions) |
 
 ## Remote access {#remote-access}

@@ -74,9 +74,9 @@ export interface Verdict {
   decision: Decision;
   /** Why. Shown to the user, and handed to the model when it is a refusal. */
   reason: string;
-  /** What smart approvals found in a command it asks about, for the approval card. */
+  /** What Smart mode found in a command it asks about, for the approval card. */
   concern?: Concern;
-  /** An ask that smart approvals may settle with the risk model (smart.ts `smartVerdict`). */
+  /** An ask that Smart mode may settle with the risk model (smart.ts `smartVerdict`). */
   rateable?: boolean;
 }
 
@@ -101,8 +101,6 @@ export interface PermissionQuery {
   shell?: string | null;
   /** A command that runs on this computer only because the sandbox is not ready, outside YOLO. */
   hostFallback?: boolean;
-  /** Smart approvals is on: a sandboxed command the rules would ask about is marked for the risk model. */
-  smartApprovals?: boolean;
 }
 
 const PLAN_REFUSAL =
@@ -401,7 +399,6 @@ export function decide(query: PermissionQuery): Verdict {
     unanswered = false,
     shell = null,
     hostFallback = false,
-    smartApprovals = false,
   } = query;
   const isReadOnly = annotations.readOnlyHint ?? annotations.readOnly;
   const isDestructive = annotations.destructiveHint ?? annotations.destructive;
@@ -468,6 +465,8 @@ export function decide(query: PermissionQuery): Verdict {
   // A command can do anything, so accepting edits does not cover it; only an earlier "always"
   // for every command in the line does.
   if (annotations.executes) {
+    // A search can print a blocked file without naming it.
+    const showsBlocked = denied.some((rule) => rule.kind === "path") && readsUnnamed(target ?? "");
     if (!annotations.outsideSandbox) {
       if (mode === "turbo") {
         return {
@@ -475,9 +474,7 @@ export function decide(query: PermissionQuery): Verdict {
           reason: "Turbo runs commands inside the project sandbox.",
         };
       }
-      // A search can print a blocked file without naming it.
-      const mayShowBlocked = denied.some((rule) => rule.kind === "path") && readsUnnamed(target ?? "");
-      if (!mayShowBlocked && commandReadOnly(target, shell)) {
+      if (!showsBlocked && commandReadOnly(target, shell)) {
         return {
           decision: "allow",
           reason: "This command only reads, inside the sandbox.",
@@ -500,9 +497,7 @@ export function decide(query: PermissionQuery): Verdict {
       decision: "ask",
       reason:
         "This runs a command on the user's computer, so the user is asked first.",
-      ...(smartApprovals && !annotations.outsideSandbox && (mode === "ask" || mode === "acceptEdits")
-        ? { rateable: true }
-        : {}),
+      ...(mode === "smart" && !annotations.outsideSandbox && !showsBlocked ? { rateable: true } : {}),
     };
   }
 
@@ -527,7 +522,7 @@ export function decide(query: PermissionQuery): Verdict {
     };
   }
 
-  if (mode === "acceptEdits" && !isDestructive) {
+  if ((mode === "acceptEdits" || mode === "smart") && !isDestructive) {
     return {
       decision: "allow",
       reason: "Edits are accepted in this workspace.",
@@ -738,6 +733,7 @@ const MODE_NAMES: Record<PermissionMode, string> = {
   plan: "Plan",
   ask: "Ask",
   acceptEdits: "Accept edits",
+  smart: "Smart",
   turbo: "Turbo",
   auto: "Auto",
 };

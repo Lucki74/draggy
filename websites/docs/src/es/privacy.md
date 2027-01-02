@@ -31,7 +31,7 @@ Draggy no tiene cuenta y no envía telemetría. Las solicitudes que hace, como l
 | La lista de proveedores | draggy.org, como máximo una vez al día, una vez activado un proveedor en la nube |
 | El navegador del agente en macOS y Linux | Google (storage.googleapis.com), la descarga de Chrome for Testing, después de que aceptes |
 | Usar las herramientas de GitHub | api.github.com para pull requests, issues y CI |
-| Aprobaciones inteligentes | Hugging Face para el modelo de riesgo y GitHub para ONNX Runtime, después de que aceptes |
+| El modo Inteligente | Hugging Face para el modelo de riesgo y GitHub para ONNX Runtime, después de que aceptes |
 | Sin límites | GitHub (uv y llama.cpp), PyPI y Hugging Face, cuando creas un modelo en tu equipo |
 | Comandos en Docker | Docker Hub, la imagen de Debian, después de que aceptes |
 | Acceso remoto | relay.draggy.org, o el relé que indiques, mientras el acceso remoto está activado y estás vinculando o tienes un dispositivo vinculado. Pasa mensajes cifrados que no puede leer |

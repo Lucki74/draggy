@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::{
     AgentPatch, AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock,
@@ -24,6 +25,7 @@ use draggy_agent::prompts::{
 use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{LoadedSkill, SkillReader};
+use draggy_agent::smart::SharedRater;
 use draggy_agent::subagent::{
     ChildRunResult, ChildRunSpec, ChildTurn, ChildTurns, SubagentConfig, SubagentHost,
     SubagentInbox, SubagentUpdate, run_child_loop,
@@ -31,6 +33,7 @@ use draggy_agent::subagent::{
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition, read_arguments};
 use draggy_providers::types::TokenUsage;
+use draggy_risk::{Band, FixedRater, Rater, RaterError, Rating, Shell};
 use serde_json::{Map, Value, json};
 
 const AREA: &str = "agentturn";
@@ -1441,6 +1444,7 @@ fn permission_of(value: &Value) -> Option<Permission> {
     let mode = match value["mode"].as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("smart") => PermissionMode::Smart,
         Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,
@@ -1464,8 +1468,46 @@ fn permission_of(value: &Value) -> Option<Permission> {
         grants,
         rules,
         host_commands: flag(value, "hostCommands"),
-        rater: None,
+        rater: fixed_rater(&value["rater"]),
     })
+}
+
+/// Rates this many commands and is gone for the rest, as a model removed during the turn.
+#[derive(Debug)]
+struct Leaving(FixedRater, std::sync::Mutex<u64>);
+
+impl Rater for Leaving {
+    fn rate(&self, command: &str, shell: Shell) -> Result<Rating, RaterError> {
+        let mut left = self.1.lock().unwrap();
+        *left = left.checked_sub(1).ok_or(RaterError::Missing)?;
+        self.0.rate(command, shell)
+    }
+}
+
+/// A stand-in for the risk model, as in `fixtures.rs`: it rates by the listed texts or fails.
+fn fixed_rater(value: &Value) -> Option<SharedRater> {
+    if value.is_null() {
+        return None;
+    }
+    let bands = value["bands"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|pair| {
+            let band = match pair[1].as_str() {
+                Some("risky") => Band::Risky,
+                Some("review") => Band::Review,
+                _ => Band::NotFlagged,
+            };
+            (pair[0].as_str().unwrap_or_default().to_string(), band)
+        })
+        .collect();
+    let error = value["error"]
+        .as_str()
+        .map(|error| RaterError::Engine(error.to_string()));
+    let rater = FixedRater { bands, error };
+    let left = value["ratesOnly"].as_u64().unwrap_or(u64::MAX);
+    Some(SharedRater(Arc::new(Leaving(rater, left.into()))))
 }
 
 fn turn_request(input: &Value) -> TurnRequest {
@@ -1986,7 +2028,7 @@ fn typing_into_a_task_asks_in_every_mode_but_yolo() {
     let both = vec![json!("y"), json!("rm -rf build")];
     // Each text is asked about and shown on the card, a y included, with a sandbox or without one.
     for sandbox in ["vm", "failed", "notSetUp", "unavailable", "mac"] {
-        for mode in ["ask", "acceptEdits", "turbo"] {
+        for mode in ["ask", "acceptEdits", "smart", "turbo"] {
             assert_eq!(typed(sandbox, mode), both, "{sandbox} {mode}");
         }
         assert_eq!(typed(sandbox, "auto"), Vec::<Value>::new(), "{sandbox}");
@@ -2051,10 +2093,11 @@ fn a_turn_that_cannot_run_commands_never_runs_a_request_to_leave_the_sandbox() {
     // the tools, which do not have it.
     assert_eq!(summary(json!("vm"), "ask"), (1, web_grant));
     assert_eq!(summary(json!("vm"), "acceptEdits"), (0, none.clone()));
+    assert_eq!(summary(json!("vm"), "smart"), (0, none.clone()));
     assert_eq!(summary(json!("vm"), "turbo"), (0, none.clone()));
     // Without a ready sandbox the one command is asked about and remembers nothing.
     for place in [Value::Null, json!("notSetUp")] {
-        for mode in ["ask", "acceptEdits", "turbo"] {
+        for mode in ["ask", "acceptEdits", "smart", "turbo"] {
             assert_eq!(summary(place.clone(), mode), (1, none.clone()));
         }
     }

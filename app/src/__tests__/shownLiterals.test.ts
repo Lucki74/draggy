@@ -14,6 +14,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "agent/coreTaskManager.ts", reason: "the fold's answer to Rust, which shows only that the fold failed", literals: ['"fold failed"'] },
   { file: "storage.ts", reason: "damaged settings, which are only logged and read again", literals: ['"the stored settings are damaged"'] },
   { file: "agent/taskManager.ts", reason: "an AbortError, which is never shown", literals: ['"aborted"'] },
+  { file: "agent/smart.ts", reason: "a missing risk model, which only turns into an approval card", literals: ['"missing"'] },
   {
     file: "agent/riskModel.ts",
     reason: "a failed rating, which only turns into an approval card",

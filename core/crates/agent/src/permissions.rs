@@ -17,7 +17,7 @@ use crate::command_rules::{
 use crate::commands::TASK_INPUT;
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space, trim_js};
 use crate::json::stringify;
-use crate::smart::{Concern, smart_check};
+use crate::smart::{Concern, NoModel, smart_check};
 use crate::subagent::RUN_SUBAGENT;
 use draggy_risk::Rater;
 use percent_encoding::percent_decode_str;
@@ -56,7 +56,10 @@ pub struct ToolAnnotations {
 pub enum PermissionMode {
     Plan,
     Ask,
+    /// Edits run, commands ask. The app no longer offers it; `draggy acp` and agent files do.
     AcceptEdits,
+    /// Accept edits, and the risk model lets sandboxed commands it rates low run unasked.
+    Smart,
     Turbo,
     Auto,
 }
@@ -81,7 +84,7 @@ pub enum Decision {
 pub struct Verdict {
     pub decision: Decision,
     pub reason: String,
-    /// What smart approvals found in a command it asks about, for the approval card.
+    /// What Smart mode found in a command it asks about, for the approval card.
     pub concern: Option<Concern>,
 }
 
@@ -118,8 +121,8 @@ pub struct PermissionQuery<'a> {
     /// A command that runs on this computer because no sandbox is ready: the user agrees to each one, whatever was
     /// allowed before and in every mode but plan.
     pub host_fallback: bool,
-    /// Smart approvals: the local risk model that rates a sandboxed command the rules would ask about. None when the
-    /// setting is off.
+    /// The local risk model that rates a sandboxed command in Smart mode. None when it is not installed, and then
+    /// every command the rules would ask about is asked about.
     pub rater: Option<&'a dyn Rater>,
 }
 
@@ -232,6 +235,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     // A command can do anything, so accepting edits does not cover it; only an earlier "always" for every command
     // in the line does.
     if annotations.executes {
+        // A search can print a blocked file without naming it.
+        let shows_blocked = query
+            .rules
+            .iter()
+            .any(|rule| rule.effect == "deny" && rule.kind == "path")
+            && reads_unnamed(query.target.unwrap_or(""));
         if !annotations.outside_sandbox {
             if query.mode == PermissionMode::Turbo {
                 return verdict(
@@ -239,13 +248,7 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
                     "Turbo runs commands inside the project sandbox.",
                 );
             }
-            // A search can print a blocked file without naming it.
-            let may_show_blocked = query
-                .rules
-                .iter()
-                .any(|rule| rule.effect == "deny" && rule.kind == "path")
-                && reads_unnamed(query.target.unwrap_or(""));
-            if !may_show_blocked && command_read_only(query.target, query.shell) {
+            if !shows_blocked && command_read_only(query.target, query.shell) {
                 return verdict(
                     Decision::Allow,
                     "This command only reads, inside the sandbox.",
@@ -267,14 +270,13 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
                 "The user has already allowed this command.",
             );
         }
-        if let (false, Some(rater), Some(command)) =
-            (annotations.outside_sandbox, query.rater, query.target)
-            && matches!(
-                query.mode,
-                PermissionMode::Ask | PermissionMode::AcceptEdits
-            )
-        {
-            let outcome = smart_check(command, query.shell, rater);
+        if let (PermissionMode::Smart, false, false, Some(command)) = (
+            query.mode,
+            annotations.outside_sandbox,
+            shows_blocked,
+            query.target,
+        ) {
+            let outcome = smart_check(command, query.shell, query.rater.unwrap_or(&NoModel));
             return Verdict {
                 decision: if outcome.allow {
                     Decision::Allow
@@ -314,7 +316,11 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         );
     }
 
-    if query.mode == PermissionMode::AcceptEdits && !annotations.destructive {
+    if matches!(
+        query.mode,
+        PermissionMode::AcceptEdits | PermissionMode::Smart
+    ) && !annotations.destructive
+    {
         return verdict(Decision::Allow, "Edits are accepted in this workspace.");
     }
 
@@ -1703,6 +1709,7 @@ fn mode_name(mode: &str) -> &str {
         "plan" => "Plan",
         "ask" => "Ask",
         "acceptEdits" => "Accept edits",
+        "smart" => "Smart",
         "turbo" => "Turbo",
         "auto" => "Auto",
         other => other,

@@ -42,7 +42,6 @@ export const defaultSettings: AppSettings = {
   allowMaxInChat: true,
   newChatStart: "last",
   slowModelThinking: false,
-  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,
@@ -81,7 +80,7 @@ export const defaultSettings: AppSettings = {
   codeEffort: EFFORT_DEFAULT,
   codeDefaultEffort: EFFORT_DEFAULT,
   codeWebMode: "on",
-  codePermissionMode: "acceptEdits",
+  codePermissionMode: "smart",
   permissionRules: [],
   libraryEnabled: true,
   embedModel: "",
@@ -192,6 +191,13 @@ export function loadSettings(parsed: SavedSettings | null = windowCopy()): AppSe
     delete (parsed as { autoMemory?: unknown }).autoMemory;
     migrated = true;
   }
+  // Smart is a permission mode now. Left on, the switch waits for smartMove.ts, which also moves the projects.
+  if ("smartApprovals" in parsed && (parsed as { smartApprovals?: unknown }).smartApprovals !== true) {
+    delete (parsed as { smartApprovals?: unknown }).smartApprovals;
+    migrated = true;
+  }
+  // The default was Accept edits, which smartMove.ts moves like a chosen one.
+  if (!("codePermissionMode" in parsed)) parsed.codePermissionMode = "acceptEdits";
   // Every build is a full release now, so there is no channel to choose.
   if ("updateChannel" in parsed) {
     delete (parsed as { updateChannel?: unknown }).updateChannel;

@@ -12,7 +12,7 @@ import type { ModelManager } from "./useModelManager";
 import LibraryPanel from "./LibraryPanel";
 import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
 import { RULE_KINDS, sameRule, typedRules } from "../agent/permissionRules";
-import SmartApprovalsGroup from "./SmartApprovalsGroup";
+import RiskModelGroup from "./RiskModelGroup";
 import LanguageServersGroup from "./LanguageServersGroup";
 
 const NO_LIMIT = "none";
@@ -511,7 +511,7 @@ export function PermissionsPage({
           />
         </Block>
       </Group>
-      <SmartApprovalsGroup settings={settings} onUpdate={onUpdate} t={t} />
+      <RiskModelGroup t={t} />
       <Group title={t("alwaysAllow")}>
         <AddRule effect="allow" projects={projects} onAdd={addRules} t={t} />
         {allowed.length > 0 ? allowed : <EmptyRow text={t("nothingAllowedYet")} />}

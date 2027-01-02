@@ -45,8 +45,8 @@ describe("naming a project", () => {
     );
   });
 
-  it("starts a project where edits are allowed but nothing else is", () => {
-    expect(createProject("x", "C:\\x").permissionMode).toBe("acceptEdits");
+  it("starts a project in Smart, where edits are allowed", () => {
+    expect(createProject("x", "C:\\x").permissionMode).toBe("smart");
     expect(createProject("x", "C:\\x").kind).toBe("project");
   });
 });

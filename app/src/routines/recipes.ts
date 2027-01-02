@@ -2,9 +2,9 @@ import type { ChatSession, McpServerConfig, PermissionMode, Recipe, RecipeServer
 import type { Routine } from "./store";
 import { shownQuestion } from "../chat/shownQuestion";
 
-/** The mode a recipe may carry. Turbo and Auto are never written into a file someone else will run. */
+/** The mode a recipe may carry. A mode that acts on its own is never written into a file someone else will run. */
 export function recipeMode(mode: PermissionMode): NonNullable<Recipe["permissionMode"]> {
-  return mode === "plan" || mode === "ask" ? mode : "acceptEdits";
+  return mode === "plan" ? mode : "ask";
 }
 
 /** A routine as a recipe: the one it came from when there is one, else its prompt and mode. */

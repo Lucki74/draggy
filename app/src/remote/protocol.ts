@@ -8,6 +8,7 @@ import type {
   UserReply,
 } from "../types";
 import type { AppMode } from "../app/modes";
+import type { SmartState } from "../app/riskModel";
 import type { ForcedCapability } from "../llama";
 import type { Delta } from "./delta";
 
@@ -46,6 +47,8 @@ export interface RemoteState {
   chatPermissionMode: PermissionMode;
   /** A Mac without its sandbox VM, where commands run on the computer itself. The permission texts say so. */
   commandsOutside: boolean;
+  /** What the Smart mode can do on the computer, for its line in the permission menu. */
+  smart: SmartState;
   projects: RemoteProject[];
   composer: Record<AppMode, RemoteComposer>;
 }

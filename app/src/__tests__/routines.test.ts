@@ -145,7 +145,7 @@ describe("sanitizeRoutines", () => {
     const [saved] = sanitizeRoutines([{ id: "a", name: "Old", prompt: "p", schedule: "hourly", workspaceId: "w" }]);
     expect(saved).toMatchObject({
       cron: "0 * * * *",
-      permissionMode: "acceptEdits",
+      permissionMode: "ask",
       enabled: true,
       lastRunAt: null,
       lastChatId: null,
@@ -154,7 +154,10 @@ describe("sanitizeRoutines", () => {
 
   it("never invents a mode above what was saved and resets an unknown one", () => {
     const [saved] = sanitizeRoutines([{ id: "a", schedule: "hourly", permissionMode: "god" }]);
-    expect(saved.permissionMode).toBe("acceptEdits");
+    expect(saved.permissionMode).toBe("ask");
+    // Smart at the start of the app: smartMove.ts knows whether it may.
+    const [old] = sanitizeRoutines([{ id: "a", schedule: "hourly", permissionMode: "acceptEdits" }]);
+    expect(old.permissionMode).toBe("acceptEdits");
     const [plan] = sanitizeRoutines([{ id: "a", schedule: "hourly", permissionMode: "plan" }]);
     expect(plan.permissionMode).toBe("plan");
   });

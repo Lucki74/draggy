@@ -88,7 +88,6 @@ const SETTINGS = {
   codeDefaultEffort: "medium",
   allowMaxInChat: false,
   slowModelThinking: false,
-  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,
@@ -2937,7 +2936,7 @@ describe("stopping while a call waits for an answer", () => {
     {
       name: "run_command",
       args: { command: "make secret/a" },
-      mode: "ask",
+      mode: "smart",
       rules: [DENY],
       places: ["settingUp"],
       asks: ["PreToolUse", "commandPlace", "sandboxSettled", "commandPlace", "folder", "blockedInCommand", "rateCommand"],

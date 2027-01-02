@@ -98,7 +98,7 @@ If you've used LM Studio, Jan or Ollama, the big difference is the coding agent.
 - Subagents with their own context, several at once on provider models, each with a conversation you can open and send messages to while it runs
 - `draggy acp` for Zed and other ACP editors
 - Hooks that run your own commands before and after tool calls
-- Smart approvals, where a small local risk model lets low-risk sandbox commands run without asking
+- A Smart mode, where a small local risk model lets low-risk sandbox commands run without asking
 - Commands in Draggy's sandbox, a Docker container or an SSH host, with long ones running in the background
 - Language server errors sent to the agent after each edit
 - A git worktree per task, merged back from a card

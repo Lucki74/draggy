@@ -12,7 +12,7 @@ Every tool call goes through one check before it runs. The mode you pick decides
 
 - **Plan only** reads the project and proposes changes. It changes nothing and runs no commands.
 - **Ask first** asks before every change to your files and every command that is not read only.
-- **Accept edits**, the default for new projects, edits files without asking. It asks before deletes and commands that are not read only.
+- **Smart**, the default for new projects, edits files without asking. It asks before deletes and commands that are not read only. Once you download its risk model, commands it rates low run without asking.
 - **Turbo** edits, deletes and moves files inside the project folder and runs commands in a sandbox, without asking. It asks before anything outside the folder.
 - **YOLO** edits, deletes and runs commands across the whole computer, without asking and without a sandbox.
 

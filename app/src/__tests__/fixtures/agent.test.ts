@@ -231,7 +231,6 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         paths: (input.paths ?? []) as string[],
         unanswered: input.unanswered === true,
         hostFallback: input.hostFallback === true,
-        smartApprovals: input.rater !== undefined,
       });
       const settled = await smartVerdict(
         verdict,

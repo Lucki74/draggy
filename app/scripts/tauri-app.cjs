@@ -320,7 +320,7 @@ async function seedProfile(page, { project, model, language = "en" }) {
   };
   if (LOCAL[language]) LOCAL[language].forEach(([workspaceId, title, ask, answer], index) => { chats[index] = [workspaceId, title, AGO[index], ask, answer]; });
   const now = Date.now();
-  const workspace = { id: "weather", name: "weather-cli", kind: "project", rootPath: project, permissionMode: process.env.DRAGGY_CAPTURE_MODE || "acceptEdits", settings: {} };
+  const workspace = { id: "weather", name: "weather-cli", kind: "project", rootPath: project, permissionMode: process.env.DRAGGY_CAPTURE_MODE || "smart", settings: {} };
   const sessions = chats.map(([workspaceId, title, ago, ask, answer], index) => ({
     id: `history-${index}`,
     title,

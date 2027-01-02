@@ -358,10 +358,6 @@ async function run(page) {
     await app.sleep(1200);
     const openMenu = () => app.clickText(page, `${T("permissionMode")}:`);
     await openMenu();
-    await app.sleep(600);
-    await app.clickText(page, T("permissionAcceptEdits"), { exact: true });
-    await app.sleep(600);
-    await openMenu();
     await app.sleep(900);
     await shoot(page, "app-permission-modes");
     await page.keyboard.press("Escape");

@@ -344,7 +344,7 @@ describe("the chat and code switch", () => {
     name: "weather-cli",
     kind: "project",
     rootPath: "C:\\projects\\weather-cli",
-    permissionMode: "acceptEdits",
+    permissionMode: "smart",
   };
 
   /** Opens the app on a project in Code. */
@@ -353,7 +353,7 @@ describe("the chat and code switch", () => {
     localStorage.setItem("draggy_mode", "code");
     localStorage.setItem("draggy_workspace", "weather");
     render(<App />);
-    return screen.findByRole("button", { name: /accept edits/i }, FIRST_LOAD);
+    return screen.findByRole("button", { name: /permissions: smart/i }, FIRST_LOAD);
   }
 
   it("keeps running code and permissions out of the Chat composer", async () => {
@@ -361,7 +361,7 @@ describe("the chat and code switch", () => {
     await screen.findByRole("radio", { name: "Chat" });
 
     expect(screen.queryByRole("button", { name: /run code/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /accept edits/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /permissions: smart/i })).toBeNull();
   });
 
   it("gives the Code composer the project's permissions, with no switch for running code", async () => {

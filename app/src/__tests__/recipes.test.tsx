@@ -23,7 +23,7 @@ const recipe: Recipe = {
     github: { name: "GitHub", package: "@acme/github-mcp", env: ["GITHUB_TOKEN"] },
     docs: { url: "https://docs.example.com/mcp" },
   },
-  permissionMode: "acceptEdits",
+  permissionMode: "ask",
   modelTier: "strong",
 };
 
@@ -33,15 +33,14 @@ afterEach(() => {
 });
 
 describe("recipe helpers", () => {
-  it("never writes turbo or auto into a recipe", () => {
-    expect(recipeMode("turbo")).toBe("acceptEdits");
-    expect(recipeMode("auto")).toBe("acceptEdits");
+  it("never writes a mode that acts on its own into a recipe", () => {
+    for (const mode of ["ask", "acceptEdits", "smart", "turbo", "auto"] as const) expect(recipeMode(mode)).toBe("ask");
     expect(recipeMode("plan")).toBe("plan");
   });
 
   it("exports a routine from the recipe it came from", () => {
     const routine = { name: "Mine", prompt: "Write notes for 1.0.", permissionMode: "turbo", recipe } as unknown as Routine;
-    expect(recipeFromRoutine(routine)).toMatchObject({ name: "Mine", prompt: recipe.prompt, permissionMode: "acceptEdits" });
+    expect(recipeFromRoutine(routine)).toMatchObject({ name: "Mine", prompt: recipe.prompt, permissionMode: "ask" });
     const plain = { name: "Plain", prompt: "Check the build", permissionMode: "ask" } as unknown as Routine;
     expect(recipeFromRoutine(plain)).toEqual({ draggyRecipe: 1, name: "Plain", prompt: "Check the build", permissionMode: "ask" });
   });
@@ -123,7 +122,7 @@ describe("RecipeImportDialog", () => {
     expect(onImported).toHaveBeenCalledWith({
       name: "Release notes",
       prompt: "Write notes for 2.0.",
-      permissionMode: "acceptEdits",
+      permissionMode: "ask",
       recipe,
     });
   });

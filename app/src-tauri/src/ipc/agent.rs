@@ -162,9 +162,6 @@ struct SettingsPayload {
     /// A child that may edit can ask for a git worktree of its own.
     #[serde(default)]
     subagent_worktrees: bool,
-    /// The local risk model rates sandboxed commands the rules would ask about.
-    #[serde(default)]
-    smart_approvals: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -217,6 +214,7 @@ enum Mode {
     Plan,
     Ask,
     AcceptEdits,
+    Smart,
     Turbo,
     Auto,
 }
@@ -228,6 +226,7 @@ impl Mode {
             Self::Plan => "plan",
             Self::Ask => "ask",
             Self::AcceptEdits => "acceptEdits",
+            Self::Smart => "smart",
             Self::Turbo => "turbo",
             Self::Auto => "auto",
         }
@@ -294,10 +293,6 @@ pub(crate) struct TurnBasis {
 }
 
 impl TurnSetup {
-    pub(crate) fn smart_approvals(&self) -> bool {
-        self.settings.smart_approvals
-    }
-
     /// The turn, without its tools: the registry that lists them needs the app.
     pub(crate) fn into_turn(
         self,
@@ -534,6 +529,7 @@ fn permission_mode(mode: Mode) -> PermissionMode {
         Mode::Plan => PermissionMode::Plan,
         Mode::Ask => PermissionMode::Ask,
         Mode::AcceptEdits => PermissionMode::AcceptEdits,
+        Mode::Smart => PermissionMode::Smart,
         Mode::Turbo => PermissionMode::Turbo,
         Mode::Auto => PermissionMode::Auto,
     }

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentHost, AgentPatch } from "../../agent/agentLoop";
 import type { HookDecision } from "../../agent/hooks";
 import type { ToolAnnotations } from "../../agent/permissions";
+import type { Band, Rater } from "../../agent/smart";
 import type { ToolSpec } from "../../tools/registry";
 import type { AppSettings, AskedChange, Message, SearchStep } from "../../types";
 
@@ -82,6 +83,22 @@ interface FixtureEngine {
   serves?: number;
   /** The engine's tokenizer counts this many characters a token; without it the tokenizer is not there. */
   charsPerToken?: number;
+}
+
+interface ScriptedRater {
+  bands?: [string, Band][];
+  error?: string;
+  /** Rates this many commands and is gone for the rest, as a model removed during the turn. */
+  ratesOnly?: number;
+}
+
+/** A stand-in for the risk model: rates a part by the first listed text it holds, or fails. */
+function scriptedRater({ bands = [], error, ratesOnly = Infinity }: ScriptedRater): Rater {
+  let left = ratesOnly;
+  return async (segment) => {
+    if (error || left-- <= 0) throw new Error(error ?? "missing");
+    return bands.find(([text]) => segment.includes(text))?.[1] ?? "notFlagged";
+  };
 }
 
 /** The server-sent events of one pass, one adapted chunk each, so a chunk count means the same on both sides. */
@@ -259,7 +276,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   // Where commands run, read before each command: one answer each, then the turn's own place.
   const places = input.commandPlaces ? [...(input.commandPlaces as string[])] : undefined;
   let placeReads = 0;
-  const permission = input.permission as (Json & { canAsk?: boolean }) | undefined;
+  const permission = input.permission as (Json & { canAsk?: boolean; rater?: ScriptedRater }) | undefined;
   const controller = new AbortController();
 
   const events: Json[] = [];
@@ -476,6 +493,7 @@ export async function driveTurn(input: Json): Promise<Json> {
           },
         }
       : {}),
+    ...(permission?.rater ? { rateCommand: scriptedRater(permission.rater) } : {}),
     ...(permission?.canAsk === false
       ? {}
       : {
