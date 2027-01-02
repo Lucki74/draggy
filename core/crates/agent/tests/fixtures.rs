@@ -957,6 +957,7 @@ fn fit_message(value: &Value) -> WireMessage {
         content: value["content"].as_str().unwrap_or_default().to_string(),
         thinking: optional(&value["thinking"]).map(str::to_string),
         images: string_list(&value["images"]),
+        pinned: value["pinned"].as_bool().unwrap_or_default(),
         tool_calls: value["tool_calls"]
             .as_array()
             .map(|calls| {

@@ -137,8 +137,9 @@ export async function listAllModels(options: { listedOnly?: boolean } = {}): Pro
 }
 
 /** The engine gets no provider fields, so its bodies stay byte-identical; a provider gets only the
- * states its own instance wrote, so a switch away and back sends the older ones again. */
-export function scopeToTarget<M extends { provider_state?: ProviderState; draggy_ref?: DraggyRef }>(
+ * states its own instance wrote, so a switch away and back sends the older ones again. The mark of a pinned message is
+ * for fitting the window and goes to neither. */
+export function scopeToTarget<M extends { provider_state?: ProviderState; draggy_ref?: DraggyRef; pinned?: boolean }>(
   messages: M[],
   model: string,
 ): M[] {
@@ -146,10 +147,11 @@ export function scopeToTarget<M extends { provider_state?: ProviderState; draggy
   return messages.map((message) => {
     const foreign = message.provider_state !== undefined && message.provider_state.instanceId !== instance;
     const engine = instance === null && message.draggy_ref !== undefined;
-    if (!foreign && !engine) return message;
+    if (!foreign && !engine && message.pinned === undefined) return message;
     const kept = { ...message };
     if (foreign) delete kept.provider_state;
     if (engine) delete kept.draggy_ref;
+    delete kept.pinned;
     return kept;
   });
 }

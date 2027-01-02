@@ -151,6 +151,8 @@ pub struct WireMessage {
     pub provider_state: Option<Value>,
     /// The stored message's reference, sent to a provider so it can match turns. Never sent to the built-in engine.
     pub draggy_ref: Option<DraggyRef>,
+    /// Kept when a long chat is squeezed into the window: the folded part's record and what a start hook said. Never sent.
+    pub pinned: bool,
 }
 
 /// Identifies a stored message to a provider, by its id and a hash of what it holds.
@@ -171,6 +173,14 @@ impl WireMessage {
             role: role.to_string(),
             content: content.into(),
             ..Self::default()
+        }
+    }
+
+    /// A user message that stays when a long chat is squeezed into the window.
+    fn pinned(content: impl Into<String>) -> Self {
+        Self {
+            pinned: true,
+            ..Self::text("user", content)
         }
     }
 }
@@ -1690,10 +1700,10 @@ fn build_wire(
             .start_context
             .as_deref()
             .filter(|context| !context.is_empty())
-            .map(|context| WireMessage::text("user", context))
+            .map(WireMessage::pinned)
     };
     if let Some(state) = compaction {
-        wire.push(WireMessage::text("user", render_compaction_block(state)));
+        wire.push(WireMessage::pinned(render_compaction_block(state)));
         wire.extend(history[..state.through_index].iter().filter_map(start_of));
     }
     let mut message_at: HashMap<usize, &Message> = HashMap::new();
@@ -2377,7 +2387,7 @@ impl<'a> Turn<'a> {
         } = decision
             && !context.is_empty()
         {
-            self.wire.push(WireMessage::text("user", context.as_str()));
+            self.wire.push(WireMessage::pinned(context.as_str()));
             self.emit(TurnEvent::StartContext(context));
         }
     }
