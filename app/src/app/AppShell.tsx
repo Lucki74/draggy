@@ -796,6 +796,7 @@ export default function AppShell({
   /** What the first row of the sidebar does, from its key and from the search: a new chat, or a project where Code has none. */
   const startNew = useCallback(() => {
     setPaletteOpen(false);
+    setShortcutsOpen(false);
     if (codeHome) void handleNewProject();
     else handleNewChat();
   }, [codeHome, handleNewProject, handleNewChat]);
