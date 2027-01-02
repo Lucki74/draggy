@@ -10,7 +10,8 @@ Var DraggyStartLink
 !macro NSIS_HOOK_PREINSTALL
   ${IfThen} $DraggyInstallOver = 1 ${|} StrCpy $PassiveMode 0 ${|}
   ; /IM ignores case, so this also stops a draggy command from an earlier build, which would keep bin\draggy.exe locked.
-  nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
+  ; What Draggy started ends with it, through the job in child_job.rs.
+  nsExec::ExecToLog 'taskkill /F /IM Draggy.exe'
   ; The Electron uninstaller deletes Draggy.lnk on the desktop and in the Start menu, and an update (/UPDATE) makes
   ; no shortcuts. POSTINSTALL makes the ones noted here again, once the new exe and its icon are in place.
   ${IfThen} ${FileExists} "$DESKTOP\Draggy.lnk" ${|} StrCpy $DraggyDesktopLink 1 ${|}
@@ -147,7 +148,7 @@ Var DraggyStartLink
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
   ${If} ${FileExists} "$INSTDIR\bin\draggy.exe"
-    nsExec::Exec 'taskkill /F /IM draggy.exe /T'
+    nsExec::Exec 'taskkill /F /IM draggy.exe'
     Pop $0
   ${EndIf}
   !insertmacro DRAGGY_REMOVE_OLD_CLI

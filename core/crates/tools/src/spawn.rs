@@ -43,8 +43,8 @@ static SERVER_ARMER: std::sync::OnceLock<fn(&mut Command)> = std::sync::OnceLock
 pub struct Adopter {
     /// Takes a started child. A child started suspended must be resumed by it, once it is in its job.
     pub adopt: fn(pid: u32, suspended: bool),
-    /// Ends a child and everything it started, even what it starts meanwhile. False when the child has no job.
-    pub end: fn(pid: u32) -> bool,
+    /// Ends a child it took and everything the child started, even what it starts meanwhile. Leaves any other pid alone.
+    pub end: fn(pid: u32),
     /// The child and everything it started that still runs. None when the child has no job or the job does not say.
     pub members: fn(pid: u32) -> Option<Vec<u32>>,
 }
@@ -89,9 +89,9 @@ pub fn adopt(pid: Option<u32>) {
     }
 }
 
-/// Ends the job the adopter made for this child, with everything in it. False when there is none.
+/// Has the adopter end this child, with everything it started. False when the app set none.
 pub fn end_job(pid: u32) -> bool {
-    ADOPTER.get().is_some_and(|adopter| (adopter.end)(pid))
+    ADOPTER.get().map(|adopter| (adopter.end)(pid)).is_some()
 }
 
 /// What runs in the job the adopter made for this child. None when there is none.
@@ -707,7 +707,7 @@ pub async fn kill_tree(pid: u32, exited: bool) {
     }
     #[cfg(windows)]
     {
-        // Taskkill only sees the processes that exist when it runs, so it is the fallback for a child with no job.
+        // Taskkill only sees the processes that exist when it runs, so it is for programs without an adopter.
         if end_job(pid) {
             return;
         }
