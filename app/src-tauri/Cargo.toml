@@ -28,6 +28,10 @@ name = "browser_loads"
 harness = false
 
 [[test]]
+name = "site_hides"
+harness = false
+
+[[test]]
 name = "top_row"
 harness = false
 
@@ -96,7 +100,8 @@ libc = "0.2"
 nix = { version = "0.28", default-features = false, features = ["term"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = { version = "3", features = ["v2_24"] }
+webkit2gtk = { version = "3", features = ["v2_40"] }
+javascriptcore-rs = "2"
 gtk = "0.19"
 
 [target.'cfg(windows)'.dependencies]
@@ -109,7 +114,7 @@ block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSAlert", "NSApplication", "NSButton", "NSControl", "NSFont", "NSFontDescriptor", "NSPanel", "NSResponder", "NSTextField", "NSToolbar", "NSView", "NSWindow", "objc2-core-foundation"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSOperation", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSURLRequest", "objc2-core-foundation"] }
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "block2", "WKBackForwardList", "WKBackForwardListItem", "WKContentRuleList", "WKContentRuleListStore", "WKNavigation", "WKNavigationDelegate", "WKPDFConfiguration", "WKUserContentController", "WKWebView"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "objc2-app-kit", "objc2-core-foundation", "block2", "WKBackForwardList", "WKBackForwardListItem", "WKContentRuleList", "WKContentRuleListStore", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKNavigationDelegate", "WKPDFConfiguration", "WKScriptMessage", "WKScriptMessageHandlerWithReply", "WKUserContentController", "WKUserScript", "WKWebView"] }
 
 [dev-dependencies]
 tempfile = "3"

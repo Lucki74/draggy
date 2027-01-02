@@ -706,7 +706,7 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     #[cfg(windows)]
     crate::browser::adblock::install(&webview);
     #[cfg(not(windows))]
-    crate::browser::content_rules::apply(&webview);
+    crate::browser::content_rules::install(&webview);
     #[cfg(windows)]
     if owner == TabOwner::User {
         watch_new_windows(app, &webview, hook_ran);
@@ -2841,7 +2841,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         crate::unseen_menu::keep_shut(&window);
     }
     #[cfg(not(windows))]
-    crate::browser::content_rules::apply(&page);
+    crate::browser::content_rules::install(&page);
     #[cfg(target_os = "linux")]
     crate::reload_key::watch(&page);
     let resize_app = app.clone();

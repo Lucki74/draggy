@@ -1,5 +1,6 @@
 //! Ad blocking for the macOS and Linux pane. WebKit cannot ask the engine about each request, so the
 //! same lists are turned into its content rules, compiled by WebKit and attached to each page webview.
+//! What the lists hide on single sites is not among them: see `site_hides`.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -7,21 +8,35 @@ use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::{cell::RefCell, rc::Rc};
 
+use adblock::Engine;
 use adblock::content_blocking::{CbTrigger, CbType};
 use adblock::lists::{FilterSet, ParseOptions};
 use tauri::AppHandle;
 
 use super::adblock::{EXTRA_RULES, enabled};
 use super::filter_lists::{self, Compiler};
+use super::site_hides;
 
 /// The version is in the name: a cache is a converted copy of the lists.
-const CACHE_FILE: &str = "adblock-content-rules-v1.json";
+const CACHE_FILE: &str = "adblock-content-rules-v2.json";
+/// The rules for single sites, next to it.
+const SITES_FILE: &str = "adblock-site-hides-v1.bin";
+/// Left by earlier versions, and large.
+const OLD_CACHE_FILE: &str = "adblock-content-rules-v1.json";
 /// WebKit refuses a list above this many rules.
 const LIST_LIMIT: usize = 150_000;
 /// Block or hide rules per list, which leaves the rest of the limit for exceptions.
 const CHUNK: usize = 50_000;
 /// Pages and frames still load, as they do under the Windows blocker.
 const DOCUMENT_EXCEPTION: &str = r#"{"action":{"type":"ignore-previous-rules"},"trigger":{"url-filter":".*","resource-type":["document"]}}"#;
+
+/// What the filter lists become.
+#[cfg_attr(windows, allow(dead_code, reason = "Windows has an engine of its own"))]
+struct Rules {
+    /// WebKit rule lists, each one a JSON array.
+    lists: Vec<String>,
+    sites: Engine,
+}
 
 /// Where a selector must stay visible: the named sites, or every site for `None`.
 type Excepted = HashMap<String, Option<HashSet<String>>>;
@@ -45,44 +60,26 @@ fn except(excepted: &mut Excepted, sites: &str, selector: &str) {
     }
 }
 
-/// Narrows one hide rule by its exceptions. Returns false when nothing is left to hide.
+/// Takes the sites of its exceptions out of a hide rule for every site. Returns false when nothing is left to hide.
 fn unhide(trigger: &mut CbTrigger, sites: Option<&Option<HashSet<String>>>) -> bool {
-    let related =
-        |a: &str, b: &str| a == b || a.ends_with(&format!(".{b}")) || b.ends_with(&format!(".{a}"));
     match sites {
         Some(None) => return false,
-        Some(Some(sites)) => match &mut trigger.if_domain {
-            Some(domains) => {
-                domains.retain(|domain| {
-                    let bare = domain.strip_prefix('*').unwrap_or(domain);
-                    !sites.iter().any(|site| related(bare, site))
-                });
-                if domains.is_empty() {
-                    return false;
-                }
-            }
-            None => {
-                let unless = trigger.unless_domain.get_or_insert_default();
-                unless.extend(sites.iter().cloned());
-                for domain in unless.iter_mut() {
-                    if !domain.starts_with('*') {
-                        domain.insert(0, '*');
-                    }
-                }
-                unless.sort();
-                unless.dedup();
-            }
-        },
+        Some(Some(sites)) => {
+            let unless = trigger.unless_domain.get_or_insert_default();
+            unless.extend(sites.iter().map(|site| format!("*{site}")));
+        }
         None => {}
     }
-    // A filter's site covers its subdomains, which WebKit only does with a leading `*`.
-    // adblock 0.13.8+ already adds it for cosmetic rules, so do not double it.
-    for domains in [&mut trigger.if_domain, &mut trigger.unless_domain] {
-        for domain in domains.iter_mut().flatten() {
+    if let Some(unless) = &mut trigger.unless_domain {
+        // A filter's site covers its subdomains, which WebKit only does with a leading `*`.
+        // adblock 0.13.8+ already adds it for cosmetic rules, so do not double it.
+        for domain in unless.iter_mut() {
             if !domain.starts_with('*') {
                 domain.insert(0, '*');
             }
         }
+        unless.sort();
+        unless.dedup();
     }
     true
 }
@@ -115,6 +112,8 @@ fn rule_lists(texts: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     for mut rule in rules {
         let target = match rule.action.typ {
+            // For single sites, which `site_hides` takes care of.
+            CbType::CssDisplayNone if rule.trigger.if_domain.is_some() => continue,
             CbType::CssDisplayNone => {
                 let selector = rule.action.selector.as_deref().unwrap_or_default();
                 if !unhide(&mut rule.trigger, excepted.get(selector)) {
@@ -162,21 +161,26 @@ fn split(
     blocking.chain(hiding).collect()
 }
 
-fn read(cache: &Path) -> Option<Vec<String>> {
+fn read(cache: &Path) -> Option<Rules> {
     let lists: Vec<String> = serde_json::from_slice(&fs::read(cache).ok()?).ok()?;
-    (!lists.is_empty()).then_some(lists)
+    let mut sites = Engine::default();
+    let saved = fs::read(cache.with_file_name(SITES_FILE)).ok()?;
+    sites.deserialize(&saved).ok()?;
+    (!lists.is_empty()).then_some(Rules { lists, sites })
 }
 
-fn build(texts: Vec<String>, cache: &Path) -> Option<Vec<String>> {
+fn build(texts: Vec<String>, cache: &Path) -> Option<Rules> {
     let lists = rule_lists(&texts);
     if lists.is_empty() {
         return None;
     }
+    let sites = site_hides::engine(&texts);
     // A cache that cannot be written only costs the next start some time.
     if let Ok(bytes) = serde_json::to_vec(&lists) {
+        let _ = fs::write(cache.with_file_name(SITES_FILE), sites.serialize());
         let _ = fs::write(cache, bytes);
     }
-    Some(lists)
+    Some(Rules { lists, sites })
 }
 
 /// Keeps the rule lists fresh in the background and hands them to WebKit.
@@ -189,14 +193,18 @@ pub fn start(app: &AppHandle, dir: PathBuf, diag_failed: impl Fn(String) + Clone
     };
     let failed = diag_failed.clone();
     let data = dir.clone();
-    tauri::async_runtime::spawn(filter_lists::keep_fresh(
-        dir,
-        compiler,
-        enabled,
-        filter_lists::fetch,
-        move |lists| compile_all(&app, data.clone(), lists, failed.clone()),
-        diag_failed,
-    ));
+    tauri::async_runtime::spawn(async move {
+        let _ = tokio::fs::remove_file(dir.join(OLD_CACHE_FILE)).await;
+        filter_lists::keep_fresh(
+            dir,
+            compiler,
+            enabled,
+            filter_lists::fetch,
+            move |rules| compile_all(&app, data.clone(), rules, failed.clone()),
+            diag_failed,
+        )
+        .await;
+    });
 }
 
 /// Names a compiled list after its rules, so an unchanged one is not compiled again.
@@ -212,7 +220,7 @@ fn identifier(json: &str) -> String {
 fn compile_all(
     _app: &AppHandle,
     _dir: PathBuf,
-    _lists: Vec<String>,
+    _rules: Rules,
     _failed: impl Fn(String) + Clone + 'static,
 ) {
 }
@@ -221,11 +229,14 @@ fn compile_all(
 fn compile_all(
     app: &AppHandle,
     dir: PathBuf,
-    lists: Vec<String>,
+    rules: Rules,
     failed: impl Fn(String) + Clone + Send + 'static,
 ) {
+    super::adblock::use_engine(rules.sites);
+    let lists = rules.lists;
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        for_pages(&handle, site_hides::ask_again);
         let store = dir.join("content-filters");
         let names: Rc<Vec<String>> = Rc::new(lists.iter().map(|json| identifier(json)).collect());
         COMPILED.with_borrow_mut(|compiled| compiled.newest = names.clone());
@@ -240,7 +251,7 @@ fn compile_all(
                             Rc::ptr_eq(&compiled.newest, &names).then(|| compiled.add(name, filter))
                         });
                         let Some(old) = old else { return };
-                        apply_all(&app);
+                        for_pages(&app, attach);
                         for name in old {
                             webkit::remove(&store, &name);
                         }
@@ -286,19 +297,34 @@ thread_local! {
     });
 }
 
+/// Readies one new page webview.
+#[cfg(not(windows))]
+pub fn install(webview: &tauri::Webview) {
+    site_hides::install(webview);
+    attach(webview);
+}
+
 /// Attaches the compiled lists to one page webview, or takes them off when blocking is off.
 #[cfg(not(windows))]
-pub fn apply(webview: &tauri::Webview) {
+fn attach(webview: &tauri::Webview) {
     let _ = webview.with_webview(|platform| webkit::attach(&platform, super::adblock::enabled()));
 }
 
 /// Applies the current rules and switch to every page webview.
 #[cfg(not(windows))]
 pub fn apply_all(app: &AppHandle) {
+    for_pages(app, |webview| {
+        attach(webview);
+        site_hides::ask_again(webview);
+    });
+}
+
+#[cfg(not(windows))]
+fn for_pages(app: &AppHandle, act: impl Fn(&tauri::Webview)) {
     use tauri::Manager;
     for (label, webview) in app.webviews() {
         if label.starts_with(crate::ipc::browser::PANE_LABEL) {
-            apply(&webview);
+            act(&webview);
         }
     }
 }
@@ -602,28 +628,44 @@ mod tests {
     }
 
     #[test]
-    fn hide_rules_get_their_own_list_and_exceptions_stay_on_their_site() {
+    fn webkit_hides_by_rules_for_every_site_and_by_no_other() {
         let lists = converted(concat!(
             "||ads.example^\n##.banner\n##.promo\nsite.test#@#.promo\n#@#.banner\n",
-            "a.test,b.test##.side\nwww.a.test#@#.side\n"
+            "~here.test##.side\nsite.test##.ad\na.test,b.test##.side\n"
         ));
         let hiding = lists.last().expect("a hide list");
-        assert!(
-            hiding
-                .iter()
-                .all(|rule| rule["action"]["type"] == "css-display-none")
-        );
-        let trigger = |selector: &str| {
-            hiding
-                .iter()
-                .find(|rule| rule["action"]["selector"] == selector)
-                .map(|rule| rule["trigger"].clone())
-        };
-        assert_eq!(trigger(".banner"), None);
-        let promo = trigger(".promo").expect("still hidden elsewhere");
-        assert_eq!(promo["unless-domain"], serde_json::json!(["*site.test"]));
-        let side = trigger(".side").expect("still hidden on the other site");
-        assert_eq!(side["if-domain"], serde_json::json!(["*b.test"]));
+        let rules: Vec<_> = hiding
+            .iter()
+            .map(|rule| {
+                assert_eq!(rule["action"]["type"], "css-display-none");
+                assert_eq!(rule["trigger"]["if-domain"], serde_json::Value::Null);
+                (
+                    &rule["action"]["selector"],
+                    &rule["trigger"]["unless-domain"],
+                )
+            })
+            .collect();
+        let expected = [
+            (".promo".into(), serde_json::json!(["*site.test"])),
+            (".side".into(), serde_json::json!(["*here.test"])),
+        ];
+        assert_eq!(rules, expected.each_ref().map(|(a, b)| (a, b)));
+    }
+
+    #[test]
+    fn the_cache_brings_back_both_kinds_of_rules() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let cache = dir.path().join(CACHE_FILE);
+        let texts = vec!["||ads.example^\nsite.test##.ad\n".to_owned()];
+        let built = build(texts, &cache).expect("rules");
+        let kept = read(&cache).expect("the same rules");
+        assert_eq!(kept.lists, built.lists);
+        let hidden = |host: &str| kept.sites.url_cosmetic_resources(host).hide_selectors.len();
+        assert_eq!(hidden("https://site.test/"), 1);
+        assert_eq!(hidden("https://other.test/"), 0);
+
+        fs::remove_file(dir.path().join(SITES_FILE)).expect("the second file");
+        assert!(read(&cache).is_none(), "half a cache is none");
     }
 
     #[test]

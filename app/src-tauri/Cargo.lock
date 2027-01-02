@@ -2038,6 +2038,7 @@ dependencies = [
  "getrandom 0.3.4",
  "gtk",
  "hyper-util",
+ "javascriptcore-rs",
  "libc",
  "nix 0.28.0",
  "notify",

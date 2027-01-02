@@ -35,4 +35,5 @@ pub mod running_steps;
 pub mod safety;
 pub mod scriptlets;
 pub mod session_state;
+pub mod site_hides;
 pub mod trace;
