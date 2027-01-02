@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chatToHtml, chatToMarkdown, transcriptFilename } from "../chat/transcriptExport";
 import { escapeHtml } from "../utils";
 import type { ChatSession, Message, SearchStep } from "../types";
@@ -140,6 +140,30 @@ describe("chatToMarkdown", () => {
     expect(markdown).not.toContain("```\n```");
   });
 
+  it("keeps the blank lines inside code as they were written", () => {
+    const code = "import os\n\n\ndef main():\n    pass";
+    const markdown = chatToMarkdown(
+      session({
+        messages: [
+          message({ role: "assistant", content: `\n\nFirst.\n\n\nHere:\n\n\`\`\`python\n${code}\n\`\`\`\n\n\n`, steps: [step({ stdout: "one\n\n\n\ntwo" })] }),
+        ],
+      }),
+      { now: at },
+    );
+    expect(markdown).toContain(code);
+    expect(markdown).toContain("one\n\n\n\ntwo");
+    // Outside code there is never more than one blank line, however the text ends.
+    expect(markdown.replace(code, "").replace("one\n\n\n\ntwo", "")).not.toMatch(/\n{3}/);
+  });
+
+  it("carries rounded seconds into the minutes", () => {
+    const line = (totalMs: number) => chatToMarkdown(session({ messages: [message({ role: "assistant", content: "ok", metrics: { ...metrics, totalMs } })] }), { now: at });
+    expect(line(119_700)).toContain("48 tokens · 2m 0s");
+    expect(line(59_700)).toContain("48 tokens · 1m 0s");
+    expect(line(59_400)).toContain("48 tokens · 59s");
+    expect(line(83_000)).toContain("48 tokens · 1m 23s");
+  });
+
   it("keeps the code fence closed when the output holds backticks", () => {
     const markdown = chatToMarkdown(
       session({
@@ -220,6 +244,24 @@ describe("transcriptFilename", () => {
   it("uses the title, the date and the format's extension", () => {
     expect(transcriptFilename(session({ title: "Tax questions" }), "html", at)).toBe("Tax questions 2026-09-06.html");
     expect(transcriptFilename(session({ title: "Tax questions" }), "md", at)).toBe("Tax questions 2026-09-06.md");
+  });
+});
+
+describe("the date of an export", () => {
+  const zone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "America/New_York";
+  });
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  it("is the day on the reader's clock, in the file and in its name", () => {
+    const evening = new Date("2026-09-07T01:30:00Z");
+    expect(chatToMarkdown(busy, { now: evening })).toContain("exported from Draggy on 2026-09-06");
+    expect(chatToHtml(busy, { now: evening })).toContain("2026-09-06");
+    expect(transcriptFilename(session({ title: "Tax questions" }), "md", evening)).toBe("Tax questions 2026-09-06.md");
   });
 });
 
