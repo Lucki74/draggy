@@ -1865,7 +1865,7 @@ dependencies = [
 name = "draggy-repomap"
 version = "0.1.0"
 dependencies = [
- "ignore",
+ "draggy-tools",
  "regex",
  "rusqlite",
  "streaming-iterator",
@@ -1941,6 +1941,7 @@ dependencies = [
  "draggy-js",
  "hex",
  "icu_collator",
+ "ignore",
  "known-folders",
  "nix 0.30.1",
  "regex",

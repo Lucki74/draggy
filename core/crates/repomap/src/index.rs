@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use ignore::WalkBuilder;
+use draggy_tools::ignored::walk;
+use draggy_tools::plain_file;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::lang;
@@ -261,9 +262,8 @@ impl RepoIndex {
             .unwrap_or_else(|poison| poison.into_inner());
         let transaction = conn.transaction()?;
         for path in dirty {
-            let full = self.root.join(&path);
-            match stamp(&full).filter(|_| wanted(&path) && !self.keeps_out(&path)) {
-                Some((mtime, size)) if full.is_file() => {
+            match stamp(&self.root, &path).filter(|_| wanted(&path) && !self.keeps_out(&path)) {
+                Some((mtime, size)) => {
                     let known: Option<(i64, i64)> = transaction
                         .query_row(
                             "SELECT mtime, size FROM files WHERE path = ?1",
@@ -287,7 +287,7 @@ impl RepoIndex {
                         })?
                         .collect::<rusqlite::Result<_>>()?;
                     for path in inside {
-                        if !self.root.join(&path).exists() {
+                        if plain_file::below(&self.root, Path::new(&path)).is_none() {
                             forget(&transaction, &path)?;
                         }
                     }
@@ -300,20 +300,11 @@ impl RepoIndex {
 
     fn walk(&self) -> HashMap<String, (i64, i64)> {
         let mut found = HashMap::new();
-        let walker = WalkBuilder::new(&self.root)
-            .hidden(true)
-            .git_ignore(true)
-            .git_exclude(true)
-            .require_git(false)
-            .filter_entry(|entry| {
-                let skipped = entry.file_type().is_some_and(|kind| kind.is_dir())
-                    && entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| SKIP_DIRS.contains(&name));
-                !skipped
-            })
-            .build();
+        let walker = walk(&self.root, |entry| {
+            let name = entry.file_name().to_str();
+            let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+            !(is_dir && name.is_some_and(|name| SKIP_DIRS.contains(&name)))
+        });
         for entry in walker.flatten() {
             if found.len() >= MAX_FILES {
                 tracing::warn!(root = %self.root.display(), "repo map stops at {MAX_FILES} files");
@@ -328,7 +319,7 @@ impl RepoIndex {
             if !wanted(&path) || self.keeps_out(&path) {
                 continue;
             }
-            if let Some(stamp) = stamp(entry.path()) {
+            if let Some(stamp) = stamp(&self.root, &path) {
                 found.insert(path, stamp);
             }
         }
@@ -443,8 +434,9 @@ fn text_like(name: &str) -> bool {
     )
 }
 
-fn stamp(path: &Path) -> Option<(i64, i64)> {
-    let metadata = fs::metadata(path).ok()?;
+/// None for a link as well, and for what lies in a linked folder: the walk does not follow one either.
+fn stamp(root: &Path, path: &str) -> Option<(i64, i64)> {
+    let metadata = plain_file::below(root, Path::new(path))?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
         return None;
     }
@@ -551,7 +543,7 @@ fn index_file(
              VALUES (?1, ?2, ?3, 0, 0, 0, 0)",
         )?
         .execute(params![path, mtime, size])?;
-    let Ok(bytes) = fs::read(root.join(path)) else {
+    let Ok(bytes) = plain_file::read(&root.join(path), MAX_BYTES) else {
         return Ok(false);
     };
     if bytes.iter().take(8192).any(|byte| *byte == 0) {
@@ -915,18 +907,28 @@ mod tests {
         assert_like_new(&index);
     }
 
+    /// The walk leaves links out, so a changed one must not get in either.
     #[cfg(unix)]
     #[test]
-    fn a_link_that_lost_its_target_is_dropped() {
+    fn a_link_is_not_read_whoever_names_it() {
         let dir = project();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "far.rs", &code("far_thing"));
         let index = RepoIndex::in_memory(dir.path()).unwrap();
         index.refresh().unwrap();
-        std::os::unix::fs::symlink(dir.path().join("foo/one.rs"), dir.path().join("link.rs"))
-            .unwrap();
-        update(&index, &["link.rs"]);
-        assert_eq!(index.find_files("link.rs", 5).unwrap().len(), 1);
+        let link = |to: &Path, name: &str| {
+            std::os::unix::fs::symlink(to, dir.path().join(name)).unwrap();
+        };
+        link(&outside.path().join("far.rs"), "link.rs");
+        link(outside.path(), "folder");
+        update(&index, &["link.rs", "folder", "folder/far.rs"]);
+        assert!(index.find("far_thing", 5).unwrap().is_empty());
+        assert_like_new(&index);
+
+        // A file that a link takes the place of leaves the index.
         fs::remove_file(dir.path().join("foo/one.rs")).unwrap();
-        update(&index, &["link.rs", "foo/one.rs"]);
+        link(&outside.path().join("far.rs"), "foo/one.rs");
+        update(&index, &["foo/one.rs"]);
         assert!(index.find("first_thing", 5).unwrap().is_empty());
         assert_like_new(&index);
     }
