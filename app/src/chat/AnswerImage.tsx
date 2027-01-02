@@ -149,13 +149,13 @@ function LinkedMedia({ path, title }: { path: string; title?: string }) {
   if ("problem" in found)
     return (
       <span className="img-missing" role="note">
-        <Icon name="file" size={14} />
+        <Icon name="file" size={14} className="shrink-0" />
         <span>{found.problem}</span>
       </span>
     );
   const { item } = found;
   return (
-    <span data-placed className="contents" ref={(element) => keepPlaced(element, item)}>
+    <span data-placed className={item.kind === "audio" ? "block mt-3 mb-4" : "contents"} ref={(element) => keepPlaced(element, item)}>
       {item.kind === "video" ? <PlacedVideo item={item} /> : item.kind === "audio" ? <SoundCard item={item} t={uiText} /> : <PlacedImage item={item} title={title} />}
     </span>
   );
