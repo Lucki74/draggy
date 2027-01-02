@@ -1459,7 +1459,7 @@ main h2:focus {
 .media-viewer {
     position: fixed;
     /* macOS has a higher top row, whose size in the page follows the zoom. */
-    inset: var(--top-row-height, 40px) 0 0;
+    inset: var(--top-row-height, 2.5rem) 0 0;
     /* A picture zoomed in would cover the title bar and its buttons. */
     overflow: clip;
     z-index: 120;

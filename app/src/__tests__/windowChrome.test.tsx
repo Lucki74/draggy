@@ -134,6 +134,6 @@ describe("the top row on macOS", () => {
 
   it("stays free above a full-size picture", () => {
     const viewer = readFileSync("src/index.css", "utf8").match(/^\.media-viewer \{[^}]*\}/m)?.[0];
-    expect(viewer).toContain("inset: var(--top-row-height, 40px) 0 0;");
+    expect(viewer).toContain("inset: var(--top-row-height, 2.5rem) 0 0;");
   });
 });
