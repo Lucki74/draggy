@@ -1,6 +1,6 @@
 import type { TrackedImage } from "../images/imageTracker";
 import type { TrackedVideo } from "./video";
-import type { AppSettings, PermissionMode, SearchStep, UserQuestion, UserReply } from "../types";
+import type { AppSettings, AskedChange, PermissionMode, SearchStep, UserQuestion, UserReply } from "../types";
 import type { ToolAnnotations } from "../agent/permissions";
 import type { PlanItem } from "../plan/plan";
 import { logRendererEvent } from "../logger";
@@ -22,10 +22,16 @@ export type ToolGroup =
   | "external"
   | "memory";
 
+/** Draggy's own tools use only the first three. The rest is for connected tools, as JSON schema means it. */
 export interface ToolParameter {
-  type: "string" | "integer" | "number" | "boolean";
+  type?: "string" | "integer" | "number" | "boolean" | "array" | "object";
   description: string;
-  enum?: string[];
+  enum?: (string | number | boolean)[];
+  anyOf?: ToolParameter[];
+  items?: ToolParameter;
+  properties?: Record<string, ToolParameter>;
+  required?: string[];
+  additionalProperties?: ToolParameter;
 }
 
 /** `vm` runs in the sandbox and `settingUp` waits for its setup. `notSetUp`, `failed` and `unavailable` ask for each
@@ -43,6 +49,8 @@ export interface ToolEnvironment {
   /** Why the browser tools are missing, when the model should hear it: Chrome for Testing has a build here and is not
    * installed, so the prompt says where to set it up, or its sandbox cannot start on this system. */
   browserAbsence?: "notSetUp" | "unavailable";
+  /** The scripts of a drawing in the chat run, so the model may write some. */
+  drawingScripts?: boolean;
   /** Whether the agent may use the pane beyond reading and plain clicks: coordinates, hover, drag, scroll and the rest. */
   browserActions?: boolean;
   codeExecution: boolean;
@@ -129,6 +137,8 @@ export interface ToolContext {
   /** Runs a child agent with its own context and returns its final summary. Absent where children are not allowed. */
   spawnSubagent?: (request: SubagentRequest) => Promise<SubagentOutcome>;
   signal: AbortSignal;
+  /** The place this one call may post to, as it was looked up before, and agreed to where it may be somebody else's. */
+  approvedDestination?: string;
   /** Scratch space shared by every tool call in one turn and thrown away after it. Tools use it to
    * notice that they are being asked the same thing twice. */
   memo: Map<string, unknown>;
@@ -140,6 +150,8 @@ export interface ToolSpec {
   description: string;
   parameters: Record<string, ToolParameter>;
   required: string[];
+  /** Required arguments that may be an empty string, such as the new text of an edit. Any other counts as missing then. */
+  mayBeEmpty?: string[];
   usage: string;
   /** What this tool can do to the world, for the permission engine. A missing declaration reads as
    * the most cautious one, costing a prompt, not a mistake. */
@@ -147,6 +159,12 @@ export interface ToolSpec {
   available?: (environment: ToolEnvironment) => boolean;
   /** Left out of the list a small model sees, to spare its context. It can still be called. */
   extended?: boolean;
+  /** What a call would write to a file, for the card that asks about it. */
+  change?: (args: Record<string, unknown>, context: ToolContext) => AskedChange;
+  /** The place outside this computer a call posts to, looked up before the call runs or is asked about. A post to a
+   * place of `others`, which may belong to someone else, is asked about in every mode. `refused` is
+   * the call's result when the place cannot be found out, and the user is not asked. */
+  destination?: (args: Record<string, unknown>, context: ToolContext) => Promise<{ target: string; others?: boolean } | { refused: string }>;
   run: (args: Record<string, unknown>, context: ToolContext) => Promise<string | ToolOutcome>;
 }
 
@@ -308,6 +326,11 @@ export function parametersFor(name: string): Record<string, ToolParameter> | und
   return registry.get(name)?.parameters;
 }
 
+/** How a tool finds the place a call posts to, for the few that post outside this computer. */
+export function destinationOf(name: string): ToolSpec["destination"] {
+  return registry.get(name)?.destination;
+}
+
 /** The arguments every call of a tool must have. */
 export function requiredFor(name: string): string[] {
   return registry.get(name)?.required ?? [];
@@ -315,6 +338,10 @@ export function requiredFor(name: string): string[] {
 
 export function annotationsFor(name: string): ToolAnnotations {
   return registry.get(name)?.annotations ?? {};
+}
+
+export function fileChange(name: string, args: Record<string, unknown>, context: ToolContext): AskedChange | undefined {
+  return registry.get(name)?.change?.(args, context);
 }
 
 export function toolGroup(name: string): ToolGroup | undefined {
@@ -379,6 +406,13 @@ To use a tool, output EXACTLY this JSON format inside <tool> tags and nothing el
 Call one tool at a time and wait for its result before deciding what to do next. Stop calling tools and answer as soon as you have what you need.`;
 }
 
+/** The required arguments a call does not carry. */
+export function missingArguments(spec: ToolSpec, args: Record<string, unknown>): string[] {
+  return spec.required.filter(
+    (key) => args[key] === undefined || args[key] === null || (args[key] === "" && !spec.mayBeEmpty?.includes(key)),
+  );
+}
+
 export async function runTool(
   name: string,
   args: Record<string, unknown>,
@@ -411,9 +445,7 @@ export async function runTool(
     return `TOOL RESULT (${name}): This tool is not enabled right now.`;
   }
 
-  const missing = spec.required.filter(
-    (key) => args[key] === undefined || args[key] === null || args[key] === "",
-  );
+  const missing = missingArguments(spec, args);
   if (missing.length > 0) {
     return `TOOL ERROR (${name}): missing required argument(s): ${missing.join(", ")}.`;
   }

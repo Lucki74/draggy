@@ -13,15 +13,18 @@ use draggy_agent::agent_loop::{
     AgentResult, ModelProfile, Permission, Ports, TailNotes, ToolAccess, TurnError, TurnRequest,
     run_turn,
 };
+use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::hook_runner::HookRunner;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
 use draggy_agent::prompts::{
     CommandSandbox, PromptEnvironment, PromptProfile, PromptSettings, WebMode,
 };
+use draggy_agent::retry::{TurnErrorKind, classify_turn_error};
 use draggy_agent::skills::{InstalledSkill, Surface};
 use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_manager::{CancelSignal, Message};
+use draggy_agent::turn_history::model_history;
 use draggy_agent_tools::commands::CommandsGroup;
 use draggy_agent_tools::documents::DocumentsGroup;
 use draggy_agent_tools::files::FilesGroup;
@@ -41,7 +44,7 @@ use draggy_agent_tools::{
     ToolSpec, WorkspaceContext,
 };
 use draggy_media::{FfmpegPaths, VideoIndex};
-use draggy_providers::types::FinishReason;
+use draggy_providers::types::{ErrorKind, FinishReason, ProviderError};
 use draggy_storage::Storage;
 use draggy_tools::fs_guard::Guard;
 use draggy_tools::skills::{self as skill_files, Roots, Skills};
@@ -54,12 +57,16 @@ use draggy_web::search::{Search, SystemClock};
 use tokio::runtime::Handle;
 
 use crate::connect::{self, ConnectError, Connected};
-use crate::hooks::{Hooks, hook_set};
-use crate::host::{Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs};
+use crate::hooks::{Guards, Hooks, guards, unreadable_notice};
+use crate::host::{
+    Asker, Counter, Elapsed, FsSkillReader, Host, NoEngine, Observer, PlainRefs, STOP_POLL, SoFar,
+};
 use crate::mcp;
-use crate::model::{self, HttpModel, Sampling};
+use crate::model::{self, HttpModel, Refusal, Sampling, refuses_request};
 use crate::stream::{Outcome, Sink, Summary, printable};
 use crate::{Options, sandbox};
+
+mod fold;
 
 /// Told to the model whenever it may run commands, since the shared tool description does not say where commands run.
 const UNBOXED_NOTE: &str = "Commands run directly on this machine, not in a sandbox, and the user approves each one. Each one starts in the project folder. You are not told when a background task ends; check with task_wait or task_output. A command past its time limit is stopped.";
@@ -80,6 +87,15 @@ static SESSIONS: AtomicU64 = AtomicU64::new(0);
 pub struct Halt {
     pub cancel: CancelSignal,
     reason: Mutex<Option<Outcome>>,
+    started: Instant,
+    asked: Mutex<Asked>,
+}
+
+/// The time a turn waited for the user's answers.
+#[derive(Default)]
+struct Asked {
+    answered: Duration,
+    open_since: Option<Instant>,
 }
 
 impl Halt {
@@ -87,6 +103,8 @@ impl Halt {
         Self {
             cancel: CancelSignal::new(),
             reason: Mutex::new(None),
+            started: Instant::now(),
+            asked: Mutex::default(),
         }
     }
 
@@ -99,6 +117,41 @@ impl Halt {
 
     pub fn reason(&self) -> Option<Outcome> {
         self.reason.lock().ok().and_then(|reason| *reason)
+    }
+
+    /// Runs `ask`, which waits for the user. That time does not count towards the turn's limit.
+    pub fn while_asking<T>(&self, ask: impl FnOnce() -> T) -> T {
+        let since = Instant::now();
+        self.asked().open_since = Some(since);
+        let answer = ask();
+        let mut asked = self.asked();
+        asked.open_since = None;
+        asked.answered += since.elapsed();
+        answer
+    }
+
+    /// Stops the turn once it worked for `limit`.
+    pub async fn stop_after(&self, limit: Duration) {
+        loop {
+            let left = limit.saturating_sub(self.worked());
+            if left.is_zero() {
+                return self.stop(Outcome::Timeout);
+            }
+            // A question opened meanwhile leaves some time over, so the clock is read again after the wait.
+            tokio::time::sleep(left.max(STOP_POLL)).await;
+        }
+    }
+
+    fn worked(&self) -> Duration {
+        let asked = self.asked();
+        let open = asked
+            .open_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        self.started.elapsed().saturating_sub(asked.answered + open)
+    }
+
+    fn asked(&self) -> std::sync::MutexGuard<'_, Asked> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -129,8 +182,6 @@ pub struct Session {
     /// Where commands run, when the sandbox VM is set up.
     vm: Option<sandbox::Vm>,
     pub notices: Notices,
-    /// The app's "Never allow" rules, which hold here too.
-    rules: Vec<PermissionRule>,
     /// Variables commands and servers never inherit: the keys this run read.
     keys: Vec<String>,
     /// Whether `run_command` is mounted: offered, and somewhere to run.
@@ -158,6 +209,25 @@ struct Shelf {
     installed: Vec<InstalledSkill>,
 }
 
+/// The app's skill switches. While they cannot be read every skill is off, so none is on that the user switched off.
+fn skill_switches(data: &Path) -> BTreeMap<String, bool> {
+    let all_off = || BTreeMap::from([(skill_files::EVERY_SKILL.to_owned(), false)]);
+    let raw = match draggy_storage::try_read_value(data, SKILLS_ENABLED_KEY) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return BTreeMap::new(),
+        Err(_) => return all_off(),
+    };
+    serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&raw).map_or_else(
+        |_| all_off(),
+        |saved| {
+            let switches = saved.into_iter();
+            switches
+                .filter_map(|(id, value)| value.as_bool().map(|on| (id, on)))
+                .collect()
+        },
+    )
+}
+
 impl Shelf {
     /// The user's skills in the app's data folder and the project's in `.draggy/skills`, with the app's switches.
     fn read(data: Option<&Path>, cwd: &Path) -> Self {
@@ -166,13 +236,7 @@ impl Shelf {
             user: data.map(|data| data.join("skills")),
             project: Some(cwd.to_path_buf()),
         };
-        let overrides: BTreeMap<String, bool> = data
-            .and_then(|data| draggy_storage::read_value(data, SKILLS_ENABLED_KEY))
-            .and_then(|raw| serde_json::from_str::<BTreeMap<String, serde_json::Value>>(&raw).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(id, value)| value.as_bool().map(|on| (id, on)))
-            .collect();
+        let overrides = data.map(skill_switches).unwrap_or_default();
         let installed = Skills::default()
             .list(&roots, &overrides)
             .into_iter()
@@ -349,10 +413,22 @@ impl Notices {
     }
 }
 
+/// Marks a saved reply whose hooks could not be read.
+pub const HOOKS_UNREAD: &str = "hooksUnread";
+
+/// Whether no reply so far could read the hooks. The loop starts a session on its first message only, so the
+/// session-start hooks are still owed then.
+fn owes_session_start(history: &[Message]) -> bool {
+    let mut replies = history.iter().filter(|message| message.role == "assistant");
+    !history.is_empty() && replies.all(|reply| reply.extra.contains_key(HOOKS_UNREAD))
+}
+
 /// One prompt and what the session held when it started: the conversation, the model, the mode and the grants.
 pub struct Turn {
     pub session_id: String,
     pub history: Vec<Message>,
+    /// The notes that stand for the oldest messages, once the session was folded.
+    pub compaction: Option<CompactionState>,
     pub prompt: Message,
     pub model: String,
     pub mode: PermissionMode,
@@ -379,7 +455,7 @@ impl Session {
     ) -> Result<Self, Refused> {
         let connected = connect::connect_default(options)?;
         let cwd = project_folder(cwd).map_err(Refused::Usage)?;
-        let no_proxy = model::is_loopback(&connected.target.connection.base_url);
+        let no_proxy = draggy_web::proxy::is_loopback(&connected.target.connection.base_url);
         let client = model::client(Duration::from_secs(options.timeout_secs), no_proxy)
             .map_err(Refused::Failed)?;
         let notices = Notices::default();
@@ -426,7 +502,6 @@ impl Session {
             None
         };
         let keys = vec!["DRAGGY_API_KEY".to_owned(), connected.key_variable.clone()];
-        let rules = never_allow_rules(&cwd);
         let mut session = Self {
             options: options.clone(),
             connected,
@@ -437,7 +512,6 @@ impl Session {
             runtime,
             vm,
             notices,
-            rules,
             keys,
             commands,
             tasks,
@@ -606,31 +680,26 @@ impl Session {
         } else {
             Vec::new()
         };
-        let request = turn_request(
+        let (hooks, rules) = match guards(&self.cwd) {
+            Ok(Guards { hooks, rules }) => (Ok(HookRunner::new(hooks)), rules),
+            Err(error) => {
+                let error = error.to_string();
+                self.notices.line(&unreadable_notice(&error));
+                (Err(error), Vec::new())
+            }
+        };
+        let mut request = turn_request(
             &self.options,
             &format!("@{}/{}", self.connected.provider, turn.model),
             native_vision,
-            turn.mode,
             &offered,
             skills,
             &self.cwd,
-            &turn.history,
-            &turn.prompt,
-            turn.grants.clone(),
-            self.rules.clone(),
+            turn,
+            rules,
             self.vm.as_ref().map(sandbox::Vm::tools),
         );
-        let mut client = HttpModel {
-            target: self.connected.target.clone(),
-            model: turn.model.clone(),
-            sampling: Sampling {
-                max_tokens: self.options.max_tokens,
-                temperature: self.options.temperature,
-            },
-            client: self.client.clone(),
-            cancel: halt.cancel.clone(),
-            sink: Rc::clone(&sink),
-        };
+        let mut client = self.model_client(&turn.model, halt, Rc::clone(&sink));
         let named = |wanted: fn(&ToolSpec) -> bool| {
             offered
                 .iter()
@@ -645,8 +714,9 @@ impl Session {
         } else {
             "on this computer"
         };
-        let hooks = Hooks {
-            runner: HookRunner::new(hook_set(&self.cwd)),
+        let hooks_unread = hooks.is_err();
+        let mut hooks = Hooks {
+            runner: hooks,
             runtime: self.runtime.clone(),
             session_id: turn.session_id.clone(),
             cwd: self.cwd.clone(),
@@ -655,6 +725,14 @@ impl Session {
             cancel: halt.cancel.clone(),
             notices: self.notices.clone(),
         };
+        let start_context = if !hooks_unread && owes_session_start(&turn.history) {
+            hooks.start_session()
+        } else {
+            None
+        };
+        if let Some(prompt) = request.messages.last_mut() {
+            prompt.start_context.clone_from(&start_context);
+        }
         let mut host = Host::new(
             Rc::clone(&sink),
             asker,
@@ -666,7 +744,8 @@ impl Session {
         let mut observer = Observer {
             sink: Rc::clone(&sink),
             failed,
-            start_context: None,
+            start_context,
+            so_far: SoFar::default(),
         };
         let mut skills = FsSkillReader(self.skills.source());
         let clock = Elapsed(Instant::now());
@@ -689,7 +768,30 @@ impl Session {
         );
         Summary {
             start_context: observer.start_context,
-            ..summarize(result, halt, &sink)
+            hooks_unread,
+            ..summarize(
+                result,
+                observer.so_far,
+                client.refusal.take().as_ref(),
+                halt,
+                &sink,
+            )
+        }
+    }
+
+    /// The session's provider, asked as `model` and reporting to `sink`.
+    fn model_client(&self, model: &str, halt: &Halt, sink: Rc<Sink>) -> HttpModel {
+        HttpModel {
+            target: self.connected.target.clone(),
+            model: model.to_owned(),
+            sampling: Sampling {
+                max_tokens: self.options.max_tokens,
+                temperature: self.options.temperature,
+            },
+            client: self.client.clone(),
+            cancel: halt.cancel.clone(),
+            sink,
+            refusal: Refusal::default(),
         }
     }
 }
@@ -716,21 +818,10 @@ fn command_place(in_vm: bool, macos: bool) -> CommandSandbox {
 }
 
 /// The "Never allow" rules saved in the app that hold outside any project, with a relative path read from `cwd`.
-/// Missing or unreadable settings give none.
-fn never_allow_rules(cwd: &Path) -> Vec<PermissionRule> {
-    let Ok(data) = draggy_tools::app_data::data_dir(std::env::var_os("APPDATA")) else {
-        return Vec::new();
-    };
-    let Some(settings) = draggy_storage::read_value(&data, "draggy_settings") else {
-        return Vec::new();
-    };
-    rules_from_settings(&settings, cwd)
-}
-
-fn rules_from_settings(settings: &str, cwd: &Path) -> Vec<PermissionRule> {
-    let rules = serde_json::from_str::<serde_json::Value>(settings)
-        .ok()
-        .and_then(|value| value.get("permissionRules").cloned())
+pub fn rules_from_settings(settings: &serde_json::Value, cwd: &Path) -> Vec<PermissionRule> {
+    let rules = settings
+        .get("permissionRules")
+        .cloned()
         .and_then(|value| serde_json::from_value::<Vec<serde_json::Value>>(value).ok())
         .unwrap_or_default();
     rules
@@ -803,13 +894,10 @@ fn turn_request(
     options: &Options,
     model: &str,
     native_vision: bool,
-    mode: PermissionMode,
     offered: &[ToolSpec],
     skills: Vec<InstalledSkill>,
     cwd: &Path,
-    history: &[Message],
-    prompt: &Message,
-    grants: Vec<Grant>,
+    turn: &Turn,
     rules: Vec<PermissionRule>,
     vm_tools: Option<&[String]>,
 ) -> TurnRequest {
@@ -824,6 +912,7 @@ fn turn_request(
     let (date, now) = utc_now();
     TurnRequest {
         auto_memory: None,
+        project_files: None,
         resume_research_prompt: None,
         no_limits: false,
         profile: ModelProfile {
@@ -833,12 +922,13 @@ fn turn_request(
             } else {
                 ToolAccess::Native
             },
-            probed: true,
-            has_thinking: false,
+            can_think: None,
+            efforts: None,
             thinking_allowed: true,
             // Known text-only catalog models degrade cleanly; unknown/local models let images through.
             native_vision,
             prompt_profile: PromptProfile::Full,
+            scene_example: false,
             loop_limit: options.max_turns,
             max_context: None,
             fixed_context: None,
@@ -847,7 +937,7 @@ fn turn_request(
         },
         workspace_id: WORKSPACE.to_owned(),
         settings: PromptSettings {
-            effort: Effort::Medium,
+            effort: Effort::Auto,
             allow_max_in_chat: false,
             web_mode: if offered.iter().any(|spec| spec.name() == "search_web") {
                 WebMode::On
@@ -855,6 +945,7 @@ fn turn_request(
                 WebMode::Off
             },
             custom_instructions: instructions,
+            project_instructions: None,
         },
         environment: PromptEnvironment {
             has_folder: true,
@@ -867,6 +958,7 @@ fn turn_request(
             sandbox_network: in_vm && options.network,
             sandbox_tools: vm_tools.map(<[String]>::to_vec).unwrap_or_default(),
             browser_absence: None,
+            drawing_scripts: false,
         },
         tools: offered.iter().map(|spec| spec.definition.clone()).collect(),
         prompt_tools: Vec::new(),
@@ -874,13 +966,16 @@ fn turn_request(
         skills,
         date,
         now,
-        messages: history.iter().chain([prompt]).cloned().collect(),
+        messages: model_history(&turn.history)
+            .into_iter()
+            .chain([turn.prompt.clone()])
+            .collect(),
         is_continuation: false,
         seed: None,
-        compaction: None,
+        compaction: turn.compaction.clone(),
         permission: Some(Permission {
-            mode,
-            grants,
+            mode: turn.mode,
+            grants: turn.grants.clone(),
             rules,
             host_commands: !in_vm,
             rater: None,
@@ -934,20 +1029,39 @@ fn utc_now() -> (String, String) {
     )
 }
 
-/// How the turn ended, with its answer or its error.
-fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -> Summary {
+/// How the turn ended, with its answer, or with its error and what it got done before that.
+fn summarize(
+    result: Result<AgentResult, TurnError>,
+    so_far: SoFar,
+    refusal: Option<&ProviderError>,
+    halt: &Halt,
+    sink: &Sink,
+) -> Summary {
     // A closed stdout stops the turn too, and that is a failure rather than a cancel.
     let stopped = halt
         .reason()
         .or_else(|| sink.is_broken().then_some(Outcome::Failed));
-    let (stop_reason, text, error, steps, tool_results) = match result {
-        Err(error) => (
-            stopped.unwrap_or(Outcome::Failed),
-            String::new(),
-            Some(error.to_string()),
-            Vec::new(),
-            Vec::new(),
-        ),
+    match result {
+        Err(error) => {
+            let error = error.to_string();
+            let stop_reason = stopped.unwrap_or(Outcome::Failed);
+            let too_long = refusal.is_some_and(|error| error.kind == ErrorKind::ContextTooLong);
+            Summary {
+                text: so_far.text,
+                error_kind: if too_long {
+                    TurnErrorKind::Context
+                } else {
+                    classify_turn_error(&error)
+                },
+                prompt_refused: refusal
+                    .filter(|error| so_far.tool_results.is_empty() && refuses_request(error))
+                    .map(|error| error.kind),
+                error: (stop_reason == Outcome::Failed).then_some(error),
+                steps: so_far.steps,
+                tool_results: so_far.tool_results,
+                ..Summary::of(stop_reason)
+            }
+        }
         Ok(result) => {
             let outcome = if result.aborted {
                 stopped.unwrap_or(Outcome::Cancelled)
@@ -958,22 +1072,14 @@ fn summarize(result: Result<AgentResult, TurnError>, halt: &Halt, sink: &Sink) -
             } else {
                 Outcome::Done
             };
-            (
-                outcome,
-                result.text_content,
-                None,
-                result.steps,
-                result.tool_results,
-            )
+            Summary {
+                text: result.text_content,
+                steps: result.steps,
+                tool_results: result.tool_results,
+                metrics: result.metrics,
+                ..Summary::of(outcome)
+            }
         }
-    };
-    Summary {
-        stop_reason,
-        text,
-        error: error.filter(|_| stop_reason == Outcome::Failed),
-        start_context: None,
-        steps,
-        tool_results,
     }
 }
 

@@ -44,6 +44,23 @@ describe("the notice about the saved keys", () => {
     stop();
   });
 
+  it("goes away when the keys were opened for something else", async () => {
+    const keyring = install({ ...FINE, locked: "locked" });
+    let opened = () => {};
+    Object.assign(keyring, { onOpened: (callback: () => void) => ((opened = callback), () => {}) });
+    const listed = vi.fn();
+    const stop = onProvidersChange(listed);
+    render(<KeyringNotice t={en} />);
+    await screen.findByRole("status");
+
+    keyring.status.mockResolvedValue(FINE);
+    opened();
+
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(listed).toHaveBeenCalled();
+    stop();
+  });
+
   it("stays when the user did not unlock it", async () => {
     const locked: KeyringStatus = { ...FINE, locked: "locked" };
     install(locked, locked);

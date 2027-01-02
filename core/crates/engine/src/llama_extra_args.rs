@@ -122,7 +122,8 @@ pub fn sanitize(line: &str) -> Sanitized {
     for token in tokens {
         if skip_value {
             skip_value = false;
-            if !token.starts_with('-') {
+            // A number is a value even below zero, as in `-ngl -1`.
+            if !token.starts_with('-') || token.parse::<i64>().is_ok() {
                 continue;
             }
         }
@@ -223,6 +224,13 @@ mod tests {
     fn a_denied_flag_does_not_swallow_the_next_flag() {
         let out = sanitize("--host --no-mmap");
         assert_eq!(out.args, ["--no-mmap"]);
+    }
+
+    #[test]
+    fn a_value_below_zero_goes_with_its_flag() {
+        let out = sanitize("-t -1 -ngl -1 -fa on --threads-batch=-1 -c -2 --seed -1");
+        assert_eq!(out.args, ["-fa", "on", "--seed", "-1"]);
+        assert_eq!(out.dropped, ["-t", "-ngl", "--threads-batch", "-c"]);
     }
 
     #[test]

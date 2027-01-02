@@ -415,6 +415,20 @@ describe("the task manager", () => {
     expect(sessions.get("chat-2")?.messages.filter((m) => m.role === "user")).toHaveLength(1);
   });
 
+  it("takes the instructions of the chat's own project, whatever project is on screen", async () => {
+    const { host, sessions } = createHost("on-screen");
+    host.getProjectInstructions = (workspaceId) => ({ "on-screen": "Of the one on screen", thesis: "Of the thesis" })[workspaceId];
+    const manager = createTaskManager(host);
+    manager.setChatContext("routine", { workspaceId: "thesis", unattended: true });
+    manager.setChatContext("plain", { workspaceId: "default", unattended: true });
+    sessions.set("here", { ...seed(sessions, "here"), workspaceId: "on-screen" });
+    for (const id of ["routine", "plain", "here"]) manager.send(id, "hello");
+
+    await vi.waitFor(() => expect(pending).toHaveLength(3));
+    const told = Object.fromEntries(pending.map(({ request }) => [request.chatId, request.settings.projectInstructions]));
+    expect(told).toEqual({ routine: "Of the thesis", plain: undefined, here: "Of the one on screen" });
+  });
+
   it("does not bring back a deleted chat to send its queued message", async () => {
     const { sessions, host } = createHost();
     const manager = createTaskManager({ ...host, oneTurnAtATime: true });

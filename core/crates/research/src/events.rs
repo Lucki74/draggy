@@ -3,6 +3,7 @@
 
 use draggy_storage::ResearchEventRow;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::ResearchError;
 use crate::citations::ReportCheck;
@@ -133,8 +134,13 @@ impl ResearchEvent {
 pub struct StoredEvent {
     pub seq: i64,
     pub ts_ms: i64,
+    /// How long the run had been open. Kept in the payload; ledgers from before it was counted have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_ms: Option<i64>,
     pub event: ResearchEvent,
 }
+
+const OPEN_MS: &str = "openMs";
 
 fn corrupt(run_id: &str, seq: i64, reason: impl Into<String>) -> ResearchError {
     ResearchError::CorruptLedger {
@@ -145,10 +151,21 @@ fn corrupt(run_id: &str, seq: i64, reason: impl Into<String>) -> ResearchError {
 }
 
 impl StoredEvent {
+    /// The ledger's payload column. Versions that do not know the open time skip it.
+    pub fn payload_json(&self) -> Result<String, serde_json::Error> {
+        let mut payload = serde_json::to_value(&self.event)?;
+        if let Some(open_ms) = self.open_ms {
+            payload[OPEN_MS] = open_ms.into();
+        }
+        Ok(payload.to_string())
+    }
+
     /// Reads a ledger row back. A payload whose tag disagrees with the row's kind is damage, not a new event.
     pub fn from_row(row: &ResearchEventRow) -> Result<StoredEvent, ResearchError> {
-        let event: ResearchEvent = serde_json::from_str(&row.payload_json)
-            .map_err(|error| corrupt(&row.run_id, row.seq, error.to_string()))?;
+        let damaged = |error: serde_json::Error| corrupt(&row.run_id, row.seq, error.to_string());
+        let payload: Value = serde_json::from_str(&row.payload_json).map_err(damaged)?;
+        let open_ms = payload.get(OPEN_MS).and_then(Value::as_i64);
+        let event: ResearchEvent = serde_json::from_value(payload).map_err(damaged)?;
         if event.kind() != row.kind {
             return Err(corrupt(
                 &row.run_id,
@@ -159,6 +176,7 @@ impl StoredEvent {
         Ok(StoredEvent {
             seq: row.seq,
             ts_ms: row.ts_ms,
+            open_ms,
             event,
         })
     }
@@ -331,6 +349,12 @@ pub fn apply_event(run: &mut ResearchRun, stored: &StoredEvent) -> Result<(), Re
             }
         }
     }
+    run.open_ms = match stored.event {
+        ResearchEvent::PlanApproved { .. } => 0,
+        _ => stored
+            .open_ms
+            .unwrap_or_else(|| run.open_ms.max(stored.ts_ms - run.started_at)),
+    };
     run.last_seq = seq;
     Ok(())
 }

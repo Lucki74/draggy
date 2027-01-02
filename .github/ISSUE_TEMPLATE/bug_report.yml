@@ -95,7 +95,7 @@ body:
       options:
         - Chat
         - Code, Turbo
-        - Code, Accept edits
+        - Code, Smart
         - Code, YOLO
         - Not sure
 

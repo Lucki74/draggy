@@ -10,7 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-ignore = "0.4"
+draggy-tools = { path = "../tools" }
 regex = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 streaming-iterator = "0.1"

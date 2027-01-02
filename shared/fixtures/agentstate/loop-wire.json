@@ -677,7 +677,7 @@
       }
     },
     {
-      "name": "a reply the user stopped is marked as abandoned",
+      "name": "a reply the user stopped keeps its words and says where it was cut off",
       "input": {
         "message": {
           "id": "a1",
@@ -690,7 +690,129 @@
       },
       "expected": {
         "role": "assistant",
-        "content": "I would start by\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]"
+        "content": "I would start by\n\n[The user stopped this reply here. They saw nothing after this point. Do not continue it unless they ask.]"
+      }
+    },
+    {
+      "name": "a reply stopped while the model was still thinking says so",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "steps": [
+            {
+              "id": "t1",
+              "type": "thinking",
+              "content": "Two ways to do it",
+              "isComplete": true
+            }
+          ],
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": true
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "[The user stopped this reply while you were thinking, before you had written any of it. Do not continue it unless they ask.]",
+        "thinking": "Two ways to do it"
+      }
+    },
+    {
+      "name": "a reply stopped before anything came says so",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "steps": [],
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "[The user stopped this reply before you had written any of it. Do not continue it unless they ask.]"
+      }
+    },
+    {
+      "name": "a reply stopped during a call names the call as not finished and keeps the finished one",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "I will run the tests.",
+          "steps": [
+            {
+              "id": "s1",
+              "type": "command",
+              "content": "Ran `cargo build`",
+              "isComplete": true,
+              "stdout": "ok",
+              "tool": "run_command"
+            },
+            {
+              "id": "s2",
+              "type": "command",
+              "content": "Running `cargo test`",
+              "isComplete": true,
+              "unfinished": true,
+              "stdout": "1 pass",
+              "tool": "run_command"
+            },
+            {
+              "id": "s3",
+              "type": "approval",
+              "content": "",
+              "isComplete": true,
+              "unfinished": true,
+              "answer": "no",
+              "approval": {
+                "tool": "write_file",
+                "target": "notes.md"
+              }
+            }
+          ],
+          "toolResults": [
+            "ok"
+          ],
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "I will run the tests.\n\n[The user stopped this reply here. They saw nothing after this point. Not finished when it stopped: run_command (Running `cargo test`); write_file (notes.md). Do not continue it unless they ask.]\n\n[Work done in this reply]\n- Ran `cargo build`. Output: ok Do not run it again unless something has changed.\n\n[Tool results this reply used]\nok"
+      }
+    },
+    {
+      "name": "a long call of a stopped reply is cut between characters",
+      "input": {
+        "message": {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "steps": [
+            {
+              "id": "s1",
+              "type": "command",
+              "tool": "run_command",
+              "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀 and more",
+              "isComplete": true,
+              "unfinished": true
+            }
+          ],
+          "stopped": true
+        },
+        "allowImages": false,
+        "keepThinking": false
+      },
+      "expected": {
+        "role": "assistant",
+        "content": "[The user stopped this reply before you had written any of it. Not finished when it stopped: run_command (xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…). Do not continue it unless they ask.]"
       }
     },
     {
@@ -776,7 +898,7 @@
       },
       "expected": {
         "role": "assistant",
-        "content": "Two files.\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts\n\n3 passed"
+        "content": "Two files.\n\n[The user stopped this reply here. They saw nothing after this point. Do not continue it unless they ask.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts\n\n3 passed"
       }
     },
     {

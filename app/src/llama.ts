@@ -1,5 +1,5 @@
 import type { ContextBreakdown } from "./agent/contextBreakdown";
-import { AUX_CONTEXT, AUX_PREFIX, isAux, isRemote, parseRef, remoteModelInfo } from "./ai/providers";
+import { AUX_CONTEXT, AUX_PREFIX, isAux, isRemote, parseRef, remoteModelInfo, unsettledCapabilities } from "./ai/providers";
 import { safeJsonParse } from "./utils";
 import type { PromptProfile } from "./prompts";
 import { logSwallow, newCorrelationId, swallowed } from "./logger";
@@ -20,10 +20,28 @@ export interface ModelInfo {
   capabilities: string[];
   parameterCount: number | null;
   quantization: string | null;
+  /** What the weights call their design, such as "qwen3". Only for a model the built-in engine runs. */
+  architecture?: string;
   /** A provider's model only; the built-in engine always gets the compact prompt. */
   promptProfile?: PromptProfile;
+  /** A provider's model that is shown a whole 3D scene even in the full prompt. */
+  sceneExample?: boolean;
   /** A provider's model that runs on someone else's servers, and is billed or counted there. */
   cloud?: boolean;
+  /** Capabilities nobody has settled yet: tried as if the model had them, and never shown as missing. */
+  unknown?: string[];
+  /** The thinking levels the model takes, in its endpoint's own names, where they are known. */
+  efforts?: string[] | null;
+  /** The level the endpoint runs at when none is asked for. Shown, never sent. */
+  defaultEffort?: string | null;
+  /** With tools it answers without thinking on Auto, since its endpoint was seen to refuse the two together. */
+  toolsStopAuto?: boolean;
+  /** It was seen thinking without being asked to, so on Auto it thinks. */
+  thinksUnasked?: boolean;
+  /** When its server last refused tools and answered without them, in the last day. */
+  toolsRefusedAt?: number;
+  /** Its provider takes tools from it only with thinking off. */
+  toolsStopThinking?: boolean;
   /** Capabilities the user turned on for a model detected without them; also listed in `capabilities`. */
   forced?: ForcedCapability[];
 }
@@ -155,6 +173,7 @@ async function fetchModelInfo(model: string): Promise<ModelInfo | null> {
       capabilities: entry.capabilities ?? ["tools", "completion"],
       parameterCount: null,
       quantization: entry.fileType !== null && entry.fileType !== undefined ? String(entry.fileType) : null,
+      ...(entry.architecture ? { architecture: entry.architecture } : {}),
     };
   } catch (error) {
     logSwallow("app", error, "describing a model failed: it shows without its details");
@@ -196,30 +215,63 @@ export type ForcedCapability = "tools" | "thinking";
 /** Kept apart from the detected record, so turning one off brings back what was detected. */
 const FORCED_KEY = "forcedCapabilities";
 
-let forcedRecord: Promise<Record<string, ForcedCapability[]>> | null = null;
+type ForcedRecord = Record<string, ForcedCapability[]>;
 
-function forcedCapabilities(): Promise<Record<string, ForcedCapability[]>> {
-  forcedRecord ??= (async () => {
-    const get = typeof window === "undefined" ? undefined : window.draggy?.db?.get;
-    if (typeof get !== "function") return {};
-    const stored = await get(FORCED_KEY).catch(swallowed("app", "the models keep what was detected"));
-    return (stored?.value ? safeJsonParse<Record<string, ForcedCapability[]>>(stored.value) : null) ?? {};
-  })();
+/** The saved choices, or null until a read of them worked. */
+let forcedRecord: ForcedRecord | null = null;
+let forcedReading: Promise<ForcedRecord | null> | null = null;
+
+/** Choices made while the saved ones could not be read. They apply at once and are saved after a read that works. */
+const forcedWaiting: { model: string; capability: ForcedCapability; on: boolean }[] = [];
+
+function withWaiting(record: ForcedRecord): ForcedRecord {
+  for (const { model, capability, on } of forcedWaiting) {
+    const others = (record[model] ?? []).filter((entry) => entry !== capability);
+    const next = on ? [...others, capability] : others;
+    if (next.length > 0) record[model] = next;
+    else delete record[model];
+  }
+  return record;
+}
+
+/** The saved choices. Null when they could not be read, so nothing is saved over them. */
+async function readForced(): Promise<ForcedRecord | null> {
+  const get = typeof window === "undefined" ? undefined : window.draggy?.db?.get;
+  if (typeof get !== "function") return {};
+  try {
+    const stored = await get(FORCED_KEY);
+    if (stored?.success === false) throw new Error(stored.error);
+    return (stored?.value ? safeJsonParse<ForcedRecord>(stored.value) : null) ?? {};
+  } catch (failure) {
+    logSwallow("app", failure, "read again the next time a model is looked at");
+    return null;
+  }
+}
+
+async function forcedCapabilities(): Promise<ForcedRecord> {
+  if (!forcedRecord) {
+    forcedReading ??= readForced().finally(() => (forcedReading = null));
+    const read = await forcedReading;
+    forcedRecord ??= read;
+  }
+  if (!forcedRecord) return withWaiting({});
+  if (forcedWaiting.length > 0) {
+    withWaiting(forcedRecord);
+    forcedWaiting.length = 0;
+    const set = typeof window === "undefined" ? undefined : window.draggy?.db?.set;
+    if (typeof set === "function") {
+      await set(FORCED_KEY, JSON.stringify(forcedRecord)).catch(swallowed("app", "the choice lasts until the app closes"));
+    }
+  }
   return forcedRecord;
 }
 
 /** Turns a capability on or off for one model, whatever was detected, and tells every open screen. */
 export async function forceCapability(model: string, capability: ForcedCapability, on: boolean) {
-  const record = await forcedCapabilities();
-  const others = (record[model] ?? []).filter((entry) => entry !== capability);
-  const next = on ? [...others, capability] : others;
-  if (next.length > 0) record[model] = next;
-  else delete record[model];
+  forcedWaiting.push({ model, capability, on });
+  const saved = forcedCapabilities();
   for (const listener of modelInfoListeners) listener();
-
-  const set = typeof window === "undefined" ? undefined : window.draggy?.db?.set;
-  if (typeof set !== "function") return;
-  await set(FORCED_KEY, JSON.stringify(record)).catch(swallowed("app", "the choice lasts until the app closes"));
+  await saved;
 }
 
 /** What was turned on by hand for a model that was detected without it. */
@@ -263,7 +315,22 @@ function detectedModelInfo(model: string): Promise<ModelInfo | null> {
     const remote = remoteModelInfo(model).then((found) => {
       if (!found) modelInfoCache.delete(model);
       return found
-        ? { contextLength: found.contextLength, capabilities: found.capabilities, parameterCount: null, quantization: null, promptProfile: found.promptProfile, cloud: found.cloud }
+        ? {
+            contextLength: found.contextLength,
+            capabilities: found.capabilities,
+            unknown: unsettledCapabilities(found),
+            efforts: found.efforts ?? null,
+            defaultEffort: found.defaultEffort ?? null,
+            toolsStopAuto: found.toolsStopAuto,
+            thinksUnasked: found.thinksUnasked,
+            toolsRefusedAt: found.toolsRefusedAt,
+            toolsStopThinking: found.toolsStopThinking,
+            parameterCount: null,
+            quantization: null,
+            promptProfile: found.promptProfile,
+            sceneExample: found.sceneExample,
+            cloud: found.cloud,
+          }
         : null;
     });
     modelInfoCache.set(model, remote);
@@ -345,8 +412,14 @@ export function hasCapability(
   return info?.capabilities.includes(capability) ?? false;
 }
 
+/** Whether a model has a capability: yes, no, or null while nobody knows. Only a no may take something away. */
+export function knownCapability(info: ModelInfo | null, capability: string): boolean | null {
+  if (hasCapability(info, capability)) return true;
+  return info === null || info.unknown?.includes(capability) ? null : false;
+}
+
 export function needsTextModeTools(info: ModelInfo | null): boolean {
-  return info !== null && !hasCapability(info, "tools");
+  return knownCapability(info, "tools") === false;
 }
 
 /** How far a model's window can grow: its own maximum, or the fallback a turn is held to without one.
@@ -535,6 +608,16 @@ export async function listInstalledModels(): Promise<InstalledModel[]> {
     return describeInstalled(await window.draggy?.gguf?.listModels());
   } catch (error) {
     logSwallow("app", error, "listing installed models failed: the list shows empty");
+    return [];
+  }
+}
+
+/** Split models with some of their files missing. They cannot run, so no other list has them. */
+export async function listIncompleteModels(): Promise<InstalledModel[]> {
+  try {
+    return describeInstalled(await window.draggy?.gguf?.listIncompleteModels?.());
+  } catch (error) {
+    logSwallow("app", error, "listing incomplete models failed: none are shown");
     return [];
   }
 }
@@ -752,7 +835,9 @@ interface DownloadPart {
 }
 
 /** Downloads a GGUF model from Hugging Face or direct URL and tracks progress until complete. A model
- * split into parts is fetched part by part and reported as one download. */
+ * split into parts is fetched part by part and reported as one download. Its parts are held aside and
+ * installed together, so after a failure the next try goes on from them and an installed copy still works.
+ * Only an abort, which is the user's own Cancel, removes them. */
 export async function pullModel(
   reference: string,
   onProgress: (progress: PullProgress) => void,
@@ -780,6 +865,8 @@ export async function pullModel(
   let finishedParts = 0;
   let current = parts[0];
   let firstSample: { at: number; completed: number } | null = null;
+  /** Whether bytes of the current part came in. A part finished in an earlier try is done at once. */
+  let moving = false;
 
   const unsubscribe = window.draggy.gguf.onProgress((progress) => {
     // Downloads run side by side on one channel, and the engine setup reports here too.
@@ -795,6 +882,7 @@ export async function pullModel(
       return;
     }
 
+    if (progress.phase === "downloading") moving = true;
     if (progress.total > 0) sizes[finishedParts] = progress.total;
     const known = sizes.filter((size) => size > 0);
     const average = known.length ? known.reduce((sum, size) => sum + size, 0) / known.length : 0;
@@ -804,13 +892,13 @@ export async function pullModel(
 
     // Speed counts only what this session moved: bytes a resumed download already had are not progress.
     const now = Date.now();
-    if (!firstSample && progress.completed > 0) firstSample = { at: now, completed };
+    if (!firstSample && moving && progress.completed > 0) firstSample = { at: now, completed };
     const elapsedSeconds = firstSample ? (now - firstSample.at) / 1000 : 0;
     const speed = firstSample && elapsedSeconds > 0.5 ? (completed - firstSample.completed) / elapsedSeconds : 0;
 
     onProgress({
       // Only the last part finishing finishes the model.
-      phase: progress.phase === "done" && finishedParts < parts.length - 1 ? "downloading" : progress.phase,
+      phase: progress.phase === "done" && finishedParts < parts.length - 1 ? (moving ? "downloading" : "preparing") : progress.phase,
       completed,
       total: totalBytes,
       percent: totalBytes > 0 ? Number(Math.min(100, (completed / totalBytes) * 100).toFixed(1)) : 0,
@@ -822,19 +910,18 @@ export async function pullModel(
     for (const [index, part] of parts.entries()) {
       current = part;
       finishedParts = index;
-      const download = window.draggy.gguf.downloadModel({ url: part.url, filename: part.filename, cid: newCorrelationId() });
+      moving = false;
+      const download = window.draggy.gguf.downloadModel({
+        url: part.url,
+        filename: part.filename,
+        ...(combined ? { hold: true } : {}),
+        cid: newCorrelationId(),
+      });
       const result = signal
         ? await Promise.race([
             download,
             new Promise<never>((_, reject) => {
-              signal.addEventListener(
-                "abort",
-                () => {
-                  window.draggy?.gguf?.cancelDownload?.(part.filename)?.catch(swallowed("app", "the main process already logged this call"));
-                  reject(new DOMException("Aborted", "AbortError"));
-                },
-                { once: true },
-              );
+              signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
             }),
           ])
         : await download;
@@ -842,9 +929,15 @@ export async function pullModel(
       if (result?.cancelled) throw new DOMException("Aborted", "AbortError");
       if (!result?.success) throw new Error(uiFill("modelPartDownloadFailed", { part: part.filename }));
     }
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (combined) await window.draggy.gguf.installModel(parts.map((part) => part.filename));
   } catch (error) {
-    // Parts already on disk are useless without the rest, and would show up as a model that cannot load.
-    if (parts.length > 1) await window.draggy?.gguf?.deleteModel?.(parts[0].filename)?.catch(swallowed("app", "the main process already logged this call"));
+    // Clears what was downloaded, also by an earlier try; an installed copy stays.
+    if (signal?.aborted) {
+      for (const part of parts) {
+        window.draggy?.gguf?.cancelDownload?.(part.filename)?.catch(swallowed("app", "the main process already logged this call"));
+      }
+    }
     throw error;
   } finally {
     unsubscribe?.();

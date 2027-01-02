@@ -1,6 +1,6 @@
 import type { Workspace } from "../../types";
 
-/** A machine with everything a settings page can show: a sandbox, a risk model, trusted sites. */
+/** A machine with everything a settings page can show: a sandbox and a risk model. */
 
 export const PROJECT: Workspace = {
   id: "weather",
@@ -38,7 +38,6 @@ export function fillSettingsWorld() {
   part("metrics", { summary: answer({ success: false }), onChanged: () => () => {} });
   part("lsp", { servers: answer([]), settings: answer({ warnings: true }) });
   part("risk", { status: answer({ supported: true, installed: true, model: "risk", size: 1 }) });
-  part("browserAgent", { trustedSites: answer(["https://example.com"]) });
   part("browserDriver", { status: answer({ state: "missing", bytes: 1 }), onStatus: () => () => {}, onProgress: () => () => {} });
   part("remote", {
     status: answer({ relay: "", defaultRelay: "wss://relay", enabled: false, running: false, connected: false, error: "", pairing: null, devices: [] }),

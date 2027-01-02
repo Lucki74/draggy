@@ -11,6 +11,10 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # typescript-eslint does not support a newer one yet, so npm ci fails.
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
   - package-ecosystem: github-actions
     directory: /
     labels: [dependencies, ci]
@@ -35,3 +39,7 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # Tauri, wry and webview2-com pass types of windows 0.62 to our code, so this has to move with them.
+      - dependency-name: windows
+        versions: [">=0.63.0"]

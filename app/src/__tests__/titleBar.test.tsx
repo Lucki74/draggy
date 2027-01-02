@@ -6,9 +6,20 @@ import { translations } from "../translations";
 
 const t = (key: string) => translations.en[key] || key;
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("TitleBar", () => {
+  it("is a 40px bar with a line below and no chat title where the page draws the caption buttons", () => {
+    render(<TitleBar t={t} sidebarOpen={true} onToggleSidebar={() => {}} title="Harbour tides" />);
+    const classes = screen.getByRole("banner").className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["h-10", "border-b", "ps-3", "pe-[140px]"]));
+    expect(screen.queryByText("Harbour tides")).toBeNull();
+    expect(document.querySelector("[data-region=sidebar-top]")).toBeNull();
+  });
+
   it("renders the sidebar button and no update indicator without an update", () => {
     render(<TitleBar t={t} sidebarOpen={true} onToggleSidebar={() => {}} />);
 
@@ -62,25 +73,28 @@ describe("TitleBar", () => {
     expect(onOpenDiff).toHaveBeenCalledTimes(1);
   });
 
-  it("opens Views menu and allows changing view mode", () => {
-    const onChangeViewMode = vi.fn();
-    render(
-      <TitleBar
-        t={t}
-        viewMode="normal"
-        onChangeViewMode={onChangeViewMode}
-        sidebarOpen={true}
-        onToggleSidebar={() => {}}
-      />,
-    );
+  it("opens and closes the right sidebar with one button, and has no menu", () => {
+    const onToggleDock = vi.fn();
+    const bar = (dockOpen: boolean) => <TitleBar t={t} sidebarOpen onToggleSidebar={() => {}} dockOpen={dockOpen} onToggleDock={onToggleDock} />;
+    const { rerender } = render(bar(false));
+    const showButton = screen.getByRole("button", { name: "Show right sidebar (Ctrl+J)" });
+    expect(showButton.getAttribute("title")).toBe("Show right sidebar (Ctrl+J)");
+    fireEvent.click(showButton);
+    rerender(bar(true));
+    const hideButton = screen.getByRole("button", { name: "Hide right sidebar (Ctrl+J)" });
+    expect(hideButton.getAttribute("title")).toBe("Hide right sidebar (Ctrl+J)");
+    fireEvent.click(hideButton);
 
-    const viewsBtn = screen.getByRole("button", { name: /Views/ });
-    fireEvent.click(viewsBtn);
+    expect(onToggleDock).toHaveBeenCalledTimes(2);
+    expect(document.querySelector("[aria-haspopup]")).toBeNull();
+  });
 
-    const thinkingOption = screen.getByRole("menuitemradio", { name: /thinking/i });
-    fireEvent.click(thinkingOption);
+  it("shows the Mac shortcut symbol in the right sidebar button tip on macOS", () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    render(<TitleBar t={t} sidebarOpen onToggleSidebar={() => {}} dockOpen onToggleDock={() => {}} />);
 
-    expect(onChangeViewMode).toHaveBeenCalledWith("thinking");
+    const button = screen.getByRole("button", { name: "Hide right sidebar (⌘J)" });
+    expect(button.getAttribute("title")).toBe("Hide right sidebar (⌘J)");
   });
 
   it("shows plan progress during a run and opens the plan on click", () => {

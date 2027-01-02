@@ -54,7 +54,7 @@ import { createTaskManager } from "../../agent/taskManager";
 import type { TaskHost } from "../../agent/taskManager";
 import type { AgentRequest, AgentHost, AgentResult, WireMessage } from "../../agent/agentLoop";
 import { estimateChars, toWireMessage } from "../../agent/agentLoop";
-import { describeEdit, describePlan, parsePlan, samePlan } from "../../plan/plan";
+import { describeEdit, describePlan, parsePlan, samePlan, settlePlan } from "../../plan/plan";
 import type { PlanItem } from "../../plan/plan";
 import { isRemote, providerOf, scopeToTarget } from "../../ai/providers";
 import {
@@ -147,7 +147,7 @@ afterEach(() => {
 // agentLoop: the pure helpers of the turn loop. A case is told apart by its input's shape.
 // ---------------------------------------------------------------------------------------------------------------
 
-const PLAN_OPS = ["parsePlan", "samePlan", "describePlan", "describeEdit"];
+const PLAN_OPS = ["parsePlan", "samePlan", "describePlan", "describeEdit", "settlePlan"];
 const ROUTE_OPS = ["isRemote", "providerOf", "scopeToTarget"];
 const SKILL_OPS = [
   "skillInvocation",
@@ -177,6 +177,10 @@ function loopCase(input: Json): unknown {
         return samePlan(items(input.left), items(input.right));
       case "describePlan":
         return describePlan(items(input.text));
+      case "settlePlan": {
+        const plan = (text: unknown) => (typeof text === "string" ? parsePlan(text) : null);
+        return settlePlan(String(input.steps), plan(input.seen), plan(input.live));
+      }
       default:
         return describeEdit(items(input.text) as PlanItem[]);
     }
@@ -271,9 +275,48 @@ function compactionCase(input: Json): unknown {
       return readSummaryReply(input.ok !== false, input.response as string);
     case "requestBody":
       return requestBody(input);
+    case "runCompaction":
+      return foldCase(input);
     default:
       throw new Error(`no compaction op ${String(input.op)}`);
   }
+}
+
+/** What the model does with one summary request: a reply, an HTTP error, a broken connection, or the user's stop. */
+type ScriptedReply = { content?: string; reasoning?: string; status?: number; breaks?: boolean; stops?: boolean };
+
+/** Runs a fold against scripted replies. Requests are told by their size and both ends, since the texts are long. */
+async function foldCase(input: Json): Promise<unknown> {
+  const replies = [...(input.replies as ScriptedReply[])];
+  const requests: { maxTokens: number; chars: number; starts: string; ends: string }[] = [];
+  const stop = new AbortController();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { max_tokens: number; messages: { content: string }[] };
+      const asked = body.messages[1].content;
+      requests.push({ maxTokens: body.max_tokens, chars: asked.length, starts: asked.slice(0, 40), ends: asked.slice(-40) });
+      const reply = replies.shift();
+      if (!reply) throw new Error("no reply is scripted for this request");
+      if (reply.stops) stop.abort();
+      if (reply.stops || reply.breaks) throw new Error("fetch failed");
+      const message = { content: reply.content ?? "", reasoning_content: reply.reasoning ?? "" };
+      return new Response(JSON.stringify({ choices: [{ message }] }), { status: reply.status ?? 200 });
+    }),
+  );
+  const state = await runCompaction({
+    model: "@openai/m",
+    windowTokens: (input.windowTokens ?? null) as number | null,
+    messages: input.messages as Message[],
+    plan: input.plan as CompactionPlan,
+    existing: (input.existing ?? null) as CompactionPyState | null,
+    signal: stop.signal,
+  }).catch(() => null);
+  return {
+    notes: state && { throughIndex: state.throughIndex, summary: state.summary },
+    requests,
+    unused: replies.length,
+  };
 }
 
 type CompactionPyState = { throughIndex: number; summary: string; updatedAt: number };
@@ -548,6 +591,7 @@ function projectSession(session: ChatSession, detail: boolean) {
             stopped: Boolean(message.stopped),
             cut: Boolean(message.cut),
             ...(message.ending ? { ending: message.ending } : {}),
+            ...(message.steps?.some((step) => step.unfinished) ? { unfinished: message.steps.filter((step) => step.unfinished).map((step) => step.id) } : {}),
             ...(message.startContext ? { startContext: message.startContext } : {}),
             interrupted: Boolean(message.interrupted),
             toolResults: message.toolResults ?? null,
@@ -687,6 +731,9 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
           case "steps":
             turn.onSteps(op.steps as SearchStep[]);
             break;
+          case "toolResult":
+            turn.onToolResult!(op.result as string);
+            break;
           case "outOfContext":
             turn.onOutOfContext(op.value as boolean, (op.info ?? undefined) as never);
             break;
@@ -770,14 +817,18 @@ async function taskCase(input: Json, withQueue = false): Promise<unknown> {
         await flush();
         break;
       case "enqueue":
-        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never);
+        manager.enqueue(op.chatId as string, op.content as string, op.attachments as never, op.typedText as string | undefined, op.agent as never);
         await flush();
         break;
       case "editQueued":
-        manager.editQueued(op.chatId as string, queuedId(op), op.content as string);
+        manager.editQueued(op.chatId as string, queuedId(op), op.content as string, op.typedText as string | undefined, op.agent as never);
         break;
       case "removeQueued":
         manager.removeQueued(op.chatId as string, queuedId(op));
+        break;
+      case "restoreQueued":
+        manager.restoreQueued(op.chatId as string, op.items as never);
+        await flush();
         break;
       case "moveQueued":
         manager.moveQueued(op.chatId as string, queuedId(op), op.offset as number);

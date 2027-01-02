@@ -35,6 +35,8 @@ const view = (patch: Partial<ResearchRunView> = {}): ResearchRunView => ({
   ...patch,
 });
 
+const openRun = () => fireEvent.click(screen.getByTestId("step-details-toggle"));
+
 const runStep = (patch: Partial<SearchStep> = {}): SearchStep =>
   ({ id: "r", type: "research_run", content: "", isComplete: false, researchRun: view(), ...patch }) as SearchStep;
 
@@ -48,9 +50,12 @@ describe("ResearchRunCard", () => {
     render(<ResearchRunCard step={runStep()} t={t} />);
     expect(screen.getByText("researchRunLive")).toBeTruthy();
     expect(screen.getByText(/researchDepthStandard · 1:0\d \/ 10:00 · researchRunSourcesOne · researchRunNotes(One)? · researchRunFailed/)).toBeTruthy();
-    // Once in the coverage ticks under the line and once in the question list.
-    expect(screen.getAllByText("Speed")).toHaveLength(2);
-    expect(screen.getAllByText("researchRunNotes")).toHaveLength(2);
+    // The coverage ticks under the line give way to the question list.
+    expect(screen.getAllByText("Speed")).toHaveLength(1);
+    expect(screen.queryByText("Alpha page")).toBeNull();
+    openRun();
+    expect(screen.getAllByText("Speed")).toHaveLength(1);
+    expect(screen.getAllByText("researchRunNotes").length).toBeGreaterThan(0);
     expect(screen.getByText("Alpha page")).toBeTruthy();
     expect(screen.getByText("researchRunSourceList")).toBeTruthy();
     expect(screen.getByText("researchStatusReading")).toBeTruthy();
@@ -62,6 +67,7 @@ describe("ResearchRunCard", () => {
   it("puts a source under the question its note answers", () => {
     const notes = [{ id: "n1", sourceId: "s1", quote: "q", subQuestion: 2 }];
     render(<ResearchRunCard step={runStep({ researchRun: view({ notes }) })} t={t} />);
+    openRun();
     const rows = screen.getAllByText("Cost").map((label) => label.closest("[role=listitem]")!.textContent);
     expect(rows.some((text) => text?.includes("Alpha page"))).toBe(true);
   });
@@ -70,6 +76,7 @@ describe("ResearchRunCard", () => {
     const heard = vi.fn();
     window.addEventListener(FILL_EVENT, (event) => heard((event as CustomEvent<string>).detail));
     render(<ResearchRunCard step={runStep()} t={(key) => (key === "researchRetryPrompt" ? "Retry reading {url}" : key)} />);
+    openRun();
     fireEvent.click(screen.getByRole("button", { name: "researchRetry" }));
     expect(heard).toHaveBeenCalledWith("Retry reading https://blocked.net/c");
   });
@@ -83,6 +90,7 @@ describe("ResearchRunCard", () => {
   it("opens a source through the external-link handler", () => {
     const open = vi.spyOn(window, "open").mockReturnValue(null);
     render(<ResearchRunCard step={runStep()} t={t} />);
+    openRun();
     fireEvent.click(screen.getByText("Alpha page"));
     expect(open).toHaveBeenCalledWith("https://example.com/a", "_blank");
   });
@@ -97,6 +105,7 @@ describe("ResearchRunCard", () => {
     render(<ResearchRunCard step={runStep({ researchRun: view({ contradictions }) })} t={t} />);
     // Counted on the line, and listed with what the notes disagree about inside.
     expect(screen.getByText(/researchRunNotesOne · researchRunFailed · researchContradictionsOne/)).toBeTruthy();
+    openRun();
     expect(screen.getByText("They disagree on speed.")).toBeTruthy();
     expect(screen.getByText("n1 / n2")).toBeTruthy();
   });
@@ -111,12 +120,15 @@ describe("ResearchRunCard", () => {
   it("warns when a finished run kept no sourced notes", () => {
     const ended = { endedAt: Date.now(), gathering: false };
     render(<ResearchRunCard step={runStep({ isComplete: true, researchRun: view({ ...ended, notes: [] }) })} t={t} />);
+    openRun();
     expect(screen.getByText("researchRunNoNotes")).toBeTruthy();
     cleanup();
     render(<ResearchRunCard step={runStep({ isComplete: true, researchRun: view(ended) })} t={t} />);
+    openRun();
     expect(screen.queryByText("researchRunNoNotes")).toBeNull();
     cleanup();
     render(<ResearchRunCard step={runStep({ researchRun: view({ notes: [] }) })} t={t} />);
+    openRun();
     expect(screen.queryByText("researchRunNoNotes")).toBeNull();
   });
 });

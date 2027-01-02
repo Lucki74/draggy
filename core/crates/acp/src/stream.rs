@@ -3,9 +3,11 @@
 use std::cell::Cell;
 use std::io;
 
+use draggy_agent::agent_loop::GenerationMetrics;
 use draggy_agent::resume::SearchStep;
+use draggy_agent::retry::TurnErrorKind;
 use draggy_agent::task_manager::CancelSignal;
-use draggy_providers::types::FinishReason;
+use draggy_providers::types::{ErrorKind, FinishReason};
 use serde_json::Value;
 
 /// How a turn ended.
@@ -25,11 +27,36 @@ pub struct Summary {
     pub stop_reason: Outcome,
     pub text: String,
     pub error: Option<String>,
+    /// What kind of failure that was, as the app sorts them.
+    pub error_kind: TurnErrorKind,
+    /// Why the provider would not take the prompt, when nothing was done with it before that.
+    pub prompt_refused: Option<ErrorKind>,
     /// What the session-start hooks said, kept with the reply so later turns are told it too.
     pub start_context: Option<String>,
+    /// The hooks could not be read, so the session-start hooks have not run.
+    pub hooks_unread: bool,
     /// The work of the turn and what its tools returned, kept for the same reason.
     pub steps: Vec<SearchStep>,
     pub tool_results: Vec<String>,
+    pub metrics: Option<GenerationMetrics>,
+}
+
+impl Summary {
+    /// A turn that ended as `stop_reason` before it did anything.
+    pub fn of(stop_reason: Outcome) -> Self {
+        Self {
+            stop_reason,
+            text: String::new(),
+            error: None,
+            error_kind: TurnErrorKind::Unknown,
+            prompt_refused: None,
+            start_context: None,
+            hooks_unread: false,
+            steps: Vec::new(),
+            tool_results: Vec::new(),
+            metrics: None,
+        }
+    }
 }
 
 /// One thing a turn did. The turn never copies the key into one; tool output and answers pass as written.

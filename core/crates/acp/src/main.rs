@@ -48,7 +48,7 @@ Options:
       --recipe-servers   Also start the recipe's MCP servers, with the variables they name taken from this shell
       --max-tokens <n>   Limit each answer's length
       --temperature <x>  Sampling temperature, 0 to 2
-      --timeout <secs>   Stop each prompt after this long (default: 600)
+      --timeout <secs>   Stop each prompt after this long, open questions not counted (default: 600)
       --setup            Choose the Draggy app or a provider, save its API key, and exit
   -h, --help             Show this help
   -V, --version          Show the version
@@ -352,7 +352,6 @@ fn recipe_mode(mode: draggy_recipe::Mode) -> PermissionMode {
     match mode {
         draggy_recipe::Mode::Plan => PermissionMode::Plan,
         draggy_recipe::Mode::Ask => PermissionMode::Ask,
-        draggy_recipe::Mode::AcceptEdits => PermissionMode::AcceptEdits,
     }
 }
 

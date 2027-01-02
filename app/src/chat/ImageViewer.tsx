@@ -9,6 +9,8 @@ import { createPortal } from "react-dom";
 import { Icon } from "../ui";
 import { clampScale, wheelFactor } from "../ui/imageView";
 import { logSwallow } from "../logger";
+import { NATIVE_CONTROLS } from "../app/windowChrome";
+import { ImageBatchDialog, type ImageRecipe } from "./ImageBatchDialog";
 
 /** A picture at full screen. It grows out of the thumbnail that opened it and shrinks back into it.
  * The wheel zooms toward the cursor from 1% to 800% of the picture's own size, and a drag moves it. */
@@ -34,6 +36,8 @@ export interface ViewerImage {
   host?: string;
   /** Pictures on disk, for Show in folder. */
   path?: string;
+  /** Pictures the local engine drew, to compare variations of them. */
+  recipe?: ImageRecipe;
 }
 
 interface Rect {
@@ -101,7 +105,14 @@ interface ImageViewerProps {
   t: (key: string) => string;
 }
 
-export function ImageViewer({ image, origin, onClose, t }: ImageViewerProps) {
+export function ImageViewer(props: ImageViewerProps) {
+  const [comparing, setComparing] = useState(false);
+  // The dialog replaces the viewer, whose zoom keys would otherwise take what is typed.
+  if (comparing && props.image.recipe) return <ImageBatchDialog recipe={props.image.recipe} onClose={props.onClose} t={props.t} />;
+  return <Viewer {...props} onCompare={() => setComparing(true)} />;
+}
+
+function Viewer({ image, origin, onClose, onCompare, t }: ImageViewerProps & { onCompare: () => void }) {
   const picRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const minRef = useRef<HTMLButtonElement>(null);
@@ -288,7 +299,7 @@ export function ImageViewer({ image, origin, onClose, t }: ImageViewerProps) {
       aria-label={image.title}
     >
       <div className="scrim" onClick={minimize} />
-      <div className="bar">
+      <div className="bar" style={NATIVE_CONTROLS ? { paddingInlineStart: "var(--top-row-buttons, 16px)" } : undefined}>
         <b className="truncate">{image.title}</b>
         {image.host && <span>{image.host}</span>}
         <span className="flex-1" />
@@ -348,6 +359,12 @@ export function ImageViewer({ image, origin, onClose, t }: ImageViewerProps) {
               {t("showInFolder")}
             </button>
           )
+        )}
+        {image.recipe && (
+          <button type="button" onClick={onCompare}>
+            <Icon name="table" size={15} />
+            {t("imageBatchTitle")}
+          </button>
         )}
         <button type="button" ref={minRef} onClick={minimize}>
           <Icon name="arrows-in-simple" size={15} />

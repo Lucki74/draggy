@@ -373,8 +373,8 @@ describe("the preferences step", () => {
     expect(screen.queryByRole("button", { name: "More" })).toBeNull();
     expect(screen.getByRole("switch", { name: en("showMetrics") })).toBeTruthy();
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
-    const thinking = screen.getByRole("radiogroup", { name: en("thinking") });
-    expect(within(thinking).getByRole("radio", { name: en("effortMax") }).getAttribute("aria-checked")).toBe("true");
+    const thinking = screen.getByRole("radiogroup", { name: en("effort") });
+    expect(within(thinking).getByRole("radio", { name: en("effortAuto") }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("queues the speech recognizer and the Supertonic voice behind the model, and no chat model", async () => {
@@ -409,7 +409,7 @@ describe("the preferences step", () => {
 
     for (let step = 0; step < 4; step++) fireEvent.click(screen.getByRole("button", { name: en("onbBack") }));
     await screen.findByRole("heading", { name: en("onbAppearanceTitle") });
-    fireEvent.click(screen.getByRole("button", { name: en("language") }));
+    fireEvent.click(screen.getByRole("combobox", { name: en("language") }));
     fireEvent.click(screen.getByRole("option", { name: "Français" }));
     for (const heading of ["onbSourceTitle", "onbModelTitle", "onbPrefsTitle", "onbReadyTitle"]) {
       await waitFor(() => expect(continueButton(fr).disabled).toBe(false));
@@ -446,6 +446,19 @@ describe("the preferences step", () => {
     finish("NemoChonk-Nano-95B-A7B-Preview-GGUF.gguf");
     // A 12 GB card with 64 GB of RAM holds ERNIE-Image Turbo at Q8.
     await waitFor(() => expect(order).toContain("image unsloth/ERNIE-Image-Turbo-GGUF:Q8_0"));
+  });
+
+  it("offers no image model where the image engine needs a newer macOS, and says which", async () => {
+    const { api } = freshMachine();
+    Object.assign(api, {
+      sd: { status: vi.fn(async () => ({ models: [], needsMacos: 15 })), onProgress: vi.fn(() => () => {}) },
+    });
+    render(<Harness onFinish={() => {}} />);
+    await toPreferences();
+
+    expect(screen.getByText("Making images on this Mac needs macOS 15 or newer. Image models from a provider work.")).toBeTruthy();
+    const box = screen.getByRole("checkbox", { name: en("onbExtraImage") }) as HTMLInputElement;
+    expect(box.disabled || box.getAttribute("aria-disabled") === "true").toBe(true);
   });
 });
 

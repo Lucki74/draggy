@@ -58,8 +58,20 @@ impl Replying {
 }
 
 impl FileChannels for Replying {
+    fn workspace(&self) -> &str {
+        "w1"
+    }
+
     fn read(&self, target: &str) -> Value {
         self.answer(json!({"path": target}))
+    }
+
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value {
+        let mut request = json!({"path": target, "start": start});
+        if let Some(count) = count {
+            request["count"] = json!(count);
+        }
+        self.answer(request)
     }
 
     fn write(&self, target: &str, contents: &str) -> Value {
@@ -81,8 +93,16 @@ impl FileChannels for Replying {
 struct Shared(std::sync::Arc<Replying>);
 
 impl FileChannels for Shared {
+    fn workspace(&self) -> &str {
+        self.0.workspace()
+    }
+
     fn read(&self, target: &str) -> Value {
         self.0.read(target)
+    }
+
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value {
+        self.0.read_lines(target, start, count)
     }
 
     fn write(&self, target: &str, contents: &str) -> Value {
@@ -236,4 +256,33 @@ fn each_file_tool_shows_its_row_running_and_then_done() {
         group.run_outcome(tool, &args, &mut ctx, &Keys);
         assert_eq!(shown, [Some(false), Some(true)], "{tool}");
     }
+}
+
+/// The question about a write or an edit carries what it would change, and the workspace to read the file in.
+#[test]
+fn a_write_and_an_edit_say_what_they_would_change() {
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let dir = tempfile::tempdir().expect("a folder");
+    let group = || {
+        FilesGroup::new(WorkspaceContext::new(
+            dir.path().to_path_buf(),
+            runtime.handle().clone(),
+        ))
+    };
+    let asking = group().with_channels(Box::new(Replying {
+        reply: Value::Null,
+        asked: Mutex::new(Value::Null),
+    }));
+    let write = json!({"path": "notes.txt", "content": "hi"});
+    assert_eq!(
+        asking.file_change("write_file", &write),
+        Some(json!({"workspaceId": "w1", "text": "hi"}))
+    );
+    let edit = json!({"path": "notes.txt", "find": "a", "replace": "b", "expected": 2});
+    assert_eq!(
+        asking.file_change("edit_file", &edit),
+        Some(json!({"workspaceId": "w1", "find": "a", "text": "b", "times": 2.0}))
+    );
+    assert_eq!(asking.file_change("read_file", &write), None);
+    assert_eq!(group().file_change("write_file", &write), None);
 }

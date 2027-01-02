@@ -44,7 +44,7 @@ async function renderRows() {
 }
 
 async function pick(label: string, option: string) {
-  fireEvent.click(screen.getByRole("button", { name: label }));
+  fireEvent.click(screen.getByRole("combobox", { name: label }));
   await act(async () => {
     fireEvent.click(within(screen.getByRole("listbox", { name: label })).getByRole("option", { name: option }));
   });

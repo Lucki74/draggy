@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -60,7 +60,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "abortBeforeStart": true,
         "passes": []
@@ -104,7 +104,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -176,7 +176,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -224,7 +224,7 @@
           "approvals": [],
           "grants": [],
           "spent": {
-            "promptTokens": 1763,
+            "promptTokens": 2360,
             "responseTokens": 2
           }
         },
@@ -253,7 +253,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -376,7 +376,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -465,7 +465,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -586,7 +586,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -699,7 +699,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -795,7 +795,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "isContinuation": true,
@@ -904,7 +904,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": false,
         "passes": [
@@ -929,7 +929,7 @@
               },
               {
                 "role": "assistant",
-                "content": "Two files so\n\n[The user stopped this reply before it finished. It is abandoned: do not complete it or bring it up unless the user asks.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts"
+                "content": "Two files so\n\n[The user stopped this reply here. They saw nothing after this point. Do not continue it unless they ask.]\n\n[Work done in this reply]\n- cargo test. Output: 3 passed Do not run it again unless something has changed.\n\n[Tool results this reply used]\nsrc/a.ts\nsrc/b.ts"
               },
               {
                 "role": "user",
@@ -983,7 +983,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": false,
         "passes": [

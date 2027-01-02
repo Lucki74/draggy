@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
+import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS, type EffortGaugeProps } from "../chat/EffortGauge";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
+import { effortName } from "../settings/pages";
 import { translations } from "../translations";
 import type { EffortLevel } from "../types";
 
@@ -60,11 +61,102 @@ function click(level: EffortLevel) {
 }
 
 describe("the effort gauge", () => {
-  it("lights the cells up to the level, bottom first, and names it", () => {
+  it("lights the cells up to the level, first to last, and names it", () => {
     renderGauge({ value: "medium" });
     expect(lit()).toEqual(["low", "medium"]);
     expect(gauge().getAttribute("aria-valuetext")).toBe("Medium");
-    expect(gauge().getAttribute("aria-orientation")).toBe("vertical");
+    expect(gauge().getAttribute("aria-orientation")).toBe("horizontal");
+  });
+
+  it("gives Max a tone no other level has", () => {
+    renderGauge({ value: "max" });
+    const tones = [...gauge().querySelectorAll<HTMLElement>(".effort-cell")].map((el) => el.dataset.tone);
+    expect(tones).toEqual(["1", "1", "2", "3"]);
+  });
+
+  it("shows Auto with no cell lit, one step under Off, and goes back to it on a click", () => {
+    const { onChange } = renderGauge({ value: "auto" });
+    const auto = screen.getByRole("button", { name: "Auto" });
+    expect(lit()).toEqual([]);
+    expect(auto.getAttribute("aria-pressed")).toBe("true");
+    expect(gauge().getAttribute("aria-valuenow")).toBe("-1");
+
+    fireEvent.keyDown(gauge(), { key: "ArrowUp" });
+    expect(onChange).toHaveBeenLastCalledWith("off");
+    fireEvent.keyDown(gauge(), { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith("auto");
+    click("high");
+    fireEvent.click(auto);
+    expect(onChange).toHaveBeenLastCalledWith("auto");
+  });
+
+  it("says that Auto does not think with tools, by itself once that is found out", () => {
+    const show = (value: EffortLevel, toolsStopAuto: boolean) => (
+      <EffortGauge value={value} sent={value} mode="code" allowMaxInChat toolsStopAuto={toolsStopAuto} onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />
+    );
+    const words = t("effortAutoStopsWithTools");
+    const { rerender } = render(show("auto", false));
+    expect(screen.queryByRole("button", { name: words })).toBeNull();
+
+    rerender(show("auto", true));
+    expect(screen.getByRole("status").textContent).toBe(words);
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: words }));
+    expect(screen.getByRole("status").textContent).toBe(words);
+
+    rerender(show("high", true));
+    expect(screen.queryByText(words)).toBeNull();
+    expect(screen.queryByRole("button", { name: words })).toBeNull();
+  });
+
+  it("keeps the note closed when the model was already known not to think with tools", () => {
+    const show = (toolsStopAuto?: boolean) => (
+      <EffortGauge value="auto" sent="auto" mode="code" allowMaxInChat toolsStopAuto={toolsStopAuto} onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />
+    );
+    const { rerender } = render(show(undefined));
+    rerender(show(true));
+    expect(screen.getByRole("button", { name: t("effortAutoStopsWithTools") })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("glows faintly on Auto when the model is known to think by itself, and lights no level", () => {
+    const glowing = (props: Partial<EffortGaugeProps>) => {
+      cleanup();
+      render(<EffortGauge value="auto" sent="auto" mode="code" allowMaxInChat onChange={vi.fn()} onAllowMax={vi.fn()} t={t} {...props} />);
+      expect(document.querySelectorAll("[data-lit]")).toHaveLength(0);
+      return [...document.querySelectorAll<HTMLElement>("[data-auto]")].map((cell) => cell.dataset.level);
+    };
+    expect(glowing({})).toEqual([]);
+    expect(glowing({ thinksUnasked: true })).toEqual(["low", "medium", "high", "max"]);
+    expect(glowing({ thinksUnasked: true, endpointDefault: "medium" })).toEqual(["low", "medium"]);
+    expect(glowing({ thinksUnasked: true, endpointDefault: "none" })).toEqual([]);
+    expect(glowing({ thinksUnasked: true, toolsStopAuto: true })).toEqual([]);
+    expect(glowing({ thinksUnasked: true, unavailable: "No thinking" })).toEqual([]);
+  });
+
+  it("says at every level but Off that a documented model does not think with tools", () => {
+    const show = (value: EffortLevel) => (
+      <EffortGauge value={value} sent="off" mode="code" allowMaxInChat toolsStopThinking onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />
+    );
+    const words = t("effortStopsWithTools");
+    const { rerender } = render(show("auto"));
+    expect(screen.getByRole("button", { name: words })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    click("high");
+    expect(screen.getByRole("status").textContent).toBe(words);
+    rerender(show("high"));
+    expect(screen.getByRole("button", { name: words })).toBeTruthy();
+    rerender(show("off"));
+    expect(screen.queryByRole("button", { name: words })).toBeNull();
+  });
+
+  it("says which level Auto is, where the endpoint names one", () => {
+    expect(effortName(t, "auto", "high")).toBe("Auto (high)");
+    expect(effortName(t, "auto", "adaptive")).toBe("Auto (adaptive)");
+    expect(effortName(t, "auto", null)).toBe("Auto");
+    expect(effortName(t, "low", "high")).toBe("Low");
   });
 
   it("names the level and its shortcut in the tooltip, with no flyout", () => {
@@ -74,17 +166,15 @@ describe("the effort gauge", () => {
     expect(gauge().getAttribute("title")).toMatch(/Medium/);
   });
 
-  it("names a new level in a chip level with the top lit cell, then takes it away", () => {
+  it("names a new level in a chip beside the gauge, then takes it away", () => {
     renderGauge({ value: "off" });
     expect(screen.queryByTestId("effort-label")).toBeNull();
     click("low");
     const label = screen.getByTestId("effort-label");
     expect(label.textContent).toBe("Low");
-    expect(label.style.bottom).toBe("0.5px");
     act(() => vi.advanceTimersByTime(LABEL_MS - 1));
     click("high");
     expect(label.textContent).toBe("High");
-    expect(label.style.bottom).toBe("18.5px");
     expect(label.dataset.level).toBe("high");
     act(() => vi.advanceTimersByTime(LABEL_MS - 1));
     expect(screen.getByTestId("effort-label")).toBeTruthy();
@@ -151,10 +241,29 @@ describe("the effort gauge", () => {
     expect(onChange).toHaveBeenLastCalledWith("high");
     fireEvent.keyDown(gauge(), { key: "ArrowDown" });
     expect(onChange).toHaveBeenLastCalledWith("medium");
+    fireEvent.keyDown(gauge(), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("high");
+    fireEvent.keyDown(gauge(), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("medium");
     fireEvent.keyDown(gauge(), { key: "Home" });
-    expect(onChange).toHaveBeenLastCalledWith("off");
+    expect(onChange).toHaveBeenLastCalledWith("auto");
     fireEvent.keyDown(gauge(), { key: "End" });
     expect(onChange).toHaveBeenLastCalledWith("max");
+  });
+
+  it("raises the level with the arrow that points the way the cells fill in a right-to-left layout", () => {
+    const { onChange } = renderGauge({ value: "medium" });
+    gauge().style.direction = "rtl";
+    fireEvent.keyDown(gauge(), { key: "ArrowLeft" });
+    expect(onChange).toHaveBeenLastCalledWith("high");
+    fireEvent.keyDown(gauge(), { key: "ArrowRight" });
+    expect(onChange).toHaveBeenLastCalledWith("medium");
+  });
+
+  it("starts the embers at the last lit cell, from the start of the row", () => {
+    renderGauge({ value: "low" });
+    click("high");
+    expect(screen.getByTestId("effort-embers").style.insetInlineStart).toBe("28.5px");
   });
 
   it("takes no input and lights nothing when the model cannot think", () => {
@@ -231,5 +340,16 @@ describe("Ignition", () => {
     render(<ComposerPreview effort="high" />);
     fireEvent.keyDown(window, { key: "E", ctrlKey: true, shiftKey: true });
     expect(screen.getByRole("slider", { name: "Thinking effort" }).classList.contains("is-igniting")).toBe(true);
+  });
+});
+
+describe("a model whose provider takes tools only without thinking", () => {
+  it("shows no level as sent and says why when one is picked", () => {
+    const words = t("effortStopsWithTools");
+    render(<EffortGauge value="medium" sent="off" mode="code" allowMaxInChat toolsStopThinking onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />);
+    expect(gauge().getAttribute("aria-valuetext")).toContain(words);
+    expect(screen.queryByRole("status")).toBeNull();
+    click("high");
+    expect(screen.getByRole("status").textContent).toBe(words);
   });
 });

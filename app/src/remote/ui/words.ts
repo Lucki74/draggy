@@ -3,8 +3,10 @@ import type { ChatStatus } from "../protocol";
 
 const REFUSALS: Record<string, string> = {
   not_read: "remoteChatNotRead",
+  stopped: "remoteChatStopped",
   busy: "remoteErrorBusy",
   starting: "remoteErrorStarting",
+  settings_unread: "settingsUnreadRefusal",
   no_model: "remoteErrorNoModel",
   not_found: "remoteErrorNotFound",
   too_many: "remoteErrorTooMany",

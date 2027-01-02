@@ -16,14 +16,20 @@ pub mod chrome_session;
 pub mod content_rules;
 pub mod dialogs;
 pub mod elements;
+pub mod filter_lists;
 pub mod guard;
 pub mod input_watch;
 pub mod keys;
+#[cfg(target_os = "macos")]
+pub mod load_watch;
 pub mod observe;
 pub mod overlay;
+#[cfg(any(target_os = "macos", test))]
+pub mod page_load;
 pub mod pages;
 pub mod pane;
 pub mod policy;
+pub mod running_steps;
 pub mod safety;
 pub mod scriptlets;
 pub mod session_state;

@@ -30,7 +30,7 @@ Yes, with local servers. Start one, then press Scan under Settings, Providers. D
 
 ## Does it ask before it changes things?
 
-In the default Accept edits mode, ordinary file edits go ahead without asking, but moving and deleting files ask first. Commands that only read run on their own inside a sandbox on Windows, Linux and Apple silicon Macs, and any other command asks first. Ask first also asks before each edit. Turbo goes ahead inside the project folder and asks before anything outside it. YOLO asks for nothing and has no sandbox. Plan only changes nothing. Edits made by the model can be undone; a command cannot, and deleted files go to the recycle bin.
+In the default Smart mode, ordinary file edits go ahead without asking, but moving and deleting files ask first. Commands that only read run on their own inside a sandbox on Windows, Linux and Apple silicon Macs, and any other command asks first unless the risk model, which you download separately, rates it low. Ask first also asks before each edit. Turbo goes ahead inside the project folder and asks before anything outside it. YOLO asks for nothing and has no sandbox. Plan only changes nothing. Edits made by the model can be undone; a command cannot, and deleted files go to the recycle bin.
 
 ## Why does my computer warn me when I open it?
 
@@ -38,7 +38,7 @@ Draggy's builds are not signed with a developer certificate yet, so Windows and 
 
 ## Does it update itself?
 
-Yes. Draggy updates itself on Windows, macOS and Linux from a signed feed. It checks at launch and every six hours. An update found at launch installs in the startup window, unless you pick **Start without updating**. One found later waits in Settings, Updates, and **Update to latest version** appears in the title bar. Nothing downloads until you choose **Install and restart**. Turn off **Auto-update at startup** on that page if you want Draggy to install nothing at launch.
+Yes. Draggy updates itself on Windows, macOS and Linux from a signed feed. It checks at launch and every six hours. An update found at launch installs in the startup window, unless you pick **Start without updating**. One found later waits in Settings, General, under Updates, and **Update to latest version** appears in the title bar. Nothing downloads until you choose **Install and restart**. Turn off **Auto-update at startup** on that page if you want Draggy to install nothing at launch.
 
 ## Which languages does it speak?
 

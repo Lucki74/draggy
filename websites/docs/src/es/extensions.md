@@ -49,3 +49,7 @@ Un teléfono u ordenador vinculado puede usar el Draggy de este ordenador: sus c
 ## Recetas
 
 Una receta agrupa un prompt con sus habilidades, servidores MCP y ajustes en un archivo `.draggy-recipe`. **Importar receta** y **Exportar receta** están en la página Rutinas. Una importación muestra todo lo que añade la receta antes de añadir nada, y la receta se ejecuta después como rutina. `draggy acp --recipe` abre una sesión de editor a partir de una.
+
+## Rutinas
+
+Una rutina es un prompt que se ejecuta según un horario mientras Draggy está abierto. Para las ejecuciones perdidas mientras la app estaba cerrada o el equipo suspendido, cada rutina puede ejecutarse una vez (por defecto), omitirlas o recuperarlas todas, hasta las 10 últimas. **Historial**, en una rutina, muestra sus 20 últimas ejecuciones con el resultado, el comienzo de la respuesta y el coste cuando responde un modelo de pago, y **Reintentar** la vuelve a ejecutar.

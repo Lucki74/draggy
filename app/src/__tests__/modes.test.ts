@@ -40,10 +40,15 @@ describe("modes", () => {
   });
 
   it("lands on the chat workspace, the last project, or the first one", () => {
-    expect(workspaceForMode("chat", all, "beta")).toBe(DEFAULT_WORKSPACE_ID);
-    expect(workspaceForMode("code", all, "beta")).toBe("beta");
-    expect(workspaceForMode("code", all, "removed")).toBe("alpha");
-    expect(workspaceForMode("code", [chats], null)).toBeNull();
+    expect(workspaceForMode("chat", all, "beta", true)).toBe(DEFAULT_WORKSPACE_ID);
+    expect(workspaceForMode("code", all, "beta", true)).toBe("beta");
+    expect(workspaceForMode("code", all, "removed", true)).toBe("alpha");
+    expect(workspaceForMode("code", [chats], null, true)).toBeNull();
+  });
+
+  it("takes the last project at its word only until the projects are listed", () => {
+    expect(workspaceForMode("code", [chats], "beta", false)).toBe("beta");
+    expect(workspaceForMode("code", [chats], "beta", true)).toBeNull();
   });
 
   it("finds where a conversation lives, defaulting to chats", () => {

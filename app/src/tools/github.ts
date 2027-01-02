@@ -3,7 +3,8 @@ import type { ToolAnnotations } from "../agent/permissions";
 import type { ToolContext, ToolSpec } from "./registry";
 
 /** GitHub for the model. The Rust tool group does the work over IPC, so both loops and `draggy acp` read the same
- * results. Opening a pull request or posting a comment leaves the computer and is asked for every time but in YOLO. */
+ * results. Opening a pull request or posting a comment leaves the computer and is asked for every time. YOLO skips the
+ * question only for a repository of the project's own owner that the user may write to. */
 
 const api = () => window.draggy?.github;
 
@@ -16,14 +17,34 @@ const inRepository = (environment: { hasFolder?: boolean; hasGit?: boolean }) =>
 
 const run =
   (name: string) => async (args: Record<string, unknown>, ctx: ToolContext) =>
-    (await api()?.tool(workspaceOf(ctx), name, args)) ??
+    (await api()?.tool(workspaceOf(ctx), name, args, ctx.approvedDestination)) ??
     `TOOL ERROR (${name}): ${NO_BRIDGE}`;
+
+/** The repository a post goes to, which for a fork is the one it was forked from, so the question can name it. */
+const destination =
+  (name: string): ToolSpec["destination"] =>
+  async (args, ctx) => {
+    try {
+      const reply = await api()?.destination(workspaceOf(ctx), name, args);
+      return reply?.target
+        ? { target: reply.target, others: reply.others === true }
+        : { refused: reply?.error ?? `TOOL ERROR (${name}): ${NO_BRIDGE}` };
+    } catch (error) {
+      return { refused: `TOOL ERROR (${name}): ${error instanceof Error ? error.message : String(error)}` };
+    }
+  };
+
+const FORK = {
+  type: "boolean",
+  description:
+    "In a fork, true means the fork itself and not the repository it was forked from. Other projects ignore it.",
+} as const;
 
 const prCreate: ToolSpec = {
   name: "pr_create",
   group: "git",
   description:
-    "Open a pull request on GitHub for this project's repository. The branch must already be pushed. The user is asked before every pull request.",
+    "Open a pull request on GitHub for this project's repository, or for the one it was forked from. The branch must already be pushed. The user is asked before every pull request.",
   parameters: {
     title: { type: "string", description: "The pull request title." },
     body: {
@@ -40,6 +61,7 @@ const prCreate: ToolSpec = {
         "The branch to merge into. Leave out for the repository's default branch.",
     },
     draft: { type: "boolean", description: "Open it as a draft." },
+    fork: FORK,
   },
   required: ["title"],
   usage:
@@ -50,6 +72,7 @@ const prCreate: ToolSpec = {
     outsideSandbox: true,
   } satisfies ToolAnnotations,
   available: inRepository,
+  destination: destination("pr_create"),
   run: run("pr_create"),
 };
 
@@ -57,13 +80,14 @@ const prComment: ToolSpec = {
   name: "pr_comment",
   group: "git",
   description:
-    "Post a comment on a GitHub pull request or issue of this project's repository. The user is asked before every comment.",
+    "Post a comment on a GitHub pull request or issue of this project's repository, or of the one it was forked from. The user is asked before every comment.",
   parameters: {
     number: {
       type: "number",
       description: "The pull request or issue number.",
     },
     body: { type: "string", description: "The comment, in Markdown." },
+    fork: FORK,
   },
   required: ["number", "body"],
   usage:
@@ -74,6 +98,7 @@ const prComment: ToolSpec = {
     outsideSandbox: true,
   } satisfies ToolAnnotations,
   available: inRepository,
+  destination: destination("pr_comment"),
   run: run("pr_comment"),
 };
 
@@ -81,13 +106,14 @@ const prComments: ToolSpec = {
   name: "pr_comments",
   group: "git",
   description:
-    "Read a GitHub pull request of this project's repository: its state, description, comments and review comments. Read-only.",
+    "Read a GitHub pull request of this project's repository, or of the one it was forked from: its state, description, comments, reviews and review comments. Read-only.",
   parameters: {
     number: {
       type: "number",
       description:
         "The pull request number. Leave out for the open pull request of the current branch.",
     },
+    fork: FORK,
   },
   required: [],
   usage: '{"number": 42} → the pull request with its comments and reviews',
@@ -111,6 +137,7 @@ const ciLogs: ToolSpec = {
       description:
         "The pull request number. Leave out for the open pull request of the current branch.",
     },
+    fork: FORK,
   },
   required: [],
   usage: '{"number": 42} → the failing steps of the checks on pull request 42',
@@ -127,8 +154,11 @@ const issueRead: ToolSpec = {
   name: "issue_read",
   group: "git",
   description:
-    "Read a GitHub issue of this project's repository with its comments. Read-only.",
-  parameters: { number: { type: "number", description: "The issue number." } },
+    "Read a GitHub issue of this project's repository, or of the one it was forked from, with its comments. Read-only.",
+  parameters: {
+    number: { type: "number", description: "The issue number." },
+    fork: FORK,
+  },
   required: ["number"],
   usage: '{"number": 12} → the issue with its comments',
   annotations: {

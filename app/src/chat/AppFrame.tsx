@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui";
+import { swallowed } from "../logger";
+import { neverAllowed } from "../agent/neverAllowed";
 import { annotationsFor } from "../tools/registry";
+import { readFrameMessage } from "./drawing/frameMessages";
+import { ProjectRulesContext } from "./projectRulesContext";
 import {
+  MAX_WIDGET_SOURCE,
   MAX_WIDGET_HEIGHT,
   isFromFrame,
   readWidgetRequest,
@@ -21,12 +26,15 @@ interface AppFrameProps {
   ) => Promise<WidgetToolResult>;
 }
 
-/** A widget served from its own origin, with no network and nothing shared with the app. It may
- * only ask to resize and to run read-only tools on its server. */
+/** A widget in a frame that shares nothing with the app or with another widget, and has no network. It may
+ * only ask to resize and to run read-only tools on its server that no rule blocks. */
 export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [source, setSource] = useState<string | null>(null);
   const [height, setHeight] = useState(160);
+  /** Why the widget is not there, or no longer runs, as the key of what the user reads. */
+  const [note, setNote] = useState<{ html: string; key: string }>();
+  const held = useContext(ProjectRulesContext);
 
   // The markup goes to the main process, which hands back an address to load
   // it from. Nothing about the widget is ever put into this document.
@@ -36,16 +44,23 @@ export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
 
     const api = window.draggy?.widgets;
 
-    void api?.stage(html).then((staged) => {
-      if (!staged?.success || !staged.url) return;
-
+    const stage = async () => {
+      if (html.length > MAX_WIDGET_SOURCE) return setNote({ html, key: "widgetTooLarge" });
+      const { buildFramePage } = await import("./framePage");
+      const page = buildFramePage(html);
+      const staged = await api?.stage(page.html, page.nonce);
       if (dropped) {
-        void api.release(staged.token as string);
+        if (staged?.token) void api?.release(staged.token);
         return;
       }
+      if (!staged?.success || !staged.url) return setNote({ html, key: staged?.reason === "too large" ? "widgetTooLarge" : "widgetFailed" });
 
       token = staged.token ?? null;
       setSource(staged.url);
+    };
+    stage().catch((error: unknown) => {
+      swallowed("widgets", "the widget stays out of the chat")(error);
+      if (!dropped) setNote({ html, key: "widgetFailed" });
     });
 
     return () => {
@@ -61,13 +76,18 @@ export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
         serverId,
         async (id, tool, args) => window.draggy?.mcp?.call(id, tool, args),
         annotationsFor,
+        async (name, args) => !held || neverAllowed(name, args, held),
       ),
-    [serverId, onCall],
+    [serverId, onCall, held],
   );
 
   useEffect(() => {
     const listen = async (event: MessageEvent) => {
       if (!isFromFrame(event, frameRef.current)) return;
+      const trouble = readFrameMessage(event.data);
+      // An error of its own is its author's business. What the app stopped is told.
+      if (trouble?.type === "trouble" && trouble.isSlow) return setNote({ html, key: "htmlTooSlow" });
+      if (trouble?.type === "trouble" && trouble.isRefused) return setNote({ html, key: "htmlTrouble" });
 
       const request = readWidgetRequest(event.data);
       if (!request) return;
@@ -84,14 +104,15 @@ export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
         // a widget is not a way for a server to write in the conversation.
         frameRef.current?.contentWindow?.postMessage(
           { type: "toolResult", name: request.name, ...result },
-          event.origin || "*",
+          // The frame has no origin to name. The window it goes to is the one that asked.
+          "*",
         );
       }
     };
 
     window.addEventListener("message", listen);
     return () => window.removeEventListener("message", listen);
-  }, [serverId, call]);
+  }, [serverId, call, html]);
 
   return (
     <div className="mt-2 overflow-hidden rounded-sm border border-rule">
@@ -108,15 +129,14 @@ export default function AppFrame({ serverId, html, t, onCall }: AppFrameProps) {
       {source && (
         <iframe
           ref={frameRef}
-          // allow-same-origin keeps the widget on its widget:// origin, not an opaque one, so it
-          // follows its own policy instead of inheriting ours.
-          sandbox="allow-scripts allow-same-origin"
+          sandbox="allow-scripts"
           src={source}
           title={`${serverId} widget`}
           style={{ height: Math.min(height, MAX_WIDGET_HEIGHT) }}
           className="w-full border-0 bg-surface-base"
         />
       )}
+      {note?.html === html && <p className="m-0 px-3 py-2 text-[0.75rem] text-text-secondary">{t(note.key)}</p>}
     </div>
   );
 }

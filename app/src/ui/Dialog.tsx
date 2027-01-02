@@ -14,15 +14,17 @@ export interface DialogProps {
     width?: number;
     /** False keeps the dialog open on a click on the scrim, such as while it holds unsaved edits. */
     scrimCloses?: boolean;
+    /** What gets the focus once the dialog closes, instead of whatever had it before. */
+    returnTo?: React.RefObject<HTMLElement | null>;
 }
 
 /** Modal layer over a scrim. Focus moves in, Tab stays inside, Escape closes, and focus goes back
  * to whatever had it before the dialog opened. */
-export function Dialog({ open, onClose, title, description, children, actions, closeLabel, width = 440, scrimCloses = true }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, actions, closeLabel, width = 440, scrimCloses = true, returnTo }: DialogProps) {
     const titleId = useId();
     const descId = useId();
     const boxRef = useRef<HTMLDivElement>(null);
-    useModal(open, boxRef, onClose);
+    useModal(open, boxRef, onClose, returnTo);
 
     if (!open) return null;
 

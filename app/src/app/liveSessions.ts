@@ -3,7 +3,7 @@ import type { ChatSession, Message, SearchStep, SubagentStepState } from "../typ
 
 /** What a stream grows between two real changes. Anything else that differs is a change the whole window shows. */
 const GROWING_MESSAGE = new Set(["content", "textContent"]);
-const GROWING_STEP = new Set(["content", "thoughtTime", "liveArgs"]);
+const GROWING_STEP = new Set(["content", "thoughtTime", "liveArgs", "stdout"]);
 
 /** Whether two objects are the same apart from the growing fields; `nested` compares the ones holding steps. */
 function sameApartFrom<T extends object>(before: T, after: T, growing: ReadonlySet<string>, nested: (key: string, a: unknown, b: unknown) => boolean): boolean {

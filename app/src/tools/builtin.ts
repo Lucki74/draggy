@@ -22,6 +22,7 @@ const createFile: ToolSpec = {
     },
   },
   required: ["filename", "content"],
+  mayBeEmpty: ["content"],
   usage:
     '{"filename": "report.docx", "content": "# Title\\n\\nBody"} → writes a file the user can open',
   // Chat makes files for the user; Code writes into the project with write_file instead.

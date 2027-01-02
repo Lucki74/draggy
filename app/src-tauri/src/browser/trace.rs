@@ -195,8 +195,8 @@ pub const EVENTS: [&str; 5] = [
     "Network.loadingFailed",
 ];
 
-/// Feeds the page's console and network events into the trace. The tasks keep the page driver alive,
-/// since its event senders live there. Events before the first trace request are not seen.
+/// Feeds the page's console and network events into the trace until the page is gone. The tasks keep the page driver
+/// alive, since some drivers hold their event senders. Events before the first trace request are not seen.
 pub fn pump<C: Cdp + 'static>(cdp: Arc<C>, trace: Arc<Mutex<Trace>>) {
     for event in EVENTS {
         let mut rx = cdp.subscribe(event);

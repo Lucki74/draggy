@@ -93,7 +93,7 @@ To use the app's models, turn on **Serve an OpenAI-compatible API on this comput
 | `--recipe-servers` | Also start the recipe's MCP servers, with the variables they name taken from this shell | |
 | `--max-tokens <n>` | Limit each answer's length | |
 | `--temperature <x>` | Sampling temperature, 0 to 2 | |
-| `--timeout <secs>` | Stop each prompt after this long | 600 |
+| `--timeout <secs>` | Stop each prompt after this long. The time a permission question waits for your answer does not count | 600 |
 | `--setup` | Choose the Draggy app or a provider, save its API key, and exit | |
 | `-h`, `--help` | Show the help | |
 | `-V`, `--version` | Show the build number | |
@@ -102,7 +102,7 @@ To use the app's models, turn on **Serve an OpenAI-compatible API on this comput
 
 ## Permission modes
 
-The modes match the app's [permissions](doc:permissions), except that `yolo` still uses the sandbox, and the editor can switch between them during a session (`session/set_mode`).
+The modes match the app's [permissions](doc:permissions), with two differences: `yolo` still uses the sandbox, and `accept-edits` takes the place of Smart, because `draggy acp` has no risk model. The editor can switch between them during a session (`session/set_mode`).
 
 - `plan` reads the project and changes nothing.
 - `ask` asks before every edit and every command. This is the default.

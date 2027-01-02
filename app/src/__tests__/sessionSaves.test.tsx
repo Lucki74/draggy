@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { useEffect, useLayoutEffect } from "react";
 import { flushSessionSaves, markSessionsSaved, queueSessionSave } from "../storage";
 import { useSessions } from "../app/useSessions";
@@ -37,6 +37,10 @@ const bridge = vi.hoisted(() => {
       },
       deleteChat: async (id: string) => {
         state.calls.push(`delete ${id}`);
+        return { success: true };
+      },
+      deleteChats: async (ids: string[]) => {
+        state.calls.push(`delete ${ids.join(" and ")}`);
         return { success: true };
       },
       clearChats: async () => {
@@ -76,8 +80,14 @@ const savedIds = () => bridge.saved.map((session) => session.id);
 const lastWords = (session: ChatSession | undefined) => session?.messages.at(-1)?.content;
 const quit = () => Promise.all([...bridge.quitHandlers].map((handler) => handler()));
 
+/** Moves the clock and lets everything it set off finish, React's renders included. */
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
 let releaseHeld = () => {};
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 
 afterEach(async () => {
   cleanup();
@@ -103,7 +113,6 @@ const holdSaves = () => {
 
 describe("flushing the saves still waiting", () => {
   it("writes a queued save straight away, and only once", async () => {
-    vi.useFakeTimers();
     queueSessionSave(chat("q1", "the last reply"));
 
     await flushSessionSaves();
@@ -133,7 +142,6 @@ describe("flushing the saves still waiting", () => {
   });
 
   it("waits for a write that is already on its way", async () => {
-    vi.useFakeTimers();
     let release = () => {};
     bridge.hold = new Promise((resolve) => (release = resolve));
 
@@ -153,7 +161,6 @@ describe("flushing the saves still waiting", () => {
 
 describe("saving while a reply streams", () => {
   it("writes the reply as it grows, not once per chunk", async () => {
-    vi.useFakeTimers();
     let content = "";
     for (let elapsed = 0; elapsed < 5000; elapsed += 100) {
       content += "word ";
@@ -166,7 +173,6 @@ describe("saving while a reply streams", () => {
   });
 
   it("saves a reply that only gains text every half second", async () => {
-    vi.useFakeTimers();
     let content = "";
     for (let elapsed = 0; elapsed < 5000; elapsed += 50) {
       content += "word ";
@@ -178,7 +184,6 @@ describe("saving while a reply streams", () => {
   });
 
   it("waits two seconds when a long reply only gains text, and less once something else changes", async () => {
-    vi.useFakeTimers();
     queueSessionSave(chat("w1", "word ".repeat(14_000)), undefined, true);
     await vi.advanceTimersByTimeAsync(1900);
     expect(bridge.saved).toEqual([]);
@@ -196,7 +201,6 @@ describe("saving while a reply streams", () => {
   });
 
   it("sends a newer version only after the older one has landed", async () => {
-    vi.useFakeTimers();
     const release = holdSaves();
     queueSessionSave(chat("o1", "older"));
     await vi.advanceTimersByTimeAsync(700);
@@ -236,7 +240,8 @@ describe("the conversations hook", () => {
   it("writes the last reply when Draggy is about to quit, without waiting 700 ms", async () => {
     bridge.stored = [chat("h1", "question"), chat("h2", "untouched")];
     const { result } = renderHook(() => useSessions());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(result.current.hydrated).toBe(true);
 
     act(() => result.current.updateSession("h1", reply("h1-r", "the last words")));
     expect(bridge.saved).toEqual([]);
@@ -249,32 +254,37 @@ describe("the conversations hook", () => {
 
   it("writes a new chat without waiting for another change", async () => {
     const { result } = renderHook(() => useSessions());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(result.current.hydrated).toBe(true);
 
     act(() => result.current.addSession(chat("n1", "first words")));
 
-    await waitFor(() => expect(savedIds()).toEqual(["n1"]), { timeout: 2000 });
+    await advance(700);
+    expect(savedIds()).toEqual(["n1"]);
   });
 
   it("saves the second of two updates batched into one render", async () => {
     // React runs a batched updater only at render, which the save used to miss.
     bridge.stored = [chat("b1", "question")];
     const { result } = renderHook(() => useSessions());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(result.current.hydrated).toBe(true);
 
     act(() => {
       result.current.updateSession("b1", reply("b1-a", "first"));
       result.current.updateSession("b1", reply("b1-b", "second"));
     });
 
-    await waitFor(() => expect(bridge.saved.length).toBeGreaterThan(0), { timeout: 2000 });
+    await advance(700);
+    expect(bridge.saved.length).toBeGreaterThan(0);
     expect(lastWords(bridge.saved.at(-1))).toBe("second");
   });
 
   it("keeps an update made before React runs the effects of the last render", async () => {
     bridge.stored = [chat("l1", "question")];
     const { result } = renderHook(() => useTwoLateChunks());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(result.current.hydrated).toBe(true);
 
     act(() => result.current.updateSession("l1", (s) => ({ ...s, isGenerating: true })));
     await act(() => flushSessionSaves());
@@ -286,7 +296,8 @@ describe("the conversations hook", () => {
   it("saves the same message it shows when the update makes an id", async () => {
     bridge.stored = [chat("g1", "question")];
     const { result } = renderHook(() => useSessions());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(result.current.hydrated).toBe(true);
 
     let made = 0;
     act(() => result.current.updateSession("g1", (s) => reply(`g1-${++made}`, "note")(s)));
@@ -299,7 +310,8 @@ describe("the conversations hook", () => {
   it("does not write a chat again at quit once its last edit has landed", async () => {
     bridge.stored = [chat("e1", "question")];
     const { result } = renderHook(() => useSessions());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(result.current.hydrated).toBe(true);
 
     act(() => result.current.updateSession("e1", (s) => ({ ...s, title: "renamed" })));
     await act(() => flushSessionSaves());
@@ -317,14 +329,16 @@ describe("removing a chat while it is being saved", () => {
   const hydrate = async (stored: ChatSession[]) => {
     bridge.stored = stored;
     const hook = renderHook(() => useSessions());
-    await waitFor(() => expect(hook.result.current.hydrated).toBe(true));
+    await advance(0);
+    expect(hook.result.current.hydrated).toBe(true);
     return hook.result;
   };
 
   const saveInFlight = async (result: Awaited<ReturnType<typeof hydrate>>, id: string) => {
     const release = holdSaves();
     act(() => result.current.updateSession(id, (s) => ({ ...s, title: "renamed" })));
-    await waitFor(() => expect(bridge.calls).toEqual([`save ${id}`]), { timeout: 2000 });
+    await advance(700);
+    expect(bridge.calls).toEqual([`save ${id}`]);
     return release;
   };
 
@@ -333,11 +347,12 @@ describe("removing a chat while it is being saved", () => {
     const release = await saveInFlight(result, "x1");
 
     act(() => result.current.deleteSession("x1"));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await advance(20);
     expect(bridge.calls).toEqual(["save x1"]);
 
     release();
-    await waitFor(() => expect(bridge.calls).toEqual(["save x1", "saved x1", "delete x1"]));
+    await advance(0);
+    expect(bridge.calls).toEqual(["save x1", "saved x1", "delete x1"]);
   });
 
   it("waits for that delete when Draggy quits", async () => {
@@ -352,16 +367,33 @@ describe("removing a chat while it is being saved", () => {
     expect(bridge.calls).toEqual(["save x2", "saved x2", "delete x2"]);
   });
 
+  it("deletes one side in one step after its saves have landed, and a later save after that", async () => {
+    const result = await hydrate([project("c1", "gone"), project("c2", "gone"), project("c3", "kept")]);
+    const release = await saveInFlight(result, "c1");
+
+    act(() => result.current.deleteSessionsWhere((s) => s.workspaceId === "gone"));
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["c3"]);
+    act(() => result.current.addSession(project("c2", "gone")));
+    const flushing = flushSessionSaves();
+    await advance(20);
+    expect(bridge.calls).toEqual(["save c1"]);
+
+    release();
+    await flushing;
+    expect(bridge.calls).toEqual(["save c1", "saved c1", "delete c1 and c2", "save c2", "saved c2"]);
+  });
+
   it("clears every chat only after the saves under way have landed", async () => {
     const result = await hydrate([chat("x3", "question")]);
     const release = await saveInFlight(result, "x3");
 
     act(() => result.current.clearSessions());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await advance(20);
     expect(bridge.calls).toEqual(["save x3"]);
 
     release();
-    await waitFor(() => expect(bridge.calls).toEqual(["save x3", "saved x3", "clear"]));
+    await advance(0);
+    expect(bridge.calls).toEqual(["save x3", "saved x3", "clear"]);
   });
 
   it("writes a chat started during the clear after it, so the clear cannot wipe it", async () => {
@@ -419,13 +451,34 @@ describe("removing a chat while it is being saved", () => {
     act(() => {
       forgetting = result.current.forgetWorkspace("proj").then(() => (forgotten = true));
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await advance(20);
     expect(forgotten).toBe(false);
     expect(result.current.sessions.map((s) => s.id)).toEqual(["p2"]);
 
     release();
     await act(() => forgetting);
     expect(bridge.calls).toEqual(["save p1", "saved p1"]);
+  });
+});
+
+describe("a chat that could not be saved", () => {
+  it.each([
+    ["the database refused it", async () => ({ success: false, error: "disk full" })],
+    ["the database could not be reached", () => Promise.reject(new Error("disk full"))],
+  ])("says so with the reason when %s, and is written again at quit", async (_case, answer) => {
+    const db = window.draggy!.db as unknown as { saveChat: (session: ChatSession) => Promise<{ success: boolean; error?: string }> };
+    const save = vi.spyOn(db, "saveChat").mockImplementation(answer);
+    const { result } = renderHook(() => useSessions());
+    await advance(0);
+    act(() => result.current.addSession(chat("f1", "the only copy")));
+    await advance(700);
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result.current.chatStorageProblem).toEqual({ key: "chatNotSaved", values: { reason: "disk full" } });
+
+    save.mockRestore();
+    await act(quit);
+    expect(savedIds()).toEqual(["f1"]);
   });
 });
 
@@ -438,7 +491,8 @@ it("saves the newest text of a reply without drawing the window for every piece 
   const write = (change: Partial<ChatSession>) => act(() => result.current.updateSession("live", (session) => ({ ...session, ...change })));
   const reply = (content: string) => [message("live-r", "assistant", content)];
 
-  await waitFor(() => expect(result.current.hydrated).toBe(true));
+  await advance(0);
+  expect(result.current.hydrated).toBe(true);
   act(() => result.current.addSession({ ...chat("live", ""), messages: reply("One") }));
   write({ isGenerating: true });
   const drawn = draws;

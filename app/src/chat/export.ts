@@ -1,4 +1,5 @@
 import type { ChatSession, Message } from "../types";
+import { localDay } from "../utils";
 
 /** A conversation as Markdown. Pure on purpose: the file writing lives in the main process, and
  * everything worth getting right is decided here. */
@@ -29,7 +30,7 @@ export function pictureMarkdown(message: Message): string[] {
 }
 
 export function exportFilename(session: ChatSession, now = new Date()): string {
-  const stamp = now.toISOString().slice(0, 10);
+  const stamp = localDay(now);
   const title = (session.title || "Conversation")
     .replace(UNSAFE_IN_FILENAME, " ")
     .replace(/\s+/g, " ")
@@ -57,7 +58,7 @@ export function chatToMarkdown(
   const now = options.now ?? new Date();
 
   const lines: string[] = [`# ${session.title || "Conversation"}`, ""];
-  lines.push(`*Exported from Draggy on ${now.toISOString().slice(0, 10)}*`, "");
+  lines.push(`*Exported from Draggy on ${localDay(now)}*`, "");
 
   const spoken = session.messages.filter((message) => message.role !== "system");
 

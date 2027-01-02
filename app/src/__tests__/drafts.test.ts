@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   afterSave,
+  fieldText,
   isCodeFile,
   isDirty,
   isMarkdownFile,
@@ -13,6 +14,7 @@ import {
   readChange,
   samePath,
   takeTheirs,
+  typedInto,
 } from "../canvas/drafts";
 
 
@@ -169,3 +171,43 @@ describe("the header", () => {
   });
 });
 
+describe("typing in a file with other line ends than the field", () => {
+  it.each([
+    ["a letter in a CRLF file", "one\r\ntwo\r\n", "one\ntwos\n", "one\r\ntwos\r\n"],
+    ["a line in a CRLF file", "one\r\ntwo\r\n", "one\nnew\ntwo\n", "one\r\nnew\r\ntwo\r\n"],
+    ["a letter in a mixed file", "a\r\nb\nc\r\nd\n", "a\nbb\nc\nd\n", "a\r\nbb\nc\r\nd\n"],
+    ["a line in a file with mostly CRLF", "a\r\nb\r\nc\nd", "a\nb\nc\nd\ne", "a\r\nb\r\nc\nd\r\ne"],
+    ["a line in a file with mostly LF", "a\r\nb\nc\nd", "a\nnew\nb\nc\nd", "a\r\nnew\nb\nc\nd"],
+    ["a joined line", "a\r\nb\r\nc\n", "ab\nc\n", "ab\r\nc\n"],
+    ["another text for a whole file", "a\r\nb\r\n", "x\ny\nz", "x\r\ny\r\nz"],
+    ["a letter in a file with old Mac line ends", "a\rb\r", "a\nbb\n", "a\rbb\r"],
+    ["a first letter after a byte order mark", "\ufeffa\n", "xa\n", "\ufeffxa\n"],
+    ["another text after a byte order mark", "\ufeffa\n", "b", "\ufeffb"],
+    ["nothing left after a byte order mark", "\ufeffa", "", "\ufeff"],
+  ])("keeps the rest of the file: %s", (_, file, typed, expected) => {
+    expect(typedInto(file, typed)).toBe(expected);
+  });
+
+  it("is back at the file's own text when the typing is taken back", () => {
+    const file = "\ufeffa\r\nb\nc\r\n";
+    const typed = typedInto(file, "a\nbb\nc\n");
+    expect(typedInto(typed, fieldText(file))).toBe(file);
+  });
+
+  it("shows what was typed and touches no other line, whatever the change", () => {
+    let seed = 7;
+    const random = (below: number) => (seed = (seed * 48_271) % 2_147_483_647) % below;
+    const some = (parts: string[], most: number) =>
+      Array.from({ length: random(most + 1) }, () => parts[random(parts.length)]).join("");
+    for (let round = 0; round < 3_000; round += 1) {
+      const head = some(["a", "\r\n", "\n", "\r"], 6) + "h";
+      const cut = some(["a", "b", "\r\n", "\n"], 4);
+      const tail = "t" + some(["a", "\r\n", "\n", "\r"], 6);
+      const typed = fieldText(head) + some(["a", "b", "\n"], 4) + fieldText(tail);
+      const after = typedInto(head + cut + tail, typed);
+      expect(fieldText(after)).toBe(typed);
+      expect(after.startsWith(head)).toBe(true);
+      expect(after.endsWith(tail)).toBe(true);
+    }
+  });
+});

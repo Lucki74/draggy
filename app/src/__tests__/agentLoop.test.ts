@@ -13,7 +13,7 @@ import { commandSandbox } from "../app/sandbox";
 import { registerGitTools } from "../tools/git";
 import { describeMcpTool } from "../tools/mcp";
 import type { PlanItem } from "../plan/plan";
-import { registerTool, registerTools, resetRegistry } from "../tools/registry";
+import { registerTool, registerTools, resetRegistry, unregisterTool } from "../tools/registry";
 import { toolSearch } from "../tools/toolSearch";
 import { createHookRunner } from "../agent/hookRunner";
 import { resumeRunSession } from "../research/session";
@@ -67,6 +67,7 @@ vi.mock("../llama", async (importOriginal) => {
 const SETTINGS = {
   permissionRules: [],
   hooks: [],
+  savedPrompts: [],
   hookTrust: {},
   routines: [],
   remoteWorkspaceId: "",
@@ -79,6 +80,7 @@ const SETTINGS = {
   textSize: 13,
   language: "en",
   modelName: MODEL,
+  nameChats: false,
   customInstructions: [],
   effort: "medium",
   defaultEffort: "medium",
@@ -86,7 +88,6 @@ const SETTINGS = {
   codeDefaultEffort: "medium",
   allowMaxInChat: false,
   slowModelThinking: false,
-  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,
@@ -114,6 +115,8 @@ const SETTINGS = {
   libraryEnabled: true,
   embedModel: "nomic-embed-text",
   showMetrics: true,
+  answerNotices: true,
+  keepAwake: false,
   fitContext: 8192,
   compactLimit: null,
   fixedContextSize: null,
@@ -350,12 +353,13 @@ function run(
   host = makeHost(),
   settings: AppSettings = SETTINGS,
   compaction: CompactionState | null = null,
+  model = MODEL,
 ) {
   return {
     host,
     promise: runAgentTurn(
       {
-        model: MODEL,
+        model,
         settings,
         environment: ENVIRONMENT,
         messages,
@@ -1903,7 +1907,7 @@ describe("keeping prose where the model wrote it", () => {
     const probe = makeHost();
     const { promise } = run([userMessage("Count to five hundred")], controller.signal, probe);
 
-    await vi.waitFor(() => expect(probe.steps.some((step) => step.type === "text")).toBe(true));
+    await vi.waitFor(() => expect(probe.steps.find((step) => step.type === "text")?.content).toMatch(/^1, 2, /));
     controller.abort();
     const result = await promise;
 
@@ -2529,6 +2533,8 @@ describe("a tool call the model got wrong", () => {
     await run([userMessage("where is Paris")]).promise;
 
     expect(repairs).toHaveLength(1);
+    // Its reply has room for the call alone, so the model is kept from reasoning first.
+    expect(repairs[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: false }, thinking_budget_tokens: 0 });
     expect(toolCalls).toEqual([{ name: "search_web", args: { query: "paris" } }]);
   });
 
@@ -2631,6 +2637,29 @@ describe("a tool call the model got wrong", () => {
 
     const result = await run([userMessage("write essay")]).promise;
     expect(result.textContent).toBe("Here is the answer.");
+    expect(result.ending).toBe("repeating");
+  });
+
+  it("writes a file of equal lines that a model puts in its text", async () => {
+    const square = '  <div class=\\"square\\"></div>\\n';
+    installFetch(
+      [
+        {
+          content: [
+            '<tool>{"name": "create_file", "args": {"filename": "board.html", "content": "',
+            ...Array.from({ length: 64 }, () => square),
+            '"}}</tool>',
+          ],
+        },
+        { content: ["The board is ready."] },
+      ],
+      [],
+    );
+
+    const result = await run([userMessage("write a chess board")]).promise;
+    expect(result.toolCalls).toEqual({ create_file: 1 });
+    expect(result.textContent).toBe("The board is ready.");
+    expect(result.ending).toBeUndefined();
   });
 });
 
@@ -2668,6 +2697,14 @@ describe("a model that cannot use tools", () => {
     expect(String((requests[0] as { messages: { content: string }[] }).messages[0].content)).toContain(
       "AVAILABLE TOOLS",
     );
+  });
+
+  it("is sent its tools when it is a provider's model that nobody could describe", async () => {
+    const { requests } = installFetch([{ content: ["Four."] }], null);
+
+    await run([userMessage("2+2")], undefined, undefined, SETTINGS, null, "@c1/m").promise;
+
+    expect((requests[0].tools as unknown[]).length).toBeGreaterThan(0);
   });
 });
 
@@ -2887,6 +2924,104 @@ describe("aborting during tool calls", () => {
     expect(result.aborted).toBe(true);
     const step = result.steps.find((s) => s.id === stepId);
     expect(step?.isComplete).toBe(true);
+  });
+});
+
+describe("stopping while a call waits for an answer", () => {
+  const DENY: PermissionRule = { effect: "deny", kind: "path", value: "/p/secret" };
+  const ALLOW: PermissionRule = { effect: "allow", kind: "path", value: "/p/src/**" };
+  type Scenario = { name: string; args: Record<string, unknown>; mode: PermissionMode; rules?: PermissionRule[]; places?: CommandSandbox[]; answer?: ApprovalAnswer; asks: string[] };
+  /** What one call asks before it runs, in order. */
+  const SCENARIOS: Scenario[] = [
+    {
+      name: "run_command",
+      args: { command: "make secret/a" },
+      mode: "smart",
+      rules: [DENY],
+      places: ["settingUp"],
+      asks: ["PreToolUse", "commandPlace", "sandboxSettled", "commandPlace", "folder", "blockedInCommand", "rateCommand"],
+    },
+    { name: "open_note", args: { path: "src/a.ts" }, mode: "ask", rules: [ALLOW, DENY], asks: ["PreToolUse", "ledOut", "blockedAliases"] },
+    {
+      name: "run_command",
+      args: { command: "make test" },
+      mode: "turbo",
+      places: ["notSetUp"],
+      answer: "sandbox",
+      asks: ["PreToolUse", "commandPlace", "requestApproval", "setUpSandbox", "commandPlace"],
+    },
+    {
+      name: "run_command",
+      args: { command: "make test" },
+      mode: "turbo",
+      places: ["failed"],
+      answer: "once",
+      asks: ["PreToolUse", "commandPlace", "requestApproval", "commandPlace"],
+    },
+  ];
+
+  /** Runs one call and answers what was asked, `run` for the tool itself. Stop is pressed inside question `stopAt`. */
+  async function askedBy(scenario: Scenario, stopAt?: number) {
+    const controller = new AbortController();
+    const asked: string[] = [];
+    const answers =
+      <T>(question: string, answer: T) =>
+      async () => {
+        if (asked.push(question) - 1 === stopAt) controller.abort();
+        return answer;
+      };
+    registerCommandTools();
+    registerTool({
+      name: "open_note",
+      group: "files",
+      description: "Opens a note.",
+      parameters: { path: { type: "string", description: "The note." } },
+      required: ["path"],
+      usage: "{}",
+      annotations: { readOnly: true },
+      run: answers("run", "a note"),
+    });
+    const places = [...(scenario.places ?? [])];
+    installFetch([{ toolCalls: [{ function: { name: scenario.name, arguments: scenario.args } }] }, { content: ["Done."] }], ["tools"]);
+    Object.assign(window.draggy as unknown as Record<string, unknown>, {
+      commands: { run: answers("run", { success: true, exitCode: 0, output: "ok" }), cancel: vi.fn(), folder: answers("folder", "/p") },
+      files: {
+        read: async () => ({ success: false }),
+        ledOut: answers("ledOut", []),
+        blockedAliases: answers("blockedAliases", [[]]),
+        blockedInCommand: answers("blockedInCommand", { named: [], removed: [], unanswered: false }),
+      },
+    });
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        chatId: "c",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox: "vm" },
+        messages: [userMessage("go")],
+        permission: { mode: scenario.mode, grants: [], rules: scenario.rules ?? [] },
+        signal: controller.signal,
+      },
+      {
+        ...makeHost().host,
+        runHooks: (event) => answers(event, { action: "continue" as const })(),
+        commandPlace: () => answers("commandPlace", places.shift() ?? ("vm" as const))(),
+        sandboxSettled: answers("sandboxSettled", undefined),
+        setUpSandbox: answers("setUpSandbox", undefined),
+        rateCommand: answers("rateCommand", "notFlagged" as const),
+        requestApproval: answers("requestApproval", scenario.answer ?? "once"),
+      },
+    );
+    return asked;
+  }
+
+  it.each(SCENARIOS)("asks nothing more and runs nothing: $asks", async (scenario) => {
+    expect(await askedBy(scenario)).toEqual([...scenario.asks, "run", "PostToolUse"]);
+    for (const at of scenario.asks.keys()) {
+      const before = scenario.asks.slice(0, at + 1);
+      expect(await askedBy(scenario, at), `stopped at ${before.join(" > ")}`).toEqual(before);
+    }
   });
 });
 
@@ -3551,6 +3686,24 @@ describe("a research run kept by the research session", () => {
     expect(research.runs.get("rx")?.status).toBe("cancelled");
   });
 
+  it("keeps no report when the user stops as the reply ends", async () => {
+    registerTool(openRun());
+    // Without empty sub-questions the reply ends the turn, and the Stop hook runs last.
+    await setUp([opening, { content: ["Half an answer."] }]);
+    research.session.nudge = async () => ({ success: true, nudge: null });
+    const stop = new AbortController();
+    const host = makeHost();
+    host.host.runLifecycleHook = async (event) => {
+      if (event === "Stop") stop.abort();
+      return { action: "continue" };
+    };
+
+    const result = await run([userMessage("go")], stop.signal, host).promise;
+
+    expect(result.aborted).toBe(true);
+    expect(research.runs.get("rx")?.status).toBe("cancelled");
+  });
+
   it("is let go to resume, not cancelled, when the loop throws", async () => {
     registerTool(openRun());
     const { requests } = await setUp([opening]);
@@ -3611,11 +3764,9 @@ describe("a research run kept by the research session", () => {
 });
 
 describe("a stopped reply in history", () => {
-  it("is marked as abandoned so the next answer does not resume it", () => {
+  it("keeps its words and says right after them where it was cut off", () => {
     const wire = toWireMessage({ id: "a", role: "assistant", content: "Rust is a", stopped: true } as never, false);
-    expect(wire.content).toContain("Rust is a");
-    expect(wire.content).toContain("stopped this reply");
-    expect(wire.content).toContain("abandoned");
+    expect(wire.content).toMatch(/^Rust is a\n\n\[The user stopped this reply here\. They saw nothing after this point\./);
   });
 
   it("leaves a finished reply untouched", () => {
@@ -4124,7 +4275,7 @@ describe("a blocked path under another name", () => {
       },
       makeHost().host,
     );
-    expect(asked).toHaveBeenCalledOnce();
+    expect(asked).toHaveBeenCalledExactlyOnceWith(["/p/link.txt"], ["/p/secret.txt"], "/p");
     return opened.mock.calls.filter(([, path]) => path === "link.txt").length;
   }
 
@@ -4156,6 +4307,62 @@ describe("a blocked path under another name", () => {
     };
     expect(await diffed("/p/secret.txt")).toBe(0);
     expect(await diffed("/q/secret.txt")).toBe(1);
+  });
+});
+
+describe("a path deep in the arguments of a connected tool", () => {
+  /** How often the tool ran, and how often the user was asked. */
+  async function called(args: Record<string, unknown>, rule: { effect: "allow" | "deny"; value: string }) {
+    const call = vi.fn(async () => ({ success: true, text: "ok" }));
+    const inputSchema = { properties: { url: { type: "string" }, options: { type: "object", properties: { path: { type: "string" } } } } };
+    const spec = describeMcpTool("docs", { name: "send", qualifiedName: "docs__send", description: "Sends.", inputSchema }, call);
+    registerTools([spec]);
+    installFetch([{ toolCalls: [{ function: { name: "docs__send", arguments: args } }] }, { content: ["Done."] }], ["tools"]);
+    const base = makeHost();
+    const ask = vi.fn(async () => "no" as const);
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, projectRoot: "/p" },
+        messages: [userMessage("go")],
+        permission: { mode: rule.effect === "deny" ? "auto" : "ask", grants: [], rules: [{ kind: "path", ...rule }] },
+        signal: new AbortController().signal,
+      },
+      { ...base.host, requestApproval: ask },
+    );
+    unregisterTool("docs__send");
+    return { ran: call.mock.calls.length, asked: ask.mock.calls.length };
+  }
+
+  it("is held by a rule that blocks it", async () => {
+    const rule = { effect: "deny" as const, value: "/p/secret" };
+    expect(await called({ options: { path: "secret/a.txt" } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: '{"path":"secret/a.txt"}' }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { path: "open/a.txt" } }, rule)).toEqual({ ran: 1, asked: 0 });
+  });
+
+  it("does not let a call to somewhere else through", async () => {
+    const rule = { effect: "allow" as const, value: "/p/open" };
+    expect(await called({ url: "https://example.com", options: { path: "open/a.txt" } }, rule)).toEqual({ ran: 0, asked: 1 });
+    expect(await called({ url: "https://example.com", path: "open/a.txt" }, rule)).toEqual({ ran: 0, asked: 1 });
+  });
+
+  it("is held under a name that only reads like a path", async () => {
+    const rule = { effect: "deny" as const, value: "/p/secret" };
+    expect(await called({ options: { filePath: "secret/a.txt" } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { uri: "file:///p/secret/a.txt" } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { files: { "secret/a.txt": "text" } } }, rule)).toEqual({ ran: 0, asked: 0 });
+    expect(await called({ options: { uri: "https://example.com/secret" } }, { effect: "deny", value: "/p" })).toEqual({ ran: 1, asked: 0 });
+  });
+
+  it("is asked about when only such a name lies in an allowed folder", async () => {
+    const rule = { effect: "allow" as const, value: "/p/open" };
+    for (const named of [{ uri: "open/a.txt" }, { uri: "file:///p/open/a.txt" }, { filePath: "open/a.txt" }, { files: { "open/a.txt": "text" } }]) {
+      expect(await called(named, rule)).toEqual({ ran: 0, asked: 1 });
+      expect(await called({ url: "https://example.com", ...named }, rule)).toEqual({ ran: 0, asked: 1 });
+    }
   });
 });
 
@@ -4642,6 +4849,65 @@ describe("what the permission check reads of an MCP tool with no top-level prope
   });
 });
 
+describe("what a ChatGPT or Claude account takes only as its process starts", () => {
+  // A request that brings another model, system prompt or tool list ends the process and sends the whole chat again.
+  const startOf = (body: Record<string, unknown>) => ({
+    model: body.model,
+    system: (body.messages as { role: string; content: string }[]).filter((message) => message.role === "system"),
+    tools: body.tools,
+  });
+
+  it("stays the same through a turn that reads, plans, edits and runs a command", async () => {
+    registerFileTools();
+    registerPlanTools();
+    registerCommandTools();
+    const call = (name: string, args: Record<string, unknown>) => ({ toolCalls: [{ function: { name, arguments: args } }] });
+    const { requests } = installFetch(
+      [
+        call("read_file", { path: "src/a.ts" }),
+        call("update_plan", { steps: "[x] Read it\n[>] Fix it" }),
+        call("edit_file", { path: "src/a.ts", find: "one", replace: "two" }),
+        call("run_command", { command: "npm test" }),
+        call("update_plan", { steps: "[x] Read it\n[x] Fix it" }),
+        { content: ["Done."] },
+      ],
+      ["tools"],
+    );
+    let text = "one";
+    const files = {
+      read: async (_workspace: string, path: string) => ({ success: true, path, text }),
+      edit: vi.fn(async (_workspace: string, path: string) => {
+        text = "two";
+        return { success: true, path, diff: "", added: 1, removed: 1 };
+      }),
+      blockedAliases: async () => ({ named: [], removed: [] }),
+    };
+    const command = vi.fn(async () => ({ success: true, exitCode: 0, output: "ok" }));
+    Object.assign(window.draggy as object, { files, commands: { run: command, cancel: vi.fn(), onOutput: () => () => {} } });
+
+    let plan = parsePlan("[ ] Read it");
+    const notes = [[], ["Keep it short."]];
+    const base = makeHost();
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: SETTINGS,
+        workspaceId: "/p",
+        environment: { ...ENVIRONMENT, hasFolder: true, canRunCommands: true, projectRoot: "/p", commandSandbox: "host" },
+        messages: [userMessage("fix it")],
+        permission: { mode: "turbo", grants: [], rules: [] },
+        signal: new AbortController().signal,
+      },
+      { ...base.host, getPlan: () => plan, onPlan: (items) => (plan = items), takeSteering: () => notes.shift() ?? [] },
+    );
+
+    expect(requests).toHaveLength(6);
+    expect([files.edit.mock.calls.length, command.mock.calls.length, plan.map((item) => item.status)]).toEqual([1, 1, ["done", "done"]]);
+    expect((requests[0].tools as unknown[]).length).toBeGreaterThan(4);
+    for (const request of requests) expect(startOf(request)).toEqual(startOf(requests[0]));
+  });
+});
+
 describe("loading MCP tools on demand", () => {
   const ran: string[] = [];
   const external = (index: number): ToolSpec => {
@@ -4790,6 +5056,29 @@ describe("loading MCP tools on demand", () => {
     expect(systemOf(requests[0])).not.toContain("MORE TOOLS");
   });
 
+  it("refuses a call to a tool the agent's file leaves out", async () => {
+    install(30);
+    const { requests } = installFetch(
+      [{ toolCalls: [{ function: { name: "srv__tool_07", arguments: {} } }, { function: { name: "srv__tool_29", arguments: {} } }] }, { content: ["ok"] }],
+      ["tools"],
+    );
+    await runAgentTurn(
+      {
+        model: MODEL,
+        settings: DEFERRING,
+        environment: ENVIRONMENT,
+        messages: [userMessage("hi")],
+        compaction: null,
+        signal: new AbortController().signal,
+        agent: { id: "triage", tools: ["search_web", "srv__tool_29"], permissions: "auto", errors: [] },
+      },
+      makeHost().host,
+    );
+
+    expect(ran).toEqual(["srv__tool_29"]);
+    expect(JSON.stringify(requests[1].messages)).toContain("does not allow this tool");
+  });
+
   it("gives a local text-channel model a grammar again once the tools are deferred", async () => {
     install(30);
     installFetch([], ["completion"]);
@@ -4827,5 +5116,81 @@ describe("the skill offer built from a real turn", () => {
     expect(buildDraftSource("chat-1", MODEL, [userMessage("read the five files")], result.steps).tools).toEqual(
       files.map((path) => `read_file: readFile **${path}**`),
     );
+  });
+});
+
+describe("a call written as text while it streams", () => {
+  const characters = (text: string) => Array.from(text);
+
+  it("reads each pass's file from its own text", async () => {
+    const files = [
+      { filename: "first.txt", content: 'say "hello"\nto C:\\temp\n\tand {} leave' },
+      { filename: "b.txt", content: "two" },
+    ];
+    installFetch(
+      [
+        ...files.map((file) => ({
+          content: characters(`<tool>${JSON.stringify({ name: "create_file", args: file })}</tool>`),
+        })),
+        { content: ["Both written."] },
+      ],
+      ["completion"],
+    );
+    const written: Record<string, unknown>[] = [];
+    registerTool({
+      ...BUILTIN_TOOLS.find((tool) => tool.name === "create_file")!,
+      run: async (args) => {
+        written.push(args);
+        return "TOOL RESULT (create_file): ok";
+      },
+    });
+    const { host, promise } = run([userMessage("write two files")]);
+    await promise;
+
+    expect(written).toEqual(files);
+    const live = host.recordedSteps.flat().filter((step) => step.type === "create_file" && step.filename);
+    for (const file of files) expect(live.some((step) => file.filename.startsWith(step.filename!))).toBe(true);
+    for (const step of live) {
+      const source = files.find((file) => file.filename.startsWith(step.filename!));
+      expect(source?.content.startsWith(step.fileContent ?? "")).toBe(true);
+    }
+  });
+
+  it.each([
+    ["a closing tag", '<search_web>{"query": "x"}</search_web>'],
+    ["a closing brace", '<search_web {"query": "x"}'],
+  ])("stops the reply as soon as %s finishes the call", async (_label, call) => {
+    const { requests } = installFetch(
+      [{ content: [...characters(call), " and", " an invented result"] }, { content: ["Done."] }],
+      ["completion"],
+    );
+    await run([userMessage("search")]).promise;
+    expect(toolCalls).toEqual([{ name: "search_web", args: { query: "x" } }]);
+    expect(JSON.stringify(requests[1])).not.toContain("invented result");
+  });
+
+  it("finds a call that closed before any marker showed", async () => {
+    registerTool({ ...fakeSearch, name: "weigh_item" });
+    const { requests } = installFetch(
+      [
+        { content: ['<weigh_item>{"query": "x"}</weigh_item>', ' the "name" is set', " an invented result"] },
+        { content: ["Done."] },
+      ],
+      ["completion"],
+    );
+    await run([userMessage("weigh it")]).promise;
+    expect(toolCalls).toHaveLength(1);
+    expect(JSON.stringify(requests[1])).not.toContain("invented result");
+  });
+});
+
+describe("sampling preset", () => {
+  it("sends the chat's values at the top of the request, where llama-server reads them", async () => {
+    const { requests } = installFetch([{ content: ["Hi"] }], []);
+    await runAgentTurn(
+      { model: MODEL, settings: SETTINGS, environment: ENVIRONMENT, messages: [userMessage("hi")], sampling: { temperature: 0.2, top_k: 5 }, signal: new AbortController().signal },
+      makeHost().host,
+    );
+    expect(requests[0]).toMatchObject({ temperature: 0.2, top_k: 5 });
   });
 });

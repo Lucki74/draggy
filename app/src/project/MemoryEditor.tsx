@@ -1,6 +1,7 @@
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";
 import { useState } from "react";
+import { useUnfinished } from "../reload/unfinished";
 
 export interface MemoryTab {
   id: string;
@@ -43,6 +44,7 @@ export default function MemoryEditor({ tabs, t, onClose }: MemoryEditorProps) {
   };
 
   const changed = tabs.map((item, index) => Boolean(item.unsaved) || texts[index] !== item.initial);
+  useUnfinished("text", changed.some(Boolean));
 
   // The open tab always saves, as Save is pressed on it; any other tab when edited or holding a draft.
   const save = async () => {

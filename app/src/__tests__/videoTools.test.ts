@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toWireMessage } from "../agent/agentLoop";
 import { formatVideoRef } from "../chat/videoRef";
 import { VIDEO_TOOLS, parseTime, resetVideoCountsForTests, timeline, trackVideos, type TrackedVideo } from "../tools/video";
+import videoPaths from "../../../shared/fixtures/tools/video-paths.json";
 import type { ToolContext } from "../tools/registry";
 import type { Message, SearchStep, VideoIndex, VideoMeta, VideoSegment } from "../types";
 
@@ -218,5 +219,29 @@ describe("video_frame", () => {
     const again = await tool("video_frame").run({ video: "v1", time: "30" }, context);
     expect(attachImage).toHaveBeenCalledOnce();
     expect(again).toContain("already looked at exactly this");
+  });
+});
+
+describe("a video named by its path", () => {
+  const project = "/home/me/project";
+
+  it.each(videoPaths.cases)("$name", async ({ input, expected }) => {
+    const importFromProject = vi.fn(async () =>
+      expected
+        ? { success: true, hash: "b".repeat(64), name: expected.split("/").at(-1), size: 1, meta }
+        : { success: false, code: "E_NOT_IN_PROJECT", error: "" },
+    );
+    Object.assign(api, { importFromProject });
+    const { context } = makeContext({ projectRoot: project });
+    const result = String(await tool("video_info").run({ video: input.video }, context));
+    expect(importFromProject).toHaveBeenCalledWith(project, input.video);
+    if (expected) expect(result).toMatch(`TOOL RESULT (video_info): v2 "${expected.split("/").at(-1)}"`);
+    else expect(result).toBe(`TOOL RESULT (video_info): There is no video ${input.video} in this chat. Known videos: v1.`);
+  });
+
+  it("says why a file in the project is no video", async () => {
+    Object.assign(api, { importFromProject: async () => ({ success: false, code: "E_NO_VIDEO", error: "This file has no video." }) });
+    const { context } = makeContext({ projectRoot: project });
+    expect(await tool("video_info").run({ video: "song.mp4" }, context)).toBe("TOOL RESULT (video_info): This file has no video.");
   });
 });

@@ -1,6 +1,6 @@
 {
   "area": "documents-office-xlsx-read",
-  "description": "Reads of hand-built workbooks under samples/ that pin how the reference's cell model reads values: date styles (built-in and custom), t=d, formula results of each type, shared and inline strings, empty cells, and the column and date errors.",
+  "description": "Reads of hand-built workbooks under samples/ that pin how a cell is read: dates and times as their format shows them, t=d, formula results and errors of each type, shared and inline strings, empty cells, dates from 1904, element names with a prefix, and the column errors.",
   "cases": [
     {
       "name": "date styles, formulas and odd values across one sheet",
@@ -10,7 +10,7 @@
           "samples/quirks.xlsx"
         ]
       },
-      "expected": "--- Sheet: Quirks ---\n2026-01-15,2026-01-15,46037,46037,2026-01-15,2026-01-15,46037,1899-12-30\n2026,\n5,\"x,y\",[object Object]\n\ntrue,false\nBase,a &lt; b,,one\nfirstsecond,only & it\nNaN,1000,12\n,text\n1900-01-06,,1899-12-29\n,<,a &lt; b\na & b,true,[object Object],0.333,\nThu Jan 15 2026 00:00:00 GMT+0000 (Coordinated Universal Time),Invalid Date,Thu Jan 04 1900 00:00:00 GMT+0000 (Coordinated Universal Time),Sun Dec 31 1899 00:00:00 GMT+0000 (Coordinated Universal Time)"
+      "expected": "--- Sheet: Quirks ---\n2026-01-15,2026-01-15,46037,46037,2026-01-15,1104888:00,46037,1899-12-30\n2026-01-15,\n5,\"x,y\",#N/A\n\ntrue,false\nBase,a &lt; b,,one\nfirstsecond,only & it\nabc,1000,12abc\n,text\n00:00:00,,1899-12-29\n,<,a &lt; b\na & b,true,#N/A,0.333,\n2026-01-15,abc,1900-01-04,1899-12-31"
     },
     {
       "name": "a column past the last sheet column is refused",
@@ -83,28 +83,54 @@
       }
     },
     {
-      "name": "a date style on text is refused",
+      "name": "text with a date style stays text",
       "input": {
         "fn": "readXlsx",
         "args": [
           "samples/date-invalid.xlsx"
         ]
       },
-      "expected": {
-        "error": "Invalid time value"
-      }
+      "expected": "--- Sheet: Quirks ---\nabc"
     },
     {
-      "name": "a later row with a bad date fails the read",
+      "name": "a later row with a bad date does not fail the read",
       "input": {
         "fn": "readXlsx",
         "args": [
           "samples/date-invalid-row.xlsx"
         ]
       },
-      "expected": {
-        "error": "Invalid time value"
-      }
+      "expected": "--- Sheet: Quirks ---\n1899-12-31\nabc"
+    },
+    {
+      "name": "times, lengths of time, dates with a time and errors",
+      "input": {
+        "fn": "readXlsx",
+        "args": [
+          "samples/times.xlsx"
+        ]
+      },
+      "expected": "--- Sheet: Hours ---\nStart,End,Hours\n09:00,17:30,08:30\n08:30,12:30,38:30\n2024-03-15 13:30,2024-03-15 13:30:00,2024-03-15\n#DIV/0!,#REF!,2024-03-15 13:30"
+    },
+    {
+      "name": "dates that count from 1904",
+      "input": {
+        "fn": "readXlsx",
+        "args": [
+          "samples/from-1904.xlsx"
+        ]
+      },
+      "expected": "--- Sheet: Hours ---\n2024-03-15,2024-03-15 13:30,09:00"
+    },
+    {
+      "name": "element names with a prefix",
+      "input": {
+        "fn": "readXlsx",
+        "args": [
+          "samples/prefixed.xlsx"
+        ]
+      },
+      "expected": "--- Sheet: Hours ---\nStart,End,Hours\n09:00,17:30,08:30\n08:30,12:30,38:30\n2024-03-15 13:30,2024-03-15 13:30:00,2024-03-15\n#DIV/0!,#REF!,2024-03-15 13:30"
     }
   ]
 }

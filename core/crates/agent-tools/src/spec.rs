@@ -40,6 +40,8 @@ struct SharedSpec {
     #[serde(flatten)]
     definition: ToolDefinition,
     annotations: SpecAnnotations,
+    #[serde(default, rename = "mayBeEmpty")]
+    may_be_empty: Vec<String>,
 }
 
 /// One tool as the shared file describes it.
@@ -47,11 +49,35 @@ struct SharedSpec {
 pub struct ToolSpec {
     pub definition: ToolDefinition,
     pub annotations: ToolAnnotations,
+    /// Required arguments that may be an empty string. Any other counts as missing then.
+    pub may_be_empty: Vec<String>,
 }
 
 impl ToolSpec {
     pub fn name(&self) -> &str {
         &self.definition.function.name
+    }
+
+    /// For a tool of an MCP server, which knows itself which of its arguments may be empty.
+    pub fn with_any_empty(mut self) -> Self {
+        self.may_be_empty = self
+            .required_args()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        self
+    }
+
+    /// The required arguments a call does not carry.
+    pub fn missing_args(&self, args: &Value) -> Vec<&str> {
+        let is_missing = |key: &&str| match args.get(*key) {
+            None | Some(Value::Null) => true,
+            Some(value) => value == "" && !self.may_be_empty.iter().any(|name| name == key),
+        };
+        self.required_args()
+            .into_iter()
+            .filter(is_missing)
+            .collect()
     }
 
     /// The arguments a call must carry, in the order the spec lists them.
@@ -73,6 +99,7 @@ pub fn parse_specs(json: &str) -> Vec<ToolSpec> {
         .map(|spec| ToolSpec {
             definition: spec.definition,
             annotations: spec.annotations.into(),
+            may_be_empty: spec.may_be_empty,
         })
         .collect()
 }
@@ -102,6 +129,11 @@ mod tests {
         assert_eq!(names, ["search_web", "read_url"]);
         assert_eq!(specs[0].required_args(), ["query"]);
         assert_eq!(specs[1].required_args(), ["url"]);
+        let empty = serde_json::json!({"query": "", "url": ""});
+        assert_eq!(specs[0].missing_args(&empty), ["query"]);
+        let served = specs[0].clone().with_any_empty();
+        assert!(served.missing_args(&empty).is_empty());
+        assert_eq!(served.missing_args(&serde_json::json!({})), ["query"]);
         for spec in &specs {
             assert!(spec.annotations.read_only && spec.annotations.open_world);
             assert!(!spec.annotations.executes);

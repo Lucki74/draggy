@@ -1,5 +1,5 @@
 import React, { useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../ui/icons/Icon";
 import { IconButton } from "../ui/IconButton";
 import { FLOAT_CLASSES, useDismiss } from "../ui/float";
@@ -36,7 +36,11 @@ export function SessionViewMenu({ groupBy, sortBy, onGroupBy, onSortBy, byFolder
     setFlyout(null);
   };
 
+  /** Puts the focus back on the row the flyout belongs to. */
+  const leaveFlyout = () => panelRef.current?.querySelector<HTMLElement>("[aria-expanded=true]")?.focus();
+
   useDismiss(open, [anchorRef, panelRef, flyoutRef], (reason) => {
+    if (reason === "escape" && flyoutRef.current?.contains(document.activeElement)) return leaveFlyout();
     close();
     if (reason === "escape") anchorRef.current?.focus();
   });
@@ -58,10 +62,31 @@ export function SessionViewMenu({ groupBy, sortBy, onGroupBy, onSortBy, byFolder
     setRect(row.getBoundingClientRect());
   };
 
+  /** Shows a row's flyout and puts the focus on its current choice. */
+  const enterFlyout = (which: "group" | "sort", row: HTMLElement) => {
+    // Drawn at once: the mouse may have left the other row's flyout open.
+    flushSync(() => show(which, row));
+    const choice = flyoutRef.current?.querySelector<HTMLElement>("[aria-checked=true]") ?? flyoutRef.current?.querySelector("button");
+    choice?.focus();
+  };
+
   const rows = [
     { key: "group" as const, label: t("groupBy"), current: groupOptions.find((o) => o.value === groupBy)?.label },
     { key: "sort" as const, label: t("sortBy"), current: sortOptions.find((o) => o.value === sortBy)?.label },
   ];
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const inFlyout = event.currentTarget === flyoutRef.current;
+    const items = [...event.currentTarget.querySelectorAll("button")];
+    const at = items.indexOf(event.target as HTMLButtonElement);
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+    if (event.key === "ArrowDown") items[(at + 1) % items.length].focus();
+    else if (event.key === "ArrowUp") items[(at - 1 + items.length) % items.length].focus();
+    else if (event.key === (rtl ? "ArrowRight" : "ArrowLeft") && inFlyout) leaveFlyout();
+    else if (event.key === (rtl ? "ArrowLeft" : "ArrowRight") && !inFlyout) enterFlyout(rows[at].key, items[at]);
+    else return;
+    event.preventDefault();
+  };
 
   return (
     <div className="relative inline-flex">
@@ -78,6 +103,7 @@ export function SessionViewMenu({ groupBy, sortBy, onGroupBy, onSortBy, byFolder
       {open && (
         <div
           ref={panelRef}
+          onKeyDown={onKeyDown}
           id={id}
           role="menu"
           aria-label={t("viewOptions")}
@@ -92,7 +118,8 @@ export function SessionViewMenu({ groupBy, sortBy, onGroupBy, onSortBy, byFolder
               aria-expanded={flyout === row.key}
               onMouseEnter={(e) => show(row.key, e.currentTarget)}
               onFocus={(e) => show(row.key, e.currentTarget)}
-              onClick={(e) => show(row.key, e.currentTarget)}
+              // Enter and Space arrive as a click without a press; a mouse needs no focus in the flyout.
+              onClick={(e) => (e.detail === 0 ? enterFlyout : show)(row.key, e.currentTarget)}
               className={`w-full flex items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised ${
                 flyout === row.key ? "bg-surface-raised" : ""
               }`}
@@ -110,6 +137,7 @@ export function SessionViewMenu({ groupBy, sortBy, onGroupBy, onSortBy, byFolder
         createPortal(
           <div
             ref={flyoutRef}
+            onKeyDown={onKeyDown}
             role="menu"
             aria-label={flyout === "group" ? t("groupBy") : t("sortBy")}
             style={{ position: "fixed", top: rect.top - 4, left: rect.right + 6 }}

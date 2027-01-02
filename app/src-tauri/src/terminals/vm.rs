@@ -16,7 +16,6 @@ mod host {
     use draggy_models::download::{Env, SystemEnv};
     use draggy_tools::shell::{CommandRequest, NO_LIMIT_MS, run_in_vm};
     use draggy_tools::spawn::CancelToken;
-    use draggy_tools::vm::Sandbox;
     use draggy_tools::vm::docker::{self, DockerConfig, DockerPool};
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
@@ -29,6 +28,7 @@ mod host {
     use draggy_tools::vm::ssh::{self, SshConfig, SshPool, SyncHook};
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
+    use draggy_tools::vm::{Sandbox, SandboxError};
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
@@ -323,9 +323,20 @@ mod host {
 
     /// The status, and on Windows `resume` when the Draggy installer set up WSL and only the import is left, as after
     /// the restart WSL needs, so the renderer goes on with it. An Intel Mac answers `macos`. `fresh` asks WSL, or on a
-    /// Mac the launcher, again at once, for the notice's button.
-    pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
+    /// Mac the launcher, again at once, for the notice's button. `ask` asks WSL even when nothing was set up yet.
+    pub async fn status(
+        data_dir: &Path,
+        resource_dir: Option<&Path>,
+        fresh: bool,
+        ask: bool,
+    ) -> Value {
         let setup = &vms(data_dir, resource_dir).setup;
+        #[cfg(windows)]
+        if fresh || ask {
+            setup.ask();
+        }
+        #[cfg(not(windows))]
+        let _ = ask;
         #[cfg(not(target_os = "linux"))]
         if fresh {
             setup.forget();
@@ -516,8 +527,8 @@ mod host {
         }
     }
 
-    /// Stops the download of the running setup, which deletes what came of it. The check and the unpack after a download
-    /// are not stopped. False when nothing was being set up.
+    /// Stops the download of the running setup, but not the check and the unpack after it. False when none was running.
+    /// Only for the stop button, never for quitting: on Windows it counts as declining, so updates stop resuming it.
     pub fn cancel_install() -> bool {
         let stop = lock(&SETUP).clone();
         stop.inspect(CancelToken::cancel).is_some()
@@ -700,8 +711,17 @@ mod host {
         };
         match prepared {
             Ok(()) => json!({ "success": true }),
-            Err(error) => json!({ "success": false, "error": error.to_string() }),
+            Err(error) => not_prepared(&error),
         }
+    }
+
+    /// The page words `gitAway` itself, in its own language.
+    fn not_prepared(error: &SandboxError) -> Value {
+        let away = match error {
+            SandboxError::GitAway(path) => json!(path),
+            _ => Value::Null,
+        };
+        json!({ "success": false, "error": error.to_string(), "gitAway": away })
     }
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
@@ -1248,6 +1268,7 @@ const NAMED: usize = 5;
 fn notice_json(notice: Notice) -> Value {
     let git_off = notice.git_off.and_then(|off| match off {
         GitOff::Unpinned(path) => Some(json!({ "reason": "unpinned", "path": path })),
+        GitOff::Away(path) => Some(json!({ "reason": "away", "path": path })),
         GitOff::Unreadable { file, error } => {
             Some(json!({ "reason": "unreadable", "file": file, "error": error }))
         }
@@ -1266,9 +1287,10 @@ fn notice_json(notice: Notice) -> Value {
 }
 
 /// Whether a sandbox can run commands here: `ready`, `missing`, `needsWsl`, `unavailable`, `failed`, or `macos` on an Intel
-/// Mac. All but `macos` carry `selectedTier`, `tier` once ready, and `tiers`. `fresh` asks WSL again at once.
-pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool) -> Value {
-    host::status(data_dir, resource_dir, fresh).await
+/// Mac. All but `macos` carry `selectedTier`, `tier` once ready, and `tiers`. `fresh` asks WSL again at once, `ask`
+/// even when the sandbox was never set up here.
+pub async fn status(data_dir: &Path, resource_dir: Option<&Path>, fresh: bool, ask: bool) -> Value {
+    host::status(data_dir, resource_dir, fresh, ask).await
 }
 
 /// Downloads and sets up what is missing. The renderer calls it only after the user agreed, or to resume the setup

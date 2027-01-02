@@ -19,7 +19,7 @@ async function withStatus(status: SandboxStatus) {
     installWsl: vi.fn(
       async (): Promise<{ success: boolean; error?: string; declined?: boolean; offline?: boolean }> => ({ success: true }),
     ),
-    prepare: vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true })),
+    prepare: vi.fn(async (): Promise<{ success: boolean; error?: string; gitAway?: string | null }> => ({ success: true })),
     gitNotice: vi.fn(async (): Promise<GitNotice | null> => null),
   };
   vi.stubGlobal("draggy", { sandbox: api });
@@ -406,6 +406,16 @@ describe("booting the VM when a chat opens", () => {
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   });
 
+  it("says in one sentence that the project's repository is on another computer", async () => {
+    const api = await withStatus({ state: "ready" });
+    api.prepare.mockResolvedValueOnce({ success: false, error: "in English", gitAway: "/p/.git" });
+    render(<SandboxNotice t={(key) => `${key} {path}`} />);
+    renderHook(() => useVmBoot({ ...chat, chatId: "chat-4" }));
+    expect((await screen.findByRole("status")).textContent).toBe("sandboxBootGitAway /p/.git");
+    renderHook(() => useVmBoot({ ...chat, chatId: "chat-5" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
   it("does not show a boot failure in YOLO, where commands run on this computer", async () => {
     const api = await withStatus({ state: "ready" });
     api.prepare.mockResolvedValueOnce({ success: false, error: "out of memory" });
@@ -498,6 +508,7 @@ describe("what a sandbox did to git", () => {
     expect(shown({ reason: "unreadable", file: "/d/sandbox-git.json", error: "bad json" })).toBe(
       "sandboxGitOffUnreadable {path}/d/sandbox-git.jsonbad json{count}",
     );
+    expect(shown({ reason: "away", path: "/p/.git" })).toBe("sandboxGitOffAway /p/.git{file}{error}{count}");
     expect(shown(null)).toBe("");
   });
 

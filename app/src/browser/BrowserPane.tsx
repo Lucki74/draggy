@@ -7,8 +7,10 @@ import AgentFooter from "./AgentFooter";
 import AgentSetupCard, { AgentBrowserUnavailableCard } from "./AgentSetupCard";
 import { agentTabIsNative, useBrowserAgent } from "./browserAgent";
 import { Icon } from "../ui/icons/Icon";
+import { composing, onMac } from "../ui/shortcuts";
 import { overlapsOverlay, subscribeOverlays } from "../ui/overlays";
 import { logRendererEvent, swallowed } from "../logger";
+import { providePageInPane } from "../reload/reload";
 import { browserDriverSetup, browserSandboxBlocked, refreshBrowserDriver, useBrowserDriver } from "../app/browserDriver";
 import type { BrowserAgentInput, BrowserAgentState, BrowserTabItem } from "../types";
 
@@ -18,6 +20,9 @@ const PRESSED_KEYS = new Set([
   "Enter", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
   "Home", "End", "PageUp", "PageDown",
 ]);
+
+/** The field that shows a word while an input method composes it, at the place the user clicked last. */
+const WRITING_SIZE = { width: 192, height: 32 };
 
 /** The Browser pane: the user's tabs and, while the agent browses, its own tab. On macOS and Linux an "Agent setup"
  * tab offers Chrome for Testing until it is installed. The user's page is a native view main lays over
@@ -138,6 +143,18 @@ export default function BrowserPane({ t }: { t: (key: string) => string }) {
     };
   }, [nativeShows]);
 
+  // The reload key does what the bar's button does, and nothing where that button is off.
+  useEffect(() =>
+    providePageInPane({
+      holds: (element) => bodyRef.current?.parentElement?.contains(element) ?? false,
+      nativeShown: () => nativeShows,
+      reload: () => {
+        if (showAgent && agent.mode === "takeover") void window.draggy?.browserAgent.sendInput({ kind: "history", action: "reload" });
+        else if (!showAgent && !showSetup && hasPage) void window.draggy?.browserBar.action("reload");
+      },
+    }),
+  );
+
   const pane = window.draggy?.browserPane;
   const selectUserTab = (index: number) => {
     setPaneView("user");
@@ -237,19 +254,34 @@ function AgentViewport({ t, agent }: { t: (key: string) => string; agent: Browse
     return next;
   };
 
+  /** Takes the keys while the user is in control: an input method only writes into a real field. */
+  const field = useRef<HTMLTextAreaElement>(null);
+  const [writing, setWriting] = useState(false);
+  const [place, setPlace] = useState({ left: 0, top: 0 });
+  const sendWritten = () => {
+    if (!field.current?.value) return;
+    void send({ kind: "type", text: field.current.value });
+    field.current.value = "";
+  };
+
   return (
     <div
       role={inControl ? "application" : "img"}
       aria-label={t("browserAgentViewport")}
-      tabIndex={inControl ? 0 : -1}
+      tabIndex={-1}
       data-agent-viewport
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) field.current?.focus({ preventScroll: true });
+      }}
       onKeyDown={(event) => {
-        if (!inControl) return;
+        if (!inControl || composing(event)) return;
         if (event.key === "Escape") {
-          event.currentTarget.blur();
+          field.current?.blur();
           return;
         }
-        const chord = [event.ctrlKey && "Control", event.altKey && "Alt", event.metaKey && "Meta"].filter(Boolean);
+        // Option writes characters on a Mac, such as the @ of a German keyboard.
+        const optionTypes = onMac() && event.altKey && !event.ctrlKey && !event.metaKey && event.key.length === 1;
+        const chord = [event.ctrlKey && "Control", event.altKey && !optionTypes && "Alt", event.metaKey && "Meta"].filter(Boolean);
         if (event.key.length === 1 && chord.length === 0) void send({ kind: "type", text: event.key });
         else if (PRESSED_KEYS.has(event.key) || (event.key.length === 1 && chord.length > 0))
           void send({ kind: "key", key: [...chord, event.shiftKey && event.key.length > 1 && "Shift", event.key].filter(Boolean).join("+") });
@@ -275,7 +307,11 @@ function AgentViewport({ t, agent }: { t: (key: string) => string; agent: Browse
             if (!inControl) return;
             const box = event.currentTarget.getBoundingClientRect();
             if (box.width <= 0 || box.height <= 0) return;
-            event.currentTarget.parentElement?.focus();
+            setPlace({
+              left: Math.max(0, Math.min(event.clientX - box.left, box.width - WRITING_SIZE.width)),
+              top: Math.max(0, Math.min(event.clientY - box.top, box.height - WRITING_SIZE.height)),
+            });
+            field.current?.focus({ preventScroll: true });
             void send({ kind: "click", x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height });
           }}
           className="block h-auto w-full select-none"
@@ -285,6 +321,25 @@ function AgentViewport({ t, agent }: { t: (key: string) => string; agent: Browse
           <Icon name="globe-simple" size={20} className="text-text-tertiary" />
           <p className="text-[0.8125rem] text-text-secondary">{t("browserAgentWorking")}</p>
         </div>
+      )}
+      {inControl && (
+        <textarea
+          ref={field}
+          aria-label={t("browserAgentViewport")}
+          rows={1}
+          autoComplete="off"
+          spellCheck={false}
+          onInput={(event) => {
+            if (!writing && !(event.nativeEvent as InputEvent).isComposing) sendWritten();
+          }}
+          onCompositionStart={() => setWriting(true)}
+          onCompositionEnd={() => {
+            setWriting(false);
+            sendWritten();
+          }}
+          style={{ ...place, ...WRITING_SIZE }}
+          className={`pointer-events-none absolute resize-none overflow-hidden whitespace-nowrap rounded-sm bg-surface-raised px-2 text-[0.8125rem] leading-8 text-text-primary shadow-[0_0_0_1px_var(--rule-strong)] outline-none ${writing ? "" : "opacity-0"}`}
+        />
       )}
     </div>
   );

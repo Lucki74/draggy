@@ -10,6 +10,14 @@
           "path": {
             "type": "string",
             "description": "Path to the file, relative to the project folder, for example src/App.tsx."
+          },
+          "start": {
+            "type": "integer",
+            "description": "First line to read, counted from 1."
+          },
+          "count": {
+            "type": "integer",
+            "description": "How many lines to read."
           }
         },
         "required": [
@@ -56,7 +64,10 @@
       "openWorld": false,
       "sandboxed": false,
       "executes": false
-    }
+    },
+    "mayBeEmpty": [
+      "content"
+    ]
   },
   {
     "type": "function",
@@ -76,7 +87,7 @@
           },
           "replace": {
             "type": "string",
-            "description": "What to put in its place."
+            "description": "What to put in its place. Empty deletes it."
           },
           "expected": {
             "type": "integer",
@@ -97,6 +108,9 @@
       "openWorld": false,
       "sandboxed": false,
       "executes": false
-    }
+    },
+    "mayBeEmpty": [
+      "replace"
+    ]
   }
 ]

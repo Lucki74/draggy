@@ -42,13 +42,31 @@ const open = async () => {
 const radio = (group: string, option: string) => within(screen.getByRole("radiogroup", { name: en(group) })).getByRole("radio", { name: en(option) });
 const checked = (group: string, option: string) => radio(group, option).getAttribute("aria-checked") === "true";
 const choose = (select: string, option: string) => {
-  fireEvent.click(screen.getByRole("button", { name: en(select) }));
+  fireEvent.click(screen.getByRole("combobox", { name: en(select) }));
   fireEvent.click(screen.getByRole("option", { name: new RegExp(`^${option}`) }));
 };
 
 afterEach(() => {
   cleanup();
   delete (window as unknown as { draggy?: unknown }).draggy;
+});
+
+describe("rules this version cannot read", () => {
+  const instance = { id: "openrouter", type: "openrouter", label: "OpenRouter", pinnedModels: [], routingUnread: true } as unknown as ProviderInstance;
+
+  it("are named in the panel, which offers nothing that could replace them", () => {
+    stubMain();
+    render(<RoutingPanel instance={instance} models={models} providers={{} as ReturnType<typeof useProviders>} t={en} />);
+    expect(screen.getByRole("status").textContent).toBe(en("routingUnread"));
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("offer no mode in the model picker", () => {
+    stubMain();
+    render(<RoutingModes instance={instance} model={`@openrouter/${MODEL}`} t={en} />);
+    expect(screen.queryByRole("group")).toBeNull();
+  });
 });
 
 describe("the routing panel", () => {

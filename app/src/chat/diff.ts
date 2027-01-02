@@ -21,8 +21,8 @@ export interface FileDiff {
   hunks: DiffHunk[];
   added: number;
   removed: number;
-  /** Set when the change was too big to line up, with a count instead. */
-  summary?: string;
+  /** Set when the change was too big to line up, so only the counts are known. */
+  tooBig?: true;
 }
 
 /** How much unchanged text is shown either side of a change. */
@@ -124,7 +124,8 @@ function toHunks(lines: DiffLine[]): DiffHunk[] {
   return hunks;
 }
 
-export function diffLines(beforeText: string, afterText: string): FileDiff {
+/** `every` lists a change too big to line up as all its old lines and then all its new ones, not as a count. */
+export function diffLines(beforeText: string, afterText: string, every = false): FileDiff {
   const before = split(beforeText);
   const after = split(afterText);
 
@@ -153,19 +154,22 @@ export function diffLines(beforeText: string, afterText: string): FileDiff {
     return { hunks: [], added: 0, removed: 0 };
   }
 
-  if (
-    beforeMiddle.length > MAX_ALIGNED_LINES ||
-    afterMiddle.length > MAX_ALIGNED_LINES
-  ) {
+  const long = beforeMiddle.length > MAX_ALIGNED_LINES || afterMiddle.length > MAX_ALIGNED_LINES;
+  if (long && !every) {
     return {
       hunks: [],
       added: afterMiddle.length,
       removed: beforeMiddle.length,
-      summary: `${beforeMiddle.length} lines replaced with ${afterMiddle.length}`,
+      tooBig: true,
     };
   }
 
-  const middle = alignMiddle(beforeMiddle, afterMiddle);
+  const middle: DiffLine[] = long
+    ? [
+        ...beforeMiddle.map((text, index) => ({ kind: "removed" as const, text, before: index, after: null })),
+        ...afterMiddle.map((text, index) => ({ kind: "added" as const, text, before: null, after: index })),
+      ]
+    : alignMiddle(beforeMiddle, afterMiddle);
 
   const lines: DiffLine[] = [
     ...before.slice(0, start).map((text, index) => ({
@@ -196,7 +200,6 @@ export function diffLines(beforeText: string, afterText: string): FileDiff {
 
 /** "+4 -1", the way a change reads at a glance. */
 export function describeDiff(diff: FileDiff): string {
-  if (diff.summary) return diff.summary;
   if (diff.added === 0 && diff.removed === 0) return "";
 
   const parts: string[] = [];

@@ -16,7 +16,7 @@ import {
   parseToolCall,
 } from "../../toolParsing";
 import { detectRepetition } from "../../agent/repetition";
-import { PartialArgsScanner, parsePartialArgs } from "../../agent/partialArgs";
+import { PartialArgsScanner } from "../../agent/partialArgs";
 import { announcesAction } from "../../agent/announcement";
 import {
   commandCovered,
@@ -34,15 +34,21 @@ import {
   modeChangeNote,
   grantsFor,
   refusalFor,
+  missingTarget,
+  pathsFromArgs,
+  pathsSent,
+  givenBeside,
   targetFromArgs,
 } from "../../agent/permissions";
 import type { Grant, ToolAnnotations, Verdict } from "../../agent/permissions";
 import { smartVerdict, type Band, type Rater } from "../../agent/smart";
 import { sandboxOptions } from "../../tools/commands";
-import type { CommandSandbox } from "../../tools/registry";
+import { sentArgs } from "../../tools/mcpSchema";
+import type { CommandSandbox, ToolParameter } from "../../tools/registry";
 import { VOICE_SEARCH_MARKER, buildProjectPrompt, buildSystemPrompt, buildVoicePrompt, currentTimeNote } from "../../prompts";
 import type { PromptMode } from "../../prompts";
 import type { ProjectMemory } from "../../project/memory";
+import { renderProjectFiles, type ProjectFiles } from "../../project/projectFiles";
 import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
@@ -68,8 +74,11 @@ import {
   clampEffort,
   effectiveEffort,
   effortFromLegacy,
+  effortOnWire,
   localBudget,
   nextEffort,
+  supportedEfforts,
+  type PickedEffort,
 } from "../../ai/effort";
 import type { AppMode } from "../../app/modes";
 import { registerTools, resetRegistry } from "../../tools/registry";
@@ -115,7 +124,7 @@ function runToolParsing(input: Fixture): unknown {
       return detected === null ? null : callOf(detected);
     }
     case "strip":
-      return createToolParser(input.names as string[]).strip(raw);
+      return createToolParser(input.names as string[]).strip(raw, input.thoughtApart === true);
     case "parse":
       return callOf(raw);
     case "thought":
@@ -142,7 +151,17 @@ function runToolParsing(input: Fixture): unknown {
 }
 
 function runRepetition(input: Fixture): unknown {
-  const source = text(input, "text");
+  // A case that repeats something many times names it once: "text", then "unit" as often as "copies" says, then "after".
+  const source = text(input, "text") + String(input.unit ?? "").repeat(Number(input.copies ?? 0)) + String(input.after ?? "");
+  if (input.op === "stopsAt") {
+    // How much of a reply arrives before it is stopped, or null for one that is left alone.
+    let end = 0;
+    for (const character of source) {
+      end += character.length;
+      if (detectRepetition(source.slice(0, end), character).hasLoop) return end;
+    }
+    return null;
+  }
   if (input.op === "prefixLoops") {
     // Every code-point prefix of a streamed reply goes through the check. Rust walks the same points, since a
     // string there cannot end inside a surrogate pair.
@@ -212,7 +231,6 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         paths: (input.paths ?? []) as string[],
         unanswered: input.unanswered === true,
         hostFallback: input.hostFallback === true,
-        smartApprovals: input.rater !== undefined,
       });
       const settled = await smartVerdict(
         verdict,
@@ -226,6 +244,11 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         ...(settled.concern ? { concern: settled.concern } : {}),
       };
     }
+    case "modes": {
+      const decisions: Record<string, unknown> = {};
+      for (const mode of ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"]) decisions[mode] = ((await runPermissions({ ...input, op: "decide", mode })) as Verdict).decision;
+      return decisions;
+    }
     case "grantCovers":
       return grantCovers(input.grant as Grant, tool, (input.target ?? null) as string | null);
     case "addGrant":
@@ -237,8 +260,20 @@ async function runPermissions(input: Fixture): Promise<unknown> {
         (input.annotations ?? {}) as ToolAnnotations,
         (input.shell as string | undefined) ?? "bash",
       );
+    case "givenBeside":
+      return givenBeside(input.args as Record<string, unknown>, (input.target as string | undefined) ?? null) ?? null;
     case "targetFromArgs":
       return targetFromArgs(input.args as Record<string, unknown>);
+    case "pathsFromArgs":
+      return pathsFromArgs(input.args as Record<string, unknown>);
+    case "pathRule": {
+      const args = input.args as Record<string, unknown>;
+      const paths = input.connected ? pathsSent(sentArgs(args, input.parameters as Record<string, ToolParameter>)) : pathsFromArgs(args);
+      const rules = [{ id: "r", effect: "deny" as const, kind: "path" as const, value: String(input.rule) }];
+      return decide({ mode: "auto", tool: "tool", paths, rules }).decision;
+    }
+    case "missingTarget":
+      return missingTarget(input.args as Record<string, unknown>, input.required as string[]);
     case "refusal":
       return refusalFor(tool, input.verdict as Verdict);
     case "denied":
@@ -308,7 +343,7 @@ function runPrompts(input: Fixture): unknown {
     case "project":
       return buildProjectPrompt(text(input, "root"));
     case "voice":
-      return buildVoicePrompt(input.searchEnabled as boolean, input.cues as string[]);
+      return buildVoicePrompt(input.searchEnabled as boolean, input.cues as string[], input.instructions as string | undefined);
     case "voiceSearch":
       return text(input, "text").split("\n")[0].match(VOICE_SEARCH_MARKER)?.[1] ?? null;
     default:
@@ -333,13 +368,17 @@ function runEffort(input: Fixture): unknown {
         mode: text(input, "mode") as AppMode,
         allowMaxInChat,
         canThink: input.canThink as boolean | null,
-        supported: (input.supported ?? null) as EffortLevel[] | null,
+        supported: (input.supported ?? null) as PickedEffort[] | null,
         slowBlocksThinking: input.slowBlocksThinking as boolean,
       });
     case "next":
       return nextEffort(text(input, "level") as EffortLevel, { mode: text(input, "mode") as AppMode, allowMaxInChat });
     case "clamp":
-      return clampEffort(text(input, "level") as EffortLevel, input.supported as EffortLevel[]);
+      return clampEffort(text(input, "level") as PickedEffort, input.supported as PickedEffort[]);
+    case "supported":
+      return supportedEfforts(input.listed as string[] | null);
+    case "wire":
+      return effortOnWire(text(input, "level") as PickedEffort, input.listed as string[] | null);
     case "allowed":
       return allowedEfforts(text(input, "mode") as AppMode, allowMaxInChat);
     case "budget":
@@ -398,7 +437,7 @@ function runVideoHandle(input: Fixture): unknown {
 /** Parses the text whole, then in two parts at every code-point split, and requires the same answer. */
 function runPartialArgs(input: Fixture): unknown {
   const raw = text(input, "raw");
-  const whole = parsePartialArgs(raw);
+  const whole = new PartialArgsScanner().update(raw);
   const points = Array.from(raw);
   for (let i = 1; i < points.length; i++) {
     const scanner = new PartialArgsScanner();
@@ -521,6 +560,8 @@ function run(file: string, input: Fixture): unknown {
       return runPartialArgs(input);
     case "imageReference":
       return runImageReference(input);
+    case "projectFiles":
+      return renderProjectFiles(input.files as ProjectFiles, input.canSearch as boolean);
     case "videoHandle":
       return runVideoHandle(input);
     case "subagentWorktree":

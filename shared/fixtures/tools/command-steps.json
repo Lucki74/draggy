@@ -491,6 +491,48 @@
       }
     },
     {
+      "name": "a command that ended but left a program running hands that program to a background task",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "npm run dev &"
+        },
+        "place": "host",
+        "mode": "auto",
+        "chunks": [
+          "ready on 5173\n"
+        ],
+        "reply": {
+          "success": true,
+          "detached": true,
+          "taskId": "t3",
+          "output": "ready on 5173\n",
+          "truncated": false,
+          "shell": "bash",
+          "left": true
+        }
+      },
+      "expected": {
+        "running": {
+          "type": "command",
+          "content": "runningCommand `npm run dev &`",
+          "isComplete": false,
+          "stdout": "ready on 5173\n",
+          "runId": true
+        },
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandBackground `npm run dev &`",
+            "isComplete": true,
+            "stdout": "ready on 5173\n",
+            "taskId": "t3"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The command ended, but a program it started is still running. It keeps running as background task t3. Read it with task_output, wait for it with task_wait, end it with task_stop. You are told when it ends.\n\nOutput so far:\nready on 5173\n"
+      }
+    },
+    {
       "name": "a command the user sent away before it printed says where it went",
       "input": {
         "tool": "run_command",
@@ -774,6 +816,52 @@
           }
         ],
         "text": "TOOL RESULT (run_command): Exit code 0.\nbash is not installed, so commands run in pwsh instead. Change the default shell in Settings.\n\n(no output)"
+      }
+    },
+    {
+      "name": "files that appeared meanwhile stay with the row and out of the result",
+      "input": {
+        "tool": "run_command",
+        "args": {
+          "command": "python chart.py"
+        },
+        "place": "vm",
+        "mode": "turbo",
+        "reply": {
+          "success": true,
+          "exitCode": 0,
+          "output": "ok\n",
+          "shell": "bash",
+          "files": {
+            "files": [
+              {
+                "path": "/work/chart.png",
+                "workspaceId": "project-7"
+              }
+            ],
+            "more": true
+          }
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "ranCommand `python chart.py`",
+            "isComplete": true,
+            "stdout": "ok\n",
+            "commandFiles": {
+              "files": [
+                {
+                  "path": "/work/chart.png",
+                  "workspaceId": "project-7"
+                }
+              ],
+              "more": true
+            }
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Exit code 0.\n\nok\n"
       }
     }
   ]

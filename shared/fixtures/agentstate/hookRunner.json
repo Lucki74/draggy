@@ -40,12 +40,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -110,12 +110,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -195,12 +195,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -228,7 +228,7 @@
               "./slow.sh"
             ],
             "notices": [
-              "The hook \"./slow.sh\" timed out after 7 s. Fix it or turn it off in Settings > Code > Hooks."
+              "The hook \"./slow.sh\" timed out after 7 s. Fix it or turn it off in Settings > Hooks."
             ]
           },
           {
@@ -282,12 +282,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -315,7 +315,7 @@
               "./killed.sh"
             ],
             "notices": [
-              "The hook \"./killed.sh\" was stopped before it finished. Fix it or turn it off in Settings > Code > Hooks."
+              "The hook \"./killed.sh\" was stopped before it finished. Fix it or turn it off in Settings > Hooks."
             ]
           },
           {
@@ -363,12 +363,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -396,7 +396,7 @@
               "./missing.sh"
             ],
             "notices": [
-              "The hook \"./missing.sh\" cannot start: No shell to run hooks was found. Fix it or turn it off in Settings > Code > Hooks."
+              "The hook \"./missing.sh\" cannot start: No shell to run hooks was found. Fix it or turn it off in Settings > Hooks."
             ]
           },
           {
@@ -443,12 +443,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -522,12 +522,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -629,12 +629,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -665,7 +665,7 @@
               "./stop.sh"
             ],
             "notices": [
-              "The hook \"./stop.sh\" timed out after 5 s. Fix it or turn it off in Settings > Code > Hooks."
+              "The hook \"./stop.sh\" timed out after 5 s. Fix it or turn it off in Settings > Hooks."
             ]
           },
           {
@@ -677,7 +677,7 @@
               "./post.sh"
             ],
             "notices": [
-              "The hook \"./post.sh\" was stopped before it finished. Fix it or turn it off in Settings > Code > Hooks."
+              "The hook \"./post.sh\" was stopped before it finished. Fix it or turn it off in Settings > Hooks."
             ]
           },
           {
@@ -731,12 +731,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -805,12 +805,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -932,12 +932,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1029,12 +1029,12 @@
           ]
         },
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1103,12 +1103,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1156,12 +1156,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1192,7 +1192,7 @@
               "./user.sh"
             ],
             "notices": [
-              "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks."
+              "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks."
             ]
           },
           {
@@ -1227,12 +1227,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1275,7 +1275,7 @@
             },
             "ran": [],
             "notices": [
-              "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks."
+              "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks."
             ]
           }
         ]
@@ -1309,12 +1309,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1388,12 +1388,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1463,12 +1463,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1525,12 +1525,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1589,12 +1589,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },
@@ -1646,12 +1646,12 @@
         },
         "replies": {},
         "strings": {
-          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Code > Hooks.",
+          "hooksUntrustedNotice": "Project hooks were skipped because they are not trusted yet. Trust them in Settings > Hooks.",
           "hookFailedNotice": "A hook failed and was skipped:",
           "hookCannotStart": "The hook \"{command}\" cannot start: {error}.",
           "hookTimedOut": "The hook \"{command}\" timed out after {seconds} s.",
           "hookKilled": "The hook \"{command}\" was stopped before it finished.",
-          "hookFixInSettings": "Fix it or turn it off in Settings > Code > Hooks.",
+          "hookFixInSettings": "Fix it or turn it off in Settings > Hooks.",
           "hookFixInProject": "Fix it or turn it off in the project's .draggy/hooks.json.",
           "hooksFileUnreadable": "The project's hooks file .draggy/hooks.json cannot be read: {error}. Tool calls in this project stay blocked until you fix the file in an editor or remove it."
         },

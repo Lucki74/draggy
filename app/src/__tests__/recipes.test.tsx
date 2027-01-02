@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { RecipeImportDialog } from "../settings/RecipeImportDialog";
 import { recipeFromChat, recipeFromRoutine, recipeMode, serverConfig, startingValues } from "../routines/recipes";
+import { editAt, switchAt } from "../agent/turnHistory";
 import { sanitizeRoutines, type Routine } from "../routines/store";
 import { translations } from "../translations";
-import type { ChatSession, Recipe } from "../types";
+import type { ChatSession, Message, Recipe } from "../types";
 
 /** Recipes: what a routine or chat exports as, and what an import adds. A server is added only when ticked. */
 
@@ -22,7 +23,7 @@ const recipe: Recipe = {
     github: { name: "GitHub", package: "@acme/github-mcp", env: ["GITHUB_TOKEN"] },
     docs: { url: "https://docs.example.com/mcp" },
   },
-  permissionMode: "acceptEdits",
+  permissionMode: "ask",
   modelTier: "strong",
 };
 
@@ -32,15 +33,14 @@ afterEach(() => {
 });
 
 describe("recipe helpers", () => {
-  it("never writes turbo or auto into a recipe", () => {
-    expect(recipeMode("turbo")).toBe("acceptEdits");
-    expect(recipeMode("auto")).toBe("acceptEdits");
+  it("never writes a mode that acts on its own into a recipe", () => {
+    for (const mode of ["ask", "acceptEdits", "smart", "turbo", "auto"] as const) expect(recipeMode(mode)).toBe("ask");
     expect(recipeMode("plan")).toBe("plan");
   });
 
   it("exports a routine from the recipe it came from", () => {
     const routine = { name: "Mine", prompt: "Write notes for 1.0.", permissionMode: "turbo", recipe } as unknown as Routine;
-    expect(recipeFromRoutine(routine)).toMatchObject({ name: "Mine", prompt: recipe.prompt, permissionMode: "acceptEdits" });
+    expect(recipeFromRoutine(routine)).toMatchObject({ name: "Mine", prompt: recipe.prompt, permissionMode: "ask" });
     const plain = { name: "Plain", prompt: "Check the build", permissionMode: "ask" } as unknown as Routine;
     expect(recipeFromRoutine(plain)).toEqual({ draggyRecipe: 1, name: "Plain", prompt: "Check the build", permissionMode: "ask" });
   });
@@ -55,6 +55,13 @@ describe("recipe helpers", () => {
     } as unknown as ChatSession;
     expect(recipeFromChat(session, "plan")).toEqual({ draggyRecipe: 1, name: "Fix", prompt: "fix the tests", permissionMode: "plan" });
     expect(recipeFromChat({ title: "x", messages: [] } as unknown as ChatSession, "ask")).toBeNull();
+  });
+
+  it("takes the wording on screen when the first request was edited", () => {
+    const edited = editAt([{ id: "u1", role: "user", content: "Plan a week in Portugal" }], 0, "Plan three days in Lisbon")!;
+    const promptOf = (messages: Message[]) => recipeFromChat({ title: "Trip", messages } as unknown as ChatSession, "ask")?.prompt;
+    expect(promptOf(edited)).toBe("Plan three days in Lisbon");
+    expect(promptOf(switchAt(edited, 0, 0))).toBe("Plan a week in Portugal");
   });
 
   it("saves a server switched off with empty variables", () => {
@@ -89,6 +96,8 @@ describe("RecipeImportDialog", () => {
         },
       },
       mcp: {
+        config: async () => ({ success: true, config: {} }),
+        catalogue: async () => ({ success: true, servers: [] }),
         save: async (id: string) => {
           saved.push(id);
           return { success: true };
@@ -113,9 +122,54 @@ describe("RecipeImportDialog", () => {
     expect(onImported).toHaveBeenCalledWith({
       name: "Release notes",
       prompt: "Write notes for 2.0.",
-      permissionMode: "acceptEdits",
+      permissionMode: "ask",
       recipe,
     });
+  });
+
+  it("shows everything that is saved for a server", async () => {
+    stub();
+    const servers: Recipe["mcpServers"] = {
+      files: {
+        name: "Notes",
+        description: "Reads a folder.",
+        package: "@acme/files-mcp",
+        args: ["--root", "/home/me/My notes", ""],
+        env: ["FILES_TOKEN", "FILES_MODE"],
+      },
+      local: { command: "uvx", args: ["some-server", "--all"] },
+      docs: { url: "https://docs.example.com/mcp", env: ["DOCS_KEY"] },
+    };
+    render(<RecipeImportDialog recipe={{ ...recipe, mcpServers: servers }} onImported={() => {}} onClose={() => {}} t={t} />);
+    await screen.findByText("Not installed");
+    const shown = screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent ?? "");
+    for (const [index, parts] of [
+      ["Notes", "files", "Reads a folder.", '@acme/files-mcp --root "/home/me/My notes" ""', "FILES_TOKEN, FILES_MODE"],
+      ["local", "uvx some-server --all"],
+      ["docs", "https://docs.example.com/mcp", "DOCS_KEY"],
+    ].entries()) {
+      for (const part of parts) expect(shown[index]).toContain(part);
+    }
+  });
+
+  it("shows a character nobody sees in a server by its code", async () => {
+    stub();
+    const servers: Recipe["mcpServers"] = {
+      "files\u200b": {
+        name: "No\u2066tes",
+        description: "Reads\u202e a folder.",
+        package: "@acme/files-mcp",
+        args: ["--root", "/home/\u202eem"],
+        env: ["FILES\u00adMODE"],
+      },
+      docs: { url: "https://docs.example.com/\u200dmcp" },
+    };
+    render(<RecipeImportDialog recipe={{ ...recipe, mcpServers: servers }} onImported={() => {}} onClose={() => {}} t={t} />);
+    await screen.findByText("Not installed");
+    const [files, docs] = screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent ?? "");
+    expect(files).toContain("@acme/files-mcp --root /home/⟨U+202E⟩em");
+    for (const part of ["No⟨U+2066⟩tes", "files⟨U+200B⟩", "Reads⟨U+202E⟩ a folder.", "FILES⟨U+00AD⟩MODE"]) expect(files).toContain(part);
+    expect(docs).toContain("https://docs.example.com/⟨U+200D⟩mcp");
   });
 
   it("waits for every value", async () => {

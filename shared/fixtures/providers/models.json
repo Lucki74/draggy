@@ -38,10 +38,16 @@
               "tools",
               "vision"
             ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           },
           {
             "id": "gpt-5.5",
@@ -55,9 +61,13 @@
               "vision",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": true,
             "noise": false,
+            "toolsStopThinking": true,
             "override": null
           },
           {
@@ -69,6 +79,13 @@
             "capabilities": [
               "completion"
             ],
+            "unknown": [
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": true,
@@ -121,13 +138,17 @@
               "tools",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
             "override": {
               "vision": false,
               "thinking": true
-            }
+            },
+            "answersAtOnce": true
           },
           {
             "id": "gpt-5.5",
@@ -141,9 +162,13 @@
               "vision",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": true,
             "noise": false,
+            "toolsStopThinking": true,
             "override": null
           },
           {
@@ -155,6 +180,13 @@
             "capabilities": [
               "completion"
             ],
+            "unknown": [
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": true,
@@ -257,10 +289,14 @@
             "capabilities": [
               "completion"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           },
           {
             "id": "b/seeing",
@@ -273,10 +309,14 @@
               "tools",
               "vision"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
-            "override": null
+            "override": null,
+            "answersAtOnce": true
           }
         ]
       }
@@ -327,6 +367,13 @@
             "capabilities": [
               "completion"
             ],
+            "unknown": [
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -343,7 +390,146 @@
               "tools",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": false,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Ollama Cloud shows each model, and the patterns hold for one it cannot show",
+      "input": {
+        "type": "ollama-cloud",
+        "routes": {
+          "https://ollama.com/v1/models": {
+            "body": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "kimi-k3",
+                  "object": "model",
+                  "owned_by": "ollama"
+                },
+                {
+                  "id": "glm-5.3",
+                  "object": "model",
+                  "owned_by": "ollama"
+                },
+                {
+                  "id": "gpt-oss:120b",
+                  "object": "model",
+                  "owned_by": "ollama"
+                }
+              ]
+            }
+          },
+          "https://ollama.com/api/show": {
+            "byModel": {
+              "kimi-k3": {
+                "body": {
+                  "capabilities": [
+                    "vision",
+                    "thinking",
+                    "completion",
+                    "tools"
+                  ],
+                  "model_info": {
+                    "general.architecture": "kimi-k3",
+                    "kimi-k3.context_length": 1048576
+                  },
+                  "thinking": {
+                    "values": [
+                      false,
+                      "low",
+                      "high",
+                      "max"
+                    ],
+                    "default": "max"
+                  }
+                }
+              },
+              "glm-5.3": {
+                "body": {
+                  "capabilities": [
+                    "completion",
+                    "tools"
+                  ],
+                  "model_info": {
+                    "glm.context_length": 202752
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "glm-5.3",
+            "ref": "@ollama-cloud/glm-5.3",
+            "name": null,
+            "contextLength": 202752,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gpt-oss:120b",
+            "ref": "@ollama-cloud/gpt-oss:120b",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "kimi-k3",
+            "ref": "@ollama-cloud/kimi-k3",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": [
+              "none",
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": "max",
+            "cloud": true,
             "pinned": false,
             "noise": false,
             "override": null
@@ -389,6 +575,11 @@
               "tools",
               "vision"
             ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": false,
             "pinned": false,
             "noise": false,
@@ -435,6 +626,12 @@
               "completion",
               "tools"
             ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": true,
@@ -450,6 +647,12 @@
               "completion",
               "tools"
             ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": true,
@@ -465,6 +668,12 @@
               "completion",
               "tools"
             ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -480,6 +689,12 @@
               "completion",
               "tools"
             ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": true,
@@ -526,6 +741,12 @@
             "capabilities": [
               "completion"
             ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -543,6 +764,12 @@
               "completion",
               "tools"
             ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -552,7 +779,7 @@
       }
     },
     {
-      "name": "DeepSeek reports no thinking where Draggy has no switch to send",
+      "name": "DeepSeek's reasoner thinks, whether or not Draggy has a switch for it",
       "input": {
         "type": "deepseek",
         "setKey": "sk",
@@ -577,10 +804,17 @@
             "contextLength": null,
             "maxOutputTokens": null,
             "capabilities": [
-              "completion"
+              "completion",
+              "tools",
+              "thinking"
             ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
-            "pinned": true,
+            "pinned": false,
             "noise": false,
             "override": null
           }
@@ -620,6 +854,9 @@
               "vision",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -682,6 +919,9 @@
               "vision",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -699,6 +939,9 @@
               "vision",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -716,6 +959,9 @@
               "vision",
               "thinking"
             ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
             "cloud": true,
             "pinned": false,
             "noise": false,
@@ -738,6 +984,1886 @@
         "error": {
           "message": "refused"
         }
+      }
+    },
+    {
+      "name": "OpenRouter's reasoning object says which levels a model takes, and whether it can stop",
+      "input": {
+        "type": "openrouter",
+        "setKey": "sk",
+        "routes": {
+          "https://openrouter.ai/api/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "mistralai/mistral-5-nano",
+                  "supported_parameters": [
+                    "tools",
+                    "reasoning"
+                  ],
+                  "reasoning": {
+                    "mandatory": true,
+                    "supported_efforts": [
+                      "max",
+                      "high",
+                      "low"
+                    ],
+                    "default_effort": "high"
+                  }
+                },
+                {
+                  "id": "x/free",
+                  "supported_parameters": [
+                    "tools",
+                    "reasoning"
+                  ],
+                  "reasoning": {
+                    "mandatory": false,
+                    "supported_efforts": [
+                      "high",
+                      "low"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "mistralai/mistral-5-nano",
+            "ref": "@openrouter/mistralai/mistral-5-nano",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "max",
+              "high",
+              "low"
+            ],
+            "defaultEffort": "high",
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "x/free",
+            "ref": "@openrouter/x/free",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "high",
+              "low",
+              "none"
+            ],
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Basalt and Splash name their levels in the listing, and a null from Splash is not a no",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8000/v1",
+        "routes": {
+          "http://127.0.0.1:8000/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "basalt",
+                  "owned_by": "basalt",
+                  "reasoning": {
+                    "supported_efforts": [
+                      "max",
+                      "high",
+                      "low"
+                    ],
+                    "default_effort": "high"
+                  }
+                },
+                {
+                  "id": "splash",
+                  "owned_by": "splash",
+                  "reasoning": {
+                    "thinks": true,
+                    "efforts": [
+                      "none",
+                      "low",
+                      "high"
+                    ],
+                    "default": "high"
+                  }
+                },
+                {
+                  "id": "splash-fixed",
+                  "owned_by": "splash",
+                  "reasoning": {
+                    "thinks": null,
+                    "efforts": [],
+                    "default": null
+                  }
+                },
+                {
+                  "id": "splash-plain",
+                  "owned_by": "splash",
+                  "reasoning": {
+                    "thinks": false,
+                    "efforts": [],
+                    "default": null
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "basalt",
+            "ref": "@custom/basalt",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "max",
+              "high",
+              "low"
+            ],
+            "defaultEffort": "high",
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "splash",
+            "ref": "@custom/splash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "none",
+              "low",
+              "high"
+            ],
+            "defaultEffort": "high",
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "splash-fixed",
+            "ref": "@custom/splash-fixed",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "splash-plain",
+            "ref": "@custom/splash-plain",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "an LM Studio too old to list capabilities leaves tools unknown",
+      "input": {
+        "type": "lmstudio",
+        "routes": {
+          "http://127.0.0.1:1234/api/v0/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "qwen3",
+                  "type": "llm"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "qwen3",
+            "ref": "@lmstudio/qwen3",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion"
+            ],
+            "unknown": [
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": false,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a llama.cpp server's template says the model thinks, and at which levels",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "routes": {
+          "http://127.0.0.1:8080/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "m",
+                  "owned_by": "llamacpp"
+                }
+              ]
+            }
+          },
+          "http://127.0.0.1:8080/props": {
+            "body": {
+              "chat_template": "{%- set effort = reasoning_effort or 'high' -%}[THINK]",
+              "chat_template_caps": {
+                "reasoning_effort_levels": [
+                  "low",
+                  "high",
+                  "max"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "m",
+            "ref": "@custom/m",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "low",
+              "high",
+              "max"
+            ],
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a template with a switch can also stop thinking",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "routes": {
+          "http://127.0.0.1:8080/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "m",
+                  "owned_by": "llamacpp"
+                }
+              ]
+            }
+          },
+          "http://127.0.0.1:8080/props": {
+            "body": {
+              "chat_template": "{% if enable_thinking %}<think>{% endif %}",
+              "chat_template_caps": {
+                "reasoning_effort_levels": [
+                  "low",
+                  "high"
+                ],
+                "supports_tools": false,
+                "supports_tool_calls": true
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "m",
+            "ref": "@custom/m",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "low",
+              "high",
+              "none"
+            ],
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a template that shows nothing about thinking leaves it unknown",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "routes": {
+          "http://127.0.0.1:8080/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "m",
+                  "owned_by": "llamacpp"
+                }
+              ]
+            }
+          },
+          "http://127.0.0.1:8080/props": {
+            "body": {
+              "chat_template": "{{ messages }}",
+              "chat_template_caps": {}
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "m",
+            "ref": "@custom/m",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "a template that takes no tools says the model has none",
+      "input": {
+        "type": "custom",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "routes": {
+          "http://127.0.0.1:8080/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "m",
+                  "owned_by": "llamacpp"
+                }
+              ]
+            }
+          },
+          "http://127.0.0.1:8080/props": {
+            "body": {
+              "chat_template": "{{ messages }}",
+              "chat_template_caps": {
+                "supports_tools": false,
+                "supports_tool_calls": false
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "m",
+            "ref": "@custom/m",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion"
+            ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Claude's listing says which levels a model takes and whether it can stop",
+      "input": {
+        "type": "anthropic",
+        "routes": {
+          "https://api.anthropic.com/v1/models?limit=1000": {
+            "body": {
+              "data": [
+                {
+                  "id": "claude-sonnet-5-6",
+                  "max_input_tokens": 1000000,
+                  "capabilities": {
+                    "image_input": {
+                      "supported": true
+                    },
+                    "thinking": {
+                      "supported": true,
+                      "types": {
+                        "adaptive": {
+                          "supported": true
+                        },
+                        "disabled": {
+                          "supported": false
+                        }
+                      }
+                    },
+                    "effort": {
+                      "supported": true,
+                      "low": {
+                        "supported": true
+                      },
+                      "medium": {
+                        "supported": true
+                      },
+                      "high": {
+                        "supported": true
+                      },
+                      "max": {
+                        "supported": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "id": "claude-haiku-5-5",
+                  "capabilities": {
+                    "image_input": {
+                      "supported": true
+                    },
+                    "thinking": {
+                      "supported": true,
+                      "types": {
+                        "adaptive": {
+                          "supported": true
+                        },
+                        "disabled": {
+                          "supported": true
+                        }
+                      }
+                    },
+                    "effort": {
+                      "supported": true,
+                      "low": {
+                        "supported": true
+                      },
+                      "medium": {
+                        "supported": true
+                      },
+                      "high": {
+                        "supported": true
+                      },
+                      "max": {
+                        "supported": false
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "claude-haiku-5-5",
+            "ref": "@anthropic/claude-haiku-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ],
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-sonnet-5-6",
+            "ref": "@anthropic/claude-sonnet-5-6",
+            "name": null,
+            "contextLength": 1000000,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "max"
+            ],
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "xAI's listing names its levels",
+      "input": {
+        "type": "xai",
+        "routes": {
+          "https://api.x.ai/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "grok-4.7",
+                  "context_length": 256000,
+                  "capabilities": {
+                    "reasoning_effort": [
+                      "low",
+                      "medium",
+                      "high",
+                      "xhigh"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "grok-4.7",
+            "ref": "@xai/grok-4.7",
+            "name": null,
+            "contextLength": 256000,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Mistral's listing decides what sees, not the patterns",
+      "input": {
+        "type": "mistral",
+        "routes": {
+          "https://api.mistral.ai/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "mistral-large-2512",
+                  "capabilities": {
+                    "reasoning": false,
+                    "vision": true,
+                    "function_calling": true
+                  }
+                },
+                {
+                  "id": "mistral-small-2501",
+                  "capabilities": {
+                    "reasoning": false,
+                    "vision": false,
+                    "function_calling": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "mistral-large-2512",
+            "ref": "@mistral/mistral-large-2512",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "mistral-small-2501",
+            "ref": "@mistral/mistral-small-2501",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Moonshot's listing decides what sees and thinks, and the patterns only where it is silent",
+      "input": {
+        "type": "moonshot",
+        "routes": {
+          "https://api.moonshot.ai/v1/models": {
+            "body": {
+              "object": "list",
+              "data": [
+                {
+                  "id": "kimi-k3",
+                  "object": "model",
+                  "owned_by": "moonshot",
+                  "context_length": 1048576,
+                  "supports_image_in": false,
+                  "supports_video_in": false,
+                  "supports_reasoning": false
+                },
+                {
+                  "id": "kimi-k3.1-pro",
+                  "object": "model",
+                  "owned_by": "moonshot",
+                  "context_length": 1048576
+                },
+                {
+                  "id": "kimi-k9",
+                  "object": "model",
+                  "owned_by": "moonshot",
+                  "context_length": 1048576,
+                  "supports_image_in": true,
+                  "supports_video_in": true,
+                  "supports_reasoning": true
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "kimi-k3",
+            "ref": "@moonshot/kimi-k3",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "kimi-k3.1-pro",
+            "ref": "@moonshot/kimi-k3.1-pro",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "kimi-k9",
+            "ref": "@moonshot/kimi-k9",
+            "name": null,
+            "contextLength": 1048576,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Mistral states each capability as yes or no",
+      "input": {
+        "type": "mistral",
+        "routes": {
+          "https://api.mistral.ai/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "mistral-5-nano",
+                  "max_context_length": 262144,
+                  "capabilities": {
+                    "reasoning": true,
+                    "vision": false,
+                    "function_calling": true
+                  }
+                },
+                {
+                  "id": "mistral-tiny",
+                  "capabilities": {
+                    "reasoning": false,
+                    "vision": false,
+                    "function_calling": false
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "mistral-5-nano",
+            "ref": "@mistral/mistral-5-nano",
+            "name": null,
+            "contextLength": 262144,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "mistral-tiny",
+            "ref": "@mistral/mistral-tiny",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "DeepSeek names its levels, and can always stop",
+      "input": {
+        "type": "deepseek",
+        "routes": {
+          "https://api.deepseek.com/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "deepseek-flash",
+                  "context_window": 1000000,
+                  "effort": {
+                    "supported_levels": [
+                      "low",
+                      "high",
+                      "max"
+                    ],
+                    "default_level": "high"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "deepseek-flash",
+            "ref": "@deepseek/deepseek-flash",
+            "name": null,
+            "contextLength": 1000000,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": [
+              "low",
+              "high",
+              "max",
+              "none"
+            ],
+            "defaultEffort": "high",
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "LM Studio's newer listing adds the reasoning levels",
+      "input": {
+        "type": "lmstudio",
+        "routes": {
+          "http://127.0.0.1:1234/api/v0/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "gpt-oss-20b",
+                  "type": "llm",
+                  "capabilities": [
+                    "tool_use"
+                  ],
+                  "max_context_length": 131072
+                },
+                {
+                  "id": "qwen3-8b",
+                  "type": "llm",
+                  "capabilities": [
+                    "tool_use"
+                  ]
+                }
+              ]
+            }
+          },
+          "http://127.0.0.1:1234/api/v1/models": {
+            "body": {
+              "models": [
+                {
+                  "key": "gpt-oss-20b",
+                  "capabilities": {
+                    "reasoning": {
+                      "allowed_options": [
+                        "low",
+                        "medium",
+                        "high"
+                      ],
+                      "default": "medium"
+                    }
+                  }
+                },
+                {
+                  "key": "qwen3-8b",
+                  "capabilities": {
+                    "reasoning": {
+                      "allowed_options": [
+                        "off",
+                        "on"
+                      ],
+                      "default": "on"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "gpt-oss-20b",
+            "ref": "@lmstudio/gpt-oss-20b",
+            "name": null,
+            "contextLength": 131072,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "defaultEffort": "medium",
+            "cloud": false,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "qwen3-8b",
+            "ref": "@lmstudio/qwen3-8b",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": false,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Anthropic: a chat's name is asked only of a model that answers before it thinks",
+      "input": {
+        "type": "anthropic",
+        "setKey": "sk",
+        "routes": {
+          "https://api.anthropic.com/v1/models?limit=1000": {
+            "body": {
+              "data": [
+                {
+                  "id": "claude-fable-5"
+                },
+                {
+                  "id": "claude-haiku-4-5"
+                },
+                {
+                  "id": "claude-haiku-5-5"
+                },
+                {
+                  "id": "claude-mythos-5"
+                },
+                {
+                  "id": "claude-opus-4-8"
+                },
+                {
+                  "id": "claude-opus-5"
+                },
+                {
+                  "id": "claude-opus-5-5"
+                },
+                {
+                  "id": "claude-opus-5-6"
+                },
+                {
+                  "id": "claude-sonnet-5"
+                },
+                {
+                  "id": "claude-sonnet-5-5"
+                },
+                {
+                  "id": "claude-sonnet-5-6"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "claude-fable-5",
+            "ref": "@anthropic/claude-fable-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-haiku-4-5",
+            "ref": "@anthropic/claude-haiku-4-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-haiku-5-5",
+            "ref": "@anthropic/claude-haiku-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-mythos-5",
+            "ref": "@anthropic/claude-mythos-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-opus-4-8",
+            "ref": "@anthropic/claude-opus-4-8",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-opus-5",
+            "ref": "@anthropic/claude-opus-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-opus-5-5",
+            "ref": "@anthropic/claude-opus-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-opus-5-6",
+            "ref": "@anthropic/claude-opus-5-6",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "claude-sonnet-5",
+            "ref": "@anthropic/claude-sonnet-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-sonnet-5-5",
+            "ref": "@anthropic/claude-sonnet-5-5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "claude-sonnet-5-6",
+            "ref": "@anthropic/claude-sonnet-5-6",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": 32000,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "Gemini: only a model whose thinking goes off, or nearly, answers at once; an unknown one counts as no",
+      "input": {
+        "type": "gemini",
+        "setKey": "sk",
+        "routes": {
+          "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000": {
+            "body": {
+              "models": [
+                {
+                  "name": "models/gemini-2.0-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-2.5-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-2.5-pro",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.1-flash-lite",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.1-pro-preview",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.6-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-3.8-flash",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-4-neon",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-helium",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                },
+                {
+                  "name": "models/gemini-next",
+                  "supportedGenerationMethods": [
+                    "generateContent"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "gemini-2.0-flash",
+            "ref": "@gemini/gemini-2.0-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-2.5-flash",
+            "ref": "@gemini/gemini-2.5-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-2.5-pro",
+            "ref": "@gemini/gemini-2.5-pro",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-3.1-flash-lite",
+            "ref": "@gemini/gemini-3.1-flash-lite",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-3.1-pro-preview",
+            "ref": "@gemini/gemini-3.1-pro-preview",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-3.6-flash",
+            "ref": "@gemini/gemini-3.6-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-3.8-flash",
+            "ref": "@gemini/gemini-3.8-flash",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-4-neon",
+            "ref": "@gemini/gemini-4-neon",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision",
+              "thinking"
+            ],
+            "unknown": [],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "gemini-helium",
+            "ref": "@gemini/gemini-helium",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "gemini-next",
+            "ref": "@gemini/gemini-next",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "OpenRouter: a model that can reason, or whose listing says nothing, does not answer at once",
+      "input": {
+        "type": "openrouter",
+        "setKey": "sk",
+        "routes": {
+          "https://openrouter.ai/api/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "anthropic/claude-sonnet-5.5",
+                  "supported_parameters": [
+                    "tools",
+                    "reasoning"
+                  ]
+                },
+                {
+                  "id": "meta-llama/llama-3.3-70b-instruct",
+                  "supported_parameters": [
+                    "tools"
+                  ]
+                },
+                {
+                  "id": "openai/gpt-4o",
+                  "supported_parameters": [
+                    "tools"
+                  ]
+                },
+                {
+                  "id": "openai/gpt-5.5",
+                  "supported_parameters": [
+                    "tools",
+                    "reasoning"
+                  ]
+                },
+                {
+                  "id": "says/nothing"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "anthropic/claude-sonnet-5.5",
+            "ref": "@openrouter/anthropic/claude-sonnet-5.5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "meta-llama/llama-3.3-70b-instruct",
+            "ref": "@openrouter/meta-llama/llama-3.3-70b-instruct",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "openai/gpt-4o",
+            "ref": "@openrouter/openai/gpt-4o",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null,
+            "answersAtOnce": true
+          },
+          {
+            "id": "openai/gpt-5.5",
+            "ref": "@openrouter/openai/gpt-5.5",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "thinking"
+            ],
+            "unknown": [
+              "vision"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          },
+          {
+            "id": "says/nothing",
+            "ref": "@openrouter/says/nothing",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools"
+            ],
+            "unknown": [
+              "vision",
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": false,
+            "noise": false,
+            "override": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "xAI is not known to answer at once",
+      "input": {
+        "type": "xai",
+        "setKey": "sk",
+        "routes": {
+          "https://api.x.ai/v1/models": {
+            "body": {
+              "data": [
+                {
+                  "id": "grok-4.7"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "listed": [
+          {
+            "id": "grok-4.7",
+            "ref": "@xai/grok-4.7",
+            "name": null,
+            "contextLength": null,
+            "maxOutputTokens": null,
+            "capabilities": [
+              "completion",
+              "tools",
+              "vision"
+            ],
+            "unknown": [
+              "thinking"
+            ],
+            "efforts": null,
+            "defaultEffort": null,
+            "cloud": true,
+            "pinned": true,
+            "noise": false,
+            "override": null
+          }
+        ]
       }
     }
   ]

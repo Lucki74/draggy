@@ -21,8 +21,10 @@ pub enum Answer {
     SoftBlocked,
     /// A block page, a captcha or a throttle status.
     Blocked,
-    /// No usable answer: a timeout, a refused connection or a server error.
+    /// No usable answer, but a quick one: a refused connection or a server error.
     Failed,
+    /// No answer in the time it had. Unlike a quick failure, this holds the search up.
+    TimedOut,
 }
 
 /// Rolling rates of one engine's recent answers, with its cooldown.
@@ -31,6 +33,7 @@ pub struct EngineHealth {
     pub success: f64,
     pub blocked: f64,
     pub empty: f64,
+    pub timed_out: f64,
     /// Blocks in a row, which pick the cooldown from `COOLDOWNS_MS`.
     pub strikes: usize,
     pub cooling_until_ms: u64,
@@ -39,7 +42,7 @@ pub struct EngineHealth {
 impl EngineHealth {
     /// Higher is healthier. An engine never asked scores 0, so it sits between proven and failing ones.
     pub fn score(&self) -> f64 {
-        self.success - self.blocked - self.empty / 2.0
+        self.success - self.blocked - self.timed_out - self.empty / 2.0
     }
 
     fn roll(&mut self, answer: Answer) {
@@ -51,6 +54,7 @@ impl EngineHealth {
             matches!(answer, Answer::Blocked | Answer::SoftBlocked),
         );
         self.empty = rate(self.empty, answer == Answer::Empty);
+        self.timed_out = rate(self.timed_out, answer == Answer::TimedOut);
     }
 }
 
@@ -84,7 +88,7 @@ impl HealthTable {
                 health.cooling_until_ms = now_ms + cooldown_ms;
                 Some(cooldown_ms)
             }
-            Answer::Empty | Answer::SoftBlocked | Answer::Failed => None,
+            Answer::Empty | Answer::SoftBlocked | Answer::Failed | Answer::TimedOut => None,
         }
     }
 
@@ -99,6 +103,7 @@ impl HealthTable {
                         "success": health.success,
                         "blocked": health.blocked,
                         "empty": health.empty,
+                        "timedOut": health.timed_out,
                         "strikes": health.strikes,
                         "coolingUntilMs": health.cooling_until_ms,
                     }),
@@ -124,6 +129,7 @@ impl HealthTable {
                         success: rate("success"),
                         blocked: rate("blocked"),
                         empty: rate("empty"),
+                        timed_out: rate("timedOut"),
                         strikes: saved["strikes"]
                             .as_u64()
                             .and_then(|strikes| usize::try_from(strikes).ok())
@@ -199,9 +205,31 @@ mod tests {
     }
 
     #[test]
+    fn a_timeout_ranks_an_engine_below_an_untried_one_and_a_quick_failure_does_not() {
+        let mut table = HealthTable::default();
+        table.record(Provider::Mojeek, Answer::TimedOut, 0);
+        table.record(Provider::Yahoo, Answer::Failed, 0);
+        let untried = table.get(Provider::Bing).score();
+        assert!(table.get(Provider::Mojeek).score() < untried);
+        assert!(table.get(Provider::Yahoo).score() >= untried);
+        assert!(!table.cooling(Provider::Mojeek, 0));
+    }
+
+    #[test]
+    fn a_table_saved_before_timeouts_were_counted_still_loads() {
+        let mut table = HealthTable::default();
+        table.record(Provider::Bing, Answer::Hits, 0);
+        let mut saved = table.to_json("3.0.0");
+        let engine = saved["engines"]["bing"].as_object_mut().unwrap();
+        engine.remove("timedOut").unwrap();
+        assert_eq!(HealthTable::from_json(&saved, "3.0.0"), table);
+    }
+
+    #[test]
     fn a_table_round_trips_only_for_its_own_version() {
         let mut table = HealthTable::default();
         table.record(Provider::DuckDuckGo, Answer::Blocked, 1_000);
+        table.record(Provider::Mojeek, Answer::TimedOut, 1_000);
         let saved = table.to_json("3.0.0");
         assert_eq!(HealthTable::from_json(&saved, "3.0.0"), table);
         assert_eq!(

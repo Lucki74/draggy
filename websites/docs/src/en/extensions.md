@@ -49,3 +49,7 @@ A paired phone or computer can use Draggy on this one: its chats, code projects,
 ## Recipes
 
 A recipe bundles a prompt with its skills, MCP servers and settings in a `.draggy-recipe` file. **Import recipe** and **Export recipe** are on the Routines page. An import lists everything the recipe adds before any of it is added, and the recipe then runs as a routine. `draggy acp --recipe` starts an editor session from one.
+
+## Routines
+
+A routine is a prompt that runs on a schedule while Draggy is open. For runs missed while the app was closed or the computer slept, each routine can run once (the default), skip them, or run them all, up to the last 10. **History** on a routine lists its last 20 runs with their result, the start of the reply and the cost when a priced model answered, and **Retry** runs it again.

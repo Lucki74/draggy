@@ -43,7 +43,7 @@ fn each_adapter_warns_once_and_keeps_the_text_out_of_the_log() {
     let warnings = Warnings::default();
     let piece = b"data: {\"secret plan\n\ndata:\n\n";
     tracing::subscriber::with_default(warnings.clone(), || {
-        assert!(openai::stream().push(piece).is_empty());
+        assert!(openai::stream(None, "m").push(piece).is_empty());
         assert!(anthropic::stream(None).push(piece).is_empty());
         assert!(gemini::stream(None).push(piece).is_empty());
     });

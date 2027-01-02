@@ -71,6 +71,7 @@ function stubFiles(responses: Record<string, unknown>) {
       files: {
         list: record("list"),
         read: record("read"),
+        readLines: record("readLines"),
         write: record("write"),
         edit: record("edit"),
         move: record("move"),
@@ -369,7 +370,7 @@ export async function driveFileStep(input: {
   diagnostics?: string;
 }) {
   const reply = JSON.parse(JSON.stringify(input.reply).replaceAll("{root}", ROOT));
-  const calls = stubFiles({ read: reply, write: reply, edit: reply });
+  const calls = stubFiles({ read: reply, readLines: reply, write: reply, edit: reply });
   const report = input.diagnostics;
   if (report) window.draggy!.lsp = { check: async () => ({ report, covered: true, answered: true }) } as never;
   const { context, steps } = harness();
@@ -381,9 +382,11 @@ export async function driveFileStep(input: {
     ? null
     : call.method === "read"
       ? { path: asked[1] }
-      : call.method === "write"
-        ? { path: asked[1], contents: asked[2] }
-        : { path: asked[1], find: asked[2], replace: asked[3], expected: asked[4] };
+      : call.method === "readLines"
+        ? { path: asked[1], start: asked[2], count: asked[3] }
+        : call.method === "write"
+          ? { path: asked[1], contents: asked[2] }
+          : { path: asked[1], find: asked[2], replace: asked[3], expected: asked[4] };
   const shown = steps.map((step) =>
     Object.fromEntries(
       Object.entries({

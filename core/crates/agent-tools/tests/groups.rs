@@ -232,6 +232,36 @@ fn the_wire_and_the_loop_cap_reach_every_group() {
 }
 
 #[test]
+fn missing_arguments_match_the_shared_fixture() {
+    let specs: Vec<ToolSpec> = [
+        include_str!("../../../../shared/tools/files.json"),
+        include_str!("../../../../shared/tools/documents.json"),
+        include_str!("../../../../shared/tools/commands.json"),
+        include_str!("../../../../shared/tools/web.json"),
+    ]
+    .into_iter()
+    .flat_map(parse_specs)
+    .collect();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/tools/missing-arguments.json"
+    ))
+    .expect("the fixture");
+    for case in fixture["cases"].as_array().expect("cases") {
+        let input = &case["input"];
+        let spec = specs
+            .iter()
+            .find(|spec| input["tool"] == spec.name())
+            .expect("a tool");
+        assert_eq!(
+            json!(spec.missing_args(&input["args"])),
+            case["expected"]["missing"],
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
 fn every_shared_spec_parses_with_its_required_arguments() {
     let files = [
         include_str!("../../../../shared/tools/plan.json"),
@@ -666,6 +696,36 @@ fn search_web_is_offered_only_with_a_backend() {
     );
     let (registry, _) = search_registry(found(Vec::new(), Status::Empty), &runtime);
     assert_eq!(names(&registry), ["search_web", "read_url"]);
+}
+
+/// `shared/fixtures/tools/repeated-search.json` pins for both runtimes which second search is the first one again.
+#[test]
+fn only_the_same_search_again_gets_the_first_results() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/tools/repeated-search.json"
+    ))
+    .expect("the fixture");
+    let runtime = runtime();
+    for source in ["web", "papers"] {
+        for case in fixture["cases"].as_array().expect("cases") {
+            let (mut registry, calls) = search_registry(found(vec![paper()], Status::Ok), &runtime);
+            let mut turn = Turn::default();
+            for query in [&case["input"]["first"], &case["input"]["second"]] {
+                turn.call(
+                    &mut registry,
+                    "search_web",
+                    json!({ "query": query, "source": source }),
+                );
+            }
+            let repeat = calls.load(Ordering::SeqCst) == 1;
+            assert_eq!(
+                json!({ "repeat": repeat }),
+                case["expected"],
+                "{} ({source})",
+                case["name"]
+            );
+        }
+    }
 }
 
 #[test]
@@ -1358,6 +1418,43 @@ fn a_video_named_by_path_is_imported_only_from_the_project_folder() {
         "{refused}"
     );
     assert_eq!(calls.lock().expect("lock").imported.len(), 1);
+}
+
+/// `shared/fixtures/tools/video-paths.json`, which the page and the desktop app run too.
+#[cfg(unix)]
+#[test]
+fn a_video_path_leads_where_the_shared_fixture_says() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/tools/video-paths.json"
+    ))
+    .expect("the fixture");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let base = dir.path().canonicalize().expect("the real path");
+    for file in fixture["tree"]["files"].as_array().expect("files") {
+        let file = base.join(file.as_str().expect("a file"));
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(file, "a video").expect("a file");
+    }
+    for (link, target) in fixture["tree"]["links"].as_object().expect("links") {
+        let target = base.join(target.as_str().expect("a target"));
+        std::os::unix::fs::symlink(target, base.join(link)).expect("a link");
+    }
+    for case in fixture["cases"].as_array().expect("cases") {
+        let (backend, calls) = FakeVideo::new(None);
+        let group = VideoGroup::new(Box::new(backend), vec![chat_video()], true)
+            .with_project(base.join("project"), Guard::new([]));
+        let mut registry = ToolRegistry::new().with_group(group);
+        let video = case["input"]["video"].as_str().expect("a name");
+        let video = video.replace("{base}", &base.to_string_lossy());
+        Turn::default().call(&mut registry, "video_info", json!({ "video": video }));
+        let opened = &calls.lock().expect("lock").imported;
+        let expected: Vec<_> = case["expected"]
+            .as_str()
+            .map(|file| base.join(file))
+            .into_iter()
+            .collect();
+        assert_eq!(*opened, expected, "{}", case["name"]);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -1,11 +1,11 @@
 import { registerTools, toolFailed, toolOk } from "./registry";
-import type { CommandSandbox, ToolEnvironment, ToolOutcome } from "./registry";
-import { registerTaskTools } from "./tasks";
+import type { CommandSandbox, ToolOutcome } from "./registry";
+import { canRunCommands, registerTaskTools } from "./tasks";
 import type { ToolSpec } from "./registry";
 import { SHELL_IDS } from "../terminal/shells";
 import { markForeground, unmarkForeground } from "../tasks/taskStore";
 import { appendAgentBlock, finishAgentBlock, startAgentBlock } from "../terminal/terminalBus";
-import { NO_SANDBOX, publishGitNotice, recheckSandbox, refreshSandbox } from "../app/sandbox";
+import { publishGitNotice, recheckSandbox, refreshSandbox } from "../app/sandbox";
 
 /** Commands in the project folder, the way a developer uses a terminal: git, gh, package managers,
  * tests and builds. Every call goes through the permission engine as a command. */
@@ -13,15 +13,6 @@ import { NO_SANDBOX, publishGitNotice, recheckSandbox, refreshSandbox } from "..
 const MAX_TIMEOUT_SECONDS = 600;
 /** How much of a running command's output the step holds before it ends. */
 const LIVE_OUTPUT_CHARS = 20000;
-
-/** On a Mac, a turn that does not know where commands run gets none, since they would run on the computer. */
-function canRunCommands(environment: ToolEnvironment): boolean {
-  return (
-    Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
-    !environment.readOnlyTools &&
-    !(NO_SANDBOX && environment.commandSandbox === undefined)
-  );
-}
 
 const runCommand: ToolSpec = {
   name: "run_command",
@@ -200,10 +191,13 @@ async function runInBox(
         taskId,
       });
       ctx.syncSteps();
+      const why = result.left
+        ? "The command ended, but a program it started is still running."
+        : `The command is still running: it passed its ${seconds} second limit or the user sent it away.`;
       const first = result.detached
-        ? `The command is still running: it passed its ${seconds} second limit or the user sent it away. It keeps running as background task ${taskId}.`
+        ? `${why} It keeps running as background task ${taskId}.`
         : `Started in the background as task ${taskId}.`;
-      const hint = !sandboxed
+      const hint = !sandboxed || result.left
         ? ""
         : " If it should have finished by now, it may be stuck in the sandbox: run it once with request_outside_sandbox rather than trying variants.";
       const seen = result.output ? `\n\nOutput so far:\n${result.output}` : "";
@@ -230,6 +224,7 @@ async function runInBox(
       ...(result.success || result.cancelled ? {} : { failed: true }),
       stdout: output,
       language: result.shell ?? shell,
+      ...(result.success && result.files ? { commandFiles: result.files } : {}),
     });
     ctx.syncSteps();
 

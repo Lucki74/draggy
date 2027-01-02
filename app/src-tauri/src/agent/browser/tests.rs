@@ -44,6 +44,33 @@ fn a_closed_pane_reads_as_the_shared_fixture_says() {
     );
 }
 
+/// What the pane is asked for and what the model reads back, as the window does it.
+#[test]
+fn a_snapshot_reads_as_the_shared_fixture_says() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../shared/fixtures/tools/browser-snapshot.json"
+    ))
+    .unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let (input, expected) = (&case["input"], &case["expected"]);
+        assert_eq!(
+            snapshot_options(&input["args"]),
+            expected["options"],
+            "{}",
+            case["name"]
+        );
+        // The loop puts the tool's name and a space before the result, or a line break when it starts with one.
+        let read = snapshot_text(Some(&input["reply"]));
+        let gap = if read.starts_with('\n') { "" } else { " " };
+        assert_eq!(
+            format!("TOOL RESULT (browser_snapshot):{gap}{read}"),
+            expected["text"].as_str().unwrap(),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
 struct Keys;
 impl TextLookup for Keys {
     fn text(&self, key: &str) -> String {

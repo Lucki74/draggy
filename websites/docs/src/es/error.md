@@ -213,7 +213,8 @@ El motor de imágenes es un programa distinto del motor de chat. Draggy no pudo 
 #### Qué hacer
 
 - Vuelve a intentarlo. Reinicia Draggy si sigue fallando.
-- Si el mensaje nombra una biblioteca que falta, reinstala el motor de imágenes en `Ajustes → Modelos`.
+- Si el mensaje nombra una biblioteca como `libgomp.so.1` en Linux, instálala y reinicia Draggy. El paquete se llama `libgomp1` en Debian y Ubuntu, y `libgomp` en Fedora.
+- Si el mensaje dice que falta una biblioteca pero no la nombra, reinstala el motor de imágenes en `Ajustes → Modelos`.
 - Comprueba que el software de seguridad no haya puesto el motor en cuarentena. Permítelo y vuelve a intentarlo.
 
 ### Este procesador no puede ejecutar el motor de imágenes {#image-engine-unsupported-cpu}
@@ -461,6 +462,7 @@ Draggy envió al modelo sus herramientas, como la búsqueda web y la ejecución 
 - Si el servidor puede llamar herramientas, actívalo y vuelve a enviar el mensaje.
 - Si no, abre `Ajustes → Proveedores`, abre el proveedor y desactiva **Herramientas** junto al modelo. Code funciona entonces en **Solo planificar** con ese modelo.
 - O elige un modelo que sepa usar herramientas.
+- Si el mensaje dice que el modelo no acepta herramientas con un nivel de razonamiento, pon el razonamiento en **Desactivado** o **Auto**.
 
 ### La conversación es demasiado larga para este modelo {#provider-context-too-long}
 

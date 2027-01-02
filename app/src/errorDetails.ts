@@ -8,11 +8,13 @@ interface Subject {
   cid?: string;
 }
 
-/** What a bug report needs: the error, where the app was, which run, which version, and the log lines just before. */
+/** What a bug report needs: the error, where the app was, which run, which version, and the log lines just before.
+ * People paste it into public issues, so it carries no home folder and no name. */
 export async function collectErrorDetails({ text, scope, cid }: Subject): Promise<string> {
   const api = window.draggy;
-  const parts = [text || "Unknown error", "", `scope: ${scope}`, `screen: ${currentScreen()}`];
-  if (cid) parts.push(`id: ${cid}`);
+  const where = [`scope: ${scope}`, `screen: ${currentScreen()}`];
+  if (cid) where.push(`id: ${cid}`);
+  const parts = [text || "Unknown error", "", ...where];
   try {
     const info = await api?.appInfo();
     if (info?.version) parts.push(`version: ${info.version}`);
@@ -27,5 +29,11 @@ export async function collectErrorDetails({ text, scope, cid }: Subject): Promis
   } catch (failure) {
     logSwallow("app", failure, "the details are best effort; the text alone still copies");
   }
-  return parts.join("\n");
+  if (!api) return parts.join("\n");
+  try {
+    return await api.scrubLogs(parts.join("\n"));
+  } catch (failure) {
+    logSwallow("app", failure, "what could not be cleaned is not copied");
+    return where.join("\n");
+  }
 }

@@ -106,27 +106,46 @@ pub fn eligible(path: &Path) -> bool {
     TEXT_EXTENSIONS.contains(&ext.as_str()) || OFFICE_EXTENSIONS.contains(&ext.as_str())
 }
 
+/// What a walk found, and what it could not look into.
+#[derive(Debug, Default)]
+pub struct Walked {
+    pub files: Vec<FileInfo>,
+    /// Folders and files that are there but could not be read, so nothing below them counts as gone.
+    pub unread: Vec<PathBuf>,
+    /// Nothing at all is in the root, as in the place of a drive that is not connected.
+    pub bare: bool,
+}
+
 /// Every eligible file under the root, skipping hidden entries, build folders and very large files.
-pub fn walk(root: &Path) -> Vec<FileInfo> {
-    let mut found = Vec::new();
+pub fn walk(root: &Path) -> Walked {
+    let mut found = Walked {
+        bare: fs::read_dir(root).is_ok_and(|mut entries| entries.next().is_none()),
+        ..Walked::default()
+    };
     walk_into(root, &mut found, 0);
     found
 }
 
-fn walk_into(dir: &Path, found: &mut Vec<FileInfo>, depth: usize) {
+fn walk_into(dir: &Path, found: &mut Walked, depth: usize) {
     if depth > MAX_DEPTH {
         return;
     }
     let Ok(entries) = fs::read_dir(dir) else {
+        found.unread.push(dir.to_owned());
         return;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            found.unread.push(dir.to_owned());
+            return;
+        };
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') && name != ".env" {
             continue;
         }
         let full = entry.path();
         let Ok(kind) = entry.file_type() else {
+            found.unread.push(full);
             continue;
         };
         if kind.is_dir() {
@@ -139,6 +158,7 @@ fn walk_into(dir: &Path, found: &mut Vec<FileInfo>, depth: usize) {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
+            found.unread.push(full);
             continue;
         };
         let size = meta.len();
@@ -150,7 +170,7 @@ fn walk_into(dir: &Path, found: &mut Vec<FileInfo>, depth: usize) {
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |since| since.as_millis() as i64);
-        found.push(FileInfo {
+        found.files.push(FileInfo {
             path: full,
             mtime,
             size,
@@ -230,7 +250,9 @@ mod tests {
         fs::write(dir.path().join("node_modules").join("a.md"), "x").expect("write");
         fs::write(dir.path().join(".hidden.md"), "x").expect("write");
         fs::write(dir.path().join("docs").join("b.md"), "hello world").expect("write");
-        let found = walk(dir.path());
+        let walked = walk(dir.path());
+        assert!(!walked.bare && walked.unread.is_empty());
+        let found = walked.files;
         assert_eq!(found.len(), 1);
         assert!(found[0].path.ends_with("b.md"));
         assert_eq!(read_text(&found[0].path).expect("read"), "hello world");

@@ -12,7 +12,7 @@ Chaque appel d'outil passe par une même vérification avant de s'exécuter. Le 
 
 - **Plan seulement** lit le projet et propose des changements. Il ne modifie rien et n'exécute aucune commande.
 - **Demander d'abord** demande avant chaque modification de vos fichiers et avant chaque commande qui n'est pas en lecture seule.
-- **Accepter les modifications**, le mode par défaut des nouveaux projets, modifie les fichiers sans demander. Il demande avant les suppressions et les commandes qui ne sont pas en lecture seule.
+- **Intelligent**, le mode par défaut des nouveaux projets, modifie les fichiers sans demander. Il demande avant les suppressions et les commandes qui ne sont pas en lecture seule. Une fois son modèle de risque téléchargé, les commandes jugées peu risquées s'exécutent sans demander.
 - **Turbo** modifie, supprime et déplace des fichiers dans le dossier du projet et exécute des commandes dans un bac à sable, sans demander. Il demande avant tout ce qui sort du dossier.
 - **YOLO** modifie, supprime et exécute des commandes sur tout l'ordinateur, sans demander et sans bac à sable.
 

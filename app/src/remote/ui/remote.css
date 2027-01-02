@@ -424,8 +424,14 @@
 }
 .r-acts {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1.7fr 1fr;
   gap: 8px;
+}
+.r-acts .r-btn {
+  height: auto;
+  min-height: 46px;
+  padding-block: 6px;
+  text-align: center;
 }
 .r-acts .r-go,
 .r-acts[data-once] .r-btn {
@@ -1036,7 +1042,7 @@
   grid-template-columns: 1.3fr 1.4fr 1fr;
 }
 .r-wide .r-acts .r-btn {
-  height: 38px;
+  min-height: 38px;
   grid-column: auto;
   font-size: 0.875rem;
 }

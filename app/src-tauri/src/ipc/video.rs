@@ -12,6 +12,7 @@ use draggy_media::{
     MAX_VIEW_FRAMES, MediaError, VIEW_MAX_SIDE, VideoIndex, VideoMeta, select_frames,
 };
 use draggy_storage::Storage;
+use draggy_tools::fs_guard::{Guard, ResolveOptions};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -32,7 +33,9 @@ const MAX_PICK_READ_BYTES: u64 = 25 * 1024 * 1024;
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "video:pick" => pick);
     register!(registry, "video:import" => import);
+    register!(registry, "video:import-from-project" => import_from_project);
     register!(registry, "video:import-bytes" => import_bytes);
+    register!(registry, "video:keep" => keep);
     register!(registry, "video:index" => start_index);
     register!(registry, "video:index-status" => index_status);
     register!(registry, "video:get-index" => get_index);
@@ -91,7 +94,7 @@ impl Jobs {
     /// Claims the hash for a new job, or returns the one already running. A failed job may be retried.
     fn begin(&self, hash: &str) -> Result<CancelToken, Status> {
         let mut map = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(existing @ (Status::Running { .. } | Status::Ready)) = map.get(hash) {
+        if let Some(existing @ Status::Running { .. }) = map.get(hash) {
             return Err(existing.clone());
         }
         let cancel = CancelToken::new();
@@ -112,11 +115,14 @@ impl Jobs {
         }
     }
 
+    /// A finished index is not remembered here: the stored one answers, and it goes when the video does.
     fn finish(&self, hash: &str, status: Status) {
-        self.status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(hash.to_owned(), status);
+        let mut map = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(status, Status::Ready) {
+            map.remove(hash);
+        } else {
+            map.insert(hash.to_owned(), status);
+        }
     }
 
     /// Stops a running job. The job itself records the cancelled failure when ffmpeg is gone.
@@ -316,23 +322,11 @@ fn finish_import(
 
 /// The Add files picker. Every file comes back as a path, so a video of any size is copied by the backend;
 /// files small enough for the renderer to attach also carry their bytes.
-async fn pick(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let extensions: Vec<String> = request(&args)
-        .get("extensions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|ext| !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()))
-        .map(str::to_owned)
-        .collect();
+async fn pick(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let picker = app.clone();
     let chosen = super::storage::blocking(move || {
-        let filter: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        // No filter by extension: a Dockerfile or a LICENSE has none, and what a file holds decides if it is taken.
         let mut dialog = picker.dialog().file();
-        if !filter.is_empty() {
-            dialog = dialog.add_filter("Files", &filter);
-        }
         if let Some(window) = picker.get_webview_window("main") {
             dialog = dialog.set_parent(&window);
         }
@@ -376,7 +370,46 @@ async fn import(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let name = request
         .get("name")
         .and_then(Value::as_str)
-        .map(str::to_owned)
+        .map(str::to_owned);
+    import_file(app, source, name).await
+}
+
+/// A video the model names by its path, found by the file tools' guard.
+async fn import_from_project(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let request = request(&args);
+    let text = |field: &str| request.get(field).and_then(Value::as_str);
+    let (Some(project), Some(path)) = (text("project"), text("path")) else {
+        return Ok(failed("E_BAD_ARGS", "A project and a file are required."));
+    };
+    let (project, path) = (PathBuf::from(project), path.to_owned());
+    let found = super::storage::blocking(move || in_project(&project, &path)).await?;
+    match found {
+        Some(source) => import_file(app, source, None).await,
+        None => Ok(failed(
+            "E_NOT_IN_PROJECT",
+            "There is no such file in the project folder.",
+        )),
+    }
+}
+
+fn in_project(project: &Path, path: &str) -> Option<PathBuf> {
+    let guard = Guard::new(crate::paths::data_dir(std::env::var_os("APPDATA")).ok());
+    let options = ResolveOptions {
+        must_exist: true,
+        create_parents: false,
+        op: "video",
+    };
+    guard
+        .resolve_within(&[project.to_path_buf()], path, options)
+        .ok()
+}
+
+async fn import_file(
+    app: AppHandle,
+    source: PathBuf,
+    name: Option<String>,
+) -> Result<Value, IpcError> {
+    let name = name
         .or_else(|| {
             source
                 .file_name()
@@ -445,6 +478,23 @@ async fn import_bytes(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     };
     let meta = draggy_media::probe(&paths, &file).await;
     Ok(finish_import(hash, size, &name, meta))
+}
+
+/// The window names the videos that only its unsent messages hold, so no delete takes them for unused.
+async fn keep(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let hashes = request(&args).get("hashes").cloned().unwrap_or_default();
+    let Ok(hashes) = serde_json::from_value::<Vec<String>>(hashes) else {
+        return Ok(failed("E_BAD_ARGS", "No list of videos."));
+    };
+    let storage = match storage(&app) {
+        Ok(storage) => storage,
+        Err(refused) => return Ok(refused),
+    };
+    let kept = super::storage::blocking(move || storage.keep_videos(&hashes)).await?;
+    Ok(match kept {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => failed("E_KEEP", &error.to_string()),
+    })
 }
 
 /// Ready when a current index is stored; otherwise whatever the job table says, or pending.
@@ -758,7 +808,25 @@ mod tests {
         assert!(!jobs.cancel(HASH));
         assert!(jobs.begin(HASH).is_ok());
         jobs.finish(HASH, Status::Ready);
-        assert!(matches!(jobs.begin(HASH), Err(Status::Ready)));
+        assert!(jobs.get(HASH).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_video_whose_index_was_removed_is_not_called_ready() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = Arc::new(Storage::open(dir.path()).expect("open"));
+        storage
+            .put_video_index(HASH, i64::from(INDEX_VERSION), "{}")
+            .expect("index");
+        jobs().begin(HASH).expect("starts");
+        jobs().finish(HASH, Status::Ready);
+        assert!(matches!(status_of(&storage, HASH).await, Status::Ready));
+
+        // A row of another version stands for one that is gone: neither may be called ready.
+        storage.put_video_index(HASH, 0, "{}").expect("old index");
+        let status = status_json(&status_of(&storage, HASH).await, HASH);
+        assert_eq!(status["status"], "pending");
+        assert!(jobs().begin(HASH).is_ok());
     }
 
     #[test]
@@ -774,5 +842,33 @@ mod tests {
             error: "boom".into(),
         };
         assert_eq!(status_json(&failed, HASH)["code"], "E_FAILED");
+    }
+
+    /// `shared/fixtures/tools/video-paths.json`, which the page and the core run too.
+    #[cfg(unix)]
+    #[test]
+    fn a_video_path_leads_where_the_shared_fixture_says() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../shared/fixtures/tools/video-paths.json"
+        ))
+        .expect("the fixture");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let base = dir.path().canonicalize().expect("the real path");
+        for file in fixture["tree"]["files"].as_array().expect("files") {
+            let file = base.join(file.as_str().expect("a file"));
+            std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+            std::fs::write(file, "a video").expect("a file");
+        }
+        for (link, target) in fixture["tree"]["links"].as_object().expect("links") {
+            let target = base.join(target.as_str().expect("a target"));
+            std::os::unix::fs::symlink(target, base.join(link)).expect("a link");
+        }
+        for case in fixture["cases"].as_array().expect("cases") {
+            let video = case["input"]["video"].as_str().expect("a name");
+            let video = video.replace("{base}", &base.to_string_lossy());
+            let expected = case["expected"].as_str().map(|file| base.join(file));
+            let found = in_project(&base.join("project"), &video);
+            assert_eq!(found, expected, "{}", case["name"]);
+        }
     }
 }

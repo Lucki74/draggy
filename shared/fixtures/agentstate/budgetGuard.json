@@ -312,7 +312,7 @@
       }
     },
     {
-      "name": "zero and negative limits are no limits",
+      "name": "a negative limit is no limit",
       "input": {
         "op": "checkBudget",
         "rows": [
@@ -327,7 +327,7 @@
         "budgets": {
           "enabled": true,
           "global": {
-            "dailyMicros": 0,
+            "dailyMicros": null,
             "monthlyMicros": -5
           },
           "providers": {}
@@ -342,6 +342,61 @@
         "spentMicros": 0,
         "limitMicros": 0,
         "ratio": 0
+      }
+    },
+    {
+      "name": "a limit of zero blocks before anything is spent",
+      "input": {
+        "op": "checkBudget",
+        "rows": [],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 0,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "global",
+        "period": "daily",
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 1
+      }
+    },
+    {
+      "name": "a provider's limit of zero blocks beside a global one with room",
+      "input": {
+        "op": "checkBudget",
+        "rows": [],
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 10000000,
+            "monthlyMicros": null
+          },
+          "providers": {
+            "openai": {
+              "dailyMicros": null,
+              "monthlyMicros": 0
+            }
+          }
+        },
+        "providerId": "openai",
+        "now": 1773543600000
+      },
+      "expected": {
+        "state": "blocked",
+        "scope": "provider",
+        "period": "monthly",
+        "spentMicros": 0,
+        "limitMicros": 0,
+        "ratio": 1
       }
     },
     {
@@ -1248,6 +1303,86 @@
         "now": 1773543600000
       },
       "expected": "Budget reached: $12.34 of $10.00 daily limit spent."
+    },
+    {
+      "name": "a limit of zero stops a billed provider at once",
+      "input": {
+        "op": "budgetStop",
+        "model": "@openai/gpt",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 0,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": "Budget reached: $0.00 of $0.00 daily limit spent."
+    },
+    {
+      "name": "a limit of zero lets a local model go ahead",
+      "input": {
+        "op": "budgetStop",
+        "model": "qwen.gguf",
+        "budgets": {
+          "enabled": true,
+          "global": {
+            "dailyMicros": 0,
+            "monthlyMicros": null
+          },
+          "providers": {}
+        },
+        "rows": [],
+        "instances": [
+          {
+            "id": "openai",
+            "kind": "cloud",
+            "label": "OpenAI"
+          },
+          {
+            "id": "anthropic",
+            "kind": "cloud",
+            "label": "Anthropic"
+          },
+          {
+            "id": "claude",
+            "kind": "account",
+            "label": "Claude plan"
+          },
+          {
+            "id": "lan",
+            "kind": "local",
+            "label": "LAN"
+          }
+        ],
+        "now": 1773543600000
+      },
+      "expected": null
     },
     {
       "name": "the turn's unsaved passes tip the cap",

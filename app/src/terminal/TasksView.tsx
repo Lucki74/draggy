@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNow } from "../clock";
-import type { BackgroundTask } from "../types";
+import { swallowed } from "../logger";
+import type { BackgroundTask, TaskEvent } from "../types";
 import { subscribeTasks, taskSnapshot } from "../tasks/taskStore";
 import { Icon } from "../ui/icons/Icon";
 import { createTerminalView, type TerminalView } from "./xtermView";
@@ -48,11 +49,23 @@ function AttachedTask({ task, t, onBack }: { task: BackgroundTask; t: (key: stri
       view = created;
       const fitted = created.fit();
       if (fitted) void api.resize(task.uid, fitted.cols, fitted.rows);
-      const snapshot = await api.snapshot(task.uid);
-      if (snapshot.data) created.write(snapshot.data);
-      unsubscribe = api.onEvent((event) => {
-        if (event.type === "output" && event.uid === task.uid) created.write(event.chunk);
+      // Listens before it reads, so nothing falls in between; what the reading already held is not shown again.
+      let read: number | null = null;
+      const early: Extract<TaskEvent, { type: "output" }>[] = [];
+      const show = (event: (typeof early)[number]) => {
+        if (read === null) early.push(event);
+        else if (event.total > read) created.write(event.chunk);
+      };
+      const stop = api.onEvent((event) => {
+        if (event.type === "output" && event.uid === task.uid) show(event);
       });
+      unsubscribe = stop;
+      await stop.ready?.catch(swallowed("terminal", "the earlier output still shows"));
+      const snapshot = await api.snapshot(task.uid).catch(swallowed("terminal", "new output still shows", null));
+      if (disposed) return;
+      if (snapshot?.data) created.write(snapshot.data);
+      read = snapshot?.total ?? 0;
+      early.forEach(show);
       if (typeof ResizeObserver !== "undefined") {
         observer = new ResizeObserver(() => {
           const size = created.fit();

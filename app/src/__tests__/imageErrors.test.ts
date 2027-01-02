@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { imageFailure } from "../ai/engineErrors";
 import { languages, translations } from "../translations";
+import cloudFailures from "../../../shared/fixtures/tools/image-cloud-failure.json";
 
 /** Image engine failures in the reader's words, each linked to its article where the site has one. */
 
@@ -22,6 +23,8 @@ describe("imageFailure", () => {
       [{ code: "E_ENGINE_START", params: { reason: "boom" } }, "image-engine-would-not-start"],
       [{ code: "E_CRASH" }, "image-engine-would-not-start"],
       [{ kind: "missing-library" }, "image-engine-would-not-start"],
+      [{ kind: "needs-library", params: { library: "libgomp.so.1" } }, "image-engine-would-not-start"],
+      [{ kind: "failed", error: "boom" }, "image-engine-would-not-start"],
       [{ kind: "unsupported-cpu" }, "image-engine-unsupported-cpu"],
       [{ code: "E_MODEL_HASH" }, "image-model-damaged"],
     ];
@@ -36,8 +39,19 @@ describe("imageFailure", () => {
     expect(imageFailure({ code: "E_ENGINE_START", error: "x", params: { reason: "missing weights" } })).toContain("missing weights");
   });
 
+  it("names a provider's image model that is gone and says where to pick another", () => {
+    const text = imageFailure({ code: "E_MODEL_GONE", error: "unknown-provider", params: { model: "black-forest-labs/FLUX.2-pro" } });
+    expect(text).toBe("black-forest-labs/FLUX.2-pro is no longer available. Pick another image model in Settings, under Models.");
+  });
+
   it("keeps the engine's own words for a failure it has no message for", () => {
     expect(imageFailure({ code: "E_FAILED", error: "generate_image returned empty results" })).toContain("generate_image returned empty results");
+  });
+
+  it.each(cloudFailures.cases)("tells a cloud model's failure as a chat does: $name", ({ input, expected }) => {
+    const { provider, text } = expected.params;
+    const sentence = translations.en[expected.key].replace("{provider}", provider).replace("{text}", text);
+    expect(imageFailure(input, { markdown: true })).toBe(`${sentence} [More about this error](https://docs.draggy.org/error#${expected.article})`);
   });
 
   it("links to the article in the reader's language", () => {

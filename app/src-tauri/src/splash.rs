@@ -126,7 +126,7 @@ pub fn open(app: &AppHandle, data_dir: &Path) -> tauri::Result<()> {
     .visible(false)
     .data_directory(data_dir.join("webview"))
     .initialization_script(boot_script(raw.as_deref()))
-    .on_navigation(crate::is_app_page)
+    .on_navigation(crate::app_pages::is_splash_page)
     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
     .build()?;
     crate::paint_and_show(&window, data_dir)

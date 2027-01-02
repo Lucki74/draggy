@@ -16,7 +16,7 @@ use draggy_agent::context_fit::{
 };
 use draggy_agent::effort::{
     EFFORT_DEFAULT, Effort, EffortInput, Surface, allowed_efforts, clamp_effort, effective_effort,
-    effort_from_legacy, local_budget, next_effort,
+    effort_from_legacy, effort_on_wire, local_budget, next_effort, supported_efforts,
 };
 use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
@@ -31,10 +31,12 @@ use draggy_agent::parsing::{
 use draggy_agent::partial_args::{PartialArgs, PartialArgsScanner, parse_partial_args};
 use draggy_agent::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, ToolAnnotations, Verdict, add_grant,
-    command_read_only, decide, denied_by_user, grant_covers, grants_for, mode_change_note,
-    refusal_for, target_from_args,
+    command_read_only, decide, denied_by_user, given_beside, grant_covers, grants_for,
+    missing_target, mode_change_note, path_covers, paths_from_args, paths_sent, refusal_for,
+    target_from_args,
 };
 use draggy_agent::pricing::{TurnCost, cost_fields, price_provider_of, with_child_costs};
+use draggy_agent::project_files::render_project_files;
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice,
     ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
@@ -44,6 +46,7 @@ use draggy_agent::prompts::{
 use draggy_agent::repetition::detect_repetition;
 use draggy_agent::retry::{TurnErrorKind, classify_turn_error, is_transient};
 use draggy_agent::task_manager::Message;
+use draggy_agent::tool_args::sent_args;
 use draggy_agent::tool_channel::ToolDefinition;
 use draggy_agent::tool_grammar::tool_grammar;
 use draggy_agent::video_handle::{
@@ -147,6 +150,10 @@ fn run(file: &str, input: &Value) -> Value {
         "effort.json" => effort_rules(input),
         "imageReference.json" => image_reference(input),
         "videoHandle.json" => video_handle(input),
+        "projectFiles.json" => json!(render_project_files(
+            &serde_json::from_value(input["files"].clone()).expect("project files"),
+            input["canSearch"].as_bool().expect("canSearch"),
+        )),
         "subagentWorktree.json" => subagent_worktree(input),
         "subagentTier.json" => subagent_tier(input),
         "auxJob.json" => json!(draggy_agent::subagent::aux_job_model(
@@ -221,7 +228,7 @@ fn tool_parsing(input: &Value) -> Value {
             let parser = ToolParser::new(&names).expect("built-in tool patterns compile");
             match op(input) {
                 "detect" => json!(parser.detect(raw)),
-                "strip" => json!(parser.strip(raw)),
+                "strip" => json!(parser.strip(raw, input["thoughtApart"] == true)),
                 _ => match parser.detect(raw) {
                     Some(detected) => call_json(parse_tool_call(&detected)),
                     None => Value::Null,
@@ -248,7 +255,26 @@ fn tool_parsing(input: &Value) -> Value {
 }
 
 fn repetition(input: &Value) -> Value {
-    let source = text(input);
+    // A case that repeats something many times names it once: "text", then "unit" as often as "copies" says, then "after".
+    let part = |key: &str| input[key].as_str().unwrap_or_default();
+    let copies = input["copies"].as_u64().unwrap_or_default() as usize;
+    let source = &format!(
+        "{}{}{}",
+        text(input),
+        part("unit").repeat(copies),
+        part("after")
+    );
+    if op(input) == "stopsAt" {
+        // How much of a reply arrives before it is stopped, in UTF-16 units, or null for one that is left alone.
+        let mut units = 0;
+        for (index, c) in source.char_indices() {
+            units += c.len_utf16();
+            if detect_repetition(&source[..index + c.len_utf8()]).has_loop {
+                return json!(units);
+            }
+        }
+        return Value::Null;
+    }
     if op(input) == "prefixLoops" {
         // Every code-point prefix of a streamed reply goes through the check. The TypeScript runner walks the same points.
         let flags = source
@@ -309,6 +335,7 @@ fn mode(value: &Value) -> PermissionMode {
     match value.as_str() {
         Some("plan") => PermissionMode::Plan,
         Some("acceptEdits") => PermissionMode::AcceptEdits,
+        Some("smart") => PermissionMode::Smart,
         Some("turbo") => PermissionMode::Turbo,
         Some("auto") => PermissionMode::Auto,
         _ => PermissionMode::Ask,
@@ -450,6 +477,16 @@ fn permissions(input: &Value) -> Value {
             }
             out
         }
+        "modes" => ["plan", "ask", "acceptEdits", "smart", "turbo", "auto"]
+            .into_iter()
+            .map(|mode| {
+                let mut one = input.clone();
+                one["op"] = json!("decide");
+                one["mode"] = json!(mode);
+                (mode.to_string(), permissions(&one)["decision"].clone())
+            })
+            .collect::<serde_json::Map<String, Value>>()
+            .into(),
         "grantCovers" => json!(grant_covers(
             &grant(&input["grant"]),
             tool,
@@ -465,7 +502,33 @@ fn permissions(input: &Value) -> Value {
             annotations(&input["annotations"]),
             Some(input["shell"].as_str().unwrap_or("bash")),
         )),
+        "givenBeside" => json!(given_beside(&input["args"], input["target"].as_str())),
         "targetFromArgs" => json!(target_from_args(&input["args"])),
+        "pathsFromArgs" => json!(paths_from_args(&input["args"])),
+        "pathRule" => {
+            let args = &input["args"];
+            let parameters = json!({ "properties": input["parameters"] });
+            let paths = if input["connected"] == true {
+                paths_sent(&sent_args(args, &parameters))
+            } else {
+                paths_from_args(args)
+            };
+            let rule = input["rule"].as_str().unwrap_or_default();
+            json!(if paths.iter().any(|path| path_covers(rule, path)) {
+                "deny"
+            } else {
+                "allow"
+            })
+        }
+        "missingTarget" => {
+            let required: Vec<&str> = input["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            json!(missing_target(&input["args"], &required, false))
+        }
         "refusal" => {
             let verdict = Verdict {
                 decision: Decision::Deny,
@@ -561,6 +624,10 @@ fn surface_of(value: &Value) -> Surface {
     } else {
         Surface::Code
     }
+}
+
+fn names_of(value: &Value) -> Option<Vec<String>> {
+    serde_json::from_value(value.clone()).ok()
 }
 
 fn level_list(value: &Value) -> Option<Vec<Effort>> {
@@ -701,6 +768,14 @@ fn effort_rules(input: &Value) -> Value {
             )
             .name()
         ),
+        "supported" => json!(
+            supported_efforts(names_of(&input["listed"]).as_deref())
+                .map(|levels| levels.iter().map(|level| level.name()).collect::<Vec<_>>())
+        ),
+        "wire" => json!(effort_on_wire(
+            level_of(&input["level"]),
+            names_of(&input["listed"]).as_deref()
+        )),
         "allowed" => json!(
             allowed_efforts(surface_of(&input["mode"]), flag(&input["allowMaxInChat"]))
                 .iter()
@@ -772,10 +847,13 @@ fn prompts(input: &Value) -> Value {
                 allow_max_in_chat: false,
                 web_mode: web(&input["settings"]["webMode"]),
                 custom_instructions: string_list(&input["settings"]["customInstructions"]),
+                project_instructions: optional(&input["settings"]["projectInstructions"])
+                    .map(str::to_string),
             };
             let mode = PromptMode {
                 native_tools: flag(&input["mode"]["nativeTools"]),
                 native_thinking: flag(&input["mode"]["nativeThinking"]),
+                scene_example: flag(&input["mode"]["sceneExample"]),
                 no_limits: flag(&input["mode"]["noLimits"]),
                 profile: match input["mode"]["profile"].as_str() {
                     Some("full") => Some(PromptProfile::Full),
@@ -810,6 +888,7 @@ fn prompts(input: &Value) -> Value {
                         _ => panic!("unknown browserAbsence {value}"),
                     },
                 },
+                drawing_scripts: flag(&input["environment"]["drawingScripts"]),
             };
             let tools = prompt_tools(&input["tools"]);
             let memory = match &input["memory"] {
@@ -842,7 +921,12 @@ fn prompts(input: &Value) -> Value {
         "voice" => {
             let cues = string_list(&input["cues"]);
             let cues: Vec<&str> = cues.iter().map(String::as_str).collect();
-            json!(build_voice_prompt(flag(&input["searchEnabled"]), &cues))
+            let instructions = input["instructions"].as_str().unwrap_or_default();
+            json!(build_voice_prompt(
+                flag(&input["searchEnabled"]),
+                &cues,
+                instructions
+            ))
         }
         "voiceSearch" => {
             let first_line = text(input).split('\n').next().unwrap_or_default();
@@ -932,6 +1016,7 @@ fn fit_message(value: &Value) -> WireMessage {
         content: value["content"].as_str().unwrap_or_default().to_string(),
         thinking: optional(&value["thinking"]).map(str::to_string),
         images: string_list(&value["images"]),
+        pinned: value["pinned"].as_bool().unwrap_or_default(),
         tool_calls: value["tool_calls"]
             .as_array()
             .map(|calls| {

@@ -108,9 +108,10 @@ impl Default for Routing {
     }
 }
 
-/// An account's rules. A model with its own set ignores the defaults entirely.
+/// An account's rules. A model with its own set ignores the defaults entirely. A field with another name makes them
+/// unread, since leaving it out would lose what it says.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RoutingRules {
     pub defaults: Routing,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -189,12 +190,55 @@ impl RoutingRules {
     }
 }
 
-/// Rules a newer version stored in a shape this one cannot read are dropped, or every provider would be lost with them.
-pub fn read_stored<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<RoutingRules>, D::Error> {
-    let stored = Option::<Value>::deserialize(deserializer)?;
-    Ok(stored.and_then(|value| RoutingRules::checked(value).ok()))
+/// An account's rules as they are stored. Ones this version cannot read, such as a newer version's, are written back as
+/// they came: an error here would lose the provider with them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum StoredRules {
+    Read(RoutingRules),
+    Unread(Value),
+}
+
+impl<'de> Deserialize<'de> for StoredRules {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = Value::deserialize(deserializer)?;
+        Ok(RoutingRules::checked(stored.clone()).map_or(Self::Unread(stored), Self::Read))
+    }
+}
+
+impl StoredRules {
+    /// The rules a request follows: of unread ones, the privacy choices. Where those can't be found, requests are private.
+    pub fn in_force(&self) -> RoutingRules {
+        let stored = match self {
+            Self::Read(rules) => return rules.clone(),
+            Self::Unread(stored) => stored,
+        };
+        let models = stored.get("models");
+        let readable = models.is_none_or(Value::is_object);
+        let defaults = stored.get("defaults").filter(|_| readable);
+        RoutingRules {
+            defaults: privacy_in(defaults.unwrap_or(&Value::Null)),
+            models: models
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .map(|(model, own)| (model.clone(), privacy_in(own)))
+                .collect(),
+        }
+    }
+}
+
+/// The privacy choices in one unread set of rules. What is not clearly the starting value counts as private.
+fn privacy_in(stored: &Value) -> Routing {
+    let set = stored.is_object();
+    Routing {
+        zdr: !set || stored.get("zdr").is_some_and(|zdr| *zdr != json!(false)),
+        allow_training: set
+            && stored
+                .get("allowTraining")
+                .is_none_or(|allowed| *allowed == json!(true)),
+        ..Routing::default()
+    }
 }
 
 impl Routing {

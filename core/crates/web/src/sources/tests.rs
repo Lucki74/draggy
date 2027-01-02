@@ -1,6 +1,8 @@
 use std::future::{Future, ready};
 use std::sync::Mutex;
 
+use serde_json::json;
+
 use super::*;
 use crate::http::HttpResponse;
 
@@ -99,4 +101,57 @@ fn every_service_down_is_unavailable_and_an_unknown_kind_is_empty() {
     ));
     assert_eq!(other.status, Status::Empty);
     assert!(other.tried.is_empty());
+}
+
+/// Six repositories, four npm packages, one PyPI package and four crates, each numbered in its own order.
+struct EveryRegistry;
+
+impl HttpClient for EveryRegistry {
+    fn send(
+        &self,
+        request: HttpRequest,
+    ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
+        let rows = |count: usize, row: fn(usize) -> Value| (1..=count).map(row).collect::<Value>();
+        let body = match request.url.split('/').nth(2) {
+            Some("api.github.com") => json!({ "items": rows(6, |n| {
+                json!({ "full_name": format!("github{n}"), "html_url": format!("https://github.com/a/{n}") })
+            }) }),
+            Some("registry.npmjs.org") => json!({ "objects": rows(4, |n| {
+                json!({ "package": { "name": format!("npm{n}") } })
+            }) }),
+            Some("pypi.org") => json!({ "info": { "name": "pypi1", "summary": "s" } }),
+            _ => json!({ "crates": rows(4, |n| json!({ "name": format!("crate{n}") })) }),
+        };
+        ready(Ok(HttpResponse {
+            status: 200,
+            body: body.to_string(),
+            final_url: request.url,
+        }))
+    }
+}
+
+#[test]
+fn a_code_search_shows_every_registry() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let keys = SourceKeys::default();
+    let outcome = runtime.block_on(search_source(&EveryRegistry, "code", "serde", "1", &keys));
+    let sources: Vec<&str> = outcome.results.iter().map(|row| row.source).collect();
+    assert_eq!(
+        sources,
+        [
+            "github", "npm", "pypi", "crates", "github", "npm", "crates", "github", "npm", "crates"
+        ]
+    );
+    // Each keeps its own order.
+    let urls: Vec<&str> = outcome.results.iter().map(|row| row.url.as_str()).collect();
+    assert_eq!(
+        [urls[0], urls[4], urls[7]],
+        [
+            "https://github.com/a/1",
+            "https://github.com/a/2",
+            "https://github.com/a/3"
+        ]
+    );
 }

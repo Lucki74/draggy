@@ -72,7 +72,7 @@ impl Depth {
     }
 }
 
-/// The limits of one depth. The first six match `DEPTHS` in `run.ts`; the two caps are Rust-only hard stops.
+/// The limits of one depth. All but `max_queries`, a Rust-only hard stop, match `DEPTHS` in `run.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DepthSpec {
@@ -318,6 +318,9 @@ pub struct ResearchRun {
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
+    /// How long the run had been open since approval at its last event. Only this counts against the budget.
+    #[serde(default)]
+    pub open_ms: i64,
     pub tool_calls: u32,
     pub sources: Vec<ResearchSource>,
     pub notes: Vec<ResearchNote>,
@@ -392,6 +395,7 @@ pub struct RunViewQuestion {
 pub struct ResearchRunView {
     pub id: String,
     pub depth: Depth,
+    /// Moved forward by the time the run was closed or the computer slept, so the time since then is time spent.
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,

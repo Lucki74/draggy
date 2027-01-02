@@ -7,32 +7,48 @@
 pub fn install() {
     use std::collections::BTreeMap;
     use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
+        JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+        TerminateJobObject,
     };
     use windows::Win32::System::Threading::{
-        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_TERMINATE, ResumeThread,
-        THREAD_SUSPEND_RESUME, TerminateProcess,
+        OpenProcess, OpenThread, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        ResumeThread, THREAD_SUSPEND_RESUME, TerminateProcess, WaitForSingleObject,
     };
     use windows::core::PCWSTR;
 
     static APP_JOB: OnceLock<Option<usize>> = OnceLock::new();
-    /// Each child's own job by its pid, until the job is ended or has no process left.
-    static JOBS: Mutex<BTreeMap<u32, usize>> = Mutex::new(BTreeMap::new());
+    /// A child's process and, where Windows gave it one, its own job. While the process handle is open Windows gives
+    /// the pid to no other process.
+    struct Owned {
+        process: usize,
+        job: Option<usize>,
+    }
+
+    /// Each child by its pid, until it was ended or nothing of it is left.
+    static CHILDREN: Mutex<BTreeMap<u32, Owned>> = Mutex::new(BTreeMap::new());
 
     fn handle(raw: usize) -> HANDLE {
         HANDLE(raw as *mut _)
     }
 
-    fn jobs() -> MutexGuard<'static, BTreeMap<u32, usize>> {
-        JOBS.lock().unwrap_or_else(PoisonError::into_inner)
+    fn children() -> MutexGuard<'static, BTreeMap<u32, Owned>> {
+        CHILDREN.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Closes the handles of a child that left the map.
+    fn close(child: &Owned) {
+        for raw in [Some(child.process), child.job].into_iter().flatten() {
+            // SAFETY: the map held the only copy of each handle, so it is closed once.
+            let _ = unsafe { CloseHandle(handle(raw)) };
+        }
     }
 
     fn app_job() -> Option<HANDLE> {
@@ -74,41 +90,50 @@ pub fn install() {
         asked.is_err() || info.ActiveProcesses > 0
     }
 
-    fn keep(pid: u32, job: HANDLE) {
-        let mut jobs = jobs();
-        jobs.retain(|_, raw| {
-            let live = has_processes(handle(*raw));
+    fn is_live(child: &Owned) -> bool {
+        match child.job {
+            Some(job) => has_processes(handle(job)),
+            // SAFETY: the map holds the process handle open.
+            None => unsafe { WaitForSingleObject(handle(child.process), 0) == WAIT_TIMEOUT },
+        }
+    }
+
+    fn keep(pid: u32, child: Owned) {
+        let mut children = children();
+        children.retain(|_, one| {
+            let live = is_live(one);
             if !live {
-                // SAFETY: the handle leaves the map here and is closed once.
-                let _ = unsafe { CloseHandle(handle(*raw)) };
+                close(one);
             }
             live
         });
-        if let Some(old) = jobs.insert(pid, job.0 as usize) {
-            // SAFETY: as above.
-            let _ = unsafe { CloseHandle(handle(old)) };
+        if let Some(old) = children.insert(pid, child) {
+            close(&old);
         }
     }
 
     /// Puts the child in the app-wide job, then in a new job of its own, which Windows nests inside the first.
     fn join_jobs(pid: u32) {
-        // SAFETY: the process handle is opened, used and closed here; the child's job handle goes to the map or is
-        // closed. Joining is best effort.
+        let access = PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+        // SAFETY: the process handle and the child's job handle go to the map, or the job handle is closed here.
+        // Joining is best effort.
         unsafe {
-            let Ok(process) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) else {
+            let Ok(process) = OpenProcess(access, false, pid) else {
                 return;
             };
             if let Some(job) = app_job() {
                 let _ = AssignProcessToJobObject(job, process);
             }
-            if let Ok(job) = CreateJobObjectW(None, PCWSTR::null()) {
-                if AssignProcessToJobObject(job, process).is_ok() {
-                    keep(pid, job);
-                } else {
+            let job = match CreateJobObjectW(None, PCWSTR::null()) {
+                Ok(job) if AssignProcessToJobObject(job, process).is_ok() => Some(job.0 as usize),
+                Ok(job) => {
                     let _ = CloseHandle(job);
+                    None
                 }
-            }
-            let _ = CloseHandle(process);
+                Err(_) => None,
+            };
+            let process = process.0 as usize;
+            keep(pid, Owned { process, job });
         }
     }
 
@@ -153,19 +178,60 @@ pub fn install() {
         }
     }
 
-    fn end(pid: u32) -> bool {
-        let Some(raw) = jobs().remove(&pid) else {
-            return false;
+    /// A pid that is not in the map has nothing left to end, and may be another program's by now.
+    fn end(pid: u32) {
+        let Some(child) = children().remove(&pid) else {
+            return;
         };
-        // SAFETY: the handle left the map above and is closed once. Exit code 1 is what taskkill /F leaves.
+        // SAFETY: the handles left the map above and are closed after this. Exit code 1 is what taskkill /F leaves.
         unsafe {
-            let ended = TerminateJobObject(handle(raw), 1).is_ok();
-            let _ = CloseHandle(handle(raw));
-            ended
+            let ended = child
+                .job
+                .is_some_and(|job| TerminateJobObject(handle(job), 1).is_ok());
+            if !ended {
+                let _ = TerminateProcess(handle(child.process), 1);
+            }
         }
+        close(&child);
     }
 
-    draggy_tools::spawn::set_adopter(draggy_tools::spawn::Adopter { adopt, end });
+    /// JOBOBJECT_BASIC_PROCESS_ID_LIST with room for more than its one pid. Windows refuses when that is too little.
+    #[repr(C)]
+    struct Members {
+        assigned: u32,
+        listed: u32,
+        pids: [usize; 256],
+    }
+
+    fn members(pid: u32) -> Option<Vec<u32>> {
+        // Held for the call, so that nobody closes the handle meanwhile.
+        let children = children();
+        let job = handle(children.get(&pid)?.job?);
+        let mut list = Members {
+            assigned: 0,
+            listed: 0,
+            pids: [0; 256],
+        };
+        // SAFETY: `job` stays open while the map is locked; `list` lives for the call and has the layout asked for.
+        unsafe {
+            QueryInformationJobObject(
+                Some(job),
+                JobObjectBasicProcessIdList,
+                std::ptr::addr_of_mut!(list).cast(),
+                std::mem::size_of::<Members>() as u32,
+                None,
+            )
+        }
+        .ok()?;
+        let listed = list.pids.get(..list.listed as usize)?;
+        Some(listed.iter().map(|pid| *pid as u32).collect())
+    }
+
+    draggy_tools::spawn::set_adopter(draggy_tools::spawn::Adopter {
+        adopt,
+        end,
+        members,
+    });
 }
 
 /// On Linux each server Draggy starts gets SIGTERM from the kernel when Draggy dies, however it dies, so a crash or a
@@ -247,5 +313,40 @@ mod tests {
             draggy_tools::spawn::kill_tree(server, false).await;
         }
         assert!(!survived, "the server outlived the process that started it");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    use draggy_tools::spawn::{kill_tree, spawn_hidden};
+
+    const WAITS: [&str; 3] = ["-n", "60", "127.0.0.1"];
+
+    #[tokio::test]
+    async fn a_stop_ends_only_a_child_draggy_looks_after() {
+        super::install();
+        let mut own = spawn_hidden("ping", &WAITS, |_| {}).expect("own child starts");
+        let mut other = Command::new("ping")
+            .args(WAITS)
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("other process starts");
+
+        kill_tree(own.id().expect("pid"), false).await;
+        let ended = tokio::time::timeout(Duration::from_secs(10), own.wait()).await;
+        kill_tree(other.id(), false).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let untouched = matches!(other.try_wait(), Ok(None));
+        let _ = other.kill();
+        let _ = other.wait();
+
+        assert!(ended.is_ok(), "the child outlived its stop");
+        assert!(
+            untouched,
+            "the stop ended a process Draggy does not look after"
+        );
     }
 }

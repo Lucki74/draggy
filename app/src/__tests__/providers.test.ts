@@ -83,6 +83,13 @@ describe("a provider's state, sent only to the instance that wrote it", () => {
     expect(scopeToTarget(history, "@openai/gpt-x")[1]).toEqual({ role: "assistant", content: "two" });
     expect(scopeToTarget(history, "@anthropic/claude-x")[0]).toBe(history[0]);
   });
+
+  it("keeps the mark of a pinned message out of every request", () => {
+    const pinned = [{ role: "user", content: "[Record]", pinned: true }];
+    for (const model of ["local-model", "@openai/gpt-x"]) {
+      expect(scopeToTarget(pinned, model)).toEqual([{ role: "user", content: "[Record]" }]);
+    }
+  });
 });
 
 describe("each stored message's reference", () => {

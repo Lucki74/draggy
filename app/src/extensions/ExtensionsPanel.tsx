@@ -2,12 +2,15 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { Tabs } from "../ui/Tabs";
 import McpPanel from "../settings/McpPanel";
 import RemoteServers from "./RemoteServers";
+import { ListUnread } from "../settings/ListUnread";
+import { SetAsideNotice } from "../settings/SetAsideNotice";
 import SkillsTab from "./SkillsTab";
 import ImportTab from "./ImportTab";
 import { Group, Row, Select } from "../settings/Controls";
 import { useShowWhenSought } from "../settings/reveal";
 import type { AppSettings, McpServerConfig } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 interface ExtensionsPanelProps {
   t: (key: string) => string;
@@ -23,6 +26,8 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
   const [tab, setTab] = useState<Tab>("servers");
   const [config, setConfig] = useState<Record<string, McpServerConfig>>({});
   const [enabled, setEnabled] = useState<string[]>([]);
+  /** Why the saved servers could not be read. Empty when they were. */
+  const [unread, setUnread] = useState("");
   const [revision, setRevision] = useState(0);
   const panelId = useId();
 
@@ -36,6 +41,9 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
     Promise.all([api.config(), api.enabled()])
       .then(([saved, on]) => {
         if (cancelled) return;
+        const failed = [saved, on].find((answer) => answer?.success === false);
+        setUnread(failed ? backendError(failed.error) : "");
+        if (failed) return;
         setConfig(saved?.config ?? {});
         setEnabled(on?.ids ?? []);
       })
@@ -74,6 +82,8 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
         role="tabpanel"
         aria-label={TABS.find((one) => one.id === tab)?.label}
       >
+        {(tab === "servers" || tab === "remote") && <SetAsideNotice list="mcp" after={config} t={t} />}
+
         {tab === "servers" && (
           <div data-setting={t("extensionServers")}>
             <McpPanel t={t} />
@@ -97,12 +107,11 @@ export default function ExtensionsPanel({ t, settings, onUpdate }: ExtensionsPan
 
         {tab === "remote" && (
           <div data-setting={t("extensionRemote")}>
-            <RemoteServers
-              config={config}
-              enabled={enabled}
-              t={t}
-              onChanged={refresh}
-            />
+            {unread ? (
+              <ListUnread problem={unread} onRetry={refresh} t={t} />
+            ) : (
+              <RemoteServers config={config} enabled={enabled} t={t} onChanged={refresh} />
+            )}
           </div>
         )}
 

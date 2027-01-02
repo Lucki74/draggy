@@ -4,7 +4,7 @@ description: "Dale una carpeta a Code. Ahí lee, edita y ejecuta comandos, y en 
 section: use
 ---
 
-Un proyecto es una carpeta en la que trabaja Code. Cada ruta se resuelve siguiendo los enlaces simbólicos y luego se comprueba contra esa carpeta, así que ni `..` ni un enlace que salga del árbol llegan a otro sitio.
+Un proyecto es una carpeta en la que trabaja Code. Para tener juntos los chats de un mismo tema, consulta [Proyectos en Chat](doc:chat-projects). Cada ruta se resuelve siguiendo los enlaces simbólicos y luego se comprueba contra esa carpeta, así que ni `..` ni un enlace que salga del árbol llegan a otro sitio.
 
 ![Un proyecto en Draggy: el árbol de archivos con sus cambios de git, la edición del test hecha por el modelo con el diff visible, npm test permitido y superado, y format.ts abierto junto a un plan terminado.](shot:app-project)
 

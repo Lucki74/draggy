@@ -64,8 +64,8 @@
     },
     {
       "name": "a level the model lacks clamps to the highest one below it",
-      "input": { "op": "effective", "asked": "medium", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": ["off", "high"], "slowBlocksThinking": false },
-      "expected": { "asked": "medium", "sent": "off", "reason": "unsupported" }
+      "input": { "op": "effective", "asked": "medium", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": ["off", "low", "high"], "slowBlocksThinking": false },
+      "expected": { "asked": "medium", "sent": "low", "reason": "unsupported" }
     },
     {
       "name": "a supported level is sent as asked",
@@ -108,14 +108,14 @@
       "expected": "max"
     },
     {
-      "name": "next after max wraps back to off",
+      "name": "next after max wraps back to auto",
       "input": { "op": "next", "level": "max", "mode": "code", "allowMaxInChat": false },
-      "expected": "off"
+      "expected": "auto"
     },
     {
       "name": "chat skips max when it is not allowed",
       "input": { "op": "next", "level": "high", "mode": "chat", "allowMaxInChat": false },
-      "expected": "off"
+      "expected": "auto"
     },
     {
       "name": "chat reaches max when it is allowed",
@@ -148,24 +148,24 @@
       "expected": "off"
     },
     {
-      "name": "chat without max lists four levels",
+      "name": "chat without max lists auto and four levels",
       "input": { "op": "allowed", "mode": "chat", "allowMaxInChat": false },
-      "expected": ["off", "low", "medium", "high"]
+      "expected": ["auto", "off", "low", "medium", "high"]
     },
     {
-      "name": "code lists all five levels",
+      "name": "code lists auto and all five levels",
       "input": { "op": "allowed", "mode": "code", "allowMaxInChat": false },
-      "expected": ["off", "low", "medium", "high", "max"]
+      "expected": ["auto", "off", "low", "medium", "high", "max"]
     },
     {
-      "name": "chat lists all five levels when max is allowed",
+      "name": "chat lists auto and all five levels when max is allowed",
       "input": { "op": "allowed", "mode": "chat", "allowMaxInChat": true },
-      "expected": ["off", "low", "medium", "high", "max"]
+      "expected": ["auto", "off", "low", "medium", "high", "max"]
     },
     {
-      "name": "off has no budget",
+      "name": "off is a budget of nothing",
       "input": { "op": "budget", "level": "off", "numCtx": 8192 },
-      "expected": null
+      "expected": 0
     },
     {
       "name": "a budget never exceeds a quarter of a small context",
@@ -216,6 +216,106 @@
       "name": "max has no old name",
       "input": { "op": "legacy", "value": "max" },
       "expected": null
+    },
+    {
+      "name": "auto stays auto for a model nobody knows",
+      "input": { "op": "effective", "asked": "auto", "mode": "code", "allowMaxInChat": false, "canThink": null, "supported": null, "slowBlocksThinking": false },
+      "expected": { "asked": "auto", "sent": "auto" }
+    },
+    {
+      "name": "auto stays auto for a model that thinks",
+      "input": { "op": "effective", "asked": "auto", "mode": "chat", "allowMaxInChat": false, "canThink": true, "supported": null, "slowBlocksThinking": false },
+      "expected": { "asked": "auto", "sent": "auto" }
+    },
+    {
+      "name": "auto is not clamped to a list of levels",
+      "input": { "op": "effective", "asked": "auto", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": ["low", "high", "max"], "slowBlocksThinking": false },
+      "expected": { "asked": "auto", "sent": "auto" }
+    },
+    {
+      "name": "auto sent to a model that cannot think has no reason",
+      "input": { "op": "effective", "asked": "auto", "mode": "code", "allowMaxInChat": false, "canThink": false, "supported": null, "slowBlocksThinking": false },
+      "expected": { "asked": "auto", "sent": "off" }
+    },
+    {
+      "name": "a slow model on this computer does not think under auto",
+      "input": { "op": "effective", "asked": "auto", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": null, "slowBlocksThinking": true },
+      "expected": { "asked": "auto", "sent": "off", "reason": "slow" }
+    },
+    {
+      "name": "off becomes the lowest level of a model that cannot stop thinking",
+      "input": { "op": "effective", "asked": "off", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": ["low", "high", "max"], "slowBlocksThinking": false },
+      "expected": { "asked": "off", "sent": "low", "reason": "unsupported" }
+    },
+    {
+      "name": "medium becomes low where only low, high and max exist",
+      "input": { "op": "effective", "asked": "medium", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": ["low", "high", "max"], "slowBlocksThinking": false },
+      "expected": { "asked": "medium", "sent": "low", "reason": "unsupported" }
+    },
+    {
+      "name": "a level is never turned into off while the model has another",
+      "input": { "op": "effective", "asked": "medium", "mode": "code", "allowMaxInChat": false, "canThink": true, "supported": ["off", "high"], "slowBlocksThinking": false },
+      "expected": { "asked": "medium", "sent": "high", "reason": "unsupported" }
+    },
+    {
+      "name": "next after auto is off",
+      "input": { "op": "next", "level": "auto", "mode": "code", "allowMaxInChat": false },
+      "expected": "off"
+    },
+    {
+      "name": "the lowest level counts whatever the order of the list",
+      "input": { "op": "clamp", "level": "off", "supported": ["max", "high", "low"] },
+      "expected": "low"
+    },
+    {
+      "name": "auto sets no budget",
+      "input": { "op": "budget", "level": "auto", "numCtx": 8192 },
+      "expected": null
+    },
+    {
+      "name": "supported: no list",
+      "input": { "op": "supported", "listed": null },
+      "expected": null
+    },
+    {
+      "name": "supported: names nobody knows",
+      "input": { "op": "supported", "listed": ["turbo"] },
+      "expected": null
+    },
+    {
+      "name": "supported: none is Off",
+      "input": { "op": "supported", "listed": ["none", "low", "high"] },
+      "expected": ["off", "low", "high"]
+    },
+    {
+      "name": "supported: xhigh stands in for Max",
+      "input": { "op": "supported", "listed": ["low", "medium", "high", "xhigh"] },
+      "expected": ["low", "medium", "high", "max"]
+    },
+    {
+      "name": "supported: minimal is no level",
+      "input": { "op": "supported", "listed": ["minimal", "low"] },
+      "expected": ["low"]
+    },
+    {
+      "name": "wire: Max without a list",
+      "input": { "op": "wire", "level": "max", "listed": null },
+      "expected": "max"
+    },
+    {
+      "name": "wire: Max where xhigh is the most",
+      "input": { "op": "wire", "level": "max", "listed": ["high", "xhigh"] },
+      "expected": "xhigh"
+    },
+    {
+      "name": "wire: Max where both are listed",
+      "input": { "op": "wire", "level": "max", "listed": ["xhigh", "max"] },
+      "expected": "max"
+    },
+    {
+      "name": "wire: High is itself",
+      "input": { "op": "wire", "level": "high", "listed": ["high", "xhigh"] },
+      "expected": "high"
     }
   ]
 }

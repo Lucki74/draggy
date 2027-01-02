@@ -62,7 +62,8 @@
             "prompt_tokens": 4,
             "completion_tokens": 8
           }
-        }
+        },
+        "modelId": "m"
       },
       "expected": {
         "completion": {
@@ -79,6 +80,13 @@
           "usage": {
             "prompt_tokens": 4,
             "output_tokens": 8
+          },
+          "provider_state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning",
+              "model": "m"
+            }
           }
         }
       }
@@ -422,6 +430,213 @@
           "usage": {
             "prompt_tokens": 0,
             "output_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI: Mistral's content as a list of thinking and text",
+      "input": {
+        "protocol": "openai",
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": [
+                  {
+                    "type": "thinking",
+                    "thinking": [
+                      {
+                        "type": "text",
+                        "text": "Capital of France."
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": "Paris."
+                  }
+                ]
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        },
+        "modelId": "m"
+      },
+      "expected": {
+        "completion": {
+          "content": "Paris.",
+          "reasoning": "Capital of France.",
+          "tool_calls": [],
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          },
+          "provider_state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "content",
+              "model": "m"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI: a limit reached while reasoning leaves the reasoning and no answer",
+      "input": {
+        "protocol": "openai",
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": null,
+                "reasoning": "Capital of"
+              },
+              "finish_reason": "length"
+            }
+          ]
+        },
+        "modelId": "m"
+      },
+      "expected": {
+        "completion": {
+          "content": "",
+          "reasoning": "Capital of",
+          "tool_calls": [],
+          "finish": "length",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          },
+          "provider_state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning",
+              "model": "m"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI: a whole answer in parts keeps how its thinking came",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": [
+                  {
+                    "type": "thinking",
+                    "thinking": [
+                      {
+                        "type": "text",
+                        "text": "Hmm."
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": "Hello"
+                  }
+                ]
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "completion": {
+          "content": "Hello",
+          "reasoning": "Hmm.",
+          "tool_calls": [],
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          },
+          "provider_state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "content",
+              "model": "m"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI: reasoning details of a whole answer are kept as they came",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": "Hi",
+                "reasoning": "let me look",
+                "reasoning_details": [
+                  {
+                    "type": "reasoning.text",
+                    "text": "let me look",
+                    "signature": "sig",
+                    "id": "r1",
+                    "format": "anthropic-claude-v1",
+                    "index": 0
+                  },
+                  {
+                    "type": "reasoning.encrypted",
+                    "data": "ZW5j",
+                    "id": "r2",
+                    "format": "openai-responses-v1",
+                    "index": 1
+                  }
+                ]
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "completion": {
+          "content": "Hi",
+          "reasoning": "let me look",
+          "tool_calls": [],
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          },
+          "provider_state": {
+            "instanceId": "openai",
+            "state": {
+              "blocks": [
+                {
+                  "type": "reasoning.text",
+                  "text": "let me look",
+                  "signature": "sig",
+                  "id": "r1",
+                  "format": "anthropic-claude-v1",
+                  "index": 0
+                },
+                {
+                  "type": "reasoning.encrypted",
+                  "data": "ZW5j",
+                  "id": "r2",
+                  "format": "openai-responses-v1",
+                  "index": 1
+                }
+              ],
+              "model": "m"
+            }
           }
         }
       }

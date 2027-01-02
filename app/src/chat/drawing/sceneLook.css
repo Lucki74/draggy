@@ -1,0 +1,33 @@
+a-scene {
+  display: block;
+  position: relative;
+  box-sizing: border-box;
+  max-width: 100% !important;
+  height: 24rem;
+  max-height: var(--scene-most, 560px);
+  border-radius: var(--radius-large);
+  /* The numbers of a surface and stray words are no text of the page. Names in a scene have a size of their own. */
+  font-size: 0;
+}
+/* A scene sized by its frame would shrink with it to a strip, since the frame takes its height from the page. */
+a-scene:not([data-empty-scene]) {
+  min-height: min(16rem, var(--scene-most, 560px)) !important;
+}
+/* The frame is as tall as its page, so it needs no bar beside the scene. */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  width: 0;
+}
+a-scene[data-empty-scene] {
+  height: auto !important;
+}
+a-scene[data-empty-scene] > [data-scene] {
+  display: none;
+}
+a-scene[data-empty-scene]::before {
+  content: attr(data-empty-scene);
+  font-size: 0.875rem;
+  color: var(--muted);
+}

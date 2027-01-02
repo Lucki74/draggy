@@ -2,13 +2,14 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::columns::{number_in, text_in};
 use crate::js::{
     de_items, de_number, de_optional_text, de_text, js_trim, now_millis, parse_json, ser_number,
 };
 use crate::kv::open_to_read;
+use crate::research_deletes::Doomed;
 use crate::{Storage, StorageError};
 
 /// The workspace chats belong to until moved. A real row, so no code has to special-case "no workspace".
@@ -82,20 +83,17 @@ impl Default for Workspace {
 }
 
 /// The id and folder of each project saved in the app, for a program that only reads its database.
-pub fn read_projects(user_data: &Path) -> Vec<(String, String)> {
-    let read = || {
-        let conn = open_to_read(user_data)?;
-        let mut statement = conn
-            .prepare(
-                "SELECT id, root_path FROM workspaces WHERE kind = 'project' AND root_path <> ''",
-            )
-            .ok()?;
-        let rows = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .ok()?;
-        Some(rows.filter_map(Result::ok).collect())
+pub fn read_projects(user_data: &Path) -> Result<Vec<(String, String)>, StorageError> {
+    let Some(conn) = open_to_read(user_data, "workspaces")? else {
+        return Ok(Vec::new());
     };
-    read().unwrap_or_default()
+    let mut statement = conn.prepare(
+        "SELECT id, root_path FROM workspaces WHERE kind = 'project' AND root_path <> ''",
+    )?;
+    let projects = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(projects)
 }
 
 impl Storage {
@@ -188,6 +186,49 @@ impl Storage {
         })
     }
 
+    /// Hands `keep` the settings and permissions that are damaged, as JSON, and then clears them. A row reads as having
+    /// none, so the next save would write over them. Nothing is cleared when `keep` fails.
+    pub fn clear_damaged_workspaces(
+        &self,
+        keep: impl FnOnce(&str) -> Result<(), StorageError>,
+    ) -> Result<(), StorageError> {
+        self.write("clearDamagedWorkspaces", |conn| {
+            let changes = conn.transaction()?;
+            let damaged = {
+                let mut statement =
+                    changes.prepare("SELECT id, name, settings, grants FROM workspaces")?;
+                let rows = statement.query_map([], |row| {
+                    let text = |at| text_in(row, at);
+                    let settings = text(2)?.filter(|text| is_damaged(text, |_| true));
+                    let grants = text(3)?.filter(|text| is_damaged(text, Value::is_array));
+                    Ok((text(0)?, text(1)?, settings, grants))
+                })?;
+                rows.filter(|row| !matches!(row, Ok((_, _, None, None))))
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            if damaged.is_empty() {
+                return Ok(());
+            }
+            let kept: Vec<Value> = damaged
+                .iter()
+                .map(|(id, name, settings, grants)| {
+                    json!({ "id": id, "name": name, "settings": settings, "grants": grants })
+                })
+                .collect();
+            keep(&serde_json::to_string_pretty(&kept)?)?;
+            for (id, _, settings, grants) in &damaged {
+                for (column, text) in [("settings", settings), ("grants", grants)] {
+                    if text.is_some() {
+                        let clear = format!("UPDATE workspaces SET {column} = NULL WHERE id = ?1");
+                        changes.execute(&clear, [id])?;
+                    }
+                }
+            }
+            changes.commit()?;
+            Ok(())
+        })
+    }
+
     /// Removes a project and every chat in it. The folder on disk is never touched. Returns how many chats went.
     pub fn delete_workspace(&self, id: &str) -> Result<usize, StorageError> {
         self.ensure_open()?;
@@ -196,28 +237,41 @@ impl Storage {
         }
 
         self.write("deleteWorkspace", |conn| {
-            // TS quirk: the reference runs these deletes one statement at a time with no transaction, so a
-            // failure part-way leaves some of the project's chats removed. This mirrors that order.
+            // TS quirk: the reference deletes one chat at a time, so a failure part-way leaves some of the project's
+            // chats removed. This mirrors that order, each chat together with its research.
             let chat_ids: Vec<Option<String>> = {
                 let mut statement = conn.prepare("SELECT id FROM chats WHERE workspace_id = ?1")?;
                 statement
                     .query_map([id], |row| row.get(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?
             };
+            let chats: Vec<&str> = chat_ids.iter().flatten().map(String::as_str).collect();
+            let research = Doomed::find(conn, &self.gone_chats, &chats, Some(id))?;
             for chat_id in &chat_ids {
-                conn.execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
-                conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [chat_id])?;
+                let tx = conn.transaction()?;
+                tx.execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
+                crate::search_index::drop_chat(&tx, chat_id.as_deref())?;
                 if let Some(chat_id) = chat_id {
-                    crate::queues::delete_rows(conn, chat_id)?;
+                    crate::queues::delete_rows(&tx, chat_id)?;
                 }
+                research.drop_orphans(&tx, &self.gone_chats)?;
+                tx.commit()?;
             }
-            conn.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+            let tx = conn.transaction()?;
+            research.drop_orphans(&tx, &self.gone_chats)?;
+            tx.execute("DELETE FROM workspaces WHERE id = ?1", [id])?;
+            tx.commit()?;
             if !chat_ids.is_empty() {
                 crate::blobs::collect_garbage(conn, &self.blob_dir)?;
             }
             Ok(chat_ids.len())
         })
     }
+}
+
+/// Whether a saved column holds something that is not read. An empty one holds nothing.
+fn is_damaged(text: &str, fits: impl Fn(&Value) -> bool) -> bool {
+    !text.is_empty() && !parse_json(Some(text)).is_some_and(|value| fits(&value))
 }
 
 /// The kind the way the reference reads it: strictly `project`, and anything else is a chat.
@@ -299,13 +353,61 @@ fn workspace_from_row(row: &Row<'_>) -> rusqlite::Result<Workspace> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]
     fn a_workspace_built_in_code_has_empty_settings_like_a_read_one() {
         assert_eq!(Workspace::default().settings, json!({}));
+    }
+
+    #[test]
+    fn damaged_settings_and_permissions_are_handed_over_before_they_are_cleared() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = Storage::open(dir.path()).expect("open");
+        let whole = Workspace {
+            id: "whole".to_owned(),
+            settings: json!({ "webMode": "off" }),
+            grants: vec![json!({ "tool": "read_file" })],
+            ..Workspace::default()
+        };
+        storage.save_workspace(&whole).expect("saved");
+        let damaged = r#"[{"tool":"run_command","target":"npm test"},{"to"#;
+        storage
+            .lock()
+            .expect("lock")
+            .execute(
+                "INSERT INTO workspaces VALUES ('app', 'App', 'project', '/app', 'ask', '{\"webMode\":\"on\"}', ?1, 1, 1)",
+                [damaged],
+            )
+            .expect("damaged");
+        let columns = || -> (Option<String>, Option<String>) {
+            let conn = storage.lock().expect("lock");
+            let read = "SELECT settings, grants FROM workspaces WHERE id = 'app'";
+            conn.query_row(read, [], |row| Ok((row.get(0)?, row.get(1)?)))
+                .expect("row")
+        };
+
+        let refused = storage.clear_damaged_workspaces(|_| Err(StorageError::Closed));
+        assert!(refused.is_err());
+        assert_eq!(columns().1.as_deref(), Some(damaged));
+
+        let mut kept = String::new();
+        storage
+            .clear_damaged_workspaces(|text| {
+                kept = text.to_owned();
+                Ok(())
+            })
+            .expect("cleared");
+        let kept: Value = serde_json::from_str(&kept).expect("JSON");
+        let expected = json!([{ "id": "app", "name": "App", "settings": null, "grants": damaged }]);
+        assert_eq!(kept, expected);
+        assert_eq!(columns(), (Some(r#"{"webMode":"on"}"#.to_owned()), None));
+        let read = storage.get_workspace("whole").expect("read").expect("row");
+        assert_eq!((read.settings, read.grants), (whole.settings, whole.grants));
+
+        storage
+            .clear_damaged_workspaces(|_| panic!("nothing is damaged now"))
+            .expect("nothing to do");
     }
 
     #[test]

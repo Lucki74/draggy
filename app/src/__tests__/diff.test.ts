@@ -110,15 +110,14 @@ describe("a change too big to line up", () => {
     const diff = diffLines(before, after);
 
     expect(diff.hunks).toEqual([]);
-    expect(diff.summary).toBe("900 lines replaced with 900");
-    expect(describeDiff(diff)).toBe("900 lines replaced with 900");
+    expect(diff).toMatchObject({ tooBig: true, removed: 900, added: 900 });
   });
 
   it("still lines up a small change inside a long file", () => {
     const changed = `${before}\nand one more`;
     const diff = diffLines(before, changed);
 
-    expect(diff.summary).toBeUndefined();
+    expect(diff.tooBig).toBeUndefined();
     expect(diff.added).toBe(1);
   });
 });

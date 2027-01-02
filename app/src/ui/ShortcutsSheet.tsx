@@ -1,7 +1,7 @@
 import React from "react";
 import { Dialog } from "./Dialog";
 import { Kbd } from "./Kbd";
-import { keyLabel } from "./shortcuts";
+import { keyLabel, onMac } from "./shortcuts";
 
 export interface ShortcutsSheetProps {
   open: boolean;
@@ -30,6 +30,7 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: t("settings"), keys: [keyLabel("Mod+,")] },
         { label: t("settingsSearch"), keys: [keyLabel("Mod+F")] },
         { label: t("toggleSidebar"), keys: [keyLabel("Mod+B")] },
+        { label: t("reloadWindow"), keys: onMac() ? [keyLabel("Mod+R")] : [keyLabel("Mod+R"), "F5"] },
         { label: t("stopGenerating"), keys: ["Esc"] },
       ],
     },
@@ -40,15 +41,18 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: `${t("chatMode")} / ${t("codeMode")}`, keys: [keyLabel("Mod+Shift+X")] },
         { label: t("nextSession"), keys: [keyLabel("Ctrl+Tab")] },
         { label: t("previousSession"), keys: [keyLabel("Ctrl+Shift+Tab")] },
+        { label: t("sessionAboveBelow"), keys: [keyLabel("Alt+↑/↓")] },
         { label: t("viewMode"), keys: [keyLabel("Mod+O")] },
       ],
     },
     {
       title: t("shortcutsSectionPanes"),
       items: [
+        { label: t("toggleRightSidebar"), keys: [keyLabel("Mod+J")] },
         { label: t("projectFiles"), keys: [keyLabel("Mod+Shift+F")] },
         { label: t("diffPane"), keys: [keyLabel("Mod+Shift+D")] },
         { label: t("browser"), keys: [keyLabel("Mod+Shift+B")] },
+        { label: t("reloadPage"), keys: [keyLabel("Mod+R")] },
         { label: t("plan"), keys: [keyLabel("Mod+Shift+L")] },
         { label: t("terminal"), keys: [keyLabel("Mod+Shift+T")] },
         { label: t("sendToBackground"), keys: [keyLabel("Mod+Alt+B")] },
@@ -63,6 +67,9 @@ export function ShortcutsSheet({ open, onClose, t }: ShortcutsSheetProps) {
         { label: t("model"), keys: [keyLabel("Mod+Shift+I")] },
         { label: t("effort"), keys: [keyLabel("Mod+Shift+E")] },
         { label: t("mentionFiles"), keys: ["@"] },
+        { label: t("queueSendNext"), keys: [keyLabel("Enter")] },
+        { label: t("queueAdd"), keys: [keyLabel("Mod+Enter")] },
+        { label: t("queueSendNow"), keys: [keyLabel("Mod+Shift+Enter")] },
       ],
     },
   ];

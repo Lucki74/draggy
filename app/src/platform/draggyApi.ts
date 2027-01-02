@@ -1,5 +1,8 @@
 /** The renderer's whole native API, built on any transport that matches `IpcLike`. */
 
+import { whileUnfinished, type Unfinished } from "../reload/unfinished";
+import { toBase64 } from "../utils";
+
 /** The four calls the API needs. Listeners get `(event, value)`. */
 export interface IpcLike {
   // The channel decides the reply type, and the declared API types it at each call site.
@@ -15,7 +18,30 @@ export interface IpcLike {
  * its cleanup, so it logs once. */
 const MAX_LISTENERS_PER_CHANNEL = 20;
 
-export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
+/** Calls whose progress only this page follows: Rust may finish them, but after a reload nobody shows it. */
+const FOLLOWED: Record<string, Unfinished> = {
+  "gguf:download": "download",
+  "largemodel:download": "download",
+  "sd:download-repo": "download",
+  "colibri:install": "download",
+  "risk:install": "download",
+  "sandbox:install": "download",
+  "sandbox:installWsl": "download",
+  "sandbox:pullDocker": "download",
+  "browser-driver:install": "download",
+  "heretic:build": "noLimits",
+};
+
+export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"]> {
+  const ipc: IpcLike = {
+    invoke: (channel, ...args) => {
+      const call = transport.invoke(channel, ...args);
+      return FOLLOWED[channel] ? whileUnfinished(FOLLOWED[channel], call) : call;
+    },
+    send: (channel, ...args) => transport.send(channel, ...args),
+    on: (channel, listener) => transport.on(channel, listener),
+    removeListener: (channel, listener) => transport.removeListener(channel, listener),
+  };
   const listenerCounts = new Map<string, number>();
   const warnedChannels = new Set<string>();
   const subscribe = (channel: string, callback: (value: never) => void) => {
@@ -46,8 +72,9 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
   /** What the window runs before Draggy quits. It answers with none registered too, so a quit from
    * the startup screen does not sit out the timeout. */
   const beforeQuit = new Set<() => unknown>();
+  const saveAll = async () => void (await Promise.allSettled([...beforeQuit].map(async (handler) => handler())));
   ipc.on("app:flush-saves", async () => {
-    await Promise.allSettled([...beforeQuit].map(async (handler) => handler()));
+    await saveAll();
     ipc.send("app:saves-flushed");
   });
 
@@ -101,8 +128,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     aux: {
       route: (model) => ipc.invoke("aux:route", model),
     },
-    notifyDone: (title, body) => ipc.invoke("notify:done", title, body),
+    notifyDone: (title, body, chatId) => ipc.invoke("notify:done", title, body, chatId),
     notifyShow: (title, body) => ipc.invoke("notify:show", title, body),
+    onNotifyOpen: (callback) => subscribe("notify-open", callback),
+    keepAwake: (on) => ipc.invoke("power:keep-awake", on),
     agent: {
       abort: (target) => ipc.invoke("agent:abort", target),
       approve: (payload) => ipc.invoke("agent:approve", payload),
@@ -151,21 +180,22 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       status: () => ipc.invoke("keyring:status"),
       unlock: () => ipc.invoke("keyring:unlock"),
       use: (on) => ipc.invoke("keyring:use", on),
+      onOpened: (callback) => subscribe("keyring:opened", callback),
     },
     readUrl: (url, page) => ipc.invoke("get-page-content", url, page),
 
     browserNavigate: (url) => ipc.invoke("browser-navigate", url),
     browserGetElements: () => ipc.invoke("browser-get-elements"),
-    browserClick: (target, options) => ipc.invoke("browser-click", target, options),
+    browserClick: (target, options, caller) => ipc.invoke("browser-click", target, options, caller),
     browserSnapshot: (options) => ipc.invoke("browser-snapshot", options),
     browserScreenshot: (options) => ipc.invoke("browser-screenshot", options),
-    browserType: (target, text, options) => ipc.invoke("browser-type", target, text, options),
-    browserPressKey: (key, options) => ipc.invoke("browser-press-key", key, options),
-    browserHover: (target) => ipc.invoke("browser-hover", target),
-    browserDrag: (from, to) => ipc.invoke("browser-drag", from, to),
-    browserScroll: (options) => ipc.invoke("browser-scroll", options),
-    browserSelectOption: (ref, choice) => ipc.invoke("browser-select-option", ref, choice),
-    browserWait: (options) => ipc.invoke("browser-wait", options),
+    browserType: (target, text, options, caller) => ipc.invoke("browser-type", target, text, options, caller),
+    browserPressKey: (key, options, caller) => ipc.invoke("browser-press-key", key, options, caller),
+    browserHover: (target, caller) => ipc.invoke("browser-hover", target, caller),
+    browserDrag: (from, to, caller) => ipc.invoke("browser-drag", from, to, caller),
+    browserScroll: (options, caller) => ipc.invoke("browser-scroll", options, caller),
+    browserSelectOption: (ref, choice, caller) => ipc.invoke("browser-select-option", ref, choice, caller),
+    browserWait: (options, caller) => ipc.invoke("browser-wait", options, caller),
     browserHistory: (action) => ipc.invoke("browser-history", action),
     browserTabs: (action, options) => ipc.invoke("browser-tabs", action, options),
     browserDialog: (action, text) => ipc.invoke("browser-dialog", action, text),
@@ -180,11 +210,13 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     readCreatedFile: (filepath) => ipc.invoke("read-created-file", filepath),
     revealCreatedFile: (filepath) => ipc.invoke("reveal-created-file", filepath),
     deleteCreatedFile: (filepath) => ipc.invoke("delete-created-file", filepath),
-    readDocument: (filename, data) => ipc.invoke("read-document", filename, data),
+    readDocument: (filename, data) => ipc.invoke("read-document", filename, toBase64(data)),
     video: {
-      pick: (extensions) => ipc.invoke("video:pick", { extensions }),
+      pick: () => ipc.invoke("video:pick"),
       import: (path, name) => ipc.invoke("video:import", { path, name }),
-      importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes }),
+      importFromProject: (project, path) => ipc.invoke("video:import-from-project", { project, path }),
+      importBytes: (name, bytes) => ipc.invoke("video:import-bytes", { name, bytes: toBase64(bytes) }),
+      keep: (hashes) => ipc.invoke("video:keep", { hashes }),
       index: (hash) => ipc.invoke("video:index", { hash }),
       indexStatus: (hash) => ipc.invoke("video:index-status", { hash }),
       getIndex: (hash) => ipc.invoke("video:get-index", { hash }),
@@ -205,9 +237,11 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       loadChats: () => ipc.invoke("db:load-chats"),
       loadChat: (id, preview = false) => ipc.invoke("db:load-chat", id, preview),
       openNotice: () => ipc.invoke("db:open-notice"),
+      setAside: () => ipc.invoke("db:set-aside"),
       saveChat: (session) => ipc.invoke("db:save-chat", session),
       saveMessages: (save) => ipc.invoke("db:save-messages", save),
       deleteChat: (id) => ipc.invoke("db:delete-chat", id),
+      deleteChats: (ids) => ipc.invoke("db:delete-chats", ids),
       clearChats: () => ipc.invoke("db:clear-chats"),
       searchChats: (query) => ipc.invoke("db:search-chats", query),
       get: (key) => ipc.invoke("db:get", key),
@@ -223,8 +257,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     files: {
       list: (workspaceId, path) => ipc.invoke("fs:list", workspaceId, path),
       read: (workspaceId, path) => ipc.invoke("fs:read", workspaceId, path),
+      readLines: (workspaceId, path, start, count) => ipc.invoke("fs:readLines", workspaceId, path, start, count),
       write: (workspaceId, path, contents, chatId) =>
         ipc.invoke("fs:write", workspaceId, path, contents, chatId),
+      saveCopy: (name, text) => ipc.invoke("fs:saveCopy", name, text),
       edit: (workspaceId, path, find, replace, expected, chatId) =>
         ipc.invoke("fs:edit", workspaceId, path, find, replace, expected, chatId),
       move: (workspaceId, from, to, chatId) =>
@@ -233,7 +269,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         ipc.invoke("fs:delete", workspaceId, path, chatId),
       search: (workspaceId, query) =>
         ipc.invoke("fs:search", workspaceId, query),
-      blockedAliases: (paths, blocked) => ipc.invoke("fs:blockedAliases", paths, blocked),
+      blockedAliases: (paths, blocked, root) => ipc.invoke("fs:blockedAliases", paths, blocked, root),
       blockedInCommand: (paths, blocked, root) => ipc.invoke("fs:blockedInCommand", paths, blocked, root),
       ledOut: (paths, allowed) => ipc.invoke("fs:ledOut", paths, allowed),
       reveal: (workspaceId, path) => ipc.invoke("fs:reveal", workspaceId, path),
@@ -283,7 +319,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       diff: (workspaceId, path, staged, untracked, ignoreWhitespace) =>
         ipc.invoke("git:diff", workspaceId, path, staged, untracked, ignoreWhitespace),
       log: (workspaceId, limit, all) => ipc.invoke("git:log", workspaceId, limit, all),
-      show: (workspaceId, hash, ignoreWhitespace) => ipc.invoke("git:show", workspaceId, hash, ignoreWhitespace),
+      changes: (workspaceId, query) => ipc.invoke("git:changes", workspaceId, query),
       branches: (workspaceId) => ipc.invoke("git:branches", workspaceId),
       stage: (workspaceId, paths) => ipc.invoke("git:stage", workspaceId, paths),
       unstage: (workspaceId, paths) => ipc.invoke("git:unstage", workspaceId, paths),
@@ -292,9 +328,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     github: {
-      tool: (workspaceId, name, args) => ipc.invoke("github:tool", workspaceId, name, args),
+      tool: (workspaceId, name, args, approved) => ipc.invoke("github:tool", workspaceId, name, args, approved),
+      destination: (workspaceId, name, args) => ipc.invoke("github:destination", workspaceId, name, args),
       pr: (workspaceId) => ipc.invoke("github:pr", workspaceId),
-      ciLog: (workspaceId, number) => ipc.invoke("github:ciLog", workspaceId, number),
+      ciLog: (workspaceId, repo, number) => ipc.invoke("github:ciLog", workspaceId, repo, number),
     },
 
     worktree: {
@@ -311,6 +348,8 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       list: (workspaceId) => ipc.invoke("skills:list", workspaceId),
       read: (workspaceId, id, options) => ipc.invoke("skills:read", workspaceId, id, options),
       setEnabled: (id, enabled) => ipc.invoke("skills:set-enabled", id, enabled),
+      diagnose: (skills, bodies, usage) => ipc.invoke("skills:diagnose", skills, bodies, usage),
+      forEditing: (id) => ipc.invoke("skills:for-editing", id),
       save: (skill) => ipc.invoke("skills:save", skill),
       openFolder: () => ipc.invoke("skills:open"),
     },
@@ -324,6 +363,13 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       save: (workspace) => ipc.invoke("workspace:save", workspace),
       remove: (id) => ipc.invoke("workspace:delete", id),
       pickFolder: () => ipc.invoke("workspace:pick-folder"),
+    },
+
+    projectFiles: {
+      list: (projectId, windowTokens) => ipc.invoke("project-files:list", projectId, windowTokens),
+      add: (projectId, name, base64) => ipc.invoke("project-files:add", projectId, name, base64),
+      remove: (projectId, name) => ipc.invoke("project-files:remove", projectId, name),
+      turn: (projectId, windowTokens) => ipc.invoke("project-files:turn", projectId, windowTokens),
     },
 
     library: {
@@ -441,6 +487,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       write: (id, data) => ipc.send("shell:write", id, data),
       resize: (id, cols, rows) => ipc.invoke("shell:resize", id, cols, rows),
       close: (id) => ipc.invoke("shell:close", id),
+      busy: () => ipc.invoke("shell:busy"),
       onData: (callback) => subscribe("shell:data", callback),
       onExit: (callback) => subscribe("shell:exit", callback),
     },
@@ -491,6 +538,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     // The agent drives the Browser pane. The renderer hears which step it is on and can pause, take over or stop it.
     browserAgent: {
       stop: () => ipc.invoke("browser-agent:stop"),
+      stopStep: (stepId) => ipc.invoke("browser-agent:stop-step", String(stepId)),
       release: () => ipc.invoke("browser-agent:release"),
       pause: () => ipc.invoke("browser-agent:pause"),
       resume: () => ipc.invoke("browser-agent:resume"),
@@ -499,8 +547,6 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       onState: (callback) => subscribe("browser-agent-state", callback),
       onConsent: (callback) => subscribe("browser-consent", callback),
       answerConsent: (id, choice) => ipc.invoke("browser-consent:answer", String(id), String(choice)),
-      trustedSites: () => ipc.invoke("browser-grants:list"),
-      revokeSite: (origin) => ipc.invoke("browser-grants:revoke", String(origin)),
     },
 
     // The pinned Chrome for Testing the agent's browser tools run in on macOS and Linux.
@@ -523,7 +569,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       catalogue: () => ipc.invoke("mcp:catalogue"),
       config: () => ipc.invoke("mcp:config"),
       save: (id, entry) => ipc.invoke("mcp:save", id, entry),
-      forget: (id) => ipc.invoke("mcp:forget", id),
+      forget: (id, anyway) => ipc.invoke("mcp:forget", id, anyway),
       start: (id) => ipc.invoke("mcp:start", id),
       stop: (id) => ipc.invoke("mcp:stop", id),
       running: () => ipc.invoke("mcp:running"),
@@ -539,7 +585,7 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     widgets: {
-      stage: (html) => ipc.invoke("widget:stage", html),
+      stage: (html, nonce) => ipc.invoke("widget:stage", html, nonce),
       release: (token) => ipc.invoke("widget:release", token),
     },
 
@@ -549,8 +595,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       start: (options) => ipc.invoke("gguf:start", options),
       stop: () => ipc.invoke("gguf:stop"),
       listModels: () => ipc.invoke("gguf:models"),
+      listIncompleteModels: () => ipc.invoke("gguf:models", { partsMissing: true }),
       deleteModel: (filename) => ipc.invoke("gguf:delete", filename),
       downloadModel: (options) => ipc.invoke("gguf:download", options),
+      installModel: (filenames) => ipc.invoke("gguf:install", filenames),
       cancelDownload: (filename) => ipc.invoke("gguf:cancel-download", filename),
       onProgress: (callback) => subscribe("gguf:progress", callback),
       onStage: (callback) => subscribe("gguf:stage", callback),
@@ -631,13 +679,15 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
       list: () => ipc.invoke("providers:list"),
       add: (input) => ipc.invoke("providers:add", input),
       update: (id, patch) => ipc.invoke("providers:update", id, patch),
-      remove: (id) => ipc.invoke("providers:remove", id),
+      remove: (id, anyway) => ipc.invoke("providers:remove", id, anyway),
       setKey: (id, apiKey) => ipc.invoke("providers:set-key", id, apiKey),
       addKey: (id, label, apiKey) => ipc.invoke("providers:add-key", id, label, apiKey),
       removeKey: (id, slot) => ipc.invoke("providers:remove-key", id, slot),
       test: (id) => ipc.invoke("providers:test", id),
       models: (id, options) => ipc.invoke("providers:models", id, options),
+      refresh: () => ipc.invoke("providers:refresh"),
       hosts: (id) => ipc.invoke("providers:hosts", id),
+      levelPicked: (model, level) => ipc.invoke("providers:level-picked", model, level),
       scan: () => ipc.invoke("providers:scan"),
       accountSignIn: (id) => ipc.invoke("providers:account-sign-in", id),
       accountCancel: (id) => ipc.invoke("providers:account-cancel", id),
@@ -651,8 +701,10 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
     },
 
     appInfo: () => ipc.invoke("app:version"),
+    openLink: (url) => ipc.invoke("app:open-link", url),
     openLogs: () => ipc.invoke("logs:open"),
     readLogs: (target, bytes) => ipc.invoke("logs:tail", target, bytes),
+    scrubLogs: (text) => ipc.invoke("logs:scrub", text),
     getLogLevel: () => ipc.invoke("logs:get-level"),
     setLogLevel: (options) => ipc.invoke("logs:set-level", options),
     diagnostics: {
@@ -683,5 +735,8 @@ export function createDraggyApi(ipc: IpcLike): NonNullable<Window["draggy"]> {
         beforeQuit.delete(handler);
       };
     },
+    saveAll,
+    onReloadKey: (callback) => subscribe("app:reload-key", callback),
+    pageZoom: () => ipc.invoke("window:page-zoom"),
   };
 }

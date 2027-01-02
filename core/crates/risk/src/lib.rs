@@ -1,4 +1,4 @@
-//! Smart approvals: a small local model rates how risky a shell command is. The model sees the command and its shell
+//! Smart mode: a small local model rates how risky a shell command is. The model sees the command and its shell
 //! only, never the chat, so nothing the agent read can argue with it. Every failure reads as "ask the user".
 
 pub mod head;

@@ -16,6 +16,16 @@
       "expected": { "ok": true, "prompt": "Tidy the imports.", "permissionMode": "ask", "modelTier": "medium" }
     },
     {
+      "name": "a mode Draggy no longer has reads as ask",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"Tidy\",\"prompt\":\"Tidy the imports.\",\"permissionMode\":\"acceptEdits\"}", "values": {} },
+      "expected": { "ok": true, "prompt": "Tidy the imports.", "permissionMode": "ask" }
+    },
+    {
+      "name": "smart mode is refused",
+      "input": { "text": "{\"draggyRecipe\":1,\"name\":\"Tidy\",\"prompt\":\"Tidy the imports.\",\"permissionMode\":\"smart\"}", "values": {} },
+      "expected": { "ok": false }
+    },
+    {
       "name": "missing value is refused",
       "input": {
         "text": "{\"draggyRecipe\":1,\"name\":\"Fix\",\"prompt\":\"Fix {{issue}}.\",\"parameters\":[{\"name\":\"issue\"}]}",

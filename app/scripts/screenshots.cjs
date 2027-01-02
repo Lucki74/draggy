@@ -136,22 +136,22 @@ async function runOnboarding(page) {
   const pickSource = (index) => app.inPage(page, (at) => {
     const cards = document.querySelectorAll('main [role="radio"]');
     cards[at]?.click();
-    return cards.length === 3;
+    return cards.length === 4;
   }, index);
 
   await shootStep("app-onboarding-welcome");
   await move("next");
   await shootStep("app-onboarding-appearance");
   await move("next");
-  await app.waitFor(() => pickSource(0), { label: "the source cards" });
+  await app.waitFor(() => pickSource(1), { label: "the source cards" });
   await app.sleep(2500);
   await shootStep("app-onboarding-source");
-  await pickSource(1);
+  await pickSource(2);
   await move("next");
   await app.sleep(1500);
   await shootStep("app-onboarding-provider");
   await move("back");
-  await pickSource(0);
+  await pickSource(1);
   await app.sleep(500);
   await move("next");
   await app.waitFor(() => app.inPage(page, () => document.querySelectorAll('main [role="radio"]').length > 0), { label: "the model options" });
@@ -198,7 +198,7 @@ async function run(page) {
     await app.openWorkspace(page, "default");
     await app.clickText(page, T("settings"), { exact: true });
     await app.sleep(800);
-    await openSettingsPage(page, T("settingsApp"), T("extensions"));
+    await openSettingsPage(page, T("settingsKnowledge"), T("extensions"));
     await app.sleep(2500);
     await shoot(page, "app-extensions");
     await app.clickText(page, T("extensionSkills"), { exact: true });
@@ -294,7 +294,7 @@ async function run(page) {
     const pages = [
       [T("settingsApp"), T("settingsGeneral"), "app-settings-general"],
       [T("settingsApp"), T("appearance"), "app-settings-appearance"],
-      [T("codeMode"), T("preferences"), "app-settings-code"],
+      [T("settingsChatAndCode"), T("codeMode"), "app-settings-code"],
     ];
     for (const [group, label, name] of pages) {
       await openSettingsPage(page, group, label);
@@ -357,10 +357,6 @@ async function run(page) {
     await app.clickText(page, T("newSession")).catch(() => {});
     await app.sleep(1200);
     const openMenu = () => app.clickText(page, `${T("permissionMode")}:`);
-    await openMenu();
-    await app.sleep(600);
-    await app.clickText(page, T("permissionAcceptEdits"), { exact: true });
-    await app.sleep(600);
     await openMenu();
     await app.sleep(900);
     await shoot(page, "app-permission-modes");

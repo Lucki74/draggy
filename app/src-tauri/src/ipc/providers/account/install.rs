@@ -1,7 +1,7 @@
 //! The disk and the network behind the Claude Code install. The core installer decides what to write; this carries it out.
 
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -27,15 +27,23 @@ impl FileView for Disk {
     }
 }
 
+fn not_written(error: std::io::Error) -> String {
+    match error.kind() {
+        ErrorKind::StorageFull => "The disk is full.".to_owned(),
+        _ => format!("The download could not be saved: {error}"),
+    }
+}
+
 impl InstallFs for Disk {
-    fn write_file(&mut self, path: &str, bytes: &[u8]) {
-        let _ = fs::write(path, bytes);
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        fs::write(path, bytes).map_err(not_written)
     }
 
-    fn append_file(&mut self, path: &str, bytes: &[u8]) {
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = file.write_all(bytes);
-        }
+    fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let mut options = fs::OpenOptions::new();
+        let file = options.create(true).append(true).open(path);
+        file.and_then(|mut file| file.write_all(bytes))
+            .map_err(not_written)
     }
 
     fn make_dir(&mut self, path: &str) {
@@ -132,5 +140,28 @@ impl ByteStream for Body {
 
     fn cancel(&mut self) {
         self.response = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_written_says_so() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = dir.path().join("missing").join("claude");
+        let missing = missing.to_string_lossy();
+        assert!(Disk.write_file(&missing, b"x").is_err());
+        assert!(Disk.append_file(&missing, b"x").is_err());
+    }
+
+    /// Linux has a device on which every write finds the disk full.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_is_named() {
+        let full = Err("The disk is full.".to_owned());
+        assert_eq!(Disk.write_file("/dev/full", b"x"), full);
+        assert_eq!(Disk.append_file("/dev/full", b"x"), full);
     }
 }

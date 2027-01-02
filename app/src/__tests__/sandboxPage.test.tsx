@@ -23,7 +23,7 @@ const tiers = (["minimal", "standard", "full"] as const).map((id, index): Sandbo
 const missing: SandboxStatus = { state: "missing", bytes: 491_000_000, selectedTier: "standard", tier: null, tiers };
 const ready: SandboxStatus = { state: "ready", selectedTier: "standard", tier: "standard", tiers };
 
-type Answer = { success: boolean; busy?: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean };
+type Answer = { success: boolean; busy?: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean; gitAway?: string };
 
 function fakeApi(status: SandboxStatus) {
   let hear: (progress: SandboxProgress) => void = () => {};
@@ -85,8 +85,8 @@ afterEach(async () => {
 });
 
 describe("the page in each state", () => {
-  it("is in the group for the whole app, since Chat and Code both use it", () => {
-    expect(SETTINGS_GROUPS.find((group) => group.id === "app")?.pages.map((page) => page.id)).toContain("sandbox");
+  it("is not among the pages of Chat and Code, since both use it", () => {
+    expect(SETTINGS_GROUPS.find((group) => group.id === "safety")?.pages.map((page) => page.id)).toContain("sandbox");
   });
 
   it("says only that it checks before the status arrives", async () => {
@@ -94,6 +94,13 @@ describe("the page in each state", () => {
     expect(screen.getByText(en("sandboxChecking"))).toBeTruthy();
     expect(screen.queryByRole("switch")).toBeNull();
     expect(button(en("sandboxRemove"))).toBeNull();
+  });
+
+  it("asks WSL itself when opened, which a start without a sandbox does not", async () => {
+    const { api } = await open(missing);
+    expect(api.status).toHaveBeenLastCalledWith({ ask: true });
+    await refreshSandbox();
+    expect(api.status).toHaveBeenLastCalledWith(undefined);
   });
 
   it("explains an Intel Mac and offers nothing to set up", async () => {
@@ -192,9 +199,13 @@ describe("the page in each state", () => {
     });
     expect(screen.getByText(en("sandboxStateNotStarted"))).toBeTruthy();
     expect(text()).toContain("the guest agent did not answer");
+    api.prepare.mockResolvedValue({ success: false, error: "in English", gitAway: "/p/.git" });
+    await click(en("sandboxTryAgain"));
+    expect(text()).toContain(en("sandboxBootGitAway").replace("{path}", "/p/.git"));
+    expect(text()).not.toContain("in English");
     api.prepare.mockResolvedValue({ success: true });
     await click(en("sandboxTryAgain"));
-    expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect(api.prepare).toHaveBeenCalledTimes(3);
     expect(screen.getByText(en("sandboxReadyHint"))).toBeTruthy();
   });
 });

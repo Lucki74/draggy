@@ -2,6 +2,7 @@
 //! shape; `ipc` serves its channels.
 
 pub mod agent;
+mod app_pages;
 #[cfg(target_os = "linux")]
 pub mod appimage;
 pub mod browser;
@@ -11,7 +12,10 @@ pub mod draggy_scheme;
 pub mod engines;
 pub mod images;
 pub mod ipc;
+pub mod keep_awake;
 pub mod legacy_local_storage;
+#[cfg(unix)]
+mod login_path;
 pub mod mcp;
 pub mod models;
 pub mod page_crash;
@@ -19,13 +23,19 @@ pub mod paths;
 pub mod pricing;
 pub mod proc_log;
 pub mod quit;
+mod reload_key;
+mod run_clock;
 pub mod secrets;
 pub mod splash;
 pub mod storage;
 pub mod terminals;
 pub mod theme;
+#[cfg(target_os = "macos")]
+pub mod top_row;
 pub mod tray;
 pub mod tts;
+#[cfg(windows)]
+mod unseen_menu;
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
@@ -38,6 +48,8 @@ use draggy_tools::vm::git_guard::{GitGuard, GitOff, STATE_FILE};
 use tauri::window::Color;
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+use app_pages::{Destination, SETUP_QUERY, destination, is_main_page, load_target};
 
 pub struct AppState {
     pub agent: Arc<agent::Runs>,
@@ -99,6 +111,11 @@ pub(crate) fn paint_and_show(window: &tauri::WebviewWindow, data_dir: &Path) -> 
     let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
     let [r, g, b] = theme::background_for(setting, system_dark);
     window.set_background_color(Some(Color(r, g, b, 255)))?;
+    if window.label() == "main"
+        && let Some(zoom) = theme::saved_zoom(&data_dir.join("draggy.db"))
+    {
+        let _ = window.set_zoom(zoom);
+    }
     window.show()
 }
 
@@ -111,15 +128,9 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     window.set_focus()
 }
 
-/// The query that opens the renderer on first-run setup.
-const SETUP_QUERY: &str = "onboarding=true";
 /// Electron's MIN_WINDOW_WIDTH and MIN_WINDOW_HEIGHT; each is clamped to the work area.
 const MIN_WINDOW_WIDTH: f64 = 760.0;
 const MIN_WINDOW_HEIGHT: f64 = 480.0;
-/// The traffic lights' inset: their center lands at y - 2, the middle of the 40px title bar above its border.
-/// x leaves 12pt before the buttons and after them, up to the dragon mark at the title bar's 78px padding.
-#[cfg(any(target_os = "macos", test))]
-const TRAFFIC_LIGHTS: tauri::LogicalPosition<f64> = tauri::LogicalPosition { x: 12.0, y: 22.0 };
 
 /// The minimum size, clamped to the work area as Electron did with Math.min.
 fn window_minimum(area_width: f64, area_height: f64) -> (f64, f64) {
@@ -186,41 +197,47 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     let import = state.storage.handle().and_then(|db| {
         legacy_local_storage::import_script(state.storage.data_dir(), &db, &state.diag)
     });
-    let mut window =
-        tauri::webview::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App(page.into()))
-            .title("Draggy")
-            .inner_size(1200.0, 800.0)
-            .min_inner_size(min_width, min_height)
-            .data_directory(profile)
-            .shadow(true)
-            .visible(false)
-            .zoom_hotkeys_enabled(true)
-            .on_navigation(move |url| {
-                if is_app_page(url) || is_about_page(url) {
-                    return true;
-                }
+    let url = tauri::WebviewUrl::App(page.into());
+    let mut window = tauri::webview::WebviewWindowBuilder::new(app, "main", url)
+        .title("Draggy")
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(min_width, min_height)
+        .data_directory(profile)
+        .shadow(true)
+        .visible(false)
+        // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
+        .disable_drag_drop_handler()
+        .on_navigation(move |url| match load_target(url) {
+            Destination::Window => true,
+            Destination::Nowhere => false,
+            Destination::BrowserPane => {
                 ipc::browser::open_from_main_window(&navigating, url.clone());
                 false
-            })
-            .on_new_window(move |url, _features| {
+            }
+        })
+        .on_new_window(move |url, _features| {
+            if destination(&url) == Destination::BrowserPane {
                 ipc::browser::open_from_main_window(&opening, url);
-                tauri::webview::NewWindowResponse::Deny
-            })
-            // A reload runs no cleanup in the page, so the voice models it had open are freed from here.
-            .on_page_load(|window, payload| {
-                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
-                    ipc::voice::page_started(window.app_handle());
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        // A reload runs no cleanup in the page, so the voice models it had open are freed from here.
+        .on_page_load(|window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                ipc::voice::page_started(window.app_handle());
+                if is_main_page(payload.url()) {
+                    window.state::<ipc::page_key::PageKey>().page_loads();
                 }
-            });
+            }
+        });
     // On Windows and Linux the window is undecorated and the renderer's TitleBar draws the caption
-    // buttons. On macOS the system's traffic lights sit over that title bar, which keeps full screen working.
+    // buttons. On macOS the system's own buttons sit over that title bar, which keeps full screen working.
     #[cfg(target_os = "macos")]
     {
         window = window
             .decorations(true)
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(TRAFFIC_LIGHTS)
             // A page nobody sees is put to sleep otherwise, and with it a routine while the screen is locked.
             .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     }
@@ -228,12 +245,21 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
     {
         window = window.decorations(false);
     }
+    // WebView2 runs start scripts in frames too, and a frame needs nothing of the app's.
+    #[cfg(windows)]
+    {
+        window = window.initialization_script(FRAMES_HAVE_NO_CHANNEL);
+    }
     if let Some(script) = &import {
         window = window.initialization_script(script);
     }
     let _window = window.build()?;
+    #[cfg(target_os = "macos")]
+    top_row::center_window_buttons(&_window)?;
     #[cfg(any(target_os = "linux", windows))]
     page_crash::watch(&_window);
+    #[cfg(windows)]
+    unseen_menu::keep_shut(&_window.as_ref().window());
     Ok(())
 }
 
@@ -249,6 +275,13 @@ pub fn show_setup_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+const FRAMES_HAVE_NO_CHANNEL: &str = r#"if (window.top !== window && window.chrome) {
+    try { delete window.chrome.webview; } catch {}
+    try { Object.defineProperty(window.chrome, "webview", { value: undefined }); } catch {}
+    try { window.chrome.webview.postMessage = undefined; } catch {}
+}"#;
+
 /// The origin of the app's own pages. WebView2 serves the asset scheme as http://tauri.localhost and
 /// WKWebView and WebKitGTK serve it as tauri://localhost.
 pub(crate) const PAGE_ORIGIN: &str = if cfg!(windows) {
@@ -257,23 +290,12 @@ pub(crate) const PAGE_ORIGIN: &str = if cfg!(windows) {
     "tauri://localhost"
 };
 
-/// The renderer's own pages: the asset host, and the dev server in debug builds.
-pub(crate) fn is_app_page(url: &tauri::Url) -> bool {
-    let dev =
-        cfg!(debug_assertions) && url.host_str() == Some("127.0.0.1") && url.port() == Some(5173);
-    dev || url.host_str() == Some("tauri.localhost")
-        || (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-}
-
-fn is_about_page(url: &tauri::Url) -> bool {
-    url.scheme() == "about"
-}
-
-/// The main window, or the splash while the main window does not exist yet.
+/// The main window, or the splash while the main window does not exist yet. Asked for as a plain window, which it
+/// stays with the Browser pane open.
 pub(crate) fn focus_main_window(app: &tauri::AppHandle) {
     let window = app
-        .get_webview_window("main")
-        .or_else(|| app.get_webview_window(splash::LABEL));
+        .get_window("main")
+        .or_else(|| app.get_window(splash::LABEL));
     if let Some(window) = window {
         let _ = window.unminimize();
         let _ = window.show();
@@ -319,28 +341,6 @@ fn prepare_data_dir(appdata: Option<OsString>) -> Result<(PathBuf, Vec<String>),
     Ok((data_dir, adopted))
 }
 
-/// Apps opened from Finder or a desktop launcher get a bare PATH without Homebrew or ~/.local/bin,
-/// so commands, MCP servers and git would not be found. The login shell's PATH replaces it.
-#[cfg(unix)]
-fn adopt_login_path() {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_owned());
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let args = ["-l", "-c", "printf %s \"$PATH\""].map(String::from);
-        let out = draggy_tools::spawn::output_blocking(&shell, &args);
-        let _ = tx.send(out);
-    });
-    if let Ok(Ok(out)) = rx.recv_timeout(std::time::Duration::from_secs(3))
-        && out.status.success()
-    {
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if !path.is_empty() {
-            // SAFETY: runs first in run(), before any other thread reads the environment.
-            unsafe { std::env::set_var("PATH", path) };
-        }
-    }
-}
-
 /// WebKit's heap spins on its locks from a realtime IPC thread, so under load the kernel's RT limit kills Draggy.
 /// `Malloc` set to anything makes WebKit use the system heap, whose locks sleep; a user's own value is kept.
 #[cfg(target_os = "linux")]
@@ -361,7 +361,7 @@ pub fn run() {
         draggy_tools::spawn::withhold_from_children("Malloc");
     }
     #[cfg(unix)]
-    adopt_login_path();
+    login_path::adopt();
     // The port must be known before the window, so the CSP can name the gateway's origin.
     child_job::install();
     let mut context = context();
@@ -374,7 +374,12 @@ pub fn run() {
             "The local chat gateway could not be set up: {error}"
         ));
     }
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(reload_key::menu)
+        .on_menu_event(|app, event| reload_key::on_menu(app, event.id.as_ref()));
+    let builder = builder
         // Must come first so a second launch is caught before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main_window(app);
@@ -389,6 +394,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(ipc::page_key::PageKey::default())
         .register_uri_scheme_protocol("widget", |_ctx, request| {
             ipc::widgets::serve(&request.uri().to_string())
         })
@@ -410,6 +416,7 @@ pub fn run() {
             )
         })
         .invoke_handler(tauri::generate_handler![
+            ipc::ipc_open,
             ipc::ipc_invoke,
             ipc::ipc_send,
             ipc::ipc_stage,
@@ -421,11 +428,13 @@ pub fn run() {
             page_crash::ended(webview.app_handle(), "web content process terminated", true);
         } else {
             // A hook replaces Tauri's own reload for every webview, so the others get it back here.
-            let _ = webview.reload();
+            ipc::browser::load_again(webview);
         }
     });
     builder
         .setup(move |app| {
+            // The window stands still while this thread waits.
+            draggy_storage::held::never_wait_on_this_thread();
             let (data_dir, adopted) = match prepare_data_dir(std::env::var_os("APPDATA")) {
                 Ok(prepared) => prepared,
                 // An error returned from here would be a panic, and with no window yet nobody would see it.
@@ -450,6 +459,13 @@ pub fn run() {
                 diag.info("appData", note, None);
             }
             let storage = Arc::new(storage::Db::open(&data_dir, &diag));
+            if let Err(error) = ipc::shell::open_on_click(app.handle()) {
+                diag.warn(
+                    "app",
+                    &format!("clicks on notifications do nothing: {error}"),
+                    None,
+                );
+            }
             let auto_update = ipc::updater::auto_update(&storage);
             let engines = Arc::new(engines::Engines::new(&data_dir));
             let mcp = Arc::new(mcp::Host::new(
@@ -493,6 +509,7 @@ pub fn run() {
                 browser::chrome_session::sweep_stale_process(&leftovers).await;
             });
             ipc::keyring::start(app.handle());
+            ipc::storage::finish_clearing(app.handle());
             ipc::research::prune_at_start(app.handle());
             ipc::providers::start_auto_refresh(app.handle());
             tray::install(app.handle());
@@ -700,18 +717,13 @@ mod tests {
     }
 
     #[test]
-    fn traffic_lights_center_in_the_title_bar() {
-        let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let read = |file: &str| std::fs::read_to_string(app.join(file)).expect(file);
-        assert!(read("src/app/TitleBar.tsx").contains(" h-10 "));
-        assert!(read("src/app/windowChrome.ts").contains("\"ps-[78px]\""));
-        // AppKit's buttons are 14pt wide and 20pt apart, and their center sits at y - 2 from the window's top.
-        let (button, spacing, content_center) = (14.0, 20.0, (40.0 - 1.0) / 2.0);
-        assert!((TRAFFIC_LIGHTS.y - 2.0 - content_center).abs() <= 0.5);
-        assert_eq!(
-            78.0 - (TRAFFIC_LIGHTS.x + 2.0 * spacing + button),
-            TRAFFIC_LIGHTS.x
-        );
+    fn the_page_gets_what_is_dropped_on_it() {
+        // A builder's setting can't be read back, and Tauri takes every drop unless each builder says otherwise.
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let read = |file: &str| std::fs::read_to_string(src.join(file)).expect(file);
+        let call = [".disable_drag_drop", "_handler()"].concat();
+        assert_eq!(read("lib.rs").matches(&call).count(), 1);
+        assert_eq!(read("ipc/browser.rs").matches(&call).count(), 2);
     }
 
     #[test]
@@ -739,18 +751,6 @@ mod tests {
     fn the_minimum_is_clamped_to_a_small_work_area() {
         assert_eq!(window_minimum(1920.0, 1040.0), (760.0, 480.0));
         assert_eq!(window_minimum(600.0, 400.0), (600.0, 400.0));
-    }
-
-    #[test]
-    fn the_setup_page_stays_an_app_page() {
-        let setup =
-            tauri::Url::parse("http://tauri.localhost/index.html?onboarding=true").expect("url");
-        assert!(is_app_page(&setup));
-        let webkit = tauri::Url::parse("tauri://localhost/index.html").expect("url");
-        assert!(is_app_page(&webkit));
-        let other =
-            tauri::Url::parse("https://example.com/index.html?onboarding=true").expect("url");
-        assert!(!is_app_page(&other));
     }
 
     #[test]

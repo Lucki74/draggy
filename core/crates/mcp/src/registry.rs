@@ -20,6 +20,9 @@ pub const CACHE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 const CACHE_FILE: &str = "registry-cache.json";
 
+/// Counts up when a server is read in another way, so that an answer an older version kept is asked for again.
+const FORM: u64 = 2;
+
 /// Where the last answers are kept, per query. The app keeps this in its own data folder.
 pub trait Cache: Send + Sync {
     fn read(&self) -> Option<String>;
@@ -155,6 +158,8 @@ impl<H: Http, C: Cache> Registry<H, C> {
                 query.append_pair("search", term);
             }
             query.append_pair("limit", "30");
+            // Without it the registry lists every version of a server, the oldest first.
+            query.append_pair("version", "latest");
         }
 
         let request = Request {
@@ -180,10 +185,9 @@ impl<H: Http, C: Cache> Registry<H, C> {
     }
 }
 
-/// The last name segment, since registry names are namespaced like packages. Each UTF-16 unit outside ASCII becomes a dash.
+/// The whole name as an id, as many makers call their server `mcp`. Each UTF-16 unit outside ASCII becomes a dash.
 pub fn id_for(name: &str) -> String {
-    let last = name.rsplit('/').next().unwrap_or_default();
-    let mapped: String = last
+    let mapped: String = name
         .encode_utf16()
         .map(|unit| match u8::try_from(unit) {
             Ok(byte) if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-' => {
@@ -271,9 +275,10 @@ pub fn parse_servers(payload: &Value) -> Vec<Entry> {
         .iter()
         .filter_map(|one| {
             let server = or(&[one.get("server"), Some(one)]).unwrap_or(&Value::Null);
-            to_entry(server)
+            let name = text(server.get("name"));
+            let own_name = name.rsplit('/').next().unwrap_or_default();
+            to_entry(server).filter(|_| find_entry(&id_for(own_name)).is_none())
         })
-        .filter(|entry| find_entry(&entry.id).is_none())
         .collect()
 }
 
@@ -297,25 +302,21 @@ fn env_of(package: &Value, server: &Value) -> Vec<EnvVar> {
             EnvVar {
                 key: text(key),
                 label: label.map(|value| text(Some(value))),
-                required: Some(truthy(nullish(
-                    variable.get("is_required"),
-                    variable.get("required"),
-                ))),
-                secret: Some(truthy(nullish(
-                    variable.get("is_secret"),
-                    variable.get("secret"),
-                ))),
+                required: Some(flag(variable, ["isRequired", "is_required", "required"])),
+                secret: Some(flag(variable, ["isSecret", "is_secret", "secret"])),
+                ..EnvVar::default()
             }
         })
         .collect()
 }
 
-/// `a ?? b`: the first operand that is present and not JSON null.
-fn nullish<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Option<&'a Value> {
-    match first {
-        Some(Value::Null) | None => second,
-        present => present,
-    }
+/// Whether a flag is set, under the first of its spellings that is there. Today's registry writes `isSecret`.
+fn flag(variable: &Value, spellings: [&str; 3]) -> bool {
+    let set = spellings
+        .iter()
+        .filter_map(|name| variable.get(name))
+        .find(|value| !value.is_null());
+    truthy(set)
 }
 
 fn array_of(value: Option<&Value>) -> Vec<Value> {
@@ -333,7 +334,7 @@ fn answer_of(value: &Value) -> Answer {
 }
 
 fn answer_to_value(at: u64, entries: &[Entry]) -> Value {
-    serde_json::json!({ "at": at, "entries": entries })
+    serde_json::json!({ "at": at, "form": FORM, "entries": entries })
 }
 
 fn fresh(answer: &Answer, now_ms: u64) -> bool {
@@ -347,7 +348,10 @@ fn read_cache<C: Cache>(cache: &C) -> Map<String, Value> {
         .read()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
     {
-        Some(Value::Object(map)) => map,
+        Some(Value::Object(mut map)) => {
+            map.retain(|_, answer| answer.get("form").and_then(Value::as_u64) == Some(FORM));
+            map
+        }
         _ => Map::new(),
     }
 }

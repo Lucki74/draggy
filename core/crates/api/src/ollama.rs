@@ -231,17 +231,7 @@ fn read_message(index: usize, entry: &Value, messages: &mut Vec<Value>) -> Resul
         }
         "tool" => {
             let name = entry.get("tool_name").and_then(Value::as_str);
-            let id = messages
-                .iter()
-                .rev()
-                .filter_map(|message| message.get("tool_calls").and_then(Value::as_array))
-                .flatten()
-                .find(|call| {
-                    name.is_none_or(|name| {
-                        call.pointer("/function/name").and_then(Value::as_str) == Some(name)
-                    })
-                })
-                .and_then(|call| call.get("id").and_then(Value::as_str))
+            let id = answered_call(messages, name)
                 .unwrap_or("call_0_0")
                 .to_owned();
             messages.push(json!({"role": "tool", "tool_call_id": id, "content": text}));
@@ -249,6 +239,30 @@ fn read_message(index: usize, entry: &Value, messages: &mut Vec<Value>) -> Resul
         _ => return Err("messages[].role must be system, user, assistant or tool.".to_owned()),
     }
     Ok(())
+}
+
+/// The call a tool result answers. Ollama's results carry no id, so they answer the latest calls of their tool in order.
+fn answered_call<'a>(messages: &'a [Value], name: Option<&str>) -> Option<&'a str> {
+    let answered: Vec<&str> = messages
+        .iter()
+        .filter_map(|message| message.get("tool_call_id")?.as_str())
+        .collect();
+    let calls = || {
+        messages
+            .iter()
+            .rev()
+            .filter_map(|message| message.get("tool_calls")?.as_array())
+            .flatten()
+            .filter(|call| {
+                name.is_none_or(|name| {
+                    call.pointer("/function/name").and_then(Value::as_str) == Some(name)
+                })
+            })
+            .filter_map(|call| call.get("id")?.as_str())
+    };
+    calls()
+        .find(|id| !answered.contains(id))
+        .or_else(|| calls().next())
 }
 
 fn finish_request(object: &Map<String, Value>, messages: Vec<Value>) -> Value {

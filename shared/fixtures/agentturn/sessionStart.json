@@ -9,7 +9,7 @@
         "now": "12:00",
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -99,7 +99,7 @@
         "now": "12:00",
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -201,7 +201,7 @@
         "now": "12:00",
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -323,7 +323,7 @@
         "now": "12:00",
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],

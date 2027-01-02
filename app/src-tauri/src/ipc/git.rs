@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use draggy_tools::fs_guard::{Guard, ResolveOptions};
-use draggy_tools::git::{MAX_DIFF_FILES, SpawnRunner, to_pathspec};
+use draggy_tools::git::{self, ChangesQuery, Compared, MAX_DIFF_FILES, SpawnRunner, to_pathspec};
 use rusqlite::{Connection, OpenFlags};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
@@ -18,12 +19,13 @@ use crate::{AppState, paths};
 use ops::{DiffOptions, Git};
 
 static GIT: LazyLock<Git<SpawnRunner>> = LazyLock::new(|| Git::new(SpawnRunner));
+static CHANGES: LazyLock<git::Git> = LazyLock::new(git::Git::default);
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "git:status" => status);
     register!(registry, "git:diff" => diff);
     register!(registry, "git:log" => log);
-    register!(registry, "git:show" => show);
+    register!(registry, "git:changes" => changes);
     register!(registry, "git:branches" => branches);
     register!(registry, "git:stage" => stage);
     register!(registry, "git:unstage" => unstage);
@@ -73,6 +75,48 @@ async fn diff(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(GIT.diff(&diag, &root, &opts, &allow).await)
 }
 
+/// What the page asks of `git:changes`: a commit or the uncommitted work, and one file to read by itself.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ChangesArgs {
+    commit: Option<String>,
+    path: Option<String>,
+    from: Option<String>,
+    ignore_whitespace: bool,
+}
+
+/// Args: workspace, the query. Every changed file with its line counts, and the text of the ones that are not long.
+async fn changes(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let Some(root) = folder(text_of(args.first())).await else {
+        return Ok(no_folder());
+    };
+    let asked = args.get(1).cloned().unwrap_or_else(|| json!({}));
+    let asked: ChangesArgs = match serde_json::from_value(asked) {
+        Ok(asked) => asked,
+        Err(error) => return Ok(fail(error.to_string())),
+    };
+    let query = ChangesQuery {
+        compared: asked
+            .commit
+            .as_deref()
+            .map_or(Compared::LastCommit, Compared::Commit),
+        path: asked.path.as_deref(),
+        from: asked.from.as_deref(),
+        ignore_whitespace: asked.ignore_whitespace,
+    };
+    let scope = guard().scope(&root);
+    let read = CHANGES.changes(&root, &query, |path| scope.allows(path));
+    Ok(match read.await {
+        Ok(found) => json!({
+            "success": true,
+            "files": found.files,
+            "skipped": found.skipped,
+            "uncounted": found.uncounted,
+        }),
+        Err(error) => fail(error.to_string()),
+    })
+}
+
 async fn log(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let diag = app.state::<AppState>().diag.clone();
     let Some(root) = folder(text_of(args.first())).await else {
@@ -80,20 +124,6 @@ async fn log(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     };
     Ok(GIT
         .log(&diag, &root, js_number(args.get(1)), truthy(args.get(2)))
-        .await)
-}
-
-/// Args: workspace, hash, ignoreWhitespace.
-async fn show(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let diag = app.state::<AppState>().diag.clone();
-    let Some(root) = folder(text_of(args.first())).await else {
-        return Ok(no_folder());
-    };
-    let scope = guard().scope(&root);
-    let allow = |absolute: &Path| scope.allows(absolute);
-    let hash = nullish_text(args.get(1));
-    Ok(GIT
-        .show(&diag, &root, &hash, truthy(args.get(2)), &allow)
         .await)
 }
 

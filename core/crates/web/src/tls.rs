@@ -8,6 +8,8 @@ use rustls_platform_verifier::BuilderVerifierExt;
 
 /// A rustls config that verifies through the system trust store, on the ring provider reqwest uses.
 pub fn platform_config() -> Result<ClientConfig, rustls::Error> {
+    // rustls 0.23.48 deprecated ring for lacking post-quantum support; switching to aws-lc-rs is separate.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     Ok(ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?

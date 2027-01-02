@@ -18,6 +18,7 @@ const EXTENSION: &str = "github";
 const OLD_SIGN_IN: &str = "github:account";
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "github:tool" => github_tool);
+    register!(registry, "github:destination" => github_destination);
     register!(registry, "github:pr" => github_pr);
     register!(registry, "github:ciLog" => github_ci_log);
 }
@@ -71,7 +72,8 @@ async fn group_for(app: &AppHandle, workspace_id: &str) -> Result<GithubGroup, V
     Ok(GithubGroup::for_project(root, runtime(), token_source(app)))
 }
 
-/// `github:tool [workspaceId, name, args]`: one GitHub tool for the TypeScript loop, run as the Rust loop runs it.
+/// `github:tool [workspaceId, name, args, approved]`: one GitHub tool for the TypeScript loop, run as the Rust loop
+/// runs it. `approved` is the place that was looked up, and agreed to where it may be somebody else's.
 async fn github_tool(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let name = js_string(args.get(1));
     let group = match group_for(&app, &js_string(args.first())).await {
@@ -83,10 +85,37 @@ async fn github_tool(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
         }
     };
     let input = args.get(2).cloned().unwrap_or(Value::Null);
-    let text = blocking(move || group.call(&name, &input))
+    let approved = args.get(3).and_then(Value::as_str).map(str::to_owned);
+    let text = blocking(move || group.call(&name, &input, approved.as_deref()))
         .await
         .unwrap_or_default();
     Ok(json!(text))
+}
+
+/// `github:destination [workspaceId, name, args]`: where a call that posts would post to, for the approval card, and
+/// whether that may belong to someone else.
+async fn github_destination(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let name = js_string(args.get(1));
+    let group = match group_for(&app, &js_string(args.first())).await {
+        Ok(group) => group,
+        Err(_) => {
+            return Ok(refused(&format!(
+                "TOOL ERROR ({name}): This project has no folder."
+            )));
+        }
+    };
+    let input = args.get(2).cloned().unwrap_or(Value::Null);
+    let found = blocking(move || group.posts_to(&name, &input))
+        .await
+        .unwrap_or_else(|| Err("TOOL ERROR: The check stopped.".to_owned()));
+    Ok(match found {
+        Ok(place) => json!({
+            "success": true,
+            "target": place.as_ref().map(|place| &place.target),
+            "others": place.as_ref().is_some_and(|place| place.others),
+        }),
+        Err(error) => refused(&error),
+    })
 }
 
 /// `github:pr [workspaceId]`: the open pull request of the project's branch with its checks, or none.
@@ -114,12 +143,14 @@ async fn github_pr(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
     })
 }
 
-/// `github:ciLog [workspaceId, number]`: the failing steps of a pull request's CI, for the Fix CI button.
+/// `github:ciLog [workspaceId, repo, number]`: the failing steps of a pull request's CI, for the Fix CI button. `repo`
+/// is the `owner/name` its card gave.
 async fn github_ci_log(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(root) = root_of(&app, &js_string(args.first())).await else {
         return Ok(refused("This project has no folder."));
     };
-    let number = args.get(1).and_then(Value::as_u64).unwrap_or_default();
+    let place = js_string(args.get(1));
+    let number = args.get(2).and_then(Value::as_u64).unwrap_or_default();
     let token = token_source(&app);
     let secret = token();
     let found = blocking(move || {
@@ -128,7 +159,7 @@ async fn github_ci_log(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
             runtime: runtime(),
         }
         .repo()?;
-        github::ci_report(&HttpApi::new(runtime(), token), &repo, number)
+        github::ci_report(&HttpApi::new(runtime(), token), &repo, &place, number)
     })
     .await
     .unwrap_or_else(|| Err("The check stopped.".to_owned()));

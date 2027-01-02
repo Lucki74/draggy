@@ -213,7 +213,8 @@ Le moteur d'image est un programme distinct du moteur de discussion. Draggy n'a 
 #### Que faire
 
 - Réessayez. Redémarrez Draggy si l'échec se répète.
-- Si le message nomme une bibliothèque manquante, réinstallez le moteur d'image dans `Paramètres → Modèles`.
+- Si le message nomme une bibliothèque comme `libgomp.so.1` sous Linux, installez-la et redémarrez Draggy. Le paquet s'appelle `libgomp1` sous Debian et Ubuntu, et `libgomp` sous Fedora.
+- Si le message dit qu'il manque une bibliothèque sans la nommer, réinstallez le moteur d'image dans `Paramètres → Modèles`.
 - Vérifiez qu'un logiciel de sécurité n'a pas mis le moteur en quarantaine. Autorisez-le, puis réessayez.
 
 ### Ce processeur ne peut pas exécuter le moteur d'image {#image-engine-unsupported-cpu}
@@ -461,6 +462,7 @@ Draggy a envoyé ses outils au modèle, comme la recherche web et l'exécution d
 - Si le serveur sait appeler des outils, activez cette option et renvoyez le message.
 - Sinon, ouvrez `Paramètres → Fournisseurs`, ouvrez le fournisseur et désactivez **Outils** à côté du modèle. Code fonctionne alors en **Plan seulement** avec ce modèle.
 - Ou choisissez un modèle qui sait utiliser des outils.
+- Si le message dit que le modèle n'accepte pas les outils avec un niveau de réflexion, réglez la réflexion sur **Désactivé** ou **Auto**.
 
 ### La conversation est trop longue pour ce modèle {#provider-context-too-long}
 

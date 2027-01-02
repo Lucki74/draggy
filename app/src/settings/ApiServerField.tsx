@@ -6,6 +6,8 @@ import { Block, Group, NUMBER_FIELD, Row, Select, Toggle } from "./Controls";
 import type { ApiSampling, ApiServerConfig, ApiServerStatus } from "../types";
 import { copyText } from "../utils";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
+import { SetAsideNotice } from "./SetAsideNotice";
 
 interface ApiServerFieldProps {
   t: (key: string) => string;
@@ -26,7 +28,7 @@ type Apply = (work: () => Promise<ApiServerStatus>) => Promise<void>;
 
 /** A number typed in and saved on blur or Enter. `strict` ignores a value out of range instead of
  * clamping it, and `optional` lets an empty box clear the value. */
-function NumberInput({
+export function NumberInput({
   label,
   value,
   min,
@@ -237,10 +239,31 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
     };
   }, [api]);
 
+  // A start that failed is tried again by itself, so the error is looked at again while it shows.
+  const stopped = Boolean((status?.enabled && !status.running && status.error) || status?.settingsError);
+  useEffect(() => {
+    if (!api || !stopped) return;
+    let current = true;
+    const timer = setInterval(() => {
+      api
+        .status()
+        .then((next) => {
+          // What went wrong with the last change stays until the next one.
+          if (current) setStatus((last) => ({ ...next, saveError: last?.saveError, keyError: last?.keyError }));
+        })
+        .catch(swallowed("settings", "the main process already logged this call"));
+    }, 5000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [api, stopped]);
+
   if (!api) return null;
   if (!status) return <Icon name="circle-notch" size={16} className="animate-spin text-text-tertiary" />;
 
   const settings = status.settings;
+  const problem = status.saveError ?? status.settingsError;
   const apply: Apply = async (work) => {
     setBusy(true);
     try {
@@ -280,6 +303,12 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
 
   return (
     <div className="space-y-8">
+      <SetAsideNotice list="apiServer" after={status} t={t} />
+      {problem && (
+        <p role="alert" className="px-1 text-[0.8125rem] text-danger">
+          {backendError(problem)}
+        </p>
+      )}
       <Group title={t("apiSectionServer")}>
         <Row label={t("apiServerEnable")}>
           <div className="flex items-center gap-2">
@@ -295,7 +324,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
                 <StatusDot status={status.running ? "ok" : "danger"} />
                 {status.running
                   ? t("apiServerListening")
-                  : `${t("apiServerStopped")}${status.error ? `: ${status.error}` : ""}`}
+                  : `${t("apiServerStopped")}${status.error ? `: ${backendError(status.error)}` : ""}`}
               </p>
             </Row>
 
@@ -328,7 +357,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
         </Row>
 
         {status.enabled && status.key && (
-          <Row label={t("apiServerKey")}>
+          <Row label={t("apiServerKey")} description={status.keyError && backendError(status.keyError)}>
             <div className="flex items-center gap-2">
               <code className={CODE}>{revealed ? status.key : "•".repeat(24)}</code>
               <button
@@ -387,7 +416,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
             onChange={(defaultModel) => configure({ defaultModel })}
             options={[
               { id: "", label: t("apiModelInUse") },
-              ...models_.map((model) => ({ id: model, label: model })),
+              ...models_.map((model) => ({ id: model, label: model, model })),
             ]}
           />
         </Row>

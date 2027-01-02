@@ -1,0 +1,980 @@
+{
+  "area": "agentturn",
+  "description": "A plan the user changes while the model writes its next one: a tick goes into the model's plan, any other change comes before it",
+  "cases": [
+    {
+      "name": "words the user changes while the model writes its next plan are not overwritten",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Carry on"
+          }
+        ],
+        "environment": {
+          "hasFolder": true
+        },
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "plan": "[>] Read the config\n[ ] Change the port to 8080",
+        "tools": [
+          {
+            "name": "update_plan",
+            "description": "Write the plan.",
+            "usage": "{\"steps\": \"...\"} -> the plan",
+            "parameters": {
+              "steps": {
+                "type": "string",
+                "description": "One step per line."
+              }
+            },
+            "required": [
+              "steps"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "idempotent": true
+            },
+            "writesPlan": true,
+            "outputs": [
+              "TOOL RESULT (update_plan): Plan recorded.",
+              "TOOL RESULT (update_plan): Plan recorded."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config\n[>] Change the port to 8080"
+                }
+              }
+            ],
+            "planEdit": "[>] Read the config\n[ ] Change the port to 9090"
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config\n[>] Change the port to 9090"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port to 8080\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port to 8080\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port to 8080"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.",
+                "toolCallId": "call_0",
+                "toolName": "update_plan"
+              },
+              {
+                "role": "user",
+                "content": "The user edited the plan. It now reads:\n\n[>] Read the config\n[ ] Change the port to 9090\n\nWork to this, not to the version you wrote. Mark a step done as you finish it."
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port to 8080\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port to 8080"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.",
+                "toolCallId": "call_0",
+                "toolName": "update_plan"
+              },
+              {
+                "role": "user",
+                "content": "The user edited the plan. It now reads:\n\n[>] Read the config\n[ ] Change the port to 9090\n\nWork to this, not to the version you wrote. Mark a step done as you finish it."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port to 9090"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Plan recorded.",
+                "toolCallId": "call_1",
+                "toolName": "update_plan"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nDone.",
+          "textContent": "Done.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "update_plan": 2
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "update_plan",
+              "args": {
+                "steps": "[x] Read the config\n[>] Change the port to 9090"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": [],
+          "plan": "[x] Read the config\n[>] Change the port to 9090"
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "update_plan",
+            "args": {
+              "steps": "[x] Read the config\n[>] Change the port to 9090"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
+          }
+        ]
+      }
+    },
+    {
+      "name": "two plans in one reply are both older than the user's change",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Carry on"
+          }
+        ],
+        "environment": {
+          "hasFolder": true
+        },
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "plan": "[>] Read the config",
+        "tools": [
+          {
+            "name": "update_plan",
+            "description": "Write the plan.",
+            "usage": "{\"steps\": \"...\"} -> the plan",
+            "parameters": {
+              "steps": {
+                "type": "string",
+                "description": "One step per line."
+              }
+            },
+            "required": [
+              "steps"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "idempotent": true
+            },
+            "writesPlan": true,
+            "outputs": [
+              "TOOL RESULT (update_plan): Plan recorded.",
+              "TOOL RESULT (update_plan): Plan recorded."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config"
+                }
+              },
+              {
+                "id": "call_1",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config\n[>] Change the port"
+                }
+              }
+            ],
+            "planEdit": "[>] Read the config\n[ ] Run the tests"
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config"
+                    }
+                  },
+                  {
+                    "id": "call_1",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.",
+                "toolCallId": "call_0",
+                "toolName": "update_plan"
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.",
+                "toolCallId": "call_1",
+                "toolName": "update_plan"
+              },
+              {
+                "role": "user",
+                "content": "The user edited the plan. It now reads:\n\n[>] Read the config\n[ ] Run the tests\n\nWork to this, not to the version you wrote. Mark a step done as you finish it."
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "update_plan": 2
+          },
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": [],
+          "plan": "[>] Read the config\n[ ] Run the tests"
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a step the user ticks while the model writes its next plan stays ticked",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Carry on"
+          }
+        ],
+        "environment": {
+          "hasFolder": true
+        },
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "plan": "[>] Read the config\n[ ] Change the port\n[ ] Run the tests",
+        "tools": [
+          {
+            "name": "update_plan",
+            "description": "Write the plan.",
+            "usage": "{\"steps\": \"...\"} -> the plan",
+            "parameters": {
+              "steps": {
+                "type": "string",
+                "description": "One step per line."
+              }
+            },
+            "required": [
+              "steps"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "idempotent": true
+            },
+            "writesPlan": true,
+            "outputs": [
+              "TOOL RESULT (update_plan): Plan recorded."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config\n[>] Change the port\n[ ] Run the tests"
+                }
+              }
+            ],
+            "planEdit": "[>] Read the config\n[ ] Change the port\n[x] Run the tests"
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port\n[ ] Run the tests\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port\n[ ] Run the tests\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port\n[ ] Run the tests"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Plan recorded.\nWhile you were writing, the user marked these steps:\n[x] Run the tests\nKeep that in your next plan.",
+                "toolCallId": "call_0",
+                "toolName": "update_plan"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "update_plan": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "update_plan",
+              "args": {
+                "steps": "[x] Read the config\n[>] Change the port\n[x] Run the tests"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": [],
+          "plan": "[x] Read the config\n[>] Change the port\n[x] Run the tests"
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "update_plan",
+            "args": {
+              "steps": "[x] Read the config\n[>] Change the port\n[x] Run the tests"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a plan the user clears while the model writes the next one stays cleared",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Carry on"
+          }
+        ],
+        "environment": {
+          "hasFolder": true
+        },
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "plan": "[>] Read the config",
+        "tools": [
+          {
+            "name": "update_plan",
+            "description": "Write the plan.",
+            "usage": "{\"steps\": \"...\"} -> the plan",
+            "parameters": {
+              "steps": {
+                "type": "string",
+                "description": "One step per line."
+              }
+            },
+            "required": [
+              "steps"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "idempotent": true
+            },
+            "writesPlan": true,
+            "outputs": [
+              "TOOL RESULT (update_plan): Plan recorded."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config\n[>] Change the port"
+                }
+              }
+            ],
+            "planEdit": ""
+          },
+          {
+            "content": [
+              "What would you like instead?"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Not recorded. The user cleared the plan while you were writing this one.",
+                "toolCallId": "call_0",
+                "toolName": "update_plan"
+              },
+              {
+                "role": "user",
+                "content": "The user cleared the plan. Ask them what they want instead of carrying on with the old steps."
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nWhat would you like instead?",
+          "textContent": "What would you like instead?",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "update_plan": 1
+          },
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": [],
+          "plan": ""
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "What would you like instead?",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a plan nobody else changed is recorded as before",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Carry on"
+          }
+        ],
+        "environment": {
+          "hasFolder": true
+        },
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "plan": "[>] Read the config\n[ ] Change the port",
+        "tools": [
+          {
+            "name": "update_plan",
+            "description": "Write the plan.",
+            "usage": "{\"steps\": \"...\"} -> the plan",
+            "parameters": {
+              "steps": {
+                "type": "string",
+                "description": "One step per line."
+              }
+            },
+            "required": [
+              "steps"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "idempotent": true
+            },
+            "writesPlan": true,
+            "outputs": [
+              "TOOL RESULT (update_plan): Plan recorded."
+            ]
+          }
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "update_plan",
+                "arguments": {
+                  "steps": "[x] Read the config\n[>] Change the port"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "update_plan"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Carry on\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "user",
+                "content": "The plan for this task so far:\n\n[>] Read the config\n[ ] Change the port\n\nCarry on from it. Call update_plan with the whole list whenever a step changes, and stop when every step is done."
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "update_plan",
+                    "arguments": {
+                      "steps": "[x] Read the config\n[>] Change the port"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (update_plan): Plan recorded.",
+                "toolCallId": "call_0",
+                "toolName": "update_plan"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "update_plan": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "update_plan",
+              "args": {
+                "steps": "[x] Read the config\n[>] Change the port"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": [],
+          "plan": "[x] Read the config\n[>] Change the port"
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "update_plan",
+            "args": {
+              "steps": "[x] Read the config\n[>] Change the port"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -62,6 +62,23 @@ describe("the composer's model list", () => {
     expect(onPick).toHaveBeenCalledWith("@openai/gpt-x", true);
   });
 
+  it("leads every row with the model's own logo, or its provider's when the name gives none", async () => {
+    stub(["Qwen4-35B-A3B-UD-IQ2_M.gguf", "house.gguf"], [instance("relay", { type: "openrouter", pinnedModels: ["mistral-5-nano", "x-ai/fast-1", "house-blend"] })]);
+    render(<Starred initial={["@relay/mistral-5-nano", "@relay/house-blend", "Qwen4-35B-A3B-UD-IQ2_M.gguf"]} />);
+    const relay = await screen.findByRole("group", { name: "Label relay" });
+    const leads = (container: HTMLElement) =>
+      [...container.querySelectorAll("[data-model-choice]")].map((button) => (button.firstElementChild as HTMLElement).dataset.icon ?? button.firstElementChild?.getAttribute("data-testid"));
+    expect(leads(relay)).toEqual(["mistral", "xai", "openrouter"]);
+    expect(leads(screen.getByRole("group", { name: en("draggyEngine") }))).toEqual(["qwen", "draggy-logo"]);
+
+    // A favorite also says where it runs, once.
+    const favorites = await screen.findByRole("group", { name: en("favoriteModels") });
+    expect(leads(favorites)).toEqual(["mistral", "openrouter", "qwen"]);
+    expect(pick(favorites, "@relay/mistral-5-nano").querySelectorAll('[data-icon="openrouter"]')).toHaveLength(1);
+    expect(pick(favorites, "@relay/house-blend").querySelectorAll("[data-icon]")).toHaveLength(1);
+    expect(pick(relay, "@relay/mistral-5-nano").querySelectorAll("[data-icon]")).toHaveLength(1);
+  });
+
   it("offers a search past eight models, across every group", async () => {
     stub(["a.gguf", "b.gguf"], [instance("openai", { pinnedModels: ["m1", "m2", "m3", "m4", "m5", "m6", "zeta"] })]);
     menu();

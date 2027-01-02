@@ -5,15 +5,26 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, mpsc};
+#[cfg(unix)]
+use std::thread::JoinHandle;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
+use draggy_tools::shells::{PosixRuntime, posix_runtime};
+#[cfg(unix)]
+use draggy_tools::spawn::STOP_GRACE;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use regex::Regex;
 
+use super::processes::{at_work, processes};
 use super::sanitize::Sanitizer;
 
 pub const MAX_SESSIONS: usize = 8;
 pub const MAX_WRITE_CHARS: usize = 65_536;
+/// How often a terminal whose shell has ended looks whether what it left running has ended too.
+#[cfg(unix)]
+const LEFT_LOOK: Duration = Duration::from_millis(50);
 
 /// Variables that usually hold a credential. A shell the user types into does not need them.
 static SECRET_ENV: LazyLock<Regex> = LazyLock::new(|| {
@@ -29,10 +40,15 @@ pub fn is_secret(name: &str) -> bool {
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// What to type, in order, for the thread that writes it. A program that does not read holds up only that thread.
+    input: mpsc::Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     pid: Option<u32>,
+    runtime: Option<PosixRuntime>,
     closed: Arc<AtomicBool>,
+    /// When `kill` was first asked for.
+    #[cfg(unix)]
+    stopped: Option<Instant>,
 }
 
 type Sessions = Arc<Mutex<HashMap<String, Session>>>;
@@ -99,12 +115,27 @@ pub struct Launch<'a> {
 const CURSOR_QUERY: &str = "\u{1b}[6n";
 
 fn answer_cursor(sessions: &Sessions, id: &str) {
-    if let Some(session) = lock(sessions).get_mut(id) {
-        let _ = session
-            .writer
-            .write_all(b"\x1b[1;1R")
-            .and_then(|()| session.writer.flush());
+    if let Some(session) = lock(sessions).get(id) {
+        let _ = session.input.send(b"\x1b[1;1R".to_vec());
     }
+}
+
+/// The thread that types into one terminal, until its session is gone or the terminal takes no more. It owns the
+/// writer, since closing that can wait for the program too.
+fn type_into(mut writer: Box<dyn Write + Send>) -> mpsc::Sender<Vec<u8>> {
+    let (input, waiting) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        for data in waiting {
+            if writer
+                .write_all(&data)
+                .and_then(|()| writer.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    input
 }
 
 /// The text in `carry`, leaving only a sequence cut at the end of the read for the next one.
@@ -140,13 +171,47 @@ fn take_text(carry: &mut Vec<u8>) -> String {
     text
 }
 
-/// A stop ends everything the shell started, through its job; killing the shell alone leaves hidden children.
-fn end_job(pid: Option<u32>) -> bool {
-    pid.is_some_and(draggy_tools::spawn::end_job)
+/// A stop ends everything the shell started, through its job or its group; killing the shell alone leaves hidden
+/// children. A session is off the list before its shell is collected, so the number is still the shell's.
+fn end_tree(pid: Option<u32>) -> bool {
+    pid.is_some_and(draggy_tools::spawn::end_now)
+}
+
+/// Waits until the shell has ended and nothing holds the terminal any more, with the session still listed: a stop
+/// reaches what the shell left running. Not on Windows, where only the session's end closes the console.
+#[cfg(unix)]
+fn wait_for_leftovers(sessions: &Sessions, id: &str, pid: Option<u32>, reading: &JoinHandle<()>) {
+    let Some(pid) = pid else { return };
+    draggy_tools::spawn::wait_until_ended(pid);
+    let waits = |session: &Session| {
+        session
+            .stopped
+            .is_none_or(|stopped| stopped.elapsed() < STOP_GRACE)
+    };
+    while !reading.is_finished() && lock(sessions).get(id).is_some_and(waits) {
+        std::thread::sleep(LEFT_LOOK);
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> OpenError {
     OpenError::Failed(error.to_string())
+}
+
+/// Whether the shell edits a line at its prompt. bash and zsh read keys one by one there and give the terminal its
+/// line mode back for whatever they run, also for a loop, which starts no program. Plain sh never leaves line mode.
+#[cfg(unix)]
+fn edits_a_line(session: &Session) -> bool {
+    use nix::sys::termios::LocalFlags;
+    session
+        .master
+        .get_termios()
+        .is_some_and(|mode| !mode.local_flags.contains(LocalFlags::ICANON))
+}
+
+/// Windows has no such mode to read. The page looks at the prompt on the screen instead.
+#[cfg(not(unix))]
+fn edits_a_line(_session: &Session) -> bool {
+    true
 }
 
 /// The new session's id and process id.
@@ -212,10 +277,13 @@ impl Host {
             id.clone(),
             Session {
                 master: pair.master,
-                writer,
+                input: type_into(writer),
                 killer,
                 pid,
+                runtime: posix_runtime(launch.file),
                 closed: Arc::clone(&closed),
+                #[cfg(unix)]
+                stopped: None,
             },
         );
 
@@ -248,13 +316,28 @@ impl Host {
                 }
             }
         });
-        // ConPTY ends the output only once the console closes, so the exit drops the session first.
         std::thread::spawn(move || {
+            #[cfg(unix)]
+            let stopped = {
+                wait_for_leftovers(&sessions, &id, pid, &reading);
+                let session = lock(&sessions).remove(&id);
+                session.is_some_and(|session| session.stopped.is_some())
+            };
             let code = child
                 .wait()
                 .map_or(-1, |status| i64::from(status.exit_code()));
-            drop(lock(&sessions).remove(&id));
-            let _ = reading.join();
+            // ConPTY ends the output only once the console closes, so the exit drops the session first.
+            #[cfg(not(unix))]
+            let stopped = {
+                // Off the list first: closing the console can take a while, and other terminals need the list.
+                let session = lock(&sessions).remove(&id);
+                drop(session);
+                false
+            };
+            // A program that left the group can hold the terminal open after a stop.
+            if !stopped {
+                let _ = reading.join();
+            }
             if !closed.swap(true, Ordering::Relaxed) {
                 on_exit(&id, code);
             }
@@ -262,20 +345,15 @@ impl Host {
         Ok(Opened { id: reply, pid })
     }
 
-    /// Keystrokes and pastes from the user. Only text within the size limit, for a live session.
+    /// Keystrokes and pastes from the user. Only text within the size limit, for a live session. Does not wait for the
+    /// program to read them.
     pub fn write(&self, id: &str, data: &str) -> bool {
         if data.len() > MAX_WRITE_CHARS {
             return false;
         }
-        let mut sessions = lock(&self.sessions);
-        let Some(session) = sessions.get_mut(id) else {
-            return false;
-        };
-        session
-            .writer
-            .write_all(data.as_bytes())
-            .and_then(|()| session.writer.flush())
-            .is_ok()
+        lock(&self.sessions)
+            .get(id)
+            .is_some_and(|session| session.input.send(data.as_bytes().to_vec()).is_ok())
     }
 
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> bool {
@@ -294,33 +372,63 @@ impl Host {
 
     /// Kills a session's process; its exit is still reported, as for any other exit.
     pub fn kill(&self, id: &str) -> bool {
-        lock(&self.sessions)
-            .get_mut(id)
-            .is_some_and(|session| end_job(session.pid) || session.killer.kill().is_ok())
+        lock(&self.sessions).get_mut(id).is_some_and(|session| {
+            #[cfg(unix)]
+            session.stopped.get_or_insert_with(Instant::now);
+            end_tree(session.pid) || session.killer.kill().is_ok()
+        })
     }
 
     /// Ends one session. Its exit is not reported to the caller.
     pub fn close(&self, id: &str) -> bool {
-        let Some(session) = lock(&self.sessions).remove(id) else {
+        let mut sessions = lock(&self.sessions);
+        let Some(mut session) = sessions.remove(id) else {
             return false;
         };
         session.closed.store(true, Ordering::Relaxed);
-        // Closing a tab ends the shell only, as before, so a program started from it keeps running.
-        let mut killer = session.killer;
-        let _ = killer.kill();
+        // Closing a tab ends the shell only, as before, so a program started from it keeps running. Under the lock,
+        // since the shell is collected once its session is off the list.
+        let _ = session.killer.kill();
+        drop(sessions);
         true
     }
 
     /// Kills every shell before the app exits.
     pub fn stop_all(&self) {
-        let sessions: Vec<Session> = lock(&self.sessions)
-            .drain()
-            .map(|(_, session)| session)
-            .collect();
-        for mut session in sessions {
+        let mut sessions = lock(&self.sessions);
+        let mut closing: Vec<Session> = sessions.drain().map(|(_, session)| session).collect();
+        for session in &mut closing {
             session.closed.store(true, Ordering::Relaxed);
             let _ = session.killer.kill();
         }
+        drop(sessions);
+    }
+
+    /// The sessions whose shell is at work: it runs a program, in front or in the background, or a command of its
+    /// own. Where the system does not say, a session counts, so nobody ends one believing it idle.
+    pub fn busy(&self) -> Vec<String> {
+        let shells: Vec<_> = lock(&self.sessions)
+            .iter()
+            .map(|(id, session)| {
+                let waits = edits_a_line(session);
+                (id.clone(), session.pid, session.runtime, waits)
+            })
+            .collect();
+        if shells.is_empty() {
+            return Vec::new();
+        }
+        let processes = processes();
+        shells
+            .into_iter()
+            .filter(|(_, pid, runtime, waits)| match (&processes, pid) {
+                (Some(processes), Some(pid)) => {
+                    let job = runtime.and_then(|_| draggy_tools::spawn::job_members(*pid));
+                    !waits || at_work(*pid, *runtime, processes, job.as_deref())
+                }
+                _ => true,
+            })
+            .map(|(id, ..)| id)
+            .collect()
     }
 
     pub fn count(&self) -> usize {
@@ -463,6 +571,113 @@ mod tests {
         assert!(output.contains("[|1]"), "{output:?}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_is_busy_only_while_something_runs_in_it() {
+        let host = Host::default();
+        assert!(host.busy().is_empty());
+        let env: BTreeMap<String, String> = crate::env_vars().collect();
+        let cwd = std::env::temp_dir();
+        let launch = Launch {
+            file: Path::new("/bin/bash"),
+            args: &["--noprofile".to_string(), "--norc".to_string()],
+            cwd: &cwd,
+            env: &env,
+            cols: 80,
+            rows: 24,
+            scrub_secrets: false,
+        };
+        let opened = host.open(&launch, |_, _| {}, |_, _| {}).expect("open");
+        let becomes = |busy: bool| {
+            let wanted = if busy {
+                vec![opened.id.clone()]
+            } else {
+                vec![]
+            };
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                host.busy() == wanted
+            })
+        };
+        assert!(becomes(false), "at its prompt");
+        host.write(&opened.id, "sleep 60\n");
+        assert!(becomes(true), "a program in front");
+        host.write(&opened.id, "\u{3}");
+        assert!(becomes(false), "stopped with Ctrl+C");
+        host.write(&opened.id, "while :; do :; done\n");
+        assert!(becomes(true), "a loop, which starts no program");
+        host.write(&opened.id, "\u{3}");
+        assert!(becomes(false), "the loop stopped");
+        host.write(&opened.id, "half a comm");
+        assert!(becomes(false), "a line not sent yet");
+        host.write(&opened.id, "\u{15}sleep 60 &\n");
+        assert!(becomes(true), "a program in the background");
+        host.write(&opened.id, "kill $!\n");
+        assert!(becomes(false), "ended");
+        host.close(&opened.id);
+        assert!(host.busy().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn git_bash_is_busy_only_while_something_runs_in_it() {
+        use draggy_tools::shells;
+        crate::child_job::install();
+        let bash = shells::git_root(&shells::Env::system())
+            .map(|root| root.join("bin").join("bash.exe"))
+            .filter(|file| posix_runtime(file) == Some(PosixRuntime::Below));
+        let Some(bash) = bash else {
+            // The CI runner has it, so a green check there means the test ran.
+            assert!(std::env::var_os("CI").is_none(), "no Git Bash found");
+            eprintln!("skipped: Git for Windows with its bin\\bash.exe is not installed here");
+            return;
+        };
+        let host = Host::default();
+        let mut env: BTreeMap<String, String> = crate::env_vars().collect();
+        env.insert("TERM".into(), "xterm-256color".into());
+        let cwd = std::env::temp_dir();
+        let launch = Launch {
+            file: &bash,
+            args: &shells::interactive_args("bash"),
+            cwd: &cwd,
+            env: &env,
+            cols: 80,
+            rows: 24,
+            scrub_secrets: true,
+        };
+        let opened = host.open(&launch, |_, _| {}, |_, _| {}).expect("open");
+        // Its answer has to last: starting a program makes any shell look busy for a moment.
+        let stays = |busy: bool| {
+            let mut same = 0;
+            (0..300).any(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                same = if host.busy().is_empty() == busy {
+                    0
+                } else {
+                    same + 1
+                };
+                same == 15
+            })
+        };
+        let seen = || {
+            let job = opened.pid.and_then(draggy_tools::spawn::job_members);
+            let all = processes().unwrap_or_default().into_iter();
+            all.filter(|one| job.iter().flatten().any(|pid| *pid == one.pid))
+                .map(|one| format!("{} started by {}: {}", one.pid, one.parent, one.name))
+                .collect::<Vec<_>>()
+        };
+        assert!(stays(false), "at its prompt: {:?}", seen());
+        host.write(&opened.id, "sleep 120\r");
+        assert!(stays(true), "a program in front: {:?}", seen());
+        host.write(&opened.id, "\u{3}");
+        assert!(stays(false), "stopped with Ctrl+C: {:?}", seen());
+        host.write(&opened.id, "sleep 120 &\r");
+        assert!(stays(true), "a program in the background: {:?}", seen());
+        host.write(&opened.id, "kill $!\r");
+        assert!(stays(false), "ended: {:?}", seen());
+        assert!(host.kill(&opened.id));
+    }
+
     #[test]
     fn refuses_oversized_input_and_unknown_ids() {
         let host = Host::default();
@@ -470,5 +685,69 @@ mod tests {
         assert!(!host.write("pty-none", &"x".repeat(MAX_WRITE_CHARS + 1)));
         assert!(!host.resize("pty-none", 80, 24));
         assert!(!host.close("pty-none"));
+    }
+
+    #[cfg(unix)]
+    fn open_sh(host: &Host, line: &str) -> (Opened, mpsc::Receiver<String>) {
+        let env: BTreeMap<String, String> = crate::env_vars().collect();
+        let launch = Launch {
+            file: Path::new("/bin/sh"),
+            args: &["-c".to_owned(), line.to_owned()],
+            cwd: &std::env::temp_dir(),
+            env: &env,
+            cols: 80,
+            rows: 24,
+            scrub_secrets: true,
+        };
+        let (tx, rx) = mpsc::channel();
+        let opened = host.open(
+            &launch,
+            move |_, data| drop(tx.send(data.to_owned())),
+            |_, _| {},
+        );
+        (opened.unwrap_or_else(|error| panic!("{error:?}")), rx)
+    }
+
+    /// Reads what a terminal prints until `word` is in it.
+    #[cfg(unix)]
+    fn read_until(output: &mpsc::Receiver<String>, word: &str) {
+        let mut seen = String::new();
+        while !seen.contains(word) {
+            let piece = output.recv_timeout(Duration::from_secs(20));
+            seen.push_str(&piece.unwrap_or_else(|_| panic!("no {word:?} in {seen:?}")));
+        }
+    }
+
+    /// The program in one terminal reads nothing, so a long paste into it fills the terminal and has to wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_does_not_read_holds_up_no_other_terminal_and_no_quit() {
+        let host = Arc::new(Host::default());
+        let (deaf, said) = open_sh(&host, "stty -echo; trap '' HUP; echo ready; exec sleep 60");
+        let (other, answers) = open_sh(
+            &host,
+            "stty -echo; echo ready; read x; echo got-$x; sleep 60",
+        );
+        read_until(&said, "ready");
+        read_until(&answers, "ready");
+
+        let (done, finished) = mpsc::channel();
+        let typing = Arc::clone(&host);
+        std::thread::spawn(move || {
+            let paste = "a line of pasted text\n".repeat(2_900);
+            for _ in 0..4 {
+                assert!(typing.write(&deaf.id, &paste));
+            }
+            assert!(typing.write(&other.id, "one"));
+            assert!(typing.write(&other.id, "two\n"));
+            read_until(&answers, "got-onetwo");
+            assert!(typing.resize(&other.id, 100, 30));
+            typing.stop_all();
+            let _ = done.send(deaf.pid);
+        });
+        let pid = finished.recv_timeout(Duration::from_secs(20));
+        let pid = pid.expect("nothing waits for the program that does not read");
+        // It ignores the end of its terminal, so the test ends it.
+        assert!(draggy_tools::spawn::end_now(pid.expect("a number")));
     }
 }

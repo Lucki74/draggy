@@ -2,8 +2,9 @@ import entries from "virtual:settings-rows";
 import type { SettingEntry } from "../../scripts/settingsRows";
 import { translate } from "../i18n";
 import type { IconName } from "../ui/icons/Icon";
+import { fold } from "../utils";
 import { SETTINGS_GROUPS, type SettingsTab } from "./pages";
-import { SEARCH_WORDS, WORD_LANGUAGES } from "./searchWords";
+import { OLD_PLACES, SEARCH_WORDS, wordsFor } from "./searchWords";
 
 /** Finds a setting from what someone types. Each word counts for where it matched (FIELDS) times how
  * well (`closeness`), and one that matched nothing counts as zero. */
@@ -20,9 +21,6 @@ const FULL_NAME = 1.5;
 /** Results this much weaker than the best one are noise. */
 const NOISE = 0.5;
 const MOST_RESULTS = 20;
-
-/** Case and accents out of the way, so "Réglages" and "reglages" are one word. */
-export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe");
 
 /** Words that carry the sentence, not the setting. Left out while others remain. */
 const FILLER = new Set(
@@ -87,7 +85,8 @@ function buildCandidate(entry: SettingEntry, order: number, language: string): C
     const name = settingName(language, key);
     const card = entry.group && settingName(language, entry.group);
     const place = [translate(language, group.label), ...(isPage ? [] : [translate(language, page.label)]), ...(card ? [card] : [])];
-    const said = (wanted: string) => phrases((SEARCH_WORDS[key]?.[WORD_LANGUAGES.findIndex((one) => one === wanted)] ?? "").split(", "));
+    const said = (wanted: string) => phrases([...wordsFor(SEARCH_WORDS, key, wanted), ...(isPage ? wordsFor(OLD_PLACES, key, wanted) : [])]);
+    const oldPlaces = isPage ? [] : [page.label, key].flatMap((one) => wordsFor(OLD_PLACES, one, language));
     const description = sentence(language, entry.description);
     return {
       result: { id: `${page.id}/${isPage ? "" : key}`, page: page.id, icon: page.icon, name, place, card, isPage },
@@ -97,7 +96,7 @@ function buildCandidate(entry: SettingEntry, order: number, language: string): C
         englishName: language === "en" ? [] : phrases([settingName("en", key)]),
         words: said(language),
         englishWords: language === "en" ? [] : said("en"),
-        place: phrases(place),
+        place: phrases([...place, ...oldPlaces]),
         description: phrases([description]),
         contents: phrases(entry.contents.map((one) => sentence(language, one))),
       },

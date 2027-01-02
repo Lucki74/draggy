@@ -1,16 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Toggle } from "../settings/Controls";
+import { ListUnread } from "../settings/ListUnread";
+import { SetAsideNotice } from "../settings/SetAsideNotice";
+import { backendError } from "../backendErrors";
 import { localDescription } from "./descriptions";
 import { ExtensionList } from "./ExtensionRow";
-import type { InstalledSkill, LoadedSkill } from "../types";
+import type { InstalledSkill, LoadedSkill, OwnSkillText } from "../types";
 import { swallowed } from "../logger";
 import { SkillEditor } from "./SkillEditor";
-import type { SkillDraft } from "../agent/skillDraft";
+import { SkillDoctor } from "./SkillDoctor";
+import { MAX_LISTED_SKILLS, skillsFor } from "../skills/skills";
 
 interface SkillsTabProps {
   /** A project whose own skills folder is listed too. Left out, the library and the user's show. */
@@ -32,13 +36,19 @@ function letterOf(name: string): string {
  * switched on here, for the whole app, hence one screen. */
 export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) {
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
+  /** Why the switches cannot be shown, and why the last one flipped did not stay. */
+  const [unread, setUnread] = useState("");
+  const [failed, setFailed] = useState("");
   const [revision, setRevision] = useState(0);
   const [filter, setFilter] = useState("");
   const [shown, setShown] = useState<Shown>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [loaded, setLoaded] = useState<LoadedSkill | null>(null);
   const [adding, setAdding] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; draft: SkillDraft } | null>(null);
+  const [doctorOpen, setDoctorOpen] = useState(false);
+  const doctorId = useId();
+  const [editing, setEditing] = useState<{ id: string; skill: OwnSkillText } | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
 
   const api = window.draggy?.skills;
 
@@ -50,7 +60,9 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
     api
       .list(workspaceId)
       .then((result) => {
-        if (!cancelled) setSkills(result?.skills ?? []);
+        if (cancelled) return;
+        setSkills(result?.skills ?? []);
+        setUnread(result?.problem ?? "");
       })
       .catch(swallowed("extensions", "the main process already logged this call"));
 
@@ -64,10 +76,13 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   }
 
   const toggle = async (skill: InstalledSkill, on: boolean) => {
-    setSkills((previous) =>
-      previous.map((one) => (one.id === skill.id ? { ...one, enabled: on } : one)),
-    );
-    await api.setEnabled(skill.id, on).catch(swallowed("extensions", "the main process already logged this call"));
+    const show = (enabled: boolean) => setSkills((previous) => previous.map((one) => (one.id === skill.id ? { ...one, enabled } : one)));
+    show(on);
+    setFailed("");
+    const saved = await api.setEnabled(skill.id, on).catch(swallowed("extensions", "the main process already logged this call"));
+    if (saved?.success) return;
+    show(!on);
+    setFailed(saved?.error ?? t("backendSkillNotSaved"));
   };
 
   const expand = async (skill: InstalledSkill) => {
@@ -84,14 +99,18 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
   };
 
   const edit = async (skill: InstalledSkill) => {
-    const result = await api.read(workspaceId || "default", skill.id).catch(swallowed("extensions", "the main process already logged this call"));
-    if (result?.success && result.skill) {
-      setEditing({ id: skill.id, draft: { name: skill.id, description: result.skill.description, body: result.skill.body } });
-    }
+    const result = await api.forEditing(skill.id).catch(swallowed("extensions", "the main process already logged this call"));
+    const opened = result?.success ? result.skill : undefined;
+    setOpenError(opened ? null : backendError(result?.error) || t("backendSkillUnreadable"));
+    if (opened) setEditing({ id: skill.id, skill: opened });
   };
 
   const wanted = filter.trim().toLowerCase();
   const isOn = (skill: InstalledSkill) => skill.enabled !== false;
+
+  const overCap = (["chat", "code"] as const).some(
+    (side) => skillsFor(skills, side).filter((skill) => skill.modelInvocable !== false).length > MAX_LISTED_SKILLS,
+  );
 
   const visible = skills.filter((skill) => {
     if (shown !== "all" && isOn(skill) !== (shown === "on")) return false;
@@ -143,12 +162,42 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
           </>
         )}
         <IconButton name="arrow-clockwise" label={t("refresh")} size="dense" onClick={() => setRevision((count) => count + 1)} />
+        {!unread && skills.length > 0 && (
+          <Button
+            variant="secondary"
+            size="dense"
+            aria-expanded={doctorOpen}
+            aria-controls={doctorId}
+            icon={<Icon name="info" size={14} />}
+            onClick={() => setDoctorOpen((prev) => !prev)}
+          >
+            {t("skillDoctorTitle")}
+          </Button>
+        )}
         <Button variant="secondary" size="dense" icon={<Icon name="plus" size={14} />} onClick={() => setAdding(true)}>
           {t("addSkill")}
         </Button>
       </div>
 
-      {skills.length === 0 ? (
+      <SetAsideNotice list="skills" after={revision} t={t} />
+      {failed && (
+        <p role="alert" className="px-1 text-[0.8125rem] text-danger">
+          {backendError(failed)}
+        </p>
+      )}
+      {doctorOpen && !unread && skills.length > 0 && (
+        <SkillDoctor id={doctorId} skills={skills} workspaceId={workspaceId} t={t} />
+      )}
+
+      {openError && (
+        <p role="alert" className="px-1 text-[0.8125rem] text-danger">
+          {openError}
+        </p>
+      )}
+
+      {unread ? (
+        <ListUnread problem={backendError(unread)} onRetry={() => setRevision((count) => count + 1)} t={t} />
+      ) : skills.length === 0 ? (
         <p className="px-1 text-[0.8125rem] text-text-secondary">{t("noSkillsYet")}</p>
       ) : (
         <>
@@ -157,6 +206,9 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
               .replace("{on}", String(skills.filter(isOn).length))
               .replace("{count}", String(skills.length))}
           </p>
+          {overCap && (
+            <p className="px-1 text-[0.75rem] text-text-secondary">{t("skillsOverCap").replace("{cap}", String(MAX_LISTED_SKILLS))}</p>
+          )}
 
           {sorted.length === 0 ? (
             <p className="px-1 text-[0.8125rem] text-text-secondary">{t("mcpNoMatches")}</p>
@@ -254,8 +306,8 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
         {editing && (
           <SkillEditor
             key={editing.id}
-            initial={editing.draft}
-            existing
+            initial={{ name: editing.id, ...editing.skill }}
+            opened={editing.skill.text}
             t={t}
             onCancel={() => setEditing(null)}
             onSaved={() => {

@@ -147,8 +147,7 @@ async function answerInChildView(answer: ApprovalAnswer, by: "click" | "key") {
   fireEvent.click(await screen.findByRole("button", { name: "subagentOpenChat" }));
   const dialog = screen.getByRole("dialog", { name: TASK });
   const card = await within(dialog).findByRole("group", { name: "approvalNeeded" });
-  const choices = within(card).getAllByRole("button");
-  const choice = answer === "no" ? choices.at(-1)! : within(card).getByRole("button", { name: "allowOnce" });
+  const choice = within(card).getByRole("button", { name: answer === "no" ? "approvalNo" : "allowOnce" });
   if (by === "click") fireEvent.click(choice);
   // The key goes where the person's focus is, inside the dialog, and has to get past it.
   else fireEvent.keyDown(document.activeElement ?? document.body, { key: choice.getAttribute("aria-keyshortcuts") });

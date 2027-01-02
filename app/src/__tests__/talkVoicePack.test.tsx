@@ -159,8 +159,10 @@ describe("the voice pack, on the first visit to Talk", () => {
     await show();
     expect(screen.queryByText(t("voicePackTitle"))).toBeNull();
     expect(api().download).not.toHaveBeenCalled();
+    expect(screen.getByText(t("naturalVoiceAskTitle"))).toBeTruthy();
+    await act(async () => void fireEvent.click(screen.getByText(t("download"))));
     expect(opened).toHaveLength(1);
-    expect(opened[0].config).toMatchObject({ engine: "neural", neuralVoice: "F1" });
+    expect(opened[0].config).toMatchObject({ engine: "neural", neuralVoice: "F1", allowNaturalDownload: true });
   });
 
   it("notices when a download that Settings started has failed", async () => {
@@ -182,7 +184,16 @@ describe("the voice pack, on the first visit to Talk", () => {
   ] as const)("is not asked about for %s", async (_what, patch) => {
     await show(patch);
     expect(api().status).not.toHaveBeenCalled();
-    expect(opened).toHaveLength(1);
+    if ("language" in patch && patch.language === "fr") {
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(screen.getByText(translations.fr.naturalVoiceAskTitle)).toBeTruthy();
+      const cancelBtns = screen.getAllByText(translations.fr.cancel);
+      await act(async () => void fireEvent.click(cancelBtns[cancelBtns.length - 1]));
+      expect(opened).toHaveLength(1);
+      expect(opened[0].config).toMatchObject({ allowNaturalDownload: false });
+    } else {
+      expect(opened).toHaveLength(1);
+    }
   });
 });
 
@@ -288,7 +299,7 @@ describe("Talk in Settings", () => {
     fake.localVoice.status.installed = true;
     await page();
     expect(screen.getByText("Ready, 7 voices")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("voiceLabel") }));
+    fireEvent.click(screen.getByRole("combobox", { name: t("voiceLabel") }));
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Miles", "Easton", "Russell", "Trevor", "Micah", "Preston", "Sterling",
     ]);
@@ -309,12 +320,83 @@ describe("Talk in Settings", () => {
     expect((screen.getByText(t("voicePreviewPlay")) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("says while the preview loads, while it plays, and why it failed", async () => {
+    const ended = { current: null as (() => void) | null };
+    const node = () => ({ connect: () => {}, disconnect: () => {} });
+    const value = () => ({ value: 0 });
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        state = "running";
+        destination = {};
+        resume = async () => {};
+        close = async () => {};
+        createBuffer = () => ({ duration: 5, getChannelData: () => new Float32Array(2) });
+        createBufferSource = () => ({ ...node(), start: () => {}, set onended(end: () => void) { ended.current = end; } });
+        createBiquadFilter = () => ({ ...node(), frequency: value(), Q: value(), gain: value() });
+        createDynamicsCompressor = () => ({ ...node(), threshold: value(), ratio: value(), knee: value(), attack: value(), release: value() });
+        createGain = () => ({ ...node(), gain: value() });
+      },
+    );
+    fake.localVoice.status.installed = true;
+    let answer: (clip: { success: boolean; pcm?: number[]; sampleRate?: number; error?: string }) => void = () => {};
+    api().preview.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await page();
+
+    fireEvent.click(screen.getByText(t("voicePreviewPlay")));
+    expect(screen.getByText(t("voicePreviewLoading"))).toBeTruthy();
+    expect(screen.getByText(t("voicePreviewStop"))).toBeTruthy();
+    await act(async () => answer({ success: true, pcm: [1, 2], sampleRate: 24000 }));
+    expect(screen.queryByText(t("voicePreviewLoading"))).toBeNull();
+    expect(screen.getByText(t("voicePreviewPlaying"))).toBeTruthy();
+    act(() => ended.current?.());
+    expect(screen.queryByText(t("voicePreviewPlaying"))).toBeNull();
+
+    fireEvent.click(screen.getByText(t("voicePreviewPlay")));
+    await act(async () => answer({ success: false, error: "" }));
+    expect(screen.getByText(t("voicePreviewFailed"))).toBeTruthy();
+    expect(screen.getByText(t("voicePreviewPlay"))).toBeTruthy();
+    vi.unstubAllGlobals();
+  });
+
   it("leaves the other languages as they were", async () => {
     await page({ language: "fr" });
     expect(api().status).not.toHaveBeenCalled();
     expect(screen.queryByText(t("voicePack"))).toBeNull();
     expect(screen.getByRole("switch", { name: t("voiceSounds") })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("voiceLabel") }));
+    fireEvent.click(screen.getByRole("combobox", { name: t("voiceLabel") }));
     expect(screen.getAllByRole("option")).toHaveLength(10);
+  });
+});
+
+describe("the consent for a cloud voice", () => {
+  it("stays as it was, with a message, when a change could not be saved", async () => {
+    let saves = false;
+    let consent: Record<string, string[]> = { groq: ["text"] };
+    const model = { id: "canopylabs/orpheus-v1-english", voices: ["troy"] };
+    Object.assign(window.draggy!, {
+      tts: {
+        providers: async () => ({ providers: [{ id: "groq", name: "Groq", configured: true, models: [model] }], consent }),
+        revokeConsent: async () => {
+          if (saves) consent = {};
+          return { success: saves };
+        },
+      },
+    });
+    render(<TalkPage settings={{ ...settings, voiceEngine: "cloud" }} onUpdate={() => {}} manager={{ installed: [] } as unknown as ModelManager} t={t} />);
+    await act(async () => {});
+    const revoke = async () => {
+      fireEvent.click(screen.getByRole("button", { name: t("cloudConsentRevoke") }));
+      await act(async () => {});
+    };
+
+    await revoke();
+    expect(screen.getByRole("alert").textContent).toBe(t("cloudConsentNotSaved"));
+    expect(screen.queryByText(t("cloudConsentAllowed"))).not.toBeNull();
+
+    saves = true;
+    await revoke();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: t("cloudConsentGrant") })).not.toBeNull();
   });
 });

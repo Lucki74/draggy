@@ -1,0 +1,24 @@
+{
+  "area": "tools",
+  "description": "Which file a video tool opens when the model names one by its path. Input: video (the name as given), with {base} for the folder of the tree. The project is {base}/project. Expected: the file that is opened, or null when the name leads to none in the project. The page hands the name over as it is.",
+  "tree": {
+    "files": ["project/clips/take2.mp4", "project/take..3.mp4", "elsewhere/other.mp4"],
+    "links": {
+      "project/latest.mp4": "project/clips/take2.mp4",
+      "project/other.mp4": "elsewhere/other.mp4",
+      "project/out": "elsewhere"
+    }
+  },
+  "cases": [
+    { "name": "a path in the project", "input": { "video": "clips/take2.mp4" }, "expected": "project/clips/take2.mp4" },
+    { "name": "the whole path", "input": { "video": "{base}/project/clips/take2.mp4" }, "expected": "project/clips/take2.mp4" },
+    { "name": "two dots in the name", "input": { "video": "take..3.mp4" }, "expected": "project/take..3.mp4" },
+    { "name": "up and back inside the project", "input": { "video": "clips/../take..3.mp4" }, "expected": "project/take..3.mp4" },
+    { "name": "a link to a file in the project", "input": { "video": "latest.mp4" }, "expected": "project/clips/take2.mp4" },
+    { "name": "a link to a file outside", "input": { "video": "other.mp4" }, "expected": null },
+    { "name": "a linked folder outside", "input": { "video": "out/other.mp4" }, "expected": null },
+    { "name": "up and out of the project", "input": { "video": "../elsewhere/other.mp4" }, "expected": null },
+    { "name": "a whole path outside", "input": { "video": "{base}/elsewhere/other.mp4" }, "expected": null },
+    { "name": "a file that is not there", "input": { "video": "clips/take9.mp4" }, "expected": null }
+  ]
+}

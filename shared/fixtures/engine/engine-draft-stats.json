@@ -1,6 +1,6 @@
 {
   "area": "engine",
-  "description": "Draft measurements kept in draft-stats.json (draftStats.cjs). Each input is an ordered op list over a folder that starts as `initial` (the file a previous run left, or null): `record` folds a reply's acceptance in, `refuse` marks the draft refused. `expected` is the draft `settings` read for `model` ({enabled, max, rate}) and the `stored` file afterwards (null when none was written).",
+  "description": "Draft measurements kept in draft-stats.json (draftStats.cjs). Each input is an ordered op list over a folder that starts as `initial` (the file a previous run left, or null): `record` folds a reply's acceptance in, `refuse` marks the draft refused. `expected` is the draft `settings` read for `model` ({enabled, max, rate}) and the `stored` file afterwards (null when none was written). A draft that is switched off is noted with `offSince`, and tried again seven days later. `now` is when the settings are read and the replies come in, `at` the time of one reply, both in seconds since 1970; without them no case depends on the time.",
   "cases": [
     {
       "name": "a model nothing has measured drafts eight tokens",
@@ -189,7 +189,8 @@
             "generated": 10
           }
         ],
-        "model": "/m/a.gguf"
+        "model": "/m/a.gguf",
+        "now": 1800000000
       },
       "expected": {
         "settings": {
@@ -200,7 +201,8 @@
         "stored": {
           "a.gguf": {
             "rate": 0.09999999999999999,
-            "samples": 3
+            "samples": 3,
+            "offSince": 1800000000
           }
         }
       }
@@ -645,11 +647,13 @@
         "initial": {
           "x.gguf": {
             "rate": 0.29,
-            "samples": 5
+            "samples": 5,
+            "offSince": 1800000000
           }
         },
         "ops": [],
-        "model": "/m/x.gguf"
+        "model": "/m/x.gguf",
+        "now": 1800604799
       },
       "expected": {
         "settings": {
@@ -660,7 +664,118 @@
         "stored": {
           "x.gguf": {
             "rate": 0.29,
+            "samples": 5,
+            "offSince": 1800000000
+          }
+        }
+      }
+    },
+    {
+      "name": "a draft that was switched off is tried again after seven days",
+      "input": {
+        "initial": {
+          "x.gguf": {
+            "rate": 0.29,
+            "samples": 5,
+            "offSince": 1800000000
+          }
+        },
+        "ops": [],
+        "model": "/m/x.gguf",
+        "now": 1800604800
+      },
+      "expected": {
+        "settings": {
+          "enabled": true,
+          "max": 8,
+          "rate": 0.29
+        },
+        "stored": {
+          "x.gguf": {
+            "rate": 0.29,
+            "samples": 5,
+            "offSince": 1800000000
+          }
+        }
+      }
+    },
+    {
+      "name": "a draft switched off without a date is tried again",
+      "input": {
+        "initial": {
+          "x.gguf": {
+            "rate": 0.29,
             "samples": 5
+          }
+        },
+        "ops": [],
+        "model": "/m/x.gguf",
+        "now": 1800000000
+      },
+      "expected": {
+        "settings": {
+          "enabled": true,
+          "max": 8,
+          "rate": 0.29
+        },
+        "stored": {
+          "x.gguf": {
+            "rate": 0.29,
+            "samples": 5
+          }
+        }
+      }
+    },
+    {
+      "name": "the second try is measured from the start",
+      "input": {
+        "initial": null,
+        "ops": [
+          {
+            "op": "record",
+            "model": "/m/a.gguf",
+            "rate": 0.1,
+            "accepted": 1,
+            "generated": 10,
+            "at": 1800000000
+          },
+          {
+            "op": "record",
+            "model": "/m/a.gguf",
+            "rate": 0.1,
+            "accepted": 1,
+            "generated": 10,
+            "at": 1800000000
+          },
+          {
+            "op": "record",
+            "model": "/m/a.gguf",
+            "rate": 0.1,
+            "accepted": 1,
+            "generated": 10,
+            "at": 1800000000
+          },
+          {
+            "op": "record",
+            "model": "/m/a.gguf",
+            "rate": 0.9,
+            "accepted": 9,
+            "generated": 10
+          }
+        ],
+        "model": "/m/a.gguf",
+        "now": 1800604800
+      },
+      "expected": {
+        "settings": {
+          "enabled": true,
+          "max": 8,
+          "rate": 0.9
+        },
+        "stored": {
+          "a.gguf": {
+            "rate": 0.9,
+            "samples": 1
           }
         }
       }

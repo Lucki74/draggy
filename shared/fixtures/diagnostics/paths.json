@@ -1,6 +1,6 @@
 {
   "area": "diagnostics",
-  "description": "scrubPaths from electron/logScrub.cjs: the home directory becomes ~ in forward, backslash and JSON-escaped forms, and the bare user name becomes <user> on ASCII word boundaries. Input is { text, home, user }; expected is the scrubbed text.",
+  "description": "scrub_paths: the home directory becomes ~ in every form a log can hold it (forward, backslash, JSON-escaped, URL-encoded, long Windows paths, drives as WSL and Git Bash name them), and the bare user name becomes <user> on ASCII word boundaries. A name under three characters is only replaced as a folder. Input is { text, home, user }; expected is the scrubbed text.",
   "cases": [
     {
       "name": "a windows home with backslashes becomes ~",
@@ -98,6 +98,110 @@
         "user": "alice"
       },
       "expected": "/home/<user>"
+    },
+    {
+      "name": "a path escaped twice matches a windows home",
+      "input": {
+        "text": "\"{\\\"p\\\":\\\"C:\\\\\\\\Users\\\\\\\\jdoe\\\\\\\\x\\\"}\"",
+        "home": "C:\\Users\\jdoe"
+      },
+      "expected": "\"{\\\"p\\\":\\\"~\\\\\\\\x\\\"}\""
+    },
+    {
+      "name": "a long windows path matches a windows home",
+      "input": {
+        "text": "\\\\?\\C:\\Users\\jdoe\\x \\\\.\\C:\\Users\\jdoe",
+        "home": "C:\\Users\\jdoe"
+      },
+      "expected": "~\\x ~"
+    },
+    {
+      "name": "WSL and Git Bash name a windows home by its drive",
+      "input": {
+        "text": "/mnt/c/Users/jdoe/x /c/Users/jdoe/x /cygdrive/c/Users/jdoe",
+        "home": "C:\\Users\\jdoe"
+      },
+      "expected": "~/x ~/x ~"
+    },
+    {
+      "name": "a windows home inside a WSL or network share matches",
+      "input": {
+        "text": "\\\\srv\\C$\\Users\\jdoe\\x",
+        "home": "C:\\Users\\jdoe"
+      },
+      "expected": "\\\\srv\\C$~\\x"
+    },
+    {
+      "name": "a URL-encoded windows home becomes ~",
+      "input": {
+        "text": "file:///C:/Users/jdoe/a%20b C%3A%5CUsers%5Cjdoe%5Cx c%3a%2fusers%2fjdoe%2fx",
+        "home": "C:\\Users\\jdoe"
+      },
+      "expected": "file:///~/a%20b ~%5Cx ~%2fx"
+    },
+    {
+      "name": "a URL-encoded posix home becomes ~",
+      "input": {
+        "text": "%2Fhome%2Falice%2Fx file:///home/alice/x",
+        "home": "/home/alice"
+      },
+      "expected": "~%2Fx file://~/x"
+    },
+    {
+      "name": "a URL-encoded letter of the home matches",
+      "input": {
+        "text": "/Users/Ren%C3%A9e%20Roy/x /Users/Renée Roy/x /Users/Renée+Roy/x",
+        "home": "/Users/Renée Roy"
+      },
+      "expected": "~/x ~/x ~/x"
+    },
+    {
+      "name": "a macOS home behind another folder matches",
+      "input": {
+        "text": "/private/Users/alice/x /System/Volumes/Data/Users/alice/x",
+        "home": "/Users/alice"
+      },
+      "expected": "/private~/x /System/Volumes/Data~/x"
+    },
+    {
+      "name": "a home ends where its last folder ends",
+      "input": {
+        "text": "/home/me/x /home/media/x /home/me_2 /home/me",
+        "home": "/home/me"
+      },
+      "expected": "~/x /home/media/x /home/me_2 ~"
+    },
+    {
+      "name": "a home that is only the root matches nothing",
+      "input": {
+        "text": "/x C:\\x",
+        "home": "/"
+      },
+      "expected": "/x C:\\x"
+    },
+    {
+      "name": "a short user name is replaced as a folder only",
+      "input": {
+        "text": "/media/me/usb D:\\me\\x me and /me",
+        "user": "me"
+      },
+      "expected": "/media/<user>/usb D:\\<user>\\x me and /me"
+    },
+    {
+      "name": "a user name after an escape matches",
+      "input": {
+        "text": "a%2Fjdoe%2Fb line\\njdoe",
+        "user": "jdoe"
+      },
+      "expected": "a%2F<user>%2Fb line\\n<user>"
+    },
+    {
+      "name": "a URL-encoded user name matches",
+      "input": {
+        "text": "owner=ren%C3%A9e",
+        "user": "renée"
+      },
+      "expected": "owner=<user>"
     }
   ]
 }

@@ -61,7 +61,7 @@ impl Sandbox for KrunSandbox {
         let boot = |error: io::Error| SandboxError::Boot(error.to_string());
         let dir = VmDir::new().map_err(boot)?;
         let agent_dir = dir.agent_share().map_err(boot)?;
-        let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
+        let git = git_guard::inspect(&config.vm.project)?;
         let socket = dir.0.join("agent.sock");
         let log = Arc::new(Mutex::new(String::new()));
         let mut proxy = JoinSet::new();

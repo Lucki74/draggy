@@ -8,8 +8,9 @@ import { isProject } from "./modes";
 import { narrowPermission } from "../chat/agentPolicy";
 import { rulesFor } from "../agent/permissionRules";
 import { generateId } from "../utils";
-import { dueRoutines, msToNextMinute, runTitle } from "../routines/scheduler";
-import type { Routine } from "../routines/store";
+import { dueRoutines, dueSlot, msToNextMinute, runTitle } from "../routines/scheduler";
+import type { Routine, RoutineRun } from "../routines/store";
+import { addRun, dropExcerpts, onChatsDeleted, runResult } from "../routines/history";
 
 interface Input {
   store: SessionStore;
@@ -58,15 +59,39 @@ export function useBackgroundChats(input: Input) {
     latest.current.updateSettings({ routines: next });
   }, []);
 
+  useEffect(
+    () =>
+      onChatsDeleted((chatIds) => {
+        const next = dropExcerpts(routinesRef.current, chatIds);
+        if (!next) return;
+        routinesRef.current = next;
+        latest.current.updateSettings({ routines: next });
+      }),
+    [],
+  );
+
+  const finishRun = useCallback(
+    (id: string, chatId: string, status: "done" | "failed") => {
+      const history = routinesRef.current.find((one) => one.id === id)?.history;
+      const result = runResult(latest.current.store.getSession(chatId)?.messages ?? []);
+      patchRoutine(id, { lastStatus: status, history: history?.map((run): RoutineRun => (run.chatId === chatId ? { ...run, ...result, status } : run)) });
+    },
+    [patchRoutine],
+  );
+
   const startRoutine = useCallback(
-    async (id: string) => {
+    /** `slot` is the scheduled time this run answers; absent for a run the user asked for. */
+    async (id: string, slot?: number) => {
       const { store, runs, workspaces, environment, indexedWorkspaces, settings, t } = latest.current;
       const routine = routinesRef.current.find((one) => one.id === id);
       if (!routine || running.current.has(id)) return;
       const workspace = workspaces.find((one) => one.id === routine.workspaceId);
       const now = Date.now();
+      // A run by hand leaves the missed slots waiting.
+      const counted = routine.catchUp === "all" ? { caughtUpTo: slot ?? routine.caughtUpTo ?? routine.lastRunAt ?? routine.createdAt } : {};
       if (!workspace || !routine.prompt.trim()) {
-        patchRoutine(id, { lastRunAt: now, lastStatus: "failed" });
+        const history = addRun(routine.history, { chatId: null, startedAt: now, status: "failed" });
+        patchRoutine(id, { ...counted, lastRunAt: now, lastStatus: "failed", history });
         return;
       }
       const chatId = generateId();
@@ -79,7 +104,8 @@ export function useBackgroundChats(input: Input) {
         isGenerating: false,
       });
       running.current.add(id);
-      patchRoutine(id, { lastStatus: "running", lastChatId: chatId, lastRunAt: now });
+      const history = addRun(routine.history, { chatId, startedAt: now, status: "running" });
+      patchRoutine(id, { ...counted, lastStatus: "running", lastChatId: chatId, lastRunAt: now, history });
       const git = workspace.rootPath
         ? await window.draggy?.git?.status(workspace.id).catch(swallowed("app", "without an answer the routine runs without the git tools"))
         : undefined;
@@ -98,21 +124,22 @@ export function useBackgroundChats(input: Input) {
           running.current.delete(id);
           runs.setChatContext(endedChat, null);
           const failed = outcome.failed || outcome.aborted;
-          patchRoutine(id, { lastStatus: failed ? "failed" : "done" });
+          finishRun(id, endedChat, failed ? "failed" : "done");
           void window.draggy?.notifyShow(routine.name, t(failed ? "routineRunFailed" : "routineRunDone"))?.catch(swallowed("app", "a notification that did not show changes nothing"));
         },
       });
       runs.send(chatId, routine.prompt);
     },
-    [patchRoutine],
+    [patchRoutine, finishRun],
   );
 
-  // One timer, on the minute. The first tick also catches up one run missed while the computer slept.
+  // One timer, on the minute. The first tick also catches up what was missed, as each routine asks.
   useEffect(() => {
     if (!input.ready) return;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
-      for (const routine of dueRoutines(routinesRef.current, Date.now(), running.current)) void startRoutine(routine.id);
+      const now = Date.now();
+      for (const routine of dueRoutines(routinesRef.current, now, running.current)) void startRoutine(routine.id, dueSlot(routine, now) ?? undefined);
       timer = setTimeout(tick, msToNextMinute(Date.now()));
     };
     tick();

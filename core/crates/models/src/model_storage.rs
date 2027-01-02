@@ -29,6 +29,8 @@ pub struct ModelEntry {
     pub capabilities: Vec<String>,
     /// Base model repo ids from the header (`org/name`), nearest first.
     pub base_models: Vec<String>,
+    /// A split model without all its parts. It cannot load, so it is only listed to be deleted.
+    pub parts_missing: bool,
 }
 
 /// Capabilities read from each file's chat template, keyed by path, size and modification time, so a listing reads
@@ -87,11 +89,14 @@ fn describe(
 ) -> io::Result<ModelEntry> {
     let path = models_dir.join(file);
     let meta = fs::metadata(&path)?;
+    let mut parts_missing = false;
     let size = if shard {
         let mut total = 0;
         for name in shard_names(file) {
             if present_names.contains(name.as_str()) {
                 total += fs::metadata(models_dir.join(&name))?.len();
+            } else {
+                parts_missing = true;
             }
         }
         total
@@ -134,6 +139,7 @@ fn describe(
                     .collect()
             })
             .unwrap_or_default(),
+        parts_missing,
     })
 }
 

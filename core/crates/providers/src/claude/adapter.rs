@@ -198,7 +198,7 @@ pub fn effort_of(body: &Value) -> Value {
                 .unwrap_or("medium");
             json!({ "thinking": true, "effort": level })
         }
-        None => json!({ "thinking": true }),
+        None => json!({}),
     }
 }
 

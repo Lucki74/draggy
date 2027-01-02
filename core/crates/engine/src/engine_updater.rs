@@ -118,8 +118,23 @@ fn build_for_kind(
     })
 }
 
-/// Reads the build number from `--version` output, old ("version: 6789 (abc)") or new ("version: 0.25.1 (build 11146, commit abc)"). 0 when absent.
+/// Whether `meta` describes a `llama.cpp` build that this updater may replace.
+/// Absent or empty `source` stays compatible with existing `engine.json` files.
+pub fn is_llama_cpp_source(meta: &Map<String, Value>) -> bool {
+    match meta.get("source").and_then(Value::as_str) {
+        None | Some("") | Some("llama.cpp") => !meta
+            .get("variant")
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.starts_with("draggy-engine")),
+        Some(_) => false,
+    }
+}
+
+/// Reads the build number from `--version` output, old ("version: 6789 (abc)") or new ("version: 0.25.1 (build 11146, commit abc)"). 0 when absent or from `draggy-engine`.
 pub fn parse_build(output: &str) -> u64 {
+    if output.to_ascii_lowercase().contains("draggy-engine") {
+        return 0;
+    }
     let from_banner = BUILD_FROM_BANNER
         .as_ref()
         .and_then(|re| re.captures(output))
@@ -140,6 +155,7 @@ pub fn parse_build(output: &str) -> u64 {
 pub struct EngineProbe {
     pub ok: bool,
     pub build: u64,
+    pub is_draggy_engine: bool,
 }
 
 /// Runs `llama-server --version` from its own folder: it loads every backend library, so a build that cannot start here
@@ -162,11 +178,13 @@ pub async fn probe_engine(
             EngineProbe {
                 ok: output.success && text.contains("version:"),
                 build: parse_build(&text),
+                is_draggy_engine: text.to_ascii_lowercase().contains("draggy-engine"),
             }
         }
         None => EngineProbe {
             ok: false,
             build: 0,
+            is_draggy_engine: false,
         },
     }
 }
@@ -242,6 +260,11 @@ where
     let stage = staging_dir(&llama_dir);
     recover_engine(platform, user_data).await;
     let mut meta = read_engine_meta(&llama_dir);
+    if !is_llama_cpp_source(&meta) {
+        return Ok(UpdateStatus::Current {
+            tag: meta.get("tag").and_then(Value::as_str).map(str::to_owned),
+        });
+    }
     let recorded: Option<Release> = meta
         .get("available")
         .and_then(|value| serde_json::from_value(value.clone()).ok());
@@ -353,13 +376,19 @@ where
         .map_or(0, build_number)
     {
         0 => {
-            probe_engine(
+            let probe = probe_engine(
                 kit.runner,
                 &server_path,
                 &engine_env(platform, user_data, vram_gb, &server_path, nvidia),
             )
-            .await
-            .build
+            .await;
+            if probe.is_draggy_engine {
+                checked(&mut meta, fetched);
+                return Ok(UpdateStatus::Current {
+                    tag: meta.get("tag").and_then(Value::as_str).map(str::to_owned),
+                });
+            }
+            probe.build
         }
         build => build,
     };
@@ -615,5 +644,67 @@ mod tests {
         );
         assert_eq!(parse_build("version: 6789 (a1b2c3)\nbuilt with MSVC"), 6789);
         assert_eq!(parse_build("usage: llama-server"), 0);
+        // A draggy-engine banner must never be compared against llama.cpp build numbers.
+        assert_eq!(
+            parse_build("draggy-engine version: 0.1.0 (build 42, commit abc)"),
+            0
+        );
+        assert_eq!(parse_build("DRAGGY-ENGINE version: 99999 (abc)"), 0);
+    }
+
+    #[test]
+    fn mismatched_engine_source_is_refused() {
+        let mut meta = Map::new();
+        assert!(is_llama_cpp_source(&meta));
+
+        meta.insert("source".to_owned(), Value::from(""));
+        assert!(is_llama_cpp_source(&meta));
+
+        meta.insert("source".to_owned(), Value::from("llama.cpp"));
+        meta.insert("variant".to_owned(), Value::from("cuda-12.4"));
+        assert!(is_llama_cpp_source(&meta));
+
+        meta.insert("source".to_owned(), Value::from("draggy-engine"));
+        assert!(!is_llama_cpp_source(&meta));
+
+        meta.insert("source".to_owned(), Value::from("unknown"));
+        assert!(!is_llama_cpp_source(&meta));
+
+        meta.remove("source");
+        meta.insert("variant".to_owned(), Value::from("draggy-engine-cuda"));
+        assert!(!is_llama_cpp_source(&meta));
+    }
+
+    #[tokio::test]
+    async fn probe_detects_draggy_engine_banner_without_meta() {
+        use crate::command::CommandOutput;
+        struct FakeRunner(&'static str);
+        impl CommandRunner for FakeRunner {
+            async fn run(&self, _spec: ProcessSpec) -> Option<CommandOutput> {
+                Some(CommandOutput {
+                    success: true,
+                    stdout: self.0.to_owned(),
+                    stderr: String::new(),
+                })
+            }
+        }
+
+        let probe = probe_engine(
+            &FakeRunner("draggy-engine version: 0.1.0 (build 42)"),
+            Path::new("draggy-engine"),
+            &[],
+        )
+        .await;
+        assert!(probe.is_draggy_engine);
+        assert_eq!(probe.build, 0);
+
+        let llama = probe_engine(
+            &FakeRunner("version: 0.25.1 (build 11146, commit abc)"),
+            Path::new("llama-server"),
+            &[],
+        )
+        .await;
+        assert!(!llama.is_draggy_engine);
+        assert_eq!(llama.build, 11146);
     }
 }

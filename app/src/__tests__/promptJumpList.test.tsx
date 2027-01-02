@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Transcript } from "../chat/Transcript";
 import { JUMP_LIST_MIN_PROMPTS } from "../chat/PromptJumpList";
+import { editAt, switchAt } from "../agent/turnHistory";
 import { translations } from "../translations";
 import type { AppSettings, ChatSession } from "../types";
 
@@ -23,10 +24,10 @@ const session = (turns: number): ChatSession => ({
   ]).flat(),
 });
 
-const show = (turns: number) =>
+const show = (turns: number, chat = session(turns)) =>
   render(
     <Transcript
-      chat={session(turns)}
+      chat={chat}
       copiedIndex={null}
       settings={{ language: "en" } as AppSettings}
       onRegenerate={() => {}}
@@ -56,5 +57,12 @@ describe("the prompt jump list", () => {
     fireEvent.click(screen.getByRole("button", { name: "3. Question 3" }));
     expect(scrolled).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" }));
     expect(ticks[2].getAttribute("aria-current")).toBe("location");
+  });
+
+  it("names an edited prompt by the wording on screen", () => {
+    const chat = session(JUMP_LIST_MIN_PROMPTS);
+    chat.messages = switchAt(editAt(chat.messages, 0, "Question 1, reworded")!, 0, 0);
+    show(JUMP_LIST_MIN_PROMPTS, chat);
+    expect(screen.getByRole("button", { name: "1. Question 1" })).toBeTruthy();
   });
 });

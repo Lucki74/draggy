@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
+use draggy_js::paths::elsewhere;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::command_paths::{CommandPaths, stands_for, wild};
@@ -110,26 +111,117 @@ impl Disk {
             path,
         }
     }
+
+    fn places<'a>(&mut self, plain: &[(&'a str, PathBuf)]) -> Vec<(&'a str, Place)> {
+        let places = plain.iter();
+        places
+            .map(|(written, path)| (*written, self.place(path.clone())))
+            .collect()
+    }
+}
+
+/// The path rules of one effect, with what each names on the disk.
+struct Rules<'a> {
+    written: &'a [String],
+    /// The rules that name one path, with that path.
+    plain: Vec<(&'a str, PathBuf)>,
+    /// The rules with a wildcard. They have no file of their own, only the folder before their first one.
+    patterns: Vec<(&'a str, &'a str, PathBuf)>,
+    home: Option<&'a Path>,
+    /// The shares the rules, the project and the home folder lie on. None where a path is looked up wherever it is.
+    shares: Option<Vec<String>>,
+}
+
+impl<'a> Rules<'a> {
+    /// On Windows a path elsewhere is only looked up on one of those shares, and any other stays as written. `//home/me`
+    /// is a folder like any other on the other systems.
+    fn read(
+        written: &'a [String],
+        root: Option<&str>,
+        home: Option<&'a Path>,
+        windows: bool,
+    ) -> Self {
+        let mut rules = Self {
+            written,
+            plain: plain_rules(written, home),
+            patterns: pattern_rules(written, home),
+            home,
+            shares: None,
+        };
+        if windows {
+            let real = rules.plain.iter().map(|(_, place)| place);
+            let real = real.chain(rules.patterns.iter().map(|(.., place)| place));
+            let real_root = root.and_then(|root| Path::new(root).canonicalize().ok());
+            let places = real.chain(&real_root).map(|place| place.to_string_lossy());
+            let shares = places
+                .filter_map(|place| elsewhere(&place))
+                .chain(written.iter().filter_map(|rule| share_of(rule)))
+                .chain(root.and_then(elsewhere))
+                .chain(home.and_then(|home| elsewhere(&home.to_string_lossy())));
+            rules.shares = Some(shares.collect());
+        }
+        rules
+    }
+
+    /// The path to look up on the disk for one a call names, or None for one that stays as written.
+    fn to_look_up(&self, written: &str) -> Option<PathBuf> {
+        let Some(shares) = &self.shares else {
+            return full_path(written, self.home);
+        };
+        let on_known = |name: String| {
+            shares.iter().any(|share| {
+                name.strip_prefix(share.as_str())
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+        };
+        // A share a command names has only one of its slashes left.
+        let share = format!("/{written}");
+        if !written.starts_with("//") && elsewhere(&share).is_some_and(on_known) {
+            return Some(PathBuf::from(share));
+        }
+        let full = full_path(written, self.home)?;
+        elsewhere(&full.to_string_lossy())
+            .is_none_or(on_known)
+            .then_some(full)
+    }
+}
+
+/// The share a rule is about, by the folder before its first wildcard.
+fn share_of(rule: &str) -> Option<String> {
+    let rule = rule.trim();
+    match rule.find(['*', '?', '[']) {
+        Some(wild) => elsewhere(&rule[..rule[..wild].rfind(['/', '\\'])?]),
+        None => elsewhere(rule),
+    }
 }
 
 /// For each path, the blocked paths it reaches by any name, under the name their rule has for them, so the rule applies.
-/// For one that lies in a folder the path names, the folder the rule has it in.
-pub fn blocked_aliases(paths: &[String], blocked: &[String]) -> Vec<Vec<String>> {
+/// For one that lies in a folder the path names, the folder the rule has it in. `root` is the project's folder.
+pub fn blocked_aliases(
+    paths: &[String],
+    blocked: &[String],
+    root: Option<&str>,
+) -> Vec<Vec<String>> {
     let home = std::env::home_dir();
-    aliases_with(paths, blocked, home.as_deref(), &mut Disk::default())
+    let rules = Rules::read(blocked, root, home.as_deref(), cfg!(windows));
+    aliases_with(paths, &rules, &mut Disk::default())
 }
 
 /// Where the paths really are that a link takes out of every "Always allow" path covering them, so those no longer do.
 pub fn led_out(paths: &[String], allowed: &[String]) -> Vec<String> {
     let home = std::env::home_dir();
-    let home = home.as_deref();
-    let (plain, patterns) = (plain_rules(allowed, home), pattern_rules(allowed, home));
+    let rules = Rules::read(allowed, None, home.as_deref(), cfg!(windows));
+    led_out_with(paths, &rules)
+}
+
+fn led_out_with(paths: &[String], rules: &Rules) -> Vec<String> {
     let tops = || {
-        let plain = plain.iter().map(|(rule, top)| (*rule, *rule, top));
-        plain.chain(patterns.iter().map(|(rule, top, on)| (*rule, *top, on)))
+        let plain = rules.plain.iter().map(|(rule, top)| (*rule, *rule, top));
+        let patterns = rules.patterns.iter();
+        plain.chain(patterns.map(|(rule, top, on)| (*rule, *top, on)))
     };
     let out = paths.iter().filter_map(|path| {
-        let real = on_disk(&full_path(path, home)?)?;
+        let real = on_disk(&rules.to_look_up(path)?)?;
         let mut covering = tops()
             .filter(|(rule, ..)| path_allowed(rule, path))
             .peekable();
@@ -157,7 +249,6 @@ fn full_path(written: &str, home: Option<&Path>) -> Option<PathBuf> {
     full.is_absolute().then_some(full)
 }
 
-/// The rules that name one path, with that path on the disk.
 fn plain_rules<'a>(blocked: &'a [String], home: Option<&Path>) -> Vec<(&'a str, PathBuf)> {
     let rules = blocked.iter().filter_map(|rule| {
         let written = rule
@@ -169,7 +260,6 @@ fn plain_rules<'a>(blocked: &'a [String], home: Option<&Path>) -> Vec<(&'a str, 
     rules.collect()
 }
 
-/// The rules with a wildcard. They have no file of their own, only the folder before their first one.
 fn pattern_rules<'a>(
     blocked: &'a [String],
     home: Option<&Path>,
@@ -190,16 +280,11 @@ pub fn on_disk_in_command(
     blocked: &[String],
     root: Option<&str>,
 ) -> CommandPaths {
-    let (words, rules, root) = (paths.clone(), blocked.to_vec(), root.map(str::to_owned));
+    let (words, written, root) = (paths.clone(), blocked.to_vec(), root.map(str::to_owned));
     let look = move || {
         let home = std::env::home_dir();
-        in_command_with(
-            &words,
-            &rules,
-            root.as_deref(),
-            home.as_deref(),
-            MOST_ENTRIES,
-        )
+        let rules = Rules::read(&written, root.as_deref(), home.as_deref(), cfg!(windows));
+        in_command_with(&words, &rules, root.as_deref(), MOST_ENTRIES)
     };
     // Without an answer nothing says the command stays clear of the blocked paths, so it names them all.
     within(LONGEST_LOOK, look).unwrap_or_else(|| {
@@ -224,11 +309,11 @@ fn within<T: Send + 'static>(
 
 fn in_command_with(
     paths: &CommandPaths,
-    blocked: &[String],
+    rules: &Rules,
     root: Option<&str>,
-    home: Option<&Path>,
     mut left: usize,
 ) -> CommandPaths {
+    let (blocked, home) = (rules.written, rules.home);
     let ruled: Vec<String> = blocked
         .iter()
         .filter_map(|rule| Some(full_path(rule.trim(), home)?.to_string_lossy().into_owned()))
@@ -250,25 +335,21 @@ fn in_command_with(
                 (Some(root), Some(_)) => &format!("{root}/{word}"),
                 _ => word,
             };
-            matching(place, &ruled, removed, home, &mut left).unwrap_or_else(|| vec![word.clone()])
+            matching(place, &ruled, removed, rules, &mut left).unwrap_or_else(|| vec![word.clone()])
         });
         words.collect()
     };
     let mut named = spread(&paths.named, false);
     let folders = spread(&paths.removed, true);
     let mut disk = Disk::default();
-    named.extend(aliases_with(&named, blocked, home, &mut disk).concat());
-    let patterns = pattern_rules(blocked, home);
-    let plain: Vec<(&str, Place)> = plain_rules(blocked, home)
-        .into_iter()
-        .map(|(written, ruled)| (written, disk.place(ruled)))
-        .collect();
+    named.extend(aliases_with(&named, rules, &mut disk).concat());
+    let plain = disk.places(&rules.plain);
     let mut removed = Vec::new();
     for folder in folders {
-        match blocked_in(&folder, &plain, &patterns, home, &mut disk, &mut left) {
+        match blocked_in(&folder, &plain, rules, &mut disk, &mut left) {
             Some(found) => removed.extend(found),
             None if left == 0 => {
-                removed.extend(patterns.iter().map(|(rule, ..)| (*rule).to_owned()));
+                removed.extend(rules.patterns.iter().map(|(rule, ..)| (*rule).to_owned()));
             }
             None => removed.push(folder),
         }
@@ -321,14 +402,14 @@ fn matching(
     word: &str,
     ruled: &[String],
     removed: bool,
-    home: Option<&Path>,
+    rules: &Rules,
     left: &mut usize,
 ) -> Option<Vec<String>> {
     let word = word.replace('\\', "/");
     let first = word.find(['*', '?', '['])?;
     let (top, rest) = word.split_at(word[..first].rfind('/')? + 1);
     let deep = rest.split('/').any(|part| part == "**");
-    let top = full_path(top, home)?;
+    let top = rules.to_look_up(top)?;
     if !top.is_dir() {
         return None;
     }
@@ -372,19 +453,18 @@ fn matching(
 fn blocked_in(
     folder: &str,
     plain: &[(&str, Place)],
-    patterns: &[(&str, &str, PathBuf)],
-    home: Option<&Path>,
+    rules: &Rules,
     disk: &mut Disk,
     left: &mut usize,
 ) -> Option<Vec<String>> {
-    let place = disk.place(full_path(folder, home)?.canonicalize().ok()?);
+    let place = disk.place(rules.to_look_up(folder)?.canonicalize().ok()?);
     let top = &place.path;
     let mut found: Vec<String> = plain
         .iter()
         .filter(|(_, ruled)| ruled.path.symlink_metadata().is_ok() && ruled.lies_in(&place))
         .map(|(written, _)| (*written).to_owned())
         .collect();
-    for (rule, written, base) in patterns {
+    for (rule, written, base) in &rules.patterns {
         let start = if base.starts_with(top) { base } else { top };
         let Ok(inner) = start.strip_prefix(base) else {
             continue;
@@ -415,29 +495,20 @@ fn blocked_in(
     Some(found)
 }
 
-fn aliases_with(
-    paths: &[String],
-    blocked: &[String],
-    home: Option<&Path>,
-    disk: &mut Disk,
-) -> Vec<Vec<String>> {
-    let real = |written: &str| on_disk(&full_path(written, home)?);
-    let patterns = pattern_rules(blocked, home);
-    let rules: Vec<(&str, Place)> = plain_rules(blocked, home)
-        .into_iter()
-        .map(|(written, ruled)| (written, disk.place(ruled)))
-        .collect();
+fn aliases_with(paths: &[String], rules: &Rules, disk: &mut Disk) -> Vec<Vec<String>> {
+    let real = |written: &str| on_disk(&rules.to_look_up(written)?);
+    let plain = disk.places(&rules.plain);
     let mut reached = |path: &String| {
         let Some(asked) = real(path) else {
             return Vec::new();
         };
-        let fitting = patterns.iter().filter_map(|(rule, folder, top)| {
+        let fitting = rules.patterns.iter().filter_map(|(rule, folder, top)| {
             let inner = asked.strip_prefix(top).ok()?;
             let named = format!("{folder}/{}", inner.to_string_lossy());
             path_covers(rule, &named).then_some(named)
         });
         let place = disk.place(asked.clone());
-        rules
+        plain
             .iter()
             .filter_map(|(written, ruled)| {
                 if place.lies_in(ruled) {
@@ -467,8 +538,11 @@ mod tests {
         std::fs::write(project.join("private/a.txt"), "x").expect("file");
         let name = |tail: &str| project.join(tail).to_string_lossy().into_owned();
         let blocked = [name("secret.txt"), name("private/**")];
-        let find =
-            |path: String| aliases_with(&[path], &blocked, None, &mut Disk::default()).concat();
+        let aliases = |path: &str, blocked: &[String], home: Option<&Path>| {
+            let rules = Rules::read(blocked, None, home, false);
+            aliases_with(&[path.to_owned()], &rules, &mut Disk::default()).concat()
+        };
+        let find = |path: String| aliases(&path, &blocked, None);
 
         assert_eq!(find(name("secret.txt")), [name("secret.txt")]);
         assert_eq!(find(name("private/new.txt")), [name("private")]);
@@ -493,8 +567,7 @@ mod tests {
         #[cfg(unix)]
         {
             let pattern = [name("**/*.txt")];
-            let find =
-                |path: String| aliases_with(&[path], &pattern, None, &mut Disk::default()).concat();
+            let find = |path: String| aliases(&path, &pattern, None);
             std::os::unix::fs::symlink(project.join("secret.txt"), project.join("notes"))
                 .expect("link");
             assert_eq!(find(name("notes")), [name("secret.txt")]);
@@ -511,7 +584,13 @@ mod tests {
                     removed: list(removed),
                     unanswered: false,
                 };
-                in_command_with(&paths, &[name(rule)], None, None, MOST_ENTRIES)
+                let rule = [name(rule)];
+                in_command_with(
+                    &paths,
+                    &Rules::read(&rule, None, None, false),
+                    None,
+                    MOST_ENTRIES,
+                )
             };
             let none = Vec::<String>::new();
             // A wildcard is the files it stands for, by every name they have.
@@ -555,20 +634,94 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert_eq!(find(name("\u{17F}ecret.txt")), [name("secret.txt")]);
 
-        let home = aliases_with(
-            &[name("secret.txt")],
-            &["~/secret.txt".to_owned()],
-            Some(&project),
-            &mut Disk::default(),
+        let in_home = ["~/secret.txt".to_owned()];
+        let home = aliases(&name("secret.txt"), &in_home, Some(&project));
+        assert_eq!(home, in_home);
+        let typed = aliases("~/secret.txt", &blocked, Some(&project));
+        assert_eq!(typed, [name("secret.txt")]);
+    }
+
+    /// On Unix `//tmp` is `/tmp`, so a folder there stands in for a share: only a path that was looked up is found.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_on_a_share_is_looked_up_on_windows_only_where_the_rules_or_the_project_lie() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let top = dir.path().canonicalize().expect("folder");
+        std::fs::create_dir_all(top.join("work/docs")).expect("folder");
+        std::fs::write(top.join("work/secret.txt"), "x").expect("file");
+        std::os::unix::fs::symlink(top.join("work/secret.txt"), top.join("work/docs/link.txt"))
+            .expect("link");
+        let local = |tail: &str| top.join(tail).to_string_lossy().into_owned();
+        let shared = |tail: &str| format!("/{}", local(tail));
+        let blocked = |rule: String, path: &str, root: Option<&str>, windows: bool| {
+            let written = [rule];
+            let rules = Rules::read(&written, root, None, windows);
+            let paths = [path.to_owned()];
+            let single = aliases_with(&paths, &rules, &mut Disk::default()).concat();
+            let command = CommandPaths {
+                named: vec![format!("{}/*", path.rsplit_once('/').expect("folder").0)],
+                removed: vec![shared("work")],
+                unanswered: false,
+            };
+            let command = in_command_with(&command, &rules, root, MOST_ENTRIES);
+            (single, command)
+        };
+        let (secret, link) = (local("work/secret.txt"), shared("work/docs/link.txt"));
+
+        // Elsewhere than on Windows two slashes hide nothing from a rule.
+        let (single, command) = blocked(secret.clone(), &link, None, false);
+        assert_eq!(single, [secret.as_str()]);
+        assert_eq!(command.named, [link.clone(), secret.clone()]);
+        assert_eq!(command.removed, [secret.as_str()]);
+
+        let (single, command) = blocked(secret.clone(), &link, None, true);
+        assert_eq!(single, Vec::<String>::new());
+        assert_eq!(command.named, [shared("work/docs/*")]);
+        assert_eq!(command.removed, [shared("work")]);
+
+        let ruled = shared("work/secret.txt");
+        assert_eq!(blocked(ruled.clone(), &link, None, true).0, [ruled]);
+        let project = shared("work");
+        assert_eq!(
+            blocked(secret.clone(), &link, Some(&project), true).0,
+            [secret]
         );
-        assert_eq!(home, [["~/secret.txt"]]);
-        let typed = aliases_with(
-            &["~/secret.txt".to_owned()],
-            &blocked,
-            Some(&project),
-            &mut Disk::default(),
+
+        let allowed = [shared("work/docs/**")];
+        let rules = Rules::read(&allowed, None, None, true);
+        assert_eq!(led_out_with(&[link], &rules), [local("work/secret.txt")]);
+    }
+
+    #[test]
+    fn a_share_a_command_names_with_one_slash_is_looked_up_as_the_share() {
+        let written = ["//nas/work/secret.txt".to_owned()];
+        let looked_up = |path: &str, windows: bool| {
+            let rules = Rules::read(&written, None, None, windows);
+            let found = rules.to_look_up(path)?;
+            Some(found.to_string_lossy().into_owned())
+        };
+        let share = Some("//nas/work/link.txt".to_owned());
+        assert_eq!(looked_up("/nas/work/link.txt", true), share);
+        assert_eq!(looked_up("//nas/work/link.txt", true), share);
+        assert_eq!(looked_up("//other/work/link.txt", true), None);
+        #[cfg(unix)]
+        assert_eq!(
+            looked_up("/nas/work/link.txt", false),
+            Some("/nas/work/link.txt".to_owned())
         );
-        assert_eq!(typed, [[name("secret.txt")]]);
+    }
+
+    #[test]
+    fn a_rule_is_about_the_share_before_its_wildcard() {
+        for (rule, share) in [
+            (r"\\nas\work\*.pem", Some("nas/work")),
+            (r"\\nas\wo*\private", Some("nas")),
+            (r"\\nas\**", Some("nas")),
+            (r"C:\work\**", None),
+            ("**/*.pem", None),
+        ] {
+            assert_eq!(share_of(rule).as_deref(), share, "{rule}");
+        }
     }
 
     #[test]
@@ -595,8 +748,9 @@ mod tests {
                 removed: list(removed).collect(),
                 unanswered: false,
             };
-            let mut found =
-                in_command_with(&paths, &[rule.to_owned()], Some(&name("")), None, left);
+            let (rule, root) = ([rule.to_owned()], name(""));
+            let rules = Rules::read(&rule, Some(&root), None, false);
+            let mut found = in_command_with(&paths, &rules, Some(&root), left);
             for path in found.named.iter_mut().chain(&mut found.removed) {
                 *path = slashed(path);
             }

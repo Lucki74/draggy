@@ -351,21 +351,31 @@ fn file_len(path: &Path) -> Option<u64> {
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    sha256_unless(path, || false).map(Option::unwrap_or_default)
+}
+
+/// The SHA-256 of a file, or None once `stopped` says so: a model of several GB takes a while to read.
+pub fn sha256_unless(path: &Path, stopped: impl Fn() -> bool) -> std::io::Result<Option<String>> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 16];
     loop {
+        if stopped() {
+            return Ok(None);
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(Some(
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    ))
 }
 
 /// Which mirror paths each model keeps, in a JSON file in the data folder.

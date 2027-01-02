@@ -42,6 +42,16 @@ pub fn revoke(raw: Option<&str>, provider: &str) -> String {
     Value::Object(all).to_string()
 }
 
+/// Saves what `change` makes of the consent text. A text that could not be read is never saved over. False when the
+/// change is not saved.
+pub fn rewrite<E>(
+    saved: Result<Option<String>, E>,
+    change: impl FnOnce(Option<&str>) -> String,
+    save: impl FnOnce(&str) -> bool,
+) -> bool {
+    saved.is_ok_and(|raw| save(&change(raw.as_deref())))
+}
+
 /// Provider id to the kinds it has been granted, as the renderer shows them.
 pub fn list(raw: Option<&str>) -> Value {
     Value::Object(
@@ -71,6 +81,26 @@ mod tests {
         let revoked = revoke(Some(&granted), "openai");
         assert!(!has(Some(&revoked), "openai"));
         assert_eq!(list(Some(&revoked)), json!({}));
+    }
+
+    #[test]
+    fn a_change_is_never_saved_over_a_text_that_could_not_be_read() {
+        let mut saved = grant(None, "openai", "2026-11-12T00:00:00.000Z");
+        let add = |raw: Option<&str>| grant(raw, "gemini", "2026-11-13T00:00:00.000Z");
+        let before = saved.clone();
+        let done = rewrite(Err("locked"), add, |text| {
+            saved = text.to_owned();
+            true
+        });
+        assert!(!done);
+        assert_eq!(saved, before);
+
+        let done = rewrite(Ok::<_, &str>(Some(before)), add, |text| {
+            saved = text.to_owned();
+            true
+        });
+        assert!(done && has(Some(&saved), "openai") && has(Some(&saved), "gemini"));
+        assert!(!rewrite(Ok::<_, &str>(None), add, |_| false));
     }
 
     #[test]

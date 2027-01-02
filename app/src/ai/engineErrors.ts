@@ -10,6 +10,13 @@ const BY_TEXT = table.byText.map(({ pattern, slug, key }) => ({ pattern: new Reg
 const BY_KIND: Record<string, { slug: string; key: string }> = table.byKind;
 const ENGINE_INSTALL_CAUSES: Record<string, string> = table.engineInstallCauses;
 
+const ENGINE_INSTALL_KEYS = new Set(["missingGgufEngine", ...Object.values(ENGINE_INSTALL_CAUSES)]);
+
+/** The message for an engine install that failed for `cause`, as the setup screens show it. */
+export const engineInstallKey = (cause: string | undefined): string => ENGINE_INSTALL_CAUSES[cause ?? ""] ?? "missingGgufEngine";
+
+export const isEngineInstallKey = (text: string | undefined): text is string => ENGINE_INSTALL_KEYS.has(text ?? "");
+
 /** A plan's reset in the reader's own clock; a day name only when it is not today. */
 function resetTime(language: string, resetsAt: string | undefined): string | null {
   const seconds = Number(resetsAt);
@@ -97,11 +104,16 @@ const IMAGE_ERRORS: Record<string, { key: string; slug?: string }> = {
   E_ENGINE_START: { key: "imageErrorEngineStart", slug: "image-engine-would-not-start" },
   E_LOAD_TIMEOUT: { key: "imageErrorLoadTimeout", slug: "image-engine-would-not-start" },
   E_CRASH: { key: "imageErrorCrash", slug: "image-engine-would-not-start" },
+  timeout: { key: "imageErrorEngineStart", slug: "image-engine-would-not-start" },
+  "missing-binary": { key: "imageErrorEngineStart", slug: "image-engine-would-not-start" },
+  failed: { key: "imageErrorEngineStart", slug: "image-engine-would-not-start" },
+  "needs-library": { key: "imageErrorNeedsLibrary", slug: "image-engine-would-not-start" },
   "missing-library": { key: "imageErrorMissingLibrary", slug: "image-engine-would-not-start" },
   "unsupported-cpu": { key: "imageErrorUnsupportedCpu", slug: "image-engine-unsupported-cpu" },
   "unsupported-platform": { key: "imageErrorUnsupportedPlatform" },
   "download-failed": { key: "imageErrorEngineDownload" },
   E_MODEL_MISSING: { key: "imageErrorNoModel" },
+  E_MODEL_GONE: { key: "imageErrorModelGone" },
   E_MODEL_HASH: { key: "imageErrorModelDamaged", slug: "image-model-damaged" },
   E_BUSY: { key: "imageErrorBusy" },
   E_EXISTS: { key: "imageErrorExists" },
@@ -115,6 +127,9 @@ export function imageFailure(
   result: { code?: string; kind?: string; error?: string; params?: Record<string, string> },
   options: Options = {},
 ): string {
+  // A cloud model's provider fails as it does in a chat, so the chat's sentences tell it.
+  if (result.code === "E_CLOUD") return engineFailure(result, options);
+
   const language = languageNow();
   const known = IMAGE_ERRORS[result.code ?? ""] ?? IMAGE_ERRORS[result.kind ?? ""];
   const params = { ...(result.params ?? {}), reason: result.params?.reason || result.error || "" };

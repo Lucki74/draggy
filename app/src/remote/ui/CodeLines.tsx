@@ -5,9 +5,8 @@ interface CodeLinesProps {
   file: ParsedFileDiff;
 }
 
-/** Code that scrolls sideways instead of wrapping, which keeps its indentation readable on a phone. */
-export function CodeLines({ file }: CodeLinesProps) {
-  const runs = useDiffHighlight(file);
+function Hunk({ path, lines }: { path: string; lines: DiffLine[] }) {
+  const runs = useDiffHighlight(path, lines);
   const lineOf = (line: DiffLine, index: number) => (
     <div key={index} data-kind={line.kind}>
       <u>{line.afterLine ?? line.beforeLine}</u>
@@ -19,12 +18,15 @@ export function CodeLines({ file }: CodeLinesProps) {
       {"\n"}
     </div>
   );
+  return <div className="r-hunk">{lines.map(lineOf)}</div>;
+}
+
+/** Code that scrolls sideways instead of wrapping, which keeps its indentation readable on a phone. */
+export function CodeLines({ file }: CodeLinesProps) {
   return (
     <div className="r-code" tabIndex={0}>
       {file.hunks.map((hunk, index) => (
-        <div key={index} className="r-hunk">
-          {hunk.lines.map(lineOf)}
-        </div>
+        <Hunk key={index} path={file.newPath || file.oldPath} lines={hunk.lines} />
       ))}
     </div>
   );

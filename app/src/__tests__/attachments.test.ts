@@ -67,13 +67,8 @@ describe("planning what to do with a dropped file", () => {
     });
   });
 
-  it("refuses an image when the model cannot see", () => {
-    // Said before the size is looked at: telling someone their photo is too
-    // large when no size would have worked is the wrong message.
-    expect(planAttachment(file("photo.png", 999 ** 3), blind)).toEqual({
-      kind: "reject",
-      reason: "visionUnsupported",
-    });
+  it("keeps an image for a model that sees when this one cannot", () => {
+    expect(planAttachment(file("photo.png", 1000), blind)).toEqual({ kind: "image", extension: "png" });
   });
 
   it("refuses an image that is too large", () => {
@@ -134,16 +129,17 @@ describe("planning what to do with a dropped file", () => {
     });
   });
 
-  it("refuses a format it does not know", () => {
-    expect(planAttachment(file("archive.zip"), seeing)).toEqual({
-      kind: "reject",
-      reason: "unsupportedFile",
-    });
-    expect(planAttachment(file("song.mp3"), seeing).kind).toBe("reject");
+  it("leaves a format it does not know to its contents, whatever its size", () => {
+    for (const name of ["Dockerfile", "Makefile", "LICENSE", "main.tf", "user.proto", "film.srt", "archive.zip"]) {
+      expect(planAttachment(file(name), seeing).kind, name).toBe("text");
+      expect(planAttachment(file(name, MAX_TEXT_FILE_BYTES + 1), seeing).kind, name).toBe("text");
+    }
   });
 
-  it("refuses a file with no extension at all", () => {
-    expect(planAttachment(file("LICENSE"), seeing).kind).toBe("reject");
+  it("refuses an office format another program can save better", () => {
+    for (const name of ["letter.rtf", "letter.doc", "table.ods"]) {
+      expect(planAttachment(file(name), seeing), name).toEqual({ kind: "reject", reason: "unsupportedFile" });
+    }
   });
 
   it("judges by extension regardless of case", () => {

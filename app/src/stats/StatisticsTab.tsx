@@ -11,7 +11,7 @@ import { formatMoney, type PriceTable } from "./cost";
 import { useDisplayMoney } from "./displayMoney";
 import { installedBaseModels } from "./baseModelIndex";
 import { legacyPricer, localPricer } from "./pricing";
-import { orgOf } from "./modelFamily";
+import { orgOf } from "./useOrgAvatar";
 import { useReadout, type ReadoutApi } from "./useReadout";
 import UsageChart from "./UsageChart";
 import PlanUsage, { type PlanState } from "./PlanUsage";
@@ -294,7 +294,7 @@ function usePlans() {
 
 /** The Statistics tab: what the replies cost and used, plan limits, and how fast each model answered. From turns
  * kept on this machine, and clearable. */
-export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => string; onNewChat?: () => void }) {
+export default function StatisticsTab({ t, onNewChat, limitsOn = false }: { t: (key: string) => string; onNewChat?: () => void; limitsOn?: boolean }) {
   const api = window.draggy?.metrics;
   const [period, setPeriod] = useState<StatsPeriod>("30d");
   const [metric, setMetric] = useState<ChartMetric>("cost");
@@ -309,7 +309,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
   const key = `${period}:${revision}`;
 
   const look: Look = useMemo(
-    () => ({ t, locale: uiLocale(), money: (micros, estimated = false) => formatMoney(micros, display.currency, { estimated, rate: display.rate, locale: uiLocale() }) }),
+    () => ({ t, locale: uiLocale(), money: (micros, estimated = false, short = false) => formatMoney(micros, display.currency, { estimated, short, rate: display.rate, locale: uiLocale() }) }),
     [t, display],
   );
 
@@ -473,6 +473,7 @@ export default function StatisticsTab({ t, onNewChat }: { t: (key: string) => st
         open={confirming}
         onClose={() => setConfirming(false)}
         title={t("statsConfirmClear")}
+        description={limitsOn ? t("statsClearResetsLimits") : undefined}
         closeLabel={t("closeDialog")}
         actions={
           <>

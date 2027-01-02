@@ -13,15 +13,29 @@ pub use endpoint::check_endpoint;
 pub use settings::{EmbedderChoice, Settings, StoreChoice};
 pub use store::{Point, VectorStore};
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
-/// A client that never follows a redirect, so an allowed address cannot hand a request on to one that is not.
-pub(crate) fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|error| error.to_string())
+use draggy_web::proxy::Clients;
+
+/// Shorter than the 5 seconds after which many servers close an idle connection, so requests rarely race that close.
+const POOL_IDLE: Duration = Duration::from_secs(4);
+
+/// The shared client for `url`, so requests reuse connections. A failed build is not kept: the next request tries again.
+/// It never follows a redirect, so an allowed address cannot hand a request on to one that is not.
+pub(crate) fn client(url: &str) -> Result<&'static reqwest::Client, String> {
+    static CLIENTS: OnceLock<Clients> = OnceLock::new();
+    if let Some(clients) = CLIENTS.get() {
+        return Ok(clients.for_url(url));
+    }
+    let built = Clients::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(60))
+            .pool_idle_timeout(POOL_IDLE)
+    })
+    .map_err(|error| error.to_string())?;
+    Ok(CLIENTS.get_or_init(|| built).for_url(url))
 }
 
 /// The response's JSON, or its status and body as the error.

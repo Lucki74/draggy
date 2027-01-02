@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import LiveArgs from "../chat/LiveArgs";
+import { AnswerAwaitedContext } from "../chat/askPlace";
 import type { SearchStep } from "../types";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
+
+const t = (key: string) => key;
+/** What the row opens to. */
+const box = () => screen.getByTestId("step-box");
+const open = () => fireEvent.click(screen.getByTestId("step-details-toggle"));
 
 const call = (value: string, open: boolean, complete = false): SearchStep => ({
   id: "s1",
@@ -19,36 +25,36 @@ const call = (value: string, open: boolean, complete = false): SearchStep => ({
 });
 
 describe("LiveArgs", () => {
-  it("shows a short value as a row and a long one in a wrapped tail box", async () => {
-    const long = "word ".repeat(60);
-    render(<LiveArgs step={{ ...call("hi", false), liveArgs: { entries: [{ key: "a", value: "hi", kind: "string", open: false }, { key: "b", value: long, kind: "string", open: false }], invalid: false, complete: true } }} />);
-    expect(screen.getByText("hi")).toBeTruthy();
-    const tail = screen.getByTestId("live-args-tail");
-    expect(tail.className).toContain("overflow-x-hidden");
-    expect(tail.className).toContain("break-words");
-    expect(tail.textContent).toBe(long);
+  it("does not call a command running while the question before it waits", () => {
+    const step: SearchStep = { ...call("npm run deploy", false, true), tool: "run_command" };
+    const { rerender } = render(<AnswerAwaitedContext value={true}><LiveArgs step={step} t={t} /></AnswerAwaitedContext>);
+    expect(screen.getByTestId("live-args").textContent).toBe("askInLinenpm run deploy");
+    rerender(<AnswerAwaitedContext value={false}><LiveArgs step={step} t={t} /></AnswerAwaitedContext>);
+    expect(screen.getByTestId("live-args").textContent).toBe("runningCommandnpm run deploy");
   });
 
-  it("drops the fade when the value is complete and keeps it while open", () => {
-    const long = "x".repeat(200);
-    const { rerender } = render(<LiveArgs step={call(long, true)} />);
-    expect(screen.getByTestId("live-args-tail").className).toContain("live-args-fade");
-    rerender(<LiveArgs step={call(long, false, true)} />);
-    expect(screen.getByTestId("live-args-tail").className).not.toContain("live-args-fade");
+  it("shows a short value on the line and a long one in the box under it", async () => {
+    const long = "word ".repeat(60);
+    render(<LiveArgs step={{ ...call("hi", false), liveArgs: { entries: [{ key: "a", value: "hi", kind: "string", open: false }, { key: "b", value: long, kind: "string", open: false }], invalid: false, complete: true } }} t={t} />);
+    expect(screen.getByText("hi")).toBeTruthy();
+    expect(screen.queryByTestId("step-box")).toBeNull();
+    open();
+    expect(box().textContent).toBe(long);
   });
 
   it("snaps to the whole text after the replay cap", async () => {
     vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance", "setTimeout"] });
     const long = "word ".repeat(2000);
-    render(<LiveArgs step={call(long, true)} />);
+    render(<LiveArgs step={call(long, true)} t={t} />);
+    open();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    expect(screen.getByTestId("live-args-tail").textContent!.length).toBeLessThan(long.length);
+    expect(box().textContent!.length).toBeLessThan(long.length);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(700);
     });
-    expect(screen.getByTestId("live-args-tail").textContent).toBe(long);
+    expect(box().textContent).toBe(long);
   });
 
   it("shows a page address as the site name with no grid or tail box", () => {
@@ -57,14 +63,14 @@ describe("LiveArgs", () => {
       tool: "read_url",
       liveArgs: { entries: [{ key: "url", value: "https://www.reddit.com/r/x/comments/1", kind: "string", open: true }], invalid: false, complete: false },
     };
-    render(<LiveArgs step={step} />);
-    expect(screen.getByTestId("live-args").textContent).toBe("Read reddit.com");
-    expect(screen.queryByTestId("live-args-tail")).toBeNull();
+    render(<LiveArgs step={step} t={t} />);
+    expect(screen.getByTestId("live-args").textContent).toBe("readingSitereddit.com");
+    expect(screen.queryByTestId("step-details-toggle")).toBeNull();
     expect(document.querySelector("dl")).toBeNull();
   });
 
   it("renders markup as text", () => {
-    render(<LiveArgs step={call("<img src=x onerror=alert(1)>", false, true)} />);
+    render(<LiveArgs step={call("<img src=x onerror=alert(1)>", false, true)} t={t} />);
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
     expect(document.querySelector("img")).toBeNull();
   });

@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../llama", () => ({ beginLlamaWork: () => () => undefined }));
 vi.mock("../ai/engineAdapter", () => ({ ggufModelName: (name: string) => name }));
-vi.mock("../ai/providers", () => ({ chatEndpoint: () => "http://x" }));
+vi.mock("../ai/providers", () => ({ chatEndpoint: () => "http://x", isRemote: (model: string) => model.startsWith("@") }));
 
-import { lastAsk, parseSkillDraft, shouldOfferSkillDraft, slugify, toolSequence } from "../agent/skillDraft";
+import { lastAsk, parseSkillDraft, requestSkillDraft, shouldOfferSkillDraft, slugify, toolSequence } from "../agent/skillDraft";
 import { renderTranscript } from "../agent/compaction";
 
 const base = { settings: {}, codeMode: true, aborted: false, failed: false, toolCalls: { read_file: 3, edit_file: 2 } };
@@ -41,6 +41,41 @@ describe("parseSkillDraft", () => {
   it("slugs names to the folder rule", () => {
     expect(slugify("  Fix: the BUG!! ")).toBe("fix-the-bug");
     expect(slugify("a".repeat(100))).toHaveLength(64);
+  });
+});
+
+describe("requestSkillDraft", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const skill = "---\nname: Ship Release\ndescription: Cut a release.\n---\n\n## Steps\n1. Tag.";
+
+  /** Asks `model` for a draft and gives back what was sent with what came of the reply. */
+  async function ask(model: string, message: Record<string, string>) {
+    let body: Record<string, unknown> = {};
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return new Response(JSON.stringify({ choices: [{ message }] }), { status: 200 });
+    });
+    const source = { chatId: "c1", model, ask: "ship it", tools: [] };
+    return { draft: await requestSkillDraft(model, source), body };
+  }
+
+  it("gives the built-in engine no reasoning budget", async () => {
+    const { draft, body } = await ask("local.gguf", { content: skill });
+    expect(draft?.name).toBe("ship-release");
+    expect(body).toMatchObject({ think: false, thinking_budget_tokens: 0, temperature: 0.3 });
+  });
+
+  it("leaves a provider's model room to reason and names no temperature", async () => {
+    const local = await ask("local.gguf", { content: skill });
+    const { draft, body } = await ask("@c1/unknown", { content: skill, reasoning_content: "Let me think." });
+    expect(draft?.name).toBe("ship-release");
+    expect(body.max_tokens).toBeGreaterThan(local.body.max_tokens as number);
+    expect(body).not.toHaveProperty("temperature");
+    expect(body).not.toHaveProperty("thinking_budget_tokens");
+  });
+
+  it("never takes the reasoning for the draft", async () => {
+    expect((await ask("@c1/unknown", { content: "", reasoning_content: skill })).draft).toBeNull();
   });
 });
 

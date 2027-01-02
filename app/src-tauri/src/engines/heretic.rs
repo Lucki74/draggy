@@ -300,6 +300,11 @@ impl Layout {
         }
     }
 
+    /// Where Heretic notes the trials of a repository. Another version of it may read them differently.
+    fn trials(&self, repo: &str) -> PathBuf {
+        self.root.join("trials").join(HERETIC_VERSION).join(repo)
+    }
+
     /// Runs one step to its end. Keeps the last lines of output for the error message.
     async fn run(
         &self,
@@ -497,7 +502,32 @@ async fn ensure_env<D: Downloader, X: Extractor>(
     Ok(src)
 }
 
-/// Runs the whole build and returns the GGUF's file name in `models_dir`.
+/// Makes the trials of a stopped build readable again. Heretic can go on neither after half a line, which a full
+/// disk leaves, nor from a study that was stopped before its first note.
+fn mend_trials(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|ext| ext != "jsonl") {
+            continue;
+        }
+        let study = fs::read(&path)?;
+        let whole = study
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
+        if !String::from_utf8_lossy(&study[..whole]).contains(r#"{"finished":"#) {
+            fs::remove_file(&path)?;
+        } else if whole < study.len() {
+            let file = fs::OpenOptions::new().write(true).open(&path)?;
+            file.set_len(whole as u64)?;
+        }
+    }
+    Ok(())
+}
+
+/// Runs the whole build and returns the GGUF's file name in `models_dir`. After a failure or a cancel the finished
+/// trials stay, and the next build of the same repository goes on from them.
 pub async fn build<D: Downloader, X: Extractor>(
     user_data: &Path,
     models_dir: &Path,
@@ -518,7 +548,38 @@ pub async fn build<D: Downloader, X: Extractor>(
     fs::create_dir_all(&layout.root).map_err(text)?;
     let src = ensure_env(&layout, net, extractor, job, progress).await?;
 
+    let trials = layout.trials(&request.repo);
+    mend_trials(&trials).map_err(text)?;
     fresh_dir(&layout.work)?;
+    let result = make(
+        &layout,
+        &src,
+        &engine_dir,
+        models_dir,
+        request,
+        job,
+        progress,
+    )
+    .await;
+    // The weights at full size take tens of gigabytes, so they go after a failure too.
+    let _ = fs::remove_dir_all(&layout.work);
+    let filename = result?;
+    let _ = fs::remove_dir_all(trials);
+    let _ = fs::remove_dir_all(layout.root.join("hf").join("hub"));
+    progress(json!({ "stage": "done" }));
+    Ok(filename)
+}
+
+/// Runs the trials, then converts the best one into the GGUF.
+async fn make(
+    layout: &Layout,
+    src: &Path,
+    engine_dir: &Path,
+    models_dir: &Path,
+    request: &Request,
+    job: &Job,
+    progress: &(dyn Fn(Value) + Sync),
+) -> Result<String, String> {
     let model_dir = layout.work.join("model");
     progress(json!({ "stage": "abliterate" }));
     let on_trial = |line: &str| match parse_trial(line) {
@@ -541,7 +602,7 @@ pub async fn build<D: Downloader, X: Extractor>(
     ]));
     heretic.push(model_dir.clone().into_os_string());
     heretic.push("--study-checkpoint-dir".into());
-    heretic.push(layout.work.join("checkpoints").into_os_string());
+    heretic.push(layout.trials(&request.repo).into_os_string());
     layout
         .run(
             job,
@@ -577,7 +638,7 @@ pub async fn build<D: Downloader, X: Extractor>(
             job,
             &venv_bin(&layout.env, "python"),
             &convert,
-            &src,
+            src,
             &detail,
         )
         .await?;
@@ -589,7 +650,7 @@ pub async fn build<D: Downloader, X: Extractor>(
         quantize_args.push(quant.clone().into());
         let detail = |line: &str| progress(json!({ "stage": "quantize", "detail": line }));
         layout
-            .run(job, &quantize, &quantize_args, &engine_dir, &detail)
+            .run(job, &quantize, &quantize_args, engine_dir, &detail)
             .await?;
         out
     } else {
@@ -598,9 +659,6 @@ pub async fn build<D: Downloader, X: Extractor>(
     job.check()?;
     fs::create_dir_all(models_dir).map_err(text)?;
     move_file(&built, &models_dir.join(&filename)).map_err(text)?;
-    let _ = fs::remove_dir_all(&layout.work);
-    let _ = fs::remove_dir_all(layout.root.join("hf").join("hub"));
-    progress(json!({ "stage": "done" }));
     Ok(filename)
 }
 
@@ -667,6 +725,153 @@ mod tests {
         assert!(net.asked.lock().unwrap()[0].ends_with(&format!("/{CONVERTER_TAG}.tar.gz")));
         assert!(!converter_dir(&layout.root).exists());
         assert!(!layout.root.join("llama-staging").exists());
+    }
+
+    /// A user folder with everything a build needs, where `heretic` and `python` are shell scripts.
+    #[cfg(unix)]
+    fn ready_to_build(heretic: &str) -> (tempfile::TempDir, Layout) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path());
+        let engine = host_platform().engine_dir(dir.path());
+        fs::create_dir_all(&engine).unwrap();
+        fs::write(engine.join("engine.json"), r#"{"tag":"b1"}"#).unwrap();
+        fs::create_dir_all(converter_dir(&layout.root)).unwrap();
+        fs::create_dir_all(layout.env.join("bin")).unwrap();
+        let stamp = format!("{HERETIC_VERSION} converter-{CONVERTER_TAG}");
+        fs::write(layout.env.join(READY_FILE), stamp).unwrap();
+        for (name, script) in [
+            ("heretic", heretic),
+            // convert_hf_to_gguf.py <model> --outfile <file>
+            (
+                "python",
+                r#"[ ! -e "$HOME_OF_TEST/no-converter" ] && echo gguf > "$4""#,
+            ),
+        ] {
+            let path = venv_bin(&layout.env, name);
+            let script = script.replace("$HOME_OF_TEST", &dir.path().to_string_lossy());
+            fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        (dir, layout)
+    }
+
+    /// Does one trial per run and stops, until the third one saves the model. Its arguments are looked up by name.
+    #[cfg(unix)]
+    const ONE_TRIAL_A_RUN: &str = r#"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --model) name=$(echo "$2" | sed 's#/#--#') ;;
+    --save-directory) save=$2 ;;
+    --study-checkpoint-dir) dir=$2 ;;
+  esac
+  shift
+done
+mkdir -p "$dir" "$save"
+study=$dir/$name.jsonl
+[ -e "$study" ] || echo '{"op_code":2,"user_attr":{"finished":false}}' > "$study"
+echo '{"op_code":4}' >> "$study"
+done=$(grep -c '"op_code":4' "$study")
+echo "Running trial $done of 3..."
+echo weights > "$save/model.safetensors"
+[ "$done" -ge 3 ] || exit 1
+echo '{}' > "$save/config.json"
+"#;
+
+    #[cfg(unix)]
+    async fn build_once(dir: &Path, repo: &str, seen: &Mutex<Vec<u64>>) -> Result<String, String> {
+        let net = FakeNet {
+            body: b"",
+            asked: Mutex::default(),
+        };
+        let request = Request::parse(repo, "Q8_0", "").unwrap();
+        let progress = |value: Value| {
+            if let Some(done) = value["done"].as_u64() {
+                seen.lock().unwrap().push(done);
+            }
+        };
+        let models = dir.join("models");
+        build(
+            dir,
+            &models,
+            &net,
+            &FakeExtract,
+            &request,
+            &Job::new(),
+            &progress,
+        )
+        .await
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_build_that_stopped_goes_on_with_the_next_trial() {
+        let (dir, layout) = ready_to_build(ONE_TRIAL_A_RUN);
+        let seen = Mutex::default();
+        build_once(dir.path(), "Qwen/Qwen3-8B", &seen)
+            .await
+            .unwrap_err();
+        assert!(
+            !layout.work.exists(),
+            "the weights of a failed build are gone"
+        );
+        build_once(dir.path(), "Qwen/Qwen3-8B", &seen)
+            .await
+            .unwrap_err();
+        // Another repository starts with its own first trial.
+        build_once(dir.path(), "Qwen/Qwen3-4B", &seen)
+            .await
+            .unwrap_err();
+        let built = build_once(dir.path(), "Qwen/Qwen3-8B", &seen)
+            .await
+            .unwrap();
+
+        assert_eq!(*seen.lock().unwrap(), [1, 2, 1, 3]);
+        assert!(dir.path().join("models").join(built).exists());
+        assert!(!layout.work.exists());
+        assert!(
+            !layout.trials("Qwen/Qwen3-8B").exists(),
+            "a finished build starts over"
+        );
+        assert!(layout.trials("Qwen/Qwen3-4B").exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_conversion_keeps_the_trials_and_not_the_weights() {
+        let (dir, layout) = ready_to_build(ONE_TRIAL_A_RUN);
+        let seen = Mutex::default();
+        fs::write(dir.path().join("no-converter"), "").unwrap();
+        for _ in 0..3 {
+            build_once(dir.path(), "Qwen/Qwen3-8B", &seen)
+                .await
+                .unwrap_err();
+        }
+        assert!(!layout.work.exists());
+        fs::remove_file(dir.path().join("no-converter")).unwrap();
+        build_once(dir.path(), "Qwen/Qwen3-8B", &seen)
+            .await
+            .unwrap();
+        assert_eq!(*seen.lock().unwrap(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn trials_that_were_cut_short_are_mended() {
+        let dir = tempfile::tempdir().unwrap();
+        let study = dir.path().join("Qwen--Qwen3-8B.jsonl");
+        let whole = "{\"op_code\":0}\n{\"op_code\":2,\"user_attr\":{\"finished\":false}}\n";
+        for (left, kept) in [
+            (whole.to_owned(), Some(whole)),
+            (format!("{whole}{{\"op_co"), Some(whole)),
+            // Stopped before Heretic had noted what it would look for when going on.
+            ("{\"op_code\":0}\n".to_owned(), None),
+            (String::new(), None),
+        ] {
+            fs::write(&study, &left).unwrap();
+            mend_trials(dir.path()).unwrap();
+            assert_eq!(fs::read_to_string(&study).ok().as_deref(), kept, "{left}");
+        }
     }
 
     #[test]

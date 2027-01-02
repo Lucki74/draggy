@@ -31,7 +31,7 @@ function usePoster(hash: string): string | null {
   return poster;
 }
 
-/** Above this a video plays only from draggy://: the 200MB the app already takes across IPC for a pasted video. */
+/** Above this a video plays only from draggy://, so the page never holds a very large file. */
 const MAX_COPIED_VIDEO_BYTES = 200 * 1024 * 1024;
 
 /** A stored video's bytes, read in the ranges the draggy:// host serves; null when it is over the cap. */

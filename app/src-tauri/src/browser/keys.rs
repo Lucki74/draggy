@@ -141,12 +141,13 @@ pub fn parse_key(spec: &str) -> Result<ParsedKey, KeyError> {
             message: "No key was given.".to_owned(),
         });
     }
-    let mut parts: Vec<&str> = if text.chars().count() > 1 && text.ends_with('+') {
-        let mut head: Vec<&str> = text[..text.len() - 2].split('+').collect();
-        head.push("+");
-        head
-    } else {
-        text.split('+').collect()
+    let mut parts: Vec<&str> = match text.strip_suffix('+') {
+        Some(head) if !head.is_empty() => {
+            // The plus before the key only joins it to what is held.
+            let held = head.strip_suffix('+').unwrap_or(head);
+            held.split('+').chain(["+"]).collect()
+        }
+        _ => text.split('+').collect(),
     };
     let key_part = parts.pop().unwrap_or_default().trim();
     let mut modifiers = Vec::new();
@@ -325,6 +326,16 @@ mod tests {
             "Control+V",
         ] {
             assert_eq!(edit(spec), None, "{spec}");
+        }
+    }
+
+    #[test]
+    fn a_trailing_plus_after_any_character_is_read() {
+        let key = parse_key("Control+").unwrap();
+        assert_eq!((key.key.as_str(), key.modifiers), ("+", vec!["control"]));
+        for (spec, wrong) in [("é+", "é"), ("Ctrl+é+", "é"), ("€++", "€")] {
+            let error = parse_key(spec).unwrap_err();
+            assert_eq!(error.message, format!("\"{wrong}\" is not a modifier key."));
         }
     }
 

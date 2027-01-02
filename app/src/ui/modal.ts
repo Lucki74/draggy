@@ -5,8 +5,13 @@ import { composing } from "./shortcuts";
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** The keyboard side of a modal layer. Focus moves into the box, Tab stays inside, Escape closes, and
- * focus goes back to whatever had it before. */
-export function useModal(open: boolean, boxRef: React.RefObject<HTMLElement | null>, onClose: () => void) {
+ * focus goes to `returnTo`, or back to whatever had it before. */
+export function useModal(
+    open: boolean,
+    boxRef: React.RefObject<HTMLElement | null>,
+    onClose: () => void,
+    returnTo?: React.RefObject<HTMLElement | null>,
+) {
     const latestClose = useRef(onClose);
     useEffect(() => {
         latestClose.current = onClose;
@@ -14,7 +19,7 @@ export function useModal(open: boolean, boxRef: React.RefObject<HTMLElement | nu
 
     useEffect(() => {
         if (!open) return;
-        const opener = document.activeElement as HTMLElement | null;
+        const backTo = returnTo?.current ?? (document.activeElement as HTMLElement | null);
         const box = boxRef.current;
         const first = box?.querySelector<HTMLElement>("[data-autofocus]") ?? box?.querySelector<HTMLElement>(FOCUSABLE);
         (first ?? box)?.focus();
@@ -49,7 +54,7 @@ export function useModal(open: boolean, boxRef: React.RefObject<HTMLElement | nu
         return () => {
             unregister();
             document.removeEventListener("keydown", onKey, true);
-            opener?.focus?.();
+            backTo?.focus?.();
         };
-    }, [open, boxRef]);
+    }, [open, boxRef, returnTo]);
 }

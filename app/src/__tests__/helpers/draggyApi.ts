@@ -111,6 +111,8 @@ export interface FakeApi {
   mcp: Channel<Record<string, unknown>>;
   /** The page the splash asked the main window to open on. */
   bootOpen: Channel<string>;
+  /** A click on a system notification, with the chat it was about. */
+  notifyOpen: Channel<string>;
   /** Main asking the renderer to show the Browser pane. */
   browserPaneOpen: Channel<void>;
   /** A browser driver status main found without being asked. */
@@ -167,6 +169,7 @@ export function installFakeDraggyApi(): FakeApi {
   const updater = new Channel<Record<string, unknown>>();
   const mcp = new Channel<Record<string, unknown>>();
   const bootOpen = new Channel<string>();
+  const notifyOpen = new Channel<string>();
   const browserPaneOpen = new Channel<void>();
   const browserDriverStatus = new Channel<BrowserDriverStatus>();
   const ggufProgress = new Channel<Record<string, unknown>>();
@@ -181,6 +184,7 @@ export function installFakeDraggyApi(): FakeApi {
     updater,
     mcp,
     bootOpen,
+    notifyOpen,
     browserPaneOpen,
     browserDriverStatus,
     ggufProgress,
@@ -228,6 +232,9 @@ export function installFakeDraggyApi(): FakeApi {
     },
     // No sandbox image is set up and the sandbox reads ready; the rest of the sandbox bridge answers like any other stub.
     sandbox: new Proxy({ image: async () => null, status: async () => ({ state: "ready" }) } as Record<string, unknown>, {
+      get: (target, key) => (key in target ? target[key as string] : stub()),
+    }),
+    keyring: new Proxy({ onOpened: () => () => {} } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
     // The core runtime's command events, sent through the fake's own channels.
@@ -278,13 +285,16 @@ export function installFakeDraggyApi(): FakeApi {
     // returns, and the catch-all below answers with a promise.
     onBootModel: () => () => {},
     onBootOpen: bootOpen.subscribe,
+    onNotifyOpen: notifyOpen.subscribe,
     gguf: new Proxy({ onProgress: ggufProgress.subscribe, onStage: () => () => {} } as Record<string, unknown>, {
       get: (target, key) => (key in target ? target[key as string] : stub()),
     }),
     onDownloadProgress: () => () => {},
     onBeforeQuit: () => () => {},
+    onReloadKey: () => () => {},
     onWindowClosed: () => () => {},
     appInfo: async () => ({ version: "1.2.4", packaged: true }),
+    scrubLogs: async (text: string) => text,
     apiServer: {
       status: async () => ({
         success: true,
@@ -334,6 +344,7 @@ export function installFakeDraggyApi(): FakeApi {
     },
     git: {
       status: async () => ({ success: true, available: false, isRepo: false }),
+      changes: async () => ({ success: true, files: [] }),
     },
     workspaces: {
       list: async () => ({ success: true, workspaces: fake.workspaces }),
@@ -369,13 +380,24 @@ export function installFakeDraggyApi(): FakeApi {
       } as Record<string, unknown>,
       { get: (target, key) => (key in target ? target[key as string] : stub()) },
     ),
+    projectFiles: {
+      list: async () => ({ success: true, files: [], folder: "" }),
+      turn: async () => ({ success: true }),
+    },
     library: {
       stats: async () => ({ stats: null }),
       list: async () => ({ success: true, sources: [] }),
       stack: async () => ({ success: true, settings: { embedder: { kind: "local" }, store: { kind: "embedded" } }, keys: { embedder: { hasKey: false }, store: { hasKey: false } } }),
       onProgress: () => () => {},
     },
-    db: { stats: async () => ({ stats: null }), set: async () => ({ success: true }) },
+    // A chat shown in the app is saved a moment later, so a missing call here fails only on a slow machine.
+    db: {
+      stats: async () => ({ stats: null }),
+      set: async () => ({ success: true }),
+      setAside: async () => ({ providers: [], mcp: [], settings: [], projects: [], apiServer: [], skills: [] }),
+      saveChat: async () => ({ success: true }),
+      saveMessages: async () => ({ success: true }),
+    },
     sd: {
       status: async () => ({
         success: true,
@@ -430,8 +452,6 @@ export function installFakeDraggyApi(): FakeApi {
       onState: () => () => {},
       onConsent: () => () => {},
       answerConsent: async () => ({ success: true }),
-      trustedSites: async () => [],
-      revokeSite: async () => ({ success: true }),
     },
     cli: {
       status: async () => fake.cliLink,

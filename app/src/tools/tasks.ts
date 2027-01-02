@@ -9,8 +9,15 @@ import { toolFlags } from "../agent/permissions";
 
 const MAX_WAIT_SECONDS = 120;
 
-const available = (environment: ToolEnvironment) =>
-  Boolean(environment.hasFolder && environment.canRunCommands) && !environment.readOnlyTools && !(NO_SANDBOX && environment.commandSandbox === undefined);
+/** Whether a turn gets `run_command`, and the tools here with it, since a command moves to a task at its time limit.
+ * On a Mac, a turn that does not know where commands run gets none, since they would run on the computer. */
+export function canRunCommands(environment: ToolEnvironment): boolean {
+  return (
+    Boolean((environment.hasFolder && environment.canRunCommands) || environment.chatFolder) &&
+    !environment.readOnlyTools &&
+    !(NO_SANDBOX && environment.commandSandbox === undefined)
+  );
+}
 
 const KEYS: Record<string, string> = {
   enter: "\r",
@@ -122,7 +129,7 @@ const taskOutput: ToolSpec = {
   required: ["task_id"],
   usage: '{"task_id": "t1", "tail": 40} → the last 40 lines the task has printed',
   annotations: toolFlags({ readOnly: true }),
-  available,
+  available: canRunCommands,
   run: async (args, ctx) => {
     const tasks = api();
     if (!tasks || !ctx.chatId) return missing("task_output", "Tasks are not available here.");
@@ -145,7 +152,7 @@ const taskList: ToolSpec = {
   required: [],
   usage: "{} → every background task in this chat",
   annotations: toolFlags({ readOnly: true, idempotent: true }),
-  available,
+  available: canRunCommands,
   run: async (_args, ctx) => {
     const tasks = api();
     if (!tasks || !ctx.chatId) return missing("task_list", "Tasks are not available here.");
@@ -164,7 +171,7 @@ const taskStop: ToolSpec = {
   required: ["task_id"],
   usage: '{"task_id": "t1"} → stops that task',
   annotations: toolFlags({ sandboxed: true, idempotent: true }),
-  available,
+  available: canRunCommands,
   run: async (args, ctx) => {
     const tasks = api();
     if (!tasks || !ctx.chatId) return missing("task_stop", "Tasks are not available here.");
@@ -193,7 +200,7 @@ const taskWait: ToolSpec = {
   required: ["task_id"],
   usage: '{"task_id": "t1", "until": "ready on"} → returns once the server prints that, or after 30 seconds',
   annotations: toolFlags({ readOnly: true }),
-  available,
+  available: canRunCommands,
   run: async (args, ctx) => {
     const tasks = api();
     if (!tasks || !ctx.chatId) return missing("task_wait", "Tasks are not available here.");
@@ -253,7 +260,7 @@ const taskInput: ToolSpec = {
     openWorld: true,
     openWorldHint: true,
   },
-  available,
+  available: canRunCommands,
   run: async (args, ctx) => {
     const tasks = api();
     if (!tasks || !ctx.chatId) return missing("task_input", "Tasks are not available here.");

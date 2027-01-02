@@ -1,7 +1,8 @@
 //! Speaking: one thread that turns a turn's sentences into sound, one at a time, and keeps count of what was heard.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -39,9 +40,23 @@ struct Stopped {
     interrupted: bool,
 }
 
+/// Counts the samples asked for. Only the newest is wanted, so asking for one ends the one before.
+#[derive(Default)]
+pub struct Previews(Arc<AtomicU64>);
+
+impl Previews {
+    /// Says whether the sample asked for now is still the newest.
+    pub fn begin(&self) -> impl Fn() -> bool + Send + 'static {
+        let mine = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let newest = Arc::clone(&self.0);
+        move || newest.load(Ordering::SeqCst) == mine
+    }
+}
+
 struct Preview {
     text: String,
     voice: String,
+    is_wanted: Box<dyn Fn() -> bool + Send>,
     reply: Sender<Result<Vec<i16>, EngineError>>,
 }
 
@@ -98,7 +113,10 @@ impl Mouth {
             .name("voice-speaking".to_owned())
             .spawn({
                 let shared = Arc::clone(&shared);
-                move || shared.work(synthesizer)
+                move || {
+                    let _closes = ClosesOnExit(&shared);
+                    shared.work(synthesizer);
+                }
             })?;
         Ok(Self {
             shared,
@@ -199,32 +217,44 @@ impl Mouth {
         state.stopped.as_ref().map(|stopped| stopped.report(false))
     }
 
-    /// Speaks `text` on its own, between sentences of any turn.
-    pub fn preview(&self, text: String, voice: String) -> Receiver<Result<Vec<i16>, EngineError>> {
+    /// Speaks `text` on its own, between sentences of any turn, for as long as `is_wanted`. No answer can come once
+    /// the mouth is closed, and then the receiver says so.
+    pub fn preview(
+        &self,
+        text: String,
+        voice: String,
+        is_wanted: Box<dyn Fn() -> bool + Send>,
+    ) -> Receiver<Result<Vec<i16>, EngineError>> {
         let (reply, answer) = channel();
-        self.shared
-            .lock()
-            .previews
-            .push_back(Preview { text, voice, reply });
-        self.shared.news.notify_all();
+        let mut state = self.shared.lock();
+        if !self.shared.stopping.load(Ordering::SeqCst) {
+            state.previews.push_back(Preview {
+                text,
+                voice,
+                is_wanted,
+                reply,
+            });
+            self.shared.news.notify_all();
+        }
         answer
     }
 }
 
 impl Drop for Mouth {
     fn drop(&mut self) {
-        {
-            let mut state = self.shared.lock();
-            self.shared.stopping.store(true, Ordering::SeqCst);
-            if let Some(turn) = state.turn.take() {
-                turn.cancelled.store(true, Ordering::SeqCst);
-            }
-            state.previews.clear();
-        }
-        self.shared.news.notify_all();
+        self.shared.close();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+/// Closes the mouth when its thread ends, however it ends, or a preview would wait for a thread that is gone.
+struct ClosesOnExit<'a>(&'a Shared);
+
+impl Drop for ClosesOnExit<'_> {
+    fn drop(&mut self) {
+        self.0.close();
     }
 }
 
@@ -286,14 +316,31 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Ends all speech. Whoever waits for a preview is told, since its reply goes with it.
+    fn close(&self) {
+        let mut state = self.lock();
+        self.stopping.store(true, Ordering::SeqCst);
+        if let Some(turn) = state.turn.take() {
+            turn.cancelled.store(true, Ordering::SeqCst);
+        }
+        state.previews.clear();
+        self.news.notify_all();
+    }
+
     fn work(&self, mut synthesizer: Box<dyn Synthesizer>) {
         while let Some(work) = self.next_work() {
             match work {
                 Work::Preview(preview) => {
-                    let sound =
-                        speak_whole(synthesizer.as_mut(), &preview.text, &preview.voice, &|| {
-                            !self.stopping.load(Ordering::SeqCst)
-                        });
+                    let keep_going =
+                        || !self.stopping.load(Ordering::SeqCst) && (preview.is_wanted)();
+                    let sound = without_panic(|| {
+                        speak_whole(
+                            synthesizer.as_mut(),
+                            &preview.text,
+                            &preview.voice,
+                            &keep_going,
+                        )
+                    });
                     let _ = preview.reply.send(sound);
                 }
                 Work::Sentence(sentence) => self.speak(synthesizer.as_mut(), &sentence),
@@ -357,7 +404,9 @@ impl Shared {
             });
             true
         };
-        let result = synthesizer.synthesize(&sentence.text, &sentence.voice, &mut on_audio);
+        let result = without_panic(|| {
+            synthesizer.synthesize(&sentence.text, &sentence.voice, &mut on_audio)
+        });
         let mut state = self.lock();
         if sentence.cancelled.load(Ordering::SeqCst) {
             return;
@@ -384,6 +433,12 @@ impl Shared {
     }
 }
 
+/// A panic in the engine ends what it was saying, not the thread. Everything asked for later would wait for ever.
+fn without_panic<T>(speak: impl FnOnce() -> Result<T, EngineError>) -> Result<T, EngineError> {
+    catch_unwind(AssertUnwindSafe(speak))
+        .unwrap_or_else(|_| Err(EngineError::new("panic", "The voice stopped working.")))
+}
+
 /// All of `text` as one piece of sound. Stops early once `keep_going` says no.
 pub fn speak_whole(
     synthesizer: &mut dyn Synthesizer,
@@ -393,13 +448,16 @@ pub fn speak_whole(
 ) -> Result<Vec<i16>, EngineError> {
     let mut sound = Vec::new();
     for sentence in sentences(text) {
+        if !keep_going() {
+            break;
+        }
         synthesizer.synthesize(&sentence, voice, &mut |made| {
             sound.extend(to_pcm16(made));
             keep_going()
         })?;
-        if !keep_going() {
-            return Err(EngineError::new("closed", "voice was closed"));
-        }
+    }
+    if !keep_going() {
+        return Err(EngineError::new("closed", "voice was closed"));
     }
     Ok(sound)
 }

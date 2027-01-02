@@ -14,13 +14,13 @@ import { PROJECT, fillSettingsWorld } from "./helpers/settingsWorld";
 
 const scrolled: Element[] = [];
 
-function open(tab: SettingsTab, settings: Partial<AppSettings> = {}) {
+function open(tab: SettingsTab, settings: Partial<AppSettings> = {}, setting?: string) {
   const onClose = vi.fn();
   render(
     <SettingsPage
       settings={{ ...defaultSettings, language: "en", libraryEnabled: true, ...settings }}
       chatModel="qwen3:8b"
-      request={{ tab, id: 0 }}
+      request={{ tab, target: setting ? { setting } : undefined, id: 0 }}
       onUpdate={() => {}}
       onSelectChatModel={() => {}}
       projects={[PROJECT]}
@@ -85,9 +85,43 @@ describe("every setting on a page", () => {
   });
 });
 
+describe("a setting that moved to another page", () => {
+  it.each([
+    ["chat", "allowMaxInChat", "Allow Max effort in Chat"],
+    ["web", "browserActions", "Browser actions"],
+    ["library", "embeddingModel", "Local embedding model"],
+    ["permissions", "defaultPermission", "New projects start in"],
+  ] as const)("a link to %s lands on %s", async (tab, setting, name) => {
+    open(tab, {}, setting);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-setting")).toBe(name));
+    expect(document.querySelector("main")?.contains(document.activeElement)).toBe(true);
+  });
+
+  it.each([
+    ["chat", ["Agent browser", "Browser actions"]],
+    ["models", ["Local embedding model"]],
+    ["code", ["New projects start in"]],
+  ] as const)("is no longer on %s", async (tab, names) => {
+    open(tab);
+    await settle();
+    const shown = [...document.querySelectorAll<HTMLElement>("main [data-setting]")].map((element) => element.dataset.setting);
+    expect(shown.filter((name) => (names as readonly string[]).includes(name ?? ""))).toEqual([]);
+  });
+
+  it.each([
+    ["providers", /Where your models run/],
+    ["models", /Download and remove the models/],
+    ["api", /Other programs on this computer/],
+  ] as const)("%s says at the top what it is for", async (tab, line) => {
+    open(tab);
+    await settle();
+    expect(document.querySelector("main header p")?.textContent).toMatch(line);
+  });
+});
+
 describe("the search box", () => {
   it("lists settings with their place, moves with the arrows and opens the one chosen", async () => {
-    open("updates");
+    open("general");
     type("text size");
     const list = screen.getByRole("listbox", { name: "Search settings" });
     const options = within(list).getAllByRole("option");

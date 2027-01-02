@@ -73,6 +73,10 @@ pub enum EventBody {
         step_count: usize,
         steps: Vec<StepDelta>,
     },
+    /// What the model read back from a call that finished, for the chat's own copy; the window is not sent it.
+    ToolResult {
+        result: String,
+    },
     OutOfContext {
         value: bool,
     },
@@ -187,7 +191,10 @@ impl EventBody {
         Self::Approval {
             id: request.id.clone(),
             tool: request.tool.clone(),
-            target: request.target.clone(),
+            target: request
+                .destination
+                .clone()
+                .or_else(|| request.target.clone()),
             reason: request.reason.clone(),
         }
     }
@@ -283,6 +290,12 @@ impl TurnObserver for EventEmitter {
         for event in events {
             self.emit(EventBody::from_turn(event));
         }
+    }
+
+    fn on_result_kept(&mut self, result: &str) {
+        self.emit(EventBody::ToolResult {
+            result: result.to_owned(),
+        });
     }
 }
 

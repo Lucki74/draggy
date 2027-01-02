@@ -127,7 +127,7 @@ describe("a chat on screen with large attachments", () => {
 
   it.each(["web", "core"] as const)("shows its messages before the attachments are read (%s)", async (runtime) => {
     const { store, find, release, reading } = await openPreview(runtime);
-    const preview = store().previews.get("a");
+    const preview = store().previews.get("a")?.messages;
     expect(preview?.map((one) => one.content)).toEqual(["question", "answer"]);
     expect(attached(preview)).toBe("");
     expect(find("a")).toMatchObject({ unloaded: true, messages: [] });
@@ -148,13 +148,39 @@ describe("a chat on screen with large attachments", () => {
     expect(attached(disk.chats.get("a")?.messages)).toBe(picture.content);
   });
 
-  it("drops the preview when the attachments cannot be read", async () => {
+  it("stays readable with the reason when the attachments cannot be read, until they can", async () => {
     const { store, find, release, reading } = await openPreview();
     disk.failure = "disk gone";
     release();
     await act(async () => expect(await reading()).toBeUndefined());
+    const shown = () => store().previews.get("a");
+    expect(shown()?.messages.map((one) => one.content)).toEqual(["question", "answer"]);
+    expect(shown()?.problem).toBe("disk gone");
+    // The line above the composer says it, so no notice covers the text.
+    expect(store().chatStorageProblem).toBeNull();
+    expect(find("a")).toMatchObject({ unloaded: true, messages: [] });
+
+    // Nothing is saved over what is on disk, and an action that needs the chat says why it did nothing.
+    act(() => store().updateSession("a", (session) => ({ ...session, messages: [message("a-9", "user", "more")] })));
+    await waitFor(() => expect(store().chatStorageProblem).toEqual({ key: "chatNotRead", values: { reason: "disk gone" } }));
+    await flushSessionSaves();
+    expect(contents(disk.chats.get("a"))).toEqual(["question", "answer"]);
+    expect(attached(disk.chats.get("a")?.messages)).toBe(picture.content);
+    expect(shown()?.problem).toBe("disk gone");
+
+    disk.failure = null;
+    await act(async () => void (await store().showChat("a")));
     expect(store().previews.size).toBe(0);
-    expect(find("a")?.unloaded).toBe(true);
+    expect(attached(find("a")?.messages)).toBe(picture.content);
+  });
+
+  it("tells a send that joined the read why it failed", async () => {
+    const { store, release, reading } = await openPreview();
+    disk.failure = "disk gone";
+    const joined = store().loadChat("a");
+    release();
+    await act(async () => void (await Promise.all([reading(), joined])));
+    expect(store().chatStorageProblem).toEqual({ key: "chatNotRead", values: { reason: "disk gone" } });
   });
 
   it("drops the preview of a chat deleted meanwhile", async () => {

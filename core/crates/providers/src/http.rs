@@ -104,6 +104,11 @@ pub trait ByteStream {
 pub trait HttpClient {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError>;
 
+    /// Sends several requests and returns their answers in the same order. A client that can sends them side by side.
+    fn send_all(&self, requests: Vec<HttpRequest>) -> Vec<Result<HttpResponse, TransportError>> {
+        requests.iter().map(|request| self.send(request)).collect()
+    }
+
     /// Sends a request and returns its head, leaving the body to be read chunk by chunk. A client that cannot stream
     /// answers the whole body at once, which is what this default does.
     fn open(
@@ -115,13 +120,19 @@ pub trait HttpClient {
             status: response.status,
             headers: response.headers,
         };
-        let body: Box<dyn ByteStream> = Box::new(Whole(Some(response.body.into_bytes())));
+        let body: Box<dyn ByteStream> = Box::new(Whole::from(response.body));
         Ok((head, body))
     }
 }
 
 /// A body that arrived whole, handed out as one chunk.
-struct Whole(Option<Vec<u8>>);
+pub(crate) struct Whole(Option<Vec<u8>>);
+
+impl From<String> for Whole {
+    fn from(body: String) -> Self {
+        Self(Some(body.into_bytes()))
+    }
+}
 
 impl ByteStream for Whole {
     fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {

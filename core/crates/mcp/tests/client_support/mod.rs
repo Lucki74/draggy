@@ -12,7 +12,7 @@ use draggy_mcp::ports::{BoxFuture, Clock, MemoryVault, Ports, Provisioner};
 use draggy_mcp::process::{Event, Launcher, Process};
 use draggy_mcp::provision::InstallCommand;
 use serde_json::{Map, Value, json};
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 
 /// How the server answers one request.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,6 +148,8 @@ pub struct Stream {
     pub status: u16,
     pub text: String,
     pub lasts: Duration,
+    /// Whether it ends in an error instead of a clean end.
+    pub breaks: bool,
 }
 
 #[derive(Default)]
@@ -385,6 +387,8 @@ pub struct ProvisionState {
     pub installs: Vec<Vec<String>>,
     /// Whether a successful install makes its package found. False models an install that leaves no entry point.
     pub adds_on_install: bool,
+    /// Keeps an install running until it is told.
+    pub hold: Option<Arc<Notify>>,
 }
 
 /// A provisioner the test scripts: which packages are on disk, whether npm exists, and how an install ends.
@@ -403,6 +407,7 @@ impl FakeProvisioner {
                 install_outcome: None,
                 installs: Vec::new(),
                 adds_on_install: true,
+                hold: None,
             })),
         }
     }
@@ -433,6 +438,14 @@ impl Provisioner for FakeProvisioner {
         let mut state = lock_provision(&self.state);
         state.installs.push(command.args.clone());
         let outcome = state.install_outcome.clone().unwrap_or(Ok(()));
+        if let Some(hold) = state.hold.clone() {
+            let (shared, package) = (Arc::clone(&self.state), command.args.get(1).cloned());
+            return Box::pin(async move {
+                hold.notified().await;
+                lock_provision(&shared).installed.extend(package);
+                outcome
+            });
+        }
         if let (Ok(()), true, Some(package)) = (
             &outcome,
             state.adds_on_install,
@@ -462,6 +475,7 @@ impl Clock for FixedClock {
 pub fn ports(provisioner: FakeProvisioner) -> Ports {
     Ports {
         vault: Arc::new(MemoryVault::default()),
+        sign_outs: Arc::default(),
         provisioner: Arc::new(provisioner),
         clock: Arc::new(FixedClock(0.0)),
     }
@@ -502,6 +516,9 @@ impl Http for FakeHttp {
         let kind = ("content-type".to_owned(), "text/event-stream".to_owned());
         heard(&stream.text);
         tokio::time::sleep(stream.lasts).await;
+        if stream.breaks {
+            return Err(NetError::Failed("connection reset".to_owned()));
+        }
         Ok(response(stream.status, vec![kind], String::new()))
     }
 }
@@ -533,7 +550,9 @@ impl FakeHttp {
         self.fake
             .record(json!({"http": "POST", "headers": headers, "message": message.clone()}));
 
-        let Some(id) = message.get("id").cloned() else {
+        // A notification, or the client's answer to something the server asked.
+        let id = message.get("id").filter(|_| message["method"].is_string());
+        let Some(id) = id.cloned() else {
             return Some(Ok(response(202, Vec::new(), String::new())));
         };
 

@@ -1,5 +1,5 @@
 //! What the agent may act on: fields that are the user's to fill, clicks that look like payments or
-//! sends, how fast it may act, and which sites it may act on. No site is approved until consent lands.
+//! sends, and how fast it may act. An ordinary click or typed text needs no question on any site.
 //! Decisions are logged as categories and hosts only, never labels or values.
 
 use std::collections::VecDeque;
@@ -8,6 +8,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
+use serde::Serialize;
 use serde_json::Value;
 use tauri::Url;
 
@@ -134,7 +135,7 @@ pub fn sensitive_field(attrs: &Value) -> Option<&'static str> {
 }
 
 /// Why a click or submit needs the user's word, or None for an ordinary one.
-pub fn risky_action(role: &str, name: &str, input_type: &str) -> Option<String> {
+pub fn risky_action(role: &str, name: &str, input_type: &str) -> Option<Reason> {
     let submits = input_type == "submit";
     let text = !submits && READABLE.contains(&role) && is_text(name);
     if (submits || CLICKABLE.contains(&role))
@@ -149,7 +150,7 @@ pub fn risky_action(role: &str, name: &str, input_type: &str) -> Option<String> 
     }
     submits.then(|| {
         tracing::debug!(target: SCOPE, category = "form-submit", role, "click needs user word");
-        SUBMIT_WHY.to_owned()
+        Reason::Form
     })
 }
 
@@ -165,45 +166,67 @@ fn is_text(name: &str) -> bool {
 }
 
 /// Why pressing a button or link of this name needs the user's word, or None when the name says nothing of the kind.
-fn risky_name(name: &str) -> Option<String> {
+fn risky_name(name: &str) -> Option<Reason> {
     let said = LIST_NAME.replace_all(name, "");
     (RISKY_LATIN.is_match(&said) || RISKY_OTHER.is_match(&said)).then(|| risky_why(name))
 }
 
-fn risky_why(name: &str) -> String {
+fn risky_why(name: &str) -> Reason {
     tracing::debug!(target: SCOPE, category = "pays-deletes-sends-posts", "action needs user word");
-    let shown: String = name.chars().take(40).collect();
-    format!("looks like it pays, deletes, sends or posts (\"{shown}\")")
+    Reason::Risky(name.chars().take(40).collect())
 }
 
-/// What a press of a form's submit button is asked about with, when its name says no more.
-const SUBMIT_WHY: &str = "submits a form";
+/// Why an action needs the user's word. The window makes the sentence from it, in the app's language.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "name", rename_all = "camelCase")]
+pub enum Reason {
+    /// It looks like it pays, deletes, sends or posts. Holds the start of the name that says so.
+    Risky(String),
+    /// It is a form's submit button, and its name says no more.
+    Form,
+    /// Enter outside a known button or link can submit a form or send a message.
+    Enter,
+    /// The click lands in another site's frame, which cannot be read.
+    Frame,
+    /// The button has no name that can be read.
+    Unnamed,
+    /// Space on something the page does not describe.
+    Space,
+}
 
-/// Whether a question is only about sending a form, so a yes to it for the session does not cover paying or deleting.
-pub fn only_submits(why: &str) -> bool {
-    matches!(why, SUBMIT_WHY | ENTER_WHY)
+impl Reason {
+    /// Whether it is only about sending a form, so a yes for the session does not cover paying or deleting.
+    pub fn only_submits(&self) -> bool {
+        matches!(self, Self::Form | Self::Enter)
+    }
 }
 
 /// The same for a click where only its place is known. `pressed` is what the page says is there.
-pub fn risky_click(pressed: &Value) -> Option<String> {
+pub fn risky_click(pressed: &Value) -> Option<Reason> {
     let field = |key: &str| pressed.get(key).and_then(Value::as_str).unwrap_or_default();
     if field("kind") == "frame" {
         tracing::debug!(target: SCOPE, category = "unread-frame", "click needs user word");
-        return Some(
-            "clicks in a part of the page from another site, which Draggy cannot read".to_owned(),
-        );
+        return Some(Reason::Frame);
     }
     matches!(field("kind"), "control" | "toggle")
         .then(|| risky_control(pressed))
         .flatten()
 }
 
+/// Whether the page describes the field or the button of a form that is only a search.
+pub fn is_search(focus: &Value) -> bool {
+    focus.get("search").and_then(Value::as_bool) == Some(true)
+}
+
 /// Why pressing what the page describes needs the user's word. An icon without a name is judged by what the page calls
 /// it, and one that says nothing at all is asked about.
-fn risky_control(pressed: &Value) -> Option<String> {
+fn risky_control(pressed: &Value) -> Option<Reason> {
     let field = |key: &str| pressed.get(key).and_then(Value::as_str).unwrap_or_default();
     let (name, hint) = (field("name"), field("hint"));
-    let named = risky_action(field("role"), name, field("inputType"));
+    // Sending a search asks for a page, so only what the button's name says counts.
+    let searches = is_search(pressed);
+    let input_type = if searches { "" } else { field("inputType") };
+    let named = risky_action(field("role"), name, input_type);
     if named.is_some() || !name.is_empty() || field("kind") != "control" {
         return named;
     }
@@ -213,16 +236,16 @@ fn risky_control(pressed: &Value) -> Option<String> {
     if field("role") == "link" || !hint.is_empty() {
         return risky_name(hint);
     }
+    if searches {
+        return None;
+    }
     tracing::debug!(target: SCOPE, category = "unnamed-control", "action needs user word");
-    Some("presses a button that has no name Draggy can read".to_owned())
+    Some(Reason::Unnamed)
 }
-
-/// What a press of Enter outside a known button or link is asked about with.
-pub const ENTER_WHY: &str = "presses Enter, which can submit a form or send a message";
 
 /// Why pressing Enter or Space needs the user's word, or None for an ordinary press. `focus` is what
 /// the page says has the focus. On a button or link the press is a click, so it follows the same rule.
-pub fn risky_press(key: Activation, focus: &Value) -> Option<String> {
+pub fn risky_press(key: Activation, focus: &Value) -> Option<Reason> {
     let field = |key: &str| focus.get(key).and_then(Value::as_str).unwrap_or_default();
     let kind = field("kind");
     match (key, kind) {
@@ -230,12 +253,16 @@ pub fn risky_press(key: Activation, focus: &Value) -> Option<String> {
         // Space types a character in a field and scrolls the page when nothing has the focus.
         (Activation::Space, "field" | "page") => None,
         (Activation::Enter, _) => {
+            let submits = risky_name(field("submits"));
+            if submits.is_none() && is_search(focus) {
+                return None;
+            }
             tracing::debug!(target: SCOPE, category = "form-submit", kind, "press needs user word");
-            Some(risky_name(field("submits")).unwrap_or_else(|| ENTER_WHY.to_owned()))
+            Some(submits.unwrap_or(Reason::Enter))
         }
         (Activation::Space, _) => {
             tracing::debug!(target: SCOPE, category = "unknown-focus", kind, "press needs user word");
-            Some("presses Space on something Draggy cannot identify".to_owned())
+            Some(Reason::Space)
         }
     }
 }
@@ -261,77 +288,6 @@ pub fn host_of(url: &str) -> String {
             String::new()
         }
     }
-}
-
-/// What the user let the agent do on which sites. A trusted site is saved; a session grant is not.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct Grants {
-    trusted: Vec<String>,
-    session: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Standing {
-    Trusted,
-    Session,
-    Unknown,
-}
-
-impl Grants {
-    pub fn new(trusted: Vec<String>) -> Self {
-        let mut grants = Self::default();
-        for origin in trusted {
-            push_unique(&mut grants.trusted, origin);
-        }
-        grants
-    }
-
-    pub fn standing(&self, origin: &str) -> Standing {
-        if self.trusted.iter().any(|o| o == origin) {
-            Standing::Trusted
-        } else if self.session.iter().any(|o| o == origin) {
-            Standing::Session
-        } else {
-            Standing::Unknown
-        }
-    }
-
-    pub fn allow_session(&mut self, origin: &str) {
-        push_unique(&mut self.session, origin.to_owned());
-        tracing::info!(target: SCOPE, host = %host_of(origin), "site allowed for session");
-    }
-
-    pub fn trust(&mut self, origin: &str) {
-        push_unique(&mut self.trusted, origin.to_owned());
-        self.session.retain(|o| o != origin);
-        tracing::info!(target: SCOPE, host = %host_of(origin), "site trusted");
-    }
-
-    pub fn revoke(&mut self, origin: &str) {
-        let was_trusted = self.trusted.iter().any(|o| o == origin);
-        self.trusted.retain(|o| o != origin);
-        self.session.retain(|o| o != origin);
-        tracing::info!(target: SCOPE, host = %host_of(origin), was_trusted, "site revoked");
-    }
-
-    pub fn list(&self) -> &[String] {
-        &self.trusted
-    }
-}
-
-fn push_unique(list: &mut Vec<String>, origin: String) {
-    if !list.contains(&origin) {
-        list.push(origin);
-    }
-}
-
-/// The saved trusted sites: a JSON array of origins. Anything else reads as none.
-pub fn parse_trusted(raw: Option<&str>) -> Vec<String> {
-    raw.and_then(|text| serde_json::from_str::<Vec<Value>>(text).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .collect()
 }
 
 /// At most `max` actions in any `window`.
@@ -405,18 +361,51 @@ mod tests {
     }
 
     #[test]
+    fn the_window_gets_a_kind_and_the_name_to_make_a_sentence_of() {
+        let sent = |reason: Option<Reason>| serde_json::to_value(reason.unwrap()).unwrap();
+        let long = format!("Buy {}", "ticket ".repeat(20));
+        assert_eq!(
+            sent(risky_action("button", "Buy ticket", "submit")),
+            json!({"kind": "risky", "name": "Buy ticket"})
+        );
+        assert_eq!(
+            sent(risky_action("button", &long, "submit"))["name"],
+            long[..40]
+        );
+        let pressed = |key: Activation, focus: Value| sent(risky_press(key, &focus));
+        for (reason, kind) in [
+            (sent(risky_action("button", "Go", "submit")), "form"),
+            (
+                pressed(Activation::Enter, json!({"kind": "field"})),
+                "enter",
+            ),
+            (sent(risky_click(&json!({"kind": "frame"}))), "frame"),
+            (
+                sent(risky_click(&json!({"kind": "control", "role": "button"}))),
+                "unnamed",
+            ),
+            (
+                pressed(Activation::Space, json!({"kind": "unknown"})),
+                "space",
+            ),
+        ] {
+            assert_eq!(reason, json!({"kind": kind}));
+        }
+    }
+
+    #[test]
     fn a_yes_to_sending_a_form_does_not_cover_paying() {
         let search = risky_action("button", "Search", "submit").unwrap();
         let pay = risky_action("button", "Pay now", "submit").unwrap();
-        assert!(only_submits(&search));
-        assert!(!only_submits(&pay));
+        assert!(search.only_submits());
+        assert!(!pay.only_submits());
 
         let enter = |submits: &str| {
             let focus = json!({"kind": "field", "submits": submits});
             risky_press(Activation::Enter, &focus).unwrap()
         };
-        assert!(only_submits(&enter("Search")));
-        assert!(only_submits(&enter("")));
+        assert!(enter("Search").only_submits());
+        assert!(enter("").only_submits());
         assert_eq!(enter("Pay now"), pay);
         assert!(
             risky_press(
@@ -425,6 +414,29 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn a_plain_search_is_not_asked_about() {
+        let enter = |focus: Value| risky_press(Activation::Enter, &focus);
+        assert!(enter(json!({"kind": "field", "search": true})).is_none());
+        assert!(enter(json!({"kind": "field", "search": true, "submits": "Go"})).is_none());
+        assert!(enter(json!({"kind": "field", "submits": "Go"})).is_some());
+        assert!(
+            enter(json!({"kind": "field", "search": true, "submits": "Pay now"})).is_some(),
+            "what the button says still counts"
+        );
+
+        let click = |name: &str, hint: &str, search: bool| {
+            risky_click(
+                &json!({"kind": "control", "role": "button", "inputType": "submit", "name": name, "hint": hint, "search": search}),
+            )
+        };
+        assert!(click("Search", "", true).is_none());
+        assert!(click("", "", true).is_none());
+        assert!(click("Search", "", false).is_some());
+        assert!(click("Delete", "", true).is_some());
+        assert!(click("", "trash icon", true).is_some());
     }
 
     #[test]
@@ -709,24 +721,38 @@ mod tests {
     }
 
     #[test]
+    fn an_ordinary_visit_is_not_asked_about_but_paying_after_it_is() {
+        for (role, name) in [
+            ("button", "Search"),
+            ("checkbox", "In stock"),
+            ("option", "Price: low to high"),
+            ("button", "Apply filters"),
+            ("link", "2"),
+            ("link", "Next page"),
+            ("button", "Load more"),
+            ("button", "Accept all"),
+            ("button", "Reject all"),
+            ("button", "Tout refuser"),
+            ("button", "Alle akzeptieren"),
+            ("button", "Aceptar todo"),
+            ("link", "Log in"),
+            ("button", "Sign in"),
+            ("button", "Continue"),
+            ("button", "Add to cart"),
+        ] {
+            assert!(risky_action(role, name, "").is_none(), "{name}");
+        }
+        for name in ["Pay now", "Delete my reviews", "Send message"] {
+            assert!(risky_action("button", name, "").is_some(), "{name}");
+        }
+    }
+
+    #[test]
     fn rate_limit_stops_at_the_budget() {
         let limit = RateLimit::new(2, Duration::from_secs(60));
         assert!(limit.take());
         assert!(limit.take());
         assert!(!limit.take());
-    }
-
-    #[test]
-    fn a_new_site_is_unknown_until_granted() {
-        let mut grants = Grants::new(vec!["https://a.test".to_owned()]);
-        assert_eq!(grants.standing("https://a.test"), Standing::Trusted);
-        assert_eq!(grants.standing("https://b.test"), Standing::Unknown);
-        grants.allow_session("https://b.test");
-        assert_eq!(grants.standing("https://b.test"), Standing::Session);
-        grants.trust("https://b.test");
-        assert_eq!(grants.list(), ["https://a.test", "https://b.test"]);
-        grants.revoke("https://a.test");
-        assert_eq!(grants.standing("https://a.test"), Standing::Unknown);
     }
 
     #[test]
@@ -737,15 +763,5 @@ mod tests {
         );
         assert_eq!(origin_of("about:blank"), None);
         assert_eq!(host_of("https://a.test/x?q=1"), "a.test");
-    }
-
-    #[test]
-    fn saved_sites_must_be_a_list_of_strings() {
-        assert_eq!(
-            parse_trusted(Some(r#"["https://a.test", 3]"#)),
-            ["https://a.test"]
-        );
-        assert!(parse_trusted(Some("not json")).is_empty());
-        assert!(parse_trusted(None).is_empty());
     }
 }

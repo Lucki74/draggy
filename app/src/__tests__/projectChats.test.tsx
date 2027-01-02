@@ -106,6 +106,24 @@ describe("chats of a project other than the one on screen", () => {
     });
   });
 
+  it("stays in the open project when an import into another one ends", async () => {
+    stored = [betaChat];
+    await openOn("alpha");
+    let end = (_: unknown) => {};
+    const importSession = vi.fn(() => new Promise((resolve) => (end = resolve)));
+    Object.assign(window.draggy!, { importSession });
+    fireEvent.click(screen.getByRole("button", { name: en.importSession }));
+    expect(importSession).toHaveBeenCalledWith({ workspaceId: "alpha" });
+    await act(async () => sidebarRow("Beta notes")!.click());
+    await act(async () => end({ imported: true, chat: { ...betaChat, id: "alpha-1", workspaceId: "alpha", title: "Imported" } }));
+    await vi.waitFor(() => expect(sidebarRow("Imported")).toBeTruthy());
+
+    expect(await screen.findByText("hello from beta")).toBeTruthy();
+    await send("for beta");
+    await vi.waitFor(() => expect(runAgentTurn).toHaveBeenCalled());
+    expect(vi.mocked(runAgentTurn).mock.calls[0][0].chatId).toBe("beta-1");
+  });
+
   it("keeps a project the database would not remove, with its chats, and says why", async () => {
     stored = [betaChat];
     await openOn("beta");

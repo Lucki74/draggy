@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -191,7 +191,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -364,7 +364,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -524,7 +524,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -774,7 +774,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -799,7 +800,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -843,7 +845,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1076,7 +1078,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -1138,7 +1141,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1376,7 +1379,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "grant",
@@ -1443,7 +1447,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1593,7 +1597,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "outOfContext",
@@ -1628,7 +1633,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1808,7 +1813,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -1992,7 +1997,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2163,7 +2168,8 @@
             "type": "approval",
             "tool": "write_file",
             "target": "notes.txt",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "content: hello"
           },
           {
             "type": "tool",
@@ -2206,7 +2212,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2392,7 +2398,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2578,7 +2584,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2764,7 +2770,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -2935,7 +2941,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -2983,7 +2990,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -3144,7 +3151,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "outOfContext",
@@ -3179,7 +3187,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -3435,7 +3443,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -3688,7 +3696,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -3945,7 +3953,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -4153,7 +4161,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -4322,6 +4330,1626 @@
             "type": "metrics",
             "promptTokens": 120,
             "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "the question about a write carries the change until it is answered",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Write notes.txt."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": false
+        },
+        "environment": {
+          "hasFolder": false,
+          "chatFolder": true
+        },
+        "tools": [
+          {
+            "name": "write_file",
+            "description": "Write a file.",
+            "usage": "{\"path\": \"...\", \"content\": \"...\"} -> writes it",
+            "parameters": {
+              "path": {
+                "type": "string",
+                "description": "Path."
+              },
+              "content": {
+                "type": "string",
+                "description": "Text."
+              }
+            },
+            "required": [
+              "path",
+              "content"
+            ],
+            "annotations": {
+              "readOnly": false,
+              "destructive": false,
+              "idempotent": true,
+              "openWorld": false,
+              "sandboxed": false,
+              "executes": false
+            },
+            "outputs": [
+              "TOOL RESULT (write_file): Created notes.txt."
+            ],
+            "fileChange": {
+              "workspaceId": "w1",
+              "text": "hello"
+            }
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "write_file",
+                "arguments": {
+                  "path": "notes.txt",
+                  "content": "hello"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "write_file"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Write notes.txt.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "write_file",
+                    "arguments": {
+                      "path": "notes.txt",
+                      "content": "hello"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (write_file): Created notes.txt.",
+                "toolCallId": "call_0",
+                "toolName": "write_file"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "write_file": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "write_file",
+                "target": "notes.txt",
+                "reason": "This changes something outside Draggy, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "write_file",
+              "args": {
+                "path": "notes.txt",
+                "content": "hello"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "write_file",
+              "target": "notes.txt",
+              "reason": "This changes something outside Draggy, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "write_file",
+            "target": "notes.txt",
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "change": {
+              "workspaceId": "w1",
+              "text": "hello"
+            }
+          },
+          {
+            "type": "tool",
+            "name": "write_file",
+            "args": {
+              "path": "notes.txt",
+              "content": "hello"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "the question about a post names the place it goes to",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (pr_create): Opened #40."
+            ],
+            "destination": "github.com/up/lib"
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Opened #40.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "pr_create",
+                "target": "github.com/up/lib",
+                "reason": "This can lose work, so the user is asked first."
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "pr_create",
+              "args": {
+                "title": "Fix the login"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "pr_create",
+              "target": "github.com/up/lib",
+              "reason": "This can lose work, so the user is asked first."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "pr_create",
+            "target": "github.com/up/lib",
+            "reason": "This can lose work, so the user is asked first.",
+            "given": "title: Fix the login"
+          },
+          {
+            "type": "tool",
+            "name": "pr_create",
+            "args": {
+              "title": "Fix the login"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a post to a place that cannot be found out is not asked about",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [],
+            "noDestination": "TOOL ERROR (pr_create): GitHub refused the token."
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL ERROR (pr_create): GitHub refused the token.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 1
+          },
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "auto mode asks before a post to somebody else's repository",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (pr_create): Opened #40."
+            ],
+            "destination": "github.com/up/lib",
+            "others": true
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Opened #40.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "pr_create",
+                "target": "github.com/up/lib",
+                "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+                "allows": []
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "pr_create",
+              "args": {
+                "title": "Fix the login"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "pr_create",
+              "target": "github.com/up/lib",
+              "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "pr_create",
+            "target": "github.com/up/lib",
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
+          },
+          {
+            "type": "tool",
+            "name": "pr_create",
+            "args": {
+              "title": "Fix the login"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "auto mode posts to the project's own repository without asking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (pr_create): Opened #40."
+            ],
+            "destination": "github.com/me/app"
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Opened #40.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 1
+          },
+          "steps": [],
+          "toolRuns": [
+            {
+              "name": "pr_create",
+              "args": {
+                "title": "Fix the login"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "tool",
+            "name": "pr_create",
+            "args": {
+              "title": "Fix the login"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "a post to somebody else's repository with nobody to ask is refused in auto mode",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (pr_create): Opened #40."
+            ],
+            "destination": "github.com/up/lib",
+            "others": true
+          }
+        ],
+        "permission": {
+          "mode": "auto",
+          "grants": [],
+          "rules": [],
+          "canAsk": false
+        },
+        "approvals": [],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Not allowed. This needs the user's yes, and nobody is here to give it. Carry on without it, and say in your reply what was left out.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 1
+          },
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "an allow rule does not cover a post to somebody else's repository",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (pr_create): Opened #40."
+            ],
+            "destination": "github.com/up/lib",
+            "others": true
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": [
+            {
+              "id": "r1",
+              "effect": "allow",
+              "kind": "tool",
+              "value": "pr_create"
+            }
+          ]
+        },
+        "approvals": [
+          "once"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Opened #40.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nDone.",
+          "textContent": "Done.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 1
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "once",
+              "approval": {
+                "tool": "pr_create",
+                "target": "github.com/up/lib",
+                "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+                "allows": []
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "pr_create",
+              "args": {
+                "title": "Fix the login"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "pr_create",
+              "target": "github.com/up/lib",
+              "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "pr_create",
+            "target": "github.com/up/lib",
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
+          },
+          {
+            "type": "tool",
+            "name": "pr_create",
+            "args": {
+              "title": "Fix the login"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "always on a post to somebody else's repository is asked again",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "Open a pull request."
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "probed": true
+        },
+        "tools": [
+          {
+            "name": "pr_create",
+            "description": "Open a pull request.",
+            "usage": "{\"title\": \"...\"} -> its address",
+            "parameters": {
+              "title": {
+                "type": "string",
+                "description": "The title."
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "annotations": {
+              "destructive": true,
+              "openWorld": true,
+              "outsideSandbox": true
+            },
+            "outputs": [
+              "TOOL RESULT (pr_create): Opened #40.",
+              "TOOL RESULT (pr_create): Opened #40."
+            ],
+            "destination": "github.com/up/lib",
+            "others": true
+          }
+        ],
+        "permission": {
+          "mode": "ask",
+          "grants": [],
+          "rules": []
+        },
+        "approvals": [
+          "workspace",
+          "no"
+        ],
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "call_0",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "toolCalls": [
+              {
+                "id": "call_1",
+                "name": "pr_create",
+                "arguments": {
+                  "title": "Fix the login"
+                }
+              }
+            ]
+          },
+          {
+            "content": [
+              "Done."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Opened #40.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "pr_create"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "Open a pull request.\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_0",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): Opened #40.",
+                "toolCallId": "call_0",
+                "toolName": "pr_create"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "call_1",
+                    "name": "pr_create",
+                    "arguments": {
+                      "title": "Fix the login"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (pr_create): The user declined this. Do not try it again; ask them what to do instead, or carry on without it.",
+                "toolCallId": "call_1",
+                "toolName": "pr_create"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\n\nDone.",
+          "textContent": "Done.",
+          "loops": 3,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "pr_create": 2
+          },
+          "steps": [
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "workspace",
+              "approval": {
+                "tool": "pr_create",
+                "target": "github.com/up/lib",
+                "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+                "allows": []
+              }
+            },
+            {
+              "type": "approval",
+              "content": "approvalNeeded",
+              "isComplete": true,
+              "answer": "no",
+              "approval": {
+                "tool": "pr_create",
+                "target": "github.com/up/lib",
+                "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+                "allows": []
+              }
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "pr_create",
+              "args": {
+                "title": "Fix the login"
+              }
+            }
+          ],
+          "approvals": [
+            {
+              "tool": "pr_create",
+              "target": "github.com/up/lib",
+              "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            },
+            {
+              "tool": "pr_create",
+              "target": "github.com/up/lib",
+              "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            }
+          ],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": []
+          },
+          {
+            "type": "approval",
+            "tool": "pr_create",
+            "target": "github.com/up/lib",
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
+          },
+          {
+            "type": "tool",
+            "name": "pr_create",
+            "args": {
+              "title": "Fix the login"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "approval"
+            ]
+          },
+          {
+            "type": "approval",
+            "tool": "pr_create",
+            "target": "github.com/up/lib",
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Done.",
+            "stepTypes": [
+              "approval",
+              "approval"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 120
           }
         ]
       }

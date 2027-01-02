@@ -104,6 +104,25 @@ describe("a draft belongs to its chat", () => {
     expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
   });
 
+  it("so words typed while a new chat's first message goes out stay in the box, and only there", () => {
+    const chat = chatWith([]);
+    const screen = open(chat);
+    act(() => screen.result.current.setInput("and one more thing"));
+    screen.rerender({ chat: { ...chat, messages: [{ id: "m", role: "user", content: "Hi" } as Message] } });
+    expect(screen.result.current.input).toBe("and one more thing");
+    screen.rerender({ chat: chatWith([]) });
+    expect(screen.result.current.input).toBe("");
+  });
+
+  it("so a new chat's draft does not follow into another chat", () => {
+    const screen = open(chatWith([]));
+    act(() => screen.result.current.setInput("for later"));
+    screen.rerender({ chat: chatWith() });
+    expect(screen.result.current.input).toBe("");
+    screen.rerender({ chat: chatWith([]) });
+    expect(screen.result.current.input).toBe("for later");
+  });
+
   it("and keeps text the storage has no room for", () => {
     const [first, second] = [chatWith(), chatWith()];
     const screen = open(first);
@@ -222,6 +241,21 @@ describe("a result that takes a while goes to the chat it was started in", () =>
     act(() => screen.result.current.setInput("Another topic"));
     await act(() => screen.result.current.handleMicClick());
     expect(screen.result.current.input).toBe("Another topic");
+    screen.rerender({ chat: first });
+    expect(screen.result.current.input).toBe("Sort by date and the totals");
+  });
+
+  it("with dictated words when the microphone was unplugged in another chat", async () => {
+    const [first, second] = [chatWith(), chatWith()];
+    speech.startRecording.mockResolvedValue({ analyser: null, stop: async () => new Blob(), cancel: nothing });
+    speech.transcribe.mockResolvedValue("and the totals");
+    const screen = open(first);
+    act(() => screen.result.current.setInput("Sort by date"));
+    await act(() => screen.result.current.handleMicClick());
+    screen.rerender({ chat: second });
+    const unplug = speech.startRecording.mock.lastCall![0] as () => void;
+    await act(async () => unplug());
+    expect(screen.result.current.input).toBe("");
     screen.rerender({ chat: first });
     expect(screen.result.current.input).toBe("Sort by date and the totals");
   });

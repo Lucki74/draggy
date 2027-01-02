@@ -70,7 +70,7 @@ describe("describing an MCP tool to the registry", () => {
     expect(spec.parameters.draft.type).toBe("boolean");
   });
 
-  it("describes a type the registry has no word for as JSON", () => {
+  it("keeps a list a list", () => {
     const spec = describeMcpTool(
       "x",
       tool({
@@ -82,8 +82,7 @@ describe("describing an MCP tool to the registry", () => {
       call,
     );
 
-    expect(spec.parameters.labels.type).toBe("string");
-    expect(spec.parameters.labels.description).toContain("JSON");
+    expect(spec.parameters.labels).toEqual({ type: "array", items: {}, description: "Labels." });
   });
 
   it("lists the values of an enum, which a bare type would lose", () => {
@@ -100,7 +99,7 @@ describe("describing an MCP tool to the registry", () => {
       call,
     );
 
-    expect(spec.parameters.state.description).toContain("open, closed");
+    expect(spec.parameters.state.enum).toEqual(["open", "closed"]);
   });
 
   it("keeps the required list", () => {
@@ -332,6 +331,12 @@ describe("keeping the registry in step with the running servers", () => {
 
     expect(result).toContain("missing required argument");
   });
+
+  it("leaves it to the server whether an argument may be empty", async () => {
+    syncMcpTools([server()], call);
+    await runTool("github__create_issue", { repo: "a/b", title: "" }, context(), ENVIRONMENT);
+    expect(call).toHaveBeenLastCalledWith("github", "create_issue", { repo: "a/b", title: "" }, undefined);
+  });
 });
 
 describe("the risk hints a server sends with its tools", () => {
@@ -375,5 +380,16 @@ describe("the risk hints a server sends with its tools", () => {
 
     expect(spec.annotations?.idempotent).toBe(true);
     expect(spec.annotations?.openWorld).toBe(false);
+  });
+});
+
+describe("a call that failed", () => {
+  it("tells the reader why on its step, cut to a few lines, and the model in full", async () => {
+    const error = "The github server's answer is larger than 32 MB. " + "x".repeat(400);
+    const patchStep = vi.fn();
+    const spec = describeMcpTool("github", tool(), async () => ({ success: false, error }));
+    const text = await spec.run({ repo: "a", title: "b" }, { ...context(), patchStep });
+    expect(patchStep.mock.calls.at(-1)?.[1]).toMatchObject({ type: "error", reason: error.slice(0, 300) });
+    expect(text).toContain(error);
   });
 });

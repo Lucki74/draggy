@@ -1,6 +1,6 @@
 {
   "area": "providers",
-  "description": "claude/process.cjs workFolder(), sessionArgs() and the constants (fn workFolder, sessionArgs, constants).",
+  "description": "claude/process.cjs workFolder(), sessionArgs(), initializeParams() and the constants (fn workFolder, sessionArgs, initializeParams, constants).",
   "cases": [
     {
       "name": "linux work folder holds no user name",
@@ -36,18 +36,15 @@
       "expected": "C:\\ProgramData\\Draggy\\claude-a"
     },
     {
-      "name": "a new session with model, effort and prompt",
+      "name": "a new session with model and effort",
       "input": {
         "fn": "sessionArgs",
         "model": "claude-opus-5",
         "effort": "high",
         "thinking": true,
-        "systemPrompt": "P",
         "sessionId": "s1"
       },
       "expected": [
-        "--system-prompt",
-        "P",
         "--model",
         "claude-opus-5",
         "--effort",
@@ -59,15 +56,13 @@
       ]
     },
     {
-      "name": "thinking off and no prompt",
+      "name": "thinking off",
       "input": {
         "fn": "sessionArgs",
         "thinking": false,
         "sessionId": "s2"
       },
       "expected": [
-        "--system-prompt",
-        "",
         "--thinking",
         "disabled",
         "--session-id",
@@ -80,12 +75,9 @@
         "fn": "sessionArgs",
         "thinking": true,
         "sessionId": "s3",
-        "resume": true,
-        "systemPrompt": ""
+        "resume": true
       },
       "expected": [
-        "--system-prompt",
-        "",
         "--thinking",
         "adaptive",
         "--resume",
@@ -99,12 +91,9 @@
         "thinking": true,
         "sessionId": "s4",
         "forkFrom": "s3",
-        "at": "uuid-9",
-        "systemPrompt": ""
+        "at": "uuid-9"
       },
       "expected": [
-        "--system-prompt",
-        "",
         "--thinking",
         "adaptive",
         "--resume",
@@ -114,6 +103,67 @@
         "--session-id",
         "s4"
       ]
+    },
+    {
+      "name": "a chat's prompt travels in the first request, new at every start",
+      "input": {
+        "fn": "initializeParams",
+        "systemPrompt": "P"
+      },
+      "expected": {
+        "sdkMcpServers": [
+          "draggy"
+        ],
+        "sdkMcpServerConfigs": {
+          "draggy": {
+            "timeout": 86400000
+          }
+        },
+        "title": "Draggy",
+        "systemPrompt": [
+          "P"
+        ],
+        "systemPromptSnapshot": false
+      }
+    },
+    {
+      "name": "a chat without a prompt says so, or Claude Code would use its own",
+      "input": {
+        "fn": "initializeParams",
+        "systemPrompt": ""
+      },
+      "expected": {
+        "sdkMcpServers": [
+          "draggy"
+        ],
+        "sdkMcpServerConfigs": {
+          "draggy": {
+            "timeout": 86400000
+          }
+        },
+        "title": "Draggy",
+        "systemPrompt": [
+          ""
+        ],
+        "systemPromptSnapshot": false
+      }
+    },
+    {
+      "name": "a sign-in or a listing names no prompt",
+      "input": {
+        "fn": "initializeParams"
+      },
+      "expected": {
+        "sdkMcpServers": [
+          "draggy"
+        ],
+        "sdkMcpServerConfigs": {
+          "draggy": {
+            "timeout": 86400000
+          }
+        },
+        "title": "Draggy"
+      }
     },
     {
       "name": "the start flags",

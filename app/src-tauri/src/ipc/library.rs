@@ -1,7 +1,7 @@
 //! Handlers for the library channels: a folder index in library.db, searched by keyword and vector and fused by rank.
 
 mod chunk;
-mod scan;
+pub(super) mod scan;
 mod stack;
 mod store;
 
@@ -25,12 +25,14 @@ use crate::AppState;
 use crate::engines::embed_server;
 use crate::engines::{Engines, host_platform};
 use chunk::{CANDIDATE_DEPTH, Chunk, fuse, normalise, rank_chunks};
-use scan::FileInfo;
+use scan::{FileInfo, Walked};
 pub(super) use store::DEFAULT_EMBED_MODEL;
 use store::{DEFAULT_WORKSPACE, FileRow, Hit, MAX_INDEXED_CHUNKS, Store};
 
 const EMBED_BATCH: usize = 16;
 const NOT_AVAILABLE: &str = "embedding model not available";
+const FOLDER_GONE: &str = "That folder no longer exists.";
+const FOLDER_NOT_READ: &str = "That folder can't be read, or its drive isn't connected. What was already indexed from it is kept.";
 
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -316,8 +318,7 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": NOT_AVAILABLE }));
     }
 
-    let meta_model = model.clone();
-    if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
+    if let Err(error) = keep_model(&dir, &model, false).await {
         return Ok(failure(error));
     }
     if let Some(store) = &stack.external
@@ -325,10 +326,16 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     {
         return Ok(failure(error));
     }
-    let outcome = match index_folder(&app, &dir, &stack, &source, &workspace).await {
+    let root = std::path::absolute(&source).unwrap_or_else(|_| PathBuf::from(&source));
+    let outcome = match index_new(&app, &dir, &stack, root, workspace).await {
         Ok(value) => value,
         Err(error) => return Ok(failure(error)),
     };
+    if outcome["success"] == json!(true)
+        && let Err(error) = keep_model(&dir, &model, true).await
+    {
+        return Ok(failure(error));
+    }
     // Folders another model indexed would drop out of the search by meaning, so they follow this one.
     let key = stack.key();
     if outcome["success"] == json!(true)
@@ -347,6 +354,18 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(outcome)
 }
 
+/// Names the model that searches embed with. A run that did not work leaves the one that indexed the rest.
+async fn keep_model(dir: &Path, model: &str, worked: bool) -> Result<(), String> {
+    let model = model.to_owned();
+    db(dir, move |s| {
+        if worked || s.meta("embed_model")?.is_none() {
+            s.set_meta("embed_model", &model)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// An external collection takes vectors of one size, so it starts over before a new model's first file goes in.
 async fn make_room(dir: &Path, store: &VectorStore, key: &str) -> Result<(), String> {
     let model = key.to_owned();
@@ -361,28 +380,47 @@ enum Failure {
     Other,
 }
 
-/// Walks the folder and indexes what changed. Stops early only when embedding keeps failing.
+async fn is_there(folder: &Path) -> Result<bool, String> {
+    let folder = folder.to_path_buf();
+    blocking(move || folder.exists()).await.map_err(text)
+}
+
+/// Adds the folder to the workspace when it is not there yet, and indexes it.
+async fn index_new(
+    app: &AppHandle,
+    dir: &Path,
+    stack: &stack::Stack,
+    root: PathBuf,
+    workspace: String,
+) -> Result<Value, String> {
+    if !is_there(&root).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_GONE }));
+    }
+    let key = root.to_string_lossy().into_owned();
+    let source_id = db(dir, move |s| s.ensure_source(&key, &workspace)).await?;
+    index_folder(app, dir, stack, root, source_id).await
+}
+
+/// Walks a source's folder and indexes what changed. Stops early only when embedding keeps failing.
 async fn index_folder(
     app: &AppHandle,
     dir: &Path,
     stack: &stack::Stack,
-    source: &str,
-    workspace: &str,
+    root: PathBuf,
+    source_id: i64,
 ) -> Result<Value, String> {
     let model = stack.key();
-    let root = std::path::absolute(source).unwrap_or_else(|_| PathBuf::from(source));
-    let folder = root.clone();
-    if !blocking(move || folder.exists()).await.map_err(text)? {
-        return Ok(json!({ "success": false, "error": "That folder no longer exists." }));
+    if !is_there(&root).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_GONE }));
     }
-
-    let key = root.to_string_lossy().into_owned();
-    let workspace_owned = workspace.to_owned();
-    let source_id = db(dir, move |s| s.ensure_source(&key, &workspace_owned)).await?;
     let walk_root = root.clone();
-    let files: Vec<FileInfo> = blocking(move || scan::walk(&walk_root))
+    let walked = blocking(move || scan::walk(&walk_root))
         .await
         .map_err(text)?;
+    if !forget_gone_files(dir, stack.external.as_ref(), source_id, &root, &walked).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_NOT_READ }));
+    }
+    let files = walked.files;
     let total = files.len();
     let outcome = index_files(
         dir,
@@ -405,8 +443,39 @@ async fn index_folder(
     Ok(outcome)
 }
 
+/// Drops the rows of files that are gone from disk. False, and nothing dropped, when the folder can't be read or is
+/// as empty as the place of a drive that is not connected.
+async fn forget_gone_files(
+    dir: &Path,
+    external: Option<&VectorStore>,
+    source_id: i64,
+    root: &Path,
+    walked: &Walked,
+) -> Result<bool, String> {
+    let existing = db(dir, move |s| s.existing_files(source_id)).await?;
+    if walked.unread.iter().any(|unread| unread == root) || (walked.bare && !existing.is_empty()) {
+        return Ok(false);
+    }
+    // Compared as the text the rows hold, which a name that is not UTF-8 does not survive unchanged.
+    let stored = |path: &Path| PathBuf::from(path.to_string_lossy().into_owned());
+    let on_disk: HashSet<PathBuf> = walked.files.iter().map(|file| stored(&file.path)).collect();
+    let unread: Vec<PathBuf> = walked.unread.iter().map(|path| stored(path)).collect();
+    for (path, row) in &existing {
+        let path = Path::new(path);
+        if on_disk.contains(path) || unread.iter().any(|unread| path.starts_with(unread)) {
+            continue;
+        }
+        let id = row.id;
+        if let Some(store) = external {
+            store.delete_file(id).await?;
+        }
+        db(dir, move |s| s.drop_file(id)).await?;
+    }
+    Ok(true)
+}
+
 /// Indexes a source's files: unchanged ones keep their rows, and once the library holds `ceiling` passages no new
-/// ones are embedded. Only files gone from disk lose their rows. Stops early only when embedding keeps failing.
+/// ones are embedded. Stops early when embedding keeps failing, or when the source was removed meanwhile.
 #[allow(clippy::too_many_arguments)]
 async fn index_files<E: Embedder>(
     dir: &Path,
@@ -420,21 +489,6 @@ async fn index_files<E: Embedder>(
 ) -> Result<Value, String> {
     let mut existing: HashMap<String, FileRow> =
         db(dir, move |s| s.existing_files(source_id)).await?;
-    let on_disk: HashSet<String> = files
-        .iter()
-        .map(|file| file.path.to_string_lossy().into_owned())
-        .collect();
-    let gone: Vec<i64> = existing
-        .iter()
-        .filter(|(path, _)| !on_disk.contains(*path))
-        .map(|(_, row)| row.id)
-        .collect();
-    for id in gone {
-        if let Some(store) = external {
-            store.delete_file(id).await?;
-        }
-        db(dir, move |s| s.drop_file(id)).await?;
-    }
 
     let (mut indexed, mut skipped, mut failed, mut chunks) = (0_u64, 0_u64, 0_u64, 0_i64);
     let mut full = false;
@@ -443,11 +497,18 @@ async fn index_files<E: Embedder>(
         let previous = existing.remove(&*file.path.to_string_lossy());
         // A file's own rows are replaced, so they do not count against the ceiling it is checked against.
         let own = previous.as_ref().map_or(0, |row| row.chunks);
-        if !unchanged(previous.as_ref(), file, model)
-            && db(dir, |s| s.total_chunks()).await? - own >= ceiling
-        {
-            full = true;
-            continue;
+        if !unchanged(previous.as_ref(), file, model) {
+            let (kept, stored) = db(dir, move |s| {
+                Ok((s.has_source(source_id)?, s.total_chunks()?))
+            })
+            .await?;
+            if !kept {
+                break;
+            }
+            if stored - own >= ceiling {
+                full = true;
+                continue;
+            }
         }
         match index_file(dir, embedder, external, source_id, file, model, previous).await {
             Ok((true, count)) => {
@@ -555,13 +616,21 @@ async fn index_file<E: Embedder>(
     let (mtime, size) = (file.mtime, file.size as i64);
     let model = model.to_owned();
     let pushed = external.map(|_| vectors.clone());
-    let (file_id, ids) = db(dir, move |s| {
-        s.write_file(
+    let written = db(dir, move |s| {
+        // Deleted while it was read: its text must not come back.
+        if !Path::new(&path_text).exists() {
+            return Ok(None);
+        }
+        let rows = s.write_file(
             source_id, &path_text, mtime, size, &passages, &vectors, &model, old_id,
-        )
+        )?;
+        Ok(Some(rows))
     })
     .await
     .map_err(|_| Failure::Other)?;
+    let Some((file_id, ids)) = written else {
+        return Err(Failure::Other);
+    };
     if let (Some(store), Some(vectors)) = (external, pushed)
         && let Err(error) =
             stack::push_file(store, old_id, file_id, source_id, &ids, &vectors).await
@@ -666,11 +735,7 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         let keyword = s.keyword_candidates(&query, &allowed, CANDIDATE_DEPTH);
         let fused = fuse(&vector_hits, &keyword, wanted * 3);
         let hits = s.hydrate(&fused)?;
-        Ok(hits
-            .into_iter()
-            .filter(|hit| allowed.contains(&hit.source_id))
-            .take(wanted)
-            .collect::<Vec<Hit>>())
+        Ok(shown(hits, &allowed, wanted))
     })
     .await;
     Ok(match hits {
@@ -683,6 +748,16 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     })
 }
 
+/// The hits to show. A file in two folders of one project, one inside the other, is shown once.
+fn shown(hits: Vec<Hit>, allowed: &[i64], wanted: usize) -> Vec<Hit> {
+    let mut seen = HashSet::new();
+    hits.into_iter()
+        .filter(|hit| allowed.contains(&hit.source_id))
+        .filter(|hit| seen.insert((hit.path.clone(), hit.text.clone())))
+        .take(wanted)
+        .collect()
+}
+
 async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = args
         .first()
@@ -690,11 +765,18 @@ async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(id) = id else {
         return Ok(json!({ "success": true }));
     };
-    let dir = data_dir(&app);
-    if let Ok(stack) = stack::load(&app, &dir, String::new()).await
+    Ok(match remove_source(&app, &data_dir(&app), id).await {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => failure(error),
+    })
+}
+
+/// Removes a folder's passages here and in the external vector store.
+async fn remove_source(app: &AppHandle, dir: &Path, id: i64) -> Result<(), String> {
+    if let Ok(stack) = stack::load(app, dir, String::new()).await
         && let Some(store) = &stack.external
     {
-        let files = db(&dir, move |s| s.existing_files(id))
+        let files = db(dir, move |s| s.existing_files(id))
             .await
             .unwrap_or_default();
         for row in files.values() {
@@ -708,10 +790,107 @@ async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             }
         }
     }
-    Ok(match db(&dir, move |s| s.remove_source(id)).await {
-        Ok(()) => json!({ "success": true }),
-        Err(error) => failure(error),
+    db(dir, move |s| s.remove_source(id)).await
+}
+
+/// Removes the folders of a project that was just deleted, which no project can list or search any more.
+/// False when some of them stay.
+pub(super) async fn drop_project(app: &AppHandle, project: String) -> bool {
+    let dir = data_dir(app);
+    !dir.join("library.db").exists()
+        || drop_sources(app, &dir, move |s| s.sources_of_project(&project)).await
+}
+
+/// Removes at a start what deleted projects left over, unless the chat database may have lost projects to damage.
+pub(super) async fn drop_left_over(app: &AppHandle) {
+    let Some(storage) = app.state::<AppState>().storage.handle() else {
+        return;
+    };
+    let dir = data_dir(app);
+    if !dir.join("library.db").exists() {
+        return;
+    }
+    let beside = dir.clone();
+    let listed = blocking(move || {
+        if was_damaged(&beside) {
+            return Ok(Vec::new());
+        }
+        storage.list_workspaces()
     })
+    .await;
+    let projects = match listed.map_err(text).and_then(|listed| listed.map_err(text)) {
+        Ok(projects) => projects,
+        Err(error) => return warn_of_left_over(app, &error),
+    };
+    let kept: Vec<String> = projects.into_iter().map(|project| project.id).collect();
+    drop_sources(app, &dir, move |s| s.sources_without_project(&kept)).await;
+}
+
+/// Whether a damaged chat database was ever set aside in this folder. The app keeps those files.
+fn was_damaged(folder: &Path) -> bool {
+    std::fs::read_dir(folder).map_or(true, |entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("draggy.db.corrupt-")
+        })
+    })
+}
+
+async fn drop_sources(
+    app: &AppHandle,
+    dir: &Path,
+    find: impl FnOnce(&mut Store) -> rusqlite::Result<Vec<i64>> + Send + 'static,
+) -> bool {
+    let dropped: Result<(), String> = async {
+        for id in db(dir, find).await? {
+            remove_source(app, dir, id).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = &dropped {
+        warn_of_left_over(app, error);
+    }
+    dropped.is_ok()
+}
+
+fn warn_of_left_over(app: &AppHandle, reason: &str) {
+    app.state::<AppState>().diag.warn(
+        "library",
+        "folders of a deleted project stay until the next start",
+        Some(json!({ "reason": reason })),
+    );
+}
+
+/// The names of a workspace's files the search can look through.
+pub(super) async fn indexed_names(app: &AppHandle, workspace: &str) -> HashSet<String> {
+    let workspace = workspace.to_owned();
+    db(&data_dir(app), move |s| s.indexed_names(&workspace))
+        .await
+        .unwrap_or_default()
+}
+
+/// Forgets one file of a workspace, so no search finds what is no longer kept.
+pub(super) async fn forget(app: &AppHandle, workspace: &str, name: &str) -> Result<(), String> {
+    let dir = data_dir(app);
+    let (workspace, name) = (workspace.to_owned(), name.to_owned());
+    let forgotten = db(&dir, move |s| s.forget(&workspace, &name)).await?;
+    // Passages are read from the local index, so nothing finds what an external store out of reach still holds.
+    if let Ok(stack) = stack::load(app, &dir, String::new()).await
+        && let Some(store) = &stack.external
+    {
+        for file in forgotten {
+            if let Err(error) = store.delete_file(file).await {
+                app.state::<AppState>().diag.warn(
+                    "library",
+                    "vector store kept a project's file",
+                    Some(json!({ "reason": error })),
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

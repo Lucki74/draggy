@@ -1,17 +1,19 @@
 import { useEffect, useRef } from "react";
 import { commandsOnTheMac } from "../app/modes";
+import { useSmartState } from "../app/riskModel";
 import { useSandbox } from "../app/sandbox";
 import { swallowed } from "../logger";
 import { createRemoteHost, type HostDeps } from "./host";
 
 /** Connects paired devices to this window. Nothing is answered until the chats and projects have loaded. */
-export function useRemoteHost(input: Omit<HostDeps, "commandsOutside"> & { ready: boolean }) {
+export function useRemoteHost(input: Omit<HostDeps, "commandsOutside" | "smart"> & { ready: boolean }) {
   const commandsOutside = commandsOnTheMac(useSandbox().status);
-  const latest = useRef<HostDeps>({ ...input, commandsOutside });
+  const smart = useSmartState();
+  const latest = useRef<HostDeps>({ ...input, commandsOutside, smart });
   const host = useRef<ReturnType<typeof createRemoteHost> | null>(null);
 
   useEffect(() => {
-    latest.current = { ...input, commandsOutside };
+    latest.current = { ...input, commandsOutside, smart };
     host.current?.sync();
   });
 
@@ -38,5 +40,5 @@ export function useRemoteHost(input: Omit<HostDeps, "commandsOutside"> & { ready
       current.closeAll();
       for (const stop of off) stop();
     };
-  }, [input.ready]);
+  }, [input.ready, input.settingsUnread]);
 }

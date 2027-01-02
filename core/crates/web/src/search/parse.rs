@@ -8,6 +8,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::{Provider, RESULT_LIMIT, SearchResult, dom};
+use crate::html;
 use crate::http::HttpError;
 
 /// Why an engine gave no results.
@@ -49,7 +50,7 @@ fn parse_page(
     extract: fn(&Html, &Url) -> Vec<Value>,
 ) -> Result<Vec<SearchResult>, ProviderError> {
     let page = Url::parse(page_url).map_err(|_| ProviderError::InvalidBody)?;
-    let document = Html::parse_document(body);
+    let document = html::parse(body);
     let base = dom::document_base(&document, &page);
     let rows = extract(&document, &base);
     if rows.is_empty() {

@@ -430,9 +430,10 @@ fn install_version(
             asset.name
         )));
     }
-    unpack
-        .unpack(&archive, &staging, fs)
-        .map_err(RuntimeUnavailable)?;
+    if let Err(message) = unpack.unpack(&archive, &staging, fs) {
+        fs.remove_tree(&staging);
+        return Err(RuntimeUnavailable(message));
+    }
     fs.remove_tree(&archive);
     fs.remove_tree(&dir);
     fs.rename(&staging, &dir).map_err(RuntimeUnavailable)?;
@@ -458,7 +459,7 @@ mod tests {
     use std::thread;
 
     use super::*;
-    use crate::install_fs::memory::{ChunkedDownload, MemFs, joined};
+    use crate::install_fs::memory::{ChunkedDownload, FULL, MemFs, joined};
     use crate::install_fs::sha256_hex;
 
     /// Writes one app-server file into the folder, as the release archive holds it.
@@ -474,8 +475,7 @@ mod tests {
             fs.write_file(
                 &format!("{dir}/codex-app-server-x86_64-unknown-linux-musl"),
                 b"app",
-            );
-            Ok(())
+            )
         }
     }
 
@@ -517,9 +517,11 @@ mod tests {
         fs.write_file(
             &format!("{}/codex-app-server-x.tar.gz", install_dir(APP)),
             b"archive",
-        );
+        )
+        .expect("written");
         assert_eq!(installed_binary(APP, &fs), None);
-        fs.write_file(&format!("{}/codex-app-server-x", install_dir(APP)), b"app");
+        fs.write_file(&format!("{}/codex-app-server-x", install_dir(APP)), b"app")
+            .expect("written");
         assert_eq!(
             installed_binary(APP, &fs),
             Some(joined(&install_dir(APP), &["codex-app-server-x"]))
@@ -597,6 +599,33 @@ mod tests {
             ))
         );
         assert!(!fs.has_tree(&install_dir(APP)));
+    }
+
+    #[test]
+    fn a_disk_that_fills_up_while_unpacking_is_named_and_leaves_nothing() {
+        let archive = b"archive".to_vec();
+        let sha = sha256_hex(&archive);
+        let table = [("linux-x64", TARGET, sha.as_str(), 7_u64)];
+        let mut fs = MemFs {
+            room: Some(archive.len()),
+            ..MemFs::default()
+        };
+        let mut download = ChunkedDownload {
+            chunks: vec![archive],
+            ..ChunkedDownload::default()
+        };
+        let result = install_with(
+            &table,
+            APP,
+            "linux",
+            "x64",
+            &mut download,
+            &mut Unpacker,
+            &mut fs,
+            &mut |_| {},
+        );
+        assert_eq!(result, Err(RuntimeUnavailable(FULL.to_owned())));
+        assert!(!fs.has_tree(&format!("{}.part", install_dir(APP))));
     }
 
     #[test]
@@ -713,7 +742,8 @@ mod tests {
                 install_dir(APP)
             ),
             b"pin",
-        );
+        )
+        .expect("written");
         let release = Release {
             version: "9.0.0".to_owned(),
             assets: vec![("linux-x64".to_owned(), TARGET.to_owned(), sha, 13)],

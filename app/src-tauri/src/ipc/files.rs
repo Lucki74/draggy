@@ -20,13 +20,14 @@ use draggy_documents::office_files::{
 use draggy_storage::{Checkpoint as StoredCheckpoint, CheckpointInput, Storage};
 use draggy_tools::files::{
     Action, Checkpoint, CheckpointStore, ContentKind, FileOps, NewCheckpoint, Query, Recycler,
-    StoreError, apply_edit, content_hash,
+    StoreError, content_hash, keep_blob,
 };
-use draggy_tools::fs_guard::{self, Guard, MAX_READ_BYTES, ResolveOptions};
+use draggy_tools::fs_guard::{self, Guard, ResolveOptions};
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
+use super::documents::{pick_save_path, safe_name};
 use super::pdf_writer;
 use super::{IpcError, Registry};
 use crate::AppState;
@@ -137,17 +138,7 @@ impl Checkpoints {
 impl CheckpointStore for Checkpoints {
     fn keep(&self, bytes: &[u8]) -> Result<String, StoreError> {
         let hash = content_hash(bytes);
-        let target = self.blob(&hash);
-        if !target.exists() {
-            let parent = target
-                .parent()
-                .ok_or_else(|| StoreError("no blob folder".to_owned()))?;
-            fs::create_dir_all(parent).map_err(store_io)?;
-            // Written beside the blob and renamed in, so a crash never leaves half a blob under its name.
-            let staging = parent.join(format!("{hash}.tmp"));
-            fs::write(&staging, bytes).map_err(store_io)?;
-            fs::rename(&staging, &target).map_err(store_io)?;
-        }
+        keep_blob(&self.blob(&hash), bytes).map_err(store_io)?;
         Ok(hash)
     }
 
@@ -244,8 +235,10 @@ impl Recycler for TrashBin {
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "fs:list" => fs_list);
     register!(registry, "fs:read" => fs_read);
+    register!(registry, "fs:readLines" => fs_read_lines);
     register!(registry, "fs:reveal" => fs_reveal);
     register!(registry, "fs:write" => fs_write);
+    register!(registry, "fs:saveCopy" => fs_save_copy);
     register!(registry, "fs:edit" => fs_edit);
     register!(registry, "fs:move" => fs_move);
     register!(registry, "fs:delete" => fs_delete);
@@ -397,8 +390,9 @@ fn is_change(event: &notify::Event) -> bool {
 
 #[cfg(test)]
 mod watcher_tests {
-    use super::{ignored_change, is_change};
-    use notify::{RecursiveMode, Watcher};
+    #[cfg(unix)]
+    use super::{as_opened, watched_folder};
+    use super::{ignored_change, is_change, watch};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -448,16 +442,7 @@ mod watcher_tests {
         ]);
         std::fs::write(root.join("new.txt"), "untracked\n").unwrap();
         let (sender, events) = mpsc::channel();
-        let mut watcher =
-            notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                if let Ok(event) = result
-                    && is_change(&event)
-                {
-                    let _ = sender.send(event);
-                }
-            })
-            .unwrap();
-        watcher.watch(root, RecursiveMode::Recursive).unwrap();
+        let _watcher = watch(root, send_changes(sender)).unwrap();
         // FSEvents can deliver the setup writes late, so marker writes bound what `act` caused.
         until_marker(root, &events, "before");
         act(root);
@@ -476,6 +461,46 @@ mod watcher_tests {
             })
             .filter(|rel| !ignored_change(rel))
             .collect()
+    }
+
+    fn send_changes(sender: mpsc::Sender<notify::Event>) -> impl notify::EventHandler {
+        move |result: notify::Result<notify::Event>| {
+            if let Ok(event) = result
+                && is_change(&event)
+            {
+                let _ = sender.send(event);
+            }
+        }
+    }
+
+    /// A project with the folder `inside` and a link to a folder elsewhere, opened by its own path and through a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_is_watched_but_not_what_a_link_in_it_leads_to() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (project, outside) = (dir.path().join("project"), dir.path().join("outside"));
+        std::fs::create_dir_all(project.join("inside")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        symlink(&outside, project.join("link")).unwrap();
+        symlink(&project, dir.path().join("opened")).unwrap();
+        for root in [&project, &dir.path().join("opened")] {
+            let folder = watched_folder(root);
+            let (sender, events) = mpsc::channel();
+            let _watcher = watch(&folder, send_changes(sender)).unwrap();
+            // Directly in the project too, which a watched link would leave out.
+            until_marker(root, &events, "first");
+            std::fs::write(outside.join("far"), "").unwrap();
+            let seen = until_marker(&root.join("inside"), &events, "second");
+            let paths: Vec<_> = seen.iter().flat_map(|event| &event.paths).collect();
+            assert!(!paths.iter().any(|path| path.ends_with("far")), "{paths:?}");
+            let place = |root: &std::path::Path| root.join("inside/second");
+            assert_eq!(as_opened(&place(&folder), &folder, root), place(root));
+            assert_eq!(as_opened(&folder, &folder, root), **root);
+            std::fs::remove_file(project.join("first")).unwrap();
+            std::fs::remove_file(project.join("inside/second")).unwrap();
+        }
     }
 
     #[test]
@@ -504,6 +529,32 @@ mod watcher_tests {
     }
 }
 
+/// The folder to watch for the project `root`. On Linux one that is a link would not be watched itself, and macOS names
+/// changes by their real path. Windows takes the link, and its real paths begin in a way nothing else here expects.
+fn watched_folder(root: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return root.to_path_buf();
+    }
+    root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// The path of a change in `watched` below `root`, the path that the page knows the project by.
+fn as_opened(changed: &Path, watched: &Path, root: &Path) -> PathBuf {
+    changed.strip_prefix(watched).map_or_else(
+        |_| changed.to_path_buf(),
+        |below| root.components().chain(below.components()).collect(),
+    )
+}
+
+/// Watches `folder` and what lies below it, but not where a link in it leads: that can be a whole disk. macOS and
+/// Windows never follow one.
+fn watch(folder: &Path, handler: impl notify::EventHandler) -> notify::Result<RecommendedWatcher> {
+    let config = notify::Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(handler, config)?;
+    watcher.watch(folder, RecursiveMode::Recursive)?;
+    Ok(watcher)
+}
+
 /// Starts the watcher for a workspace root unless one runs. Outside changes reach the canvas as `file-changed`,
 /// coalesced over 150 ms.
 pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &Path) {
@@ -514,7 +565,8 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
     // Latest generation per changed path, so a burst across several files reports every one of them.
     let pending: Arc<Mutex<(u64, HashMap<PathBuf, u64>)>> =
         Arc::new(Mutex::new((0, HashMap::new())));
-    let root_path = root.to_path_buf();
+    let (root_path, folder) = (root.to_path_buf(), watched_folder(root));
+    let watched = folder.clone();
     let (handler_app, id) = (app.clone(), workspace.to_owned());
     let handler = move |result: notify::Result<notify::Event>| {
         let Ok(event) = result else { return };
@@ -523,6 +575,7 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
         }
         draggy_repomap::changed(&event.paths);
         for changed in event.paths {
+            let changed = as_opened(&changed, &watched, &root_path);
             let rel = changed
                 .strip_prefix(&root_path)
                 .unwrap_or(&changed)
@@ -557,11 +610,7 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
             });
         }
     };
-    let started = notify::recommended_watcher(handler).and_then(|mut watcher| {
-        watcher.watch(root, RecursiveMode::Recursive)?;
-        Ok(watcher)
-    });
-    match started {
+    match watch(&folder, handler) {
         Ok(watcher) => {
             map.insert(workspace.to_owned(), watcher);
         }
@@ -616,7 +665,7 @@ pub(crate) async fn fs_read(app: AppHandle, args: Vec<Value>) -> Result<Value, I
 fn read_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String> {
     let opened = s.ops.read(workspace, target).map_err(|e| e.to_string())?;
     let path = path_text(&opened.path);
-    Ok(match opened.kind {
+    let mut reply = match opened.kind {
         ContentKind::Text => json!({
             "success": true,
             "path": path,
@@ -633,7 +682,78 @@ fn read_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String
             "text": opened.text,
             "bytes": opened.bytes,
         }),
+    };
+    if !opened.utf8 {
+        reply["notUtf8"] = Value::Bool(true);
+    }
+    Ok(reply)
+}
+
+/// Writes the text the editor shows to a file the user picks. The open file and its workspace play no part in it.
+async fn fs_save_copy(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let name = safe_name(&arg_text(args.first()));
+    let text = arg_text(args.get(1));
+    let ext = Path::new(&name)
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let picked = pick_save_path(&app, &name, &ext.to_uppercase(), &ext).await;
+    run(&app, "save-copy", move |_| {
+        answer(write_copy(picked.as_deref(), &text))
     })
+    .await
+}
+
+/// The copy saved last, which lies where the user picked and may be shown in its folder like a created file.
+static LAST_COPY: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Takes the picked path as it is: the dialog asked about replacing that file and no other.
+fn write_copy(picked: Option<&Path>, text: &str) -> Result<Value, String> {
+    let Some(path) = picked else {
+        return Ok(json!({ "success": true, "saved": false }));
+    };
+    fs::write(path, text).map_err(|e| e.to_string())?;
+    *LAST_COPY.lock().unwrap_or_else(PoisonError::into_inner) = Some(path.to_owned());
+    Ok(json!({ "success": true, "saved": true, "file": path.to_string_lossy() }))
+}
+
+fn is_last_copy(raw: &str) -> bool {
+    let last = LAST_COPY.lock().unwrap_or_else(PoisonError::into_inner);
+    last.as_deref()
+        .is_some_and(|path| path.to_string_lossy() == raw)
+}
+
+/// Args: workspace, path, the first line, and how many (all the rest when absent).
+async fn fs_read_lines(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let workspace = arg_text(args.first());
+    let target = arg_text(args.get(1));
+    let start = args.get(2).and_then(Value::as_u64).unwrap_or(1);
+    let count = args.get(3).and_then(Value::as_u64);
+    run(&app, "read", move |s| {
+        answer(read_lines_now(s, &workspace, &target, start, count))
+    })
+    .await
+}
+
+fn read_lines_now(
+    s: &Services,
+    workspace: &str,
+    target: &str,
+    start: u64,
+    count: Option<u64>,
+) -> Result<Value, String> {
+    let (path, lines) = s
+        .ops
+        .read_lines(workspace, target, start, count)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "success": true,
+        "path": path_text(&path),
+        "text": lines.text,
+        "first": lines.first,
+        "last": lines.last,
+        "more": lines.more,
+    }))
 }
 
 async fn fs_reveal(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -817,9 +937,19 @@ impl ChatFiles {
 }
 
 impl draggy_agent_tools::FileChannels for ChatFiles {
+    fn workspace(&self) -> &str {
+        &self.workspace
+    }
+
     fn read(&self, target: &str) -> Value {
         self.answer("read", |services| {
             read_now(services, &self.workspace, target)
+        })
+    }
+
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value {
+        self.answer("read", |services| {
+            read_lines_now(services, &self.workspace, target, start, count)
         })
     }
 
@@ -874,7 +1004,6 @@ async fn fs_edit(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(outcome)
 }
 
-/// Replaces text with the core's edit, which tolerates CRLF files and whitespace at line ends.
 fn edit_now(
     s: &Services,
     workspace: &str,
@@ -884,47 +1013,18 @@ fn edit_now(
     wanted: i64,
     chat: Option<&str>,
 ) -> Result<Value, String> {
-    let folders = s.folders(workspace);
-    let path = s
-        .guard
-        .resolve_within(
-            &folders,
-            target,
-            ResolveOptions {
-                must_exist: true,
-                create_parents: false,
-                op: "edit",
-            },
-        )
-        .map_err(|r| r.0)?;
-    let current =
-        fs_guard::read_editable(&path, MAX_READ_BYTES, "edit").map_err(|e| e.to_string())?;
-    let applied =
-        apply_edit(&current.text, find, replace, wanted).map_err(|error| error.to_string())?;
-    let next = applied.next;
-    let before = s.store.keep(current.text.as_bytes()).map_err(store_text)?;
-    fs::write(&path, next.as_bytes()).map_err(|e| format!("could not change the file: {e}"))?;
-    let after = s.store.keep(next.as_bytes()).map_err(store_text)?;
-    let id = s
-        .store
-        .add(&NewCheckpoint {
-            workspace_id: workspace.to_owned(),
-            chat_id: chat.map(str::to_owned),
-            path: path.clone(),
-            action: Action::Write,
-            detail: None,
-            before_hash: Some(before),
-            after_hash: Some(after),
-        })
-        .map_err(store_text)?;
+    let edited = s
+        .ops
+        .edit(workspace, target, find, replace, wanted, chat)
+        .map_err(|error| error.to_string())?;
     Ok(json!({
         "success": true,
-        "path": path_text(&path),
-        "checkpointId": id,
-        "replaced": applied.replaced,
-        "before": current.text,
-        "after": next,
-        "bytes": next.len(),
+        "path": path_text(&edited.path),
+        "checkpointId": edited.checkpoint_id,
+        "replaced": edited.replaced,
+        "before": edited.before,
+        "after": edited.after,
+        "bytes": edited.bytes,
     }))
 }
 
@@ -968,10 +1068,6 @@ pub(crate) fn record_synced(
         before_hash,
         after_hash,
     });
-}
-
-fn store_text(error: StoreError) -> String {
-    error.0
 }
 
 async fn fs_move(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -1053,9 +1149,12 @@ async fn fs_blocked_in_command(_app: AppHandle, args: Vec<Value>) -> Result<Valu
 /// Which "Never allow" paths the web loop's call reaches by another name, as the Rust loop asks itself.
 async fn fs_blocked_aliases(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let (paths, blocked) = (texts(args.first()), texts(args.get(1)));
-    let found = tauri::async_runtime::spawn_blocking(move || blocked_aliases(&paths, &blocked))
-        .await
-        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    let root = args.get(2).and_then(Value::as_str).map(str::to_owned);
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        blocked_aliases(&paths, &blocked, root.as_deref())
+    })
+    .await
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(json!(found))
 }
 
@@ -1476,7 +1575,8 @@ async fn reveal_created_file(app: AppHandle, args: Vec<Value>) -> Result<Value, 
     let raw = arg_text(args.first());
     let opener_app = app.clone();
     run(&app, "reveal-created-file", move |s| {
-        let Some(path) = created_file_path(&s.data, &raw) else {
+        let saved = is_last_copy(&raw).then(|| PathBuf::from(&raw));
+        let Some(path) = saved.or_else(|| created_file_path(&s.data, &raw)) else {
             return outside();
         };
         match opener_app.opener().reveal_item_in_dir(&path) {
@@ -1505,6 +1605,39 @@ async fn delete_created_file(app: AppHandle, args: Vec<Value>) -> Result<Value, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_holds_the_text_as_it_is_under_the_name_the_user_picked() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("notes.md"), "mine").unwrap();
+        let picked = dir.path().join("notes");
+        let text = "data:text/plain;base64,eA==\r\né\n";
+        let done = write_copy(Some(&picked), text).unwrap();
+        let file = picked.to_string_lossy();
+        assert_eq!(
+            done,
+            json!({ "success": true, "saved": true, "file": file })
+        );
+        assert_eq!(fs::read_to_string(&picked).unwrap(), text);
+        // The user was not asked about this one.
+        assert_eq!(
+            fs::read_to_string(dir.path().join("notes.md")).unwrap(),
+            "mine"
+        );
+        // Only what was just saved may be shown in its folder, never another path the page names.
+        assert!(is_last_copy(&file));
+        assert!(!is_last_copy(
+            &dir.path().join("notes.md").to_string_lossy()
+        ));
+    }
+
+    #[test]
+    fn a_cancelled_copy_is_no_failure_and_a_refused_one_says_why() {
+        let done = write_copy(None, "text").unwrap();
+        assert_eq!(done, json!({ "success": true, "saved": false }));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_copy(Some(&dir.path().join("gone/a.txt")), "text").is_err());
+    }
 
     #[cfg(windows)]
     #[test]
@@ -1584,8 +1717,7 @@ mod tests {
     #[test]
     fn an_edit_refuses_a_file_that_is_not_utf8_and_leaves_it_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let mut s = build(dir.path().to_path_buf()).unwrap();
-        s.guard = Guard::default();
+        let s = build(dir.path().to_path_buf()).unwrap();
         let folder = dir.path().join("chats").join("c1");
         fs::create_dir_all(&folder).unwrap();
         let original = b"x = 1\r\nname = Gr\xf6\xdfe\r\n";
@@ -1603,6 +1735,35 @@ mod tests {
         );
     }
 
+    /// Whoever has the file open keeps the whole old text, so a full disk or a crash can't cut it short.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_never_writes_over_the_open_file_and_can_be_undone() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let s = build(dir.path().to_path_buf()).unwrap();
+        let folder = dir.path().join("chats").join("c1");
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.txt");
+        fs::write(&file, "one two\n").unwrap();
+        let mut open = fs::File::open(&file).unwrap();
+
+        let answer = edit_now(&s, "chat:c1", "a.txt", "two", "three", 1, Some("c1")).unwrap();
+        let mut old = String::new();
+        open.read_to_string(&mut old).unwrap();
+        assert_eq!(old, "one two\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one three\n");
+        let real = fs::canonicalize(&file).unwrap();
+        let id = answer["checkpointId"].as_i64().unwrap();
+        assert_eq!(
+            answer,
+            json!({ "success": true, "path": path_text(&real), "checkpointId": id, "replaced": 1,
+                    "before": "one two\n", "after": "one three\n", "bytes": 10 })
+        );
+        s.ops.revert(id).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "one two\n");
+    }
+
     #[test]
     fn checkpoint_blobs_round_trip_and_refuse_damage() {
         let dir = tempfile::tempdir().unwrap();
@@ -1616,6 +1777,10 @@ mod tests {
         fs::write(store.blob(&hash), b"tampered").unwrap();
         assert!(store.read(&hash).is_none());
         assert!(store.read("../../etc").is_none());
+
+        fs::write(store.blob(&hash), b"hel").unwrap();
+        store.keep(b"hello").unwrap();
+        assert_eq!(store.read(&hash).as_deref(), Some(&b"hello"[..]));
     }
 }
 
@@ -2079,6 +2244,11 @@ mod tool_files_tests {
             let (asked, asked_root) = chat_folder(path, &input["file"]);
             let files = ChatFiles::at(asked.path(), "chat:c1", "c1", Box::new(Quiet));
             let reply = match tool {
+                "read_file" if request.get("start").is_some() => files.read_lines(
+                    path,
+                    request["start"].as_u64().unwrap(),
+                    request["count"].as_u64(),
+                ),
                 "read_file" => files.read(path),
                 "write_file" => files.write(path, &text("contents")),
                 _ => files.edit(

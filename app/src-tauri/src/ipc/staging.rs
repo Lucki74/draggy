@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -11,11 +12,14 @@ const STAGE_CHUNK: usize = 48 * 1024;
 /// Enough chunks for MAX_BYTES to be the limit; a chunk can stop one unit short to keep a surrogate pair whole.
 const MAX_CHUNKS: usize = MAX_BYTES.div_ceil(STAGE_CHUNK - 1);
 const MAX_STAGED: usize = 8;
+/// A payload that got no chunk for this long belongs to a window that was reloaded, and may give up its place.
+const ABANDONED: Duration = Duration::from_secs(60);
 
 struct Staged {
     total: usize,
     chunks: Vec<Option<String>>,
     bytes: usize,
+    touched: Instant,
 }
 
 static STAGED: LazyLock<Mutex<HashMap<String, Staged>>> =
@@ -25,20 +29,30 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+/// Whether one more payload fits, once the abandoned ones are gone.
+fn has_room(map: &mut HashMap<String, Staged>, now: Instant) -> bool {
+    if map.len() >= MAX_STAGED {
+        map.retain(|_, staged| now.duration_since(staged.touched) < ABANDONED);
+    }
+    map.len() < MAX_STAGED
+}
+
 /// Keeps one chunk of a payload until `take` assembles it.
 pub fn stage(id: &str, index: usize, total: usize, chunk: String) -> Result<(), String> {
     if !valid_id(id) || total == 0 || total > MAX_CHUNKS || index >= total {
         return Err("invalid staged payload".to_owned());
     }
     let mut map = STAGED.lock().unwrap_or_else(PoisonError::into_inner);
-    if !map.contains_key(id) && map.len() >= MAX_STAGED {
+    if !map.contains_key(id) && !has_room(&mut map, Instant::now()) {
         return Err("too many staged payloads".to_owned());
     }
     let entry = map.entry(id.to_owned()).or_insert_with(|| Staged {
         total,
         chunks: vec![None; total],
         bytes: 0,
+        touched: Instant::now(),
     });
+    entry.touched = Instant::now();
     if entry.total != total {
         return Err("invalid staged payload".to_owned());
     }
@@ -87,6 +101,26 @@ mod tests {
         stage("t-gap", 0, 2, "[1".to_owned()).expect("stage");
         assert!(take("t-gap").is_err());
         assert!(take("t-gap").is_err());
+    }
+
+    #[test]
+    fn abandoned_payloads_make_room_and_the_others_stay() {
+        let start = Instant::now();
+        let staged = |touched| Staged {
+            total: 2,
+            chunks: vec![None; 2],
+            bytes: 0,
+            touched,
+        };
+        let mut map: HashMap<String, Staged> = (0..MAX_STAGED)
+            .map(|index| (format!("old-{index}"), staged(start)))
+            .collect();
+        assert!(!has_room(&mut map, start + ABANDONED / 2));
+        assert_eq!(map.len(), MAX_STAGED);
+
+        map.insert("old-0".to_owned(), staged(start + ABANDONED));
+        assert!(has_room(&mut map, start + ABANDONED));
+        assert_eq!(map.keys().collect::<Vec<_>>(), ["old-0"]);
     }
 
     #[test]

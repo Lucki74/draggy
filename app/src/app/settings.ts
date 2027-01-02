@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSettings } from "../types";
-import { SETTINGS_KEY, requireLocalWrite, storageBackend } from "../storage";
-import { safeJsonParse, writeLocalStorage } from "../utils";
-import { logRendererEvent, swallowed } from "../logger";
-import { DEFAULT_ACCENT, applyAccent } from "./accent";
-import { applyTheme, colorTheme } from "./themes";
+import { SETTINGS_KEY, parseSettings, requireLocalWrite, storageBackend } from "../storage";
+import { writeLocalStorage } from "../utils";
+import { logRendererEvent, logSwallow, swallowed } from "../logger";
+import { DEFAULT_ACCENT } from "./accent";
+import { exportThemePacksBackup, paintAppearance, restoreThemePacksBackup } from "./themePacks";
 import { EFFORT_DEFAULT, effortFromLegacy, isEffortLevel } from "../ai/effort";
 import { DEFAULT_BUDGETS } from "../stats/budget";
 import { turnPricer } from "../stats/pricing";
 import { resolveDisplayMoney, setDisplayMoney } from "../stats/displayMoney";
 import { sanitizeRoutines } from "../routines/store";
+import { sanitizePresets } from "../ai/sampling";
 import { sanitizeFavoriteModels } from "../providers/favoriteModels";
+import { sanitizePersonas } from "../chat/personas";
+import { sanitizeSavedPrompts } from "../chat/savedPrompts";
 import { SEARCH_PROVIDER_IDS } from "../settings/pages";
+import { TRANSCRIPT_VIEWS } from "../chat/transcriptView";
+import { sanitizeOpenPanes } from "./rememberedPanes";
 
 /** Thinking modes before the five effort levels, and the key each one became. */
 const LEGACY_EFFORT_KEYS = [
@@ -29,17 +34,20 @@ export const defaultSettings: AppSettings = {
   // already installed, and sizes a model to the graphics card if nothing is.
   modelName: "",
   customInstructions: [],
+  personas: [],
   effort: EFFORT_DEFAULT,
   defaultEffort: EFFORT_DEFAULT,
+  knowsAuto: true,
+  nameChats: true,
   allowMaxInChat: true,
-  newChatStart: "defaults",
+  newChatStart: "last",
   slowModelThinking: false,
-  smartApprovals: false,
   memoryEnabled: true,
   memoryProactive: true,
   colibriLossy: false,
   webMode: "on",
   browserActions: true,
+  drawingScripts: true,
   agentRuntime: "web",
   voiceName: "",
   voiceModel: "",
@@ -72,23 +80,29 @@ export const defaultSettings: AppSettings = {
   codeEffort: EFFORT_DEFAULT,
   codeDefaultEffort: EFFORT_DEFAULT,
   codeWebMode: "on",
-  codePermissionMode: "acceptEdits",
+  codePermissionMode: "smart",
   permissionRules: [],
   libraryEnabled: true,
   embedModel: "",
   showMetrics: false,
+  answerNotices: true,
+  keepAwake: false,
   compactLimit: null,
   fixedContextSize: null,
   imageModel: { source: "local", model: "" },
   imageResolution: "1024x1024",
   budgets: DEFAULT_BUDGETS,
   hooks: [],
+  savedPrompts: [],
   routines: [],
+  samplingPresets: [],
   hookTrust: {},
   priceRefresh: true,
   autoUpdate: true,
   displayCurrency: "USD",
   favoriteModels: [],
+  openPanes: [],
+  dockHidden: false,
 };
 
 const DEFAULT_TEXT_SIZE = 13;
@@ -123,17 +137,23 @@ export function migrateImageModel(value: unknown): AppSettings["imageModel"] {
   if (value && typeof value === "object" && typeof (value as { model?: unknown }).model === "string") {
     const saved = value as { source?: unknown; provider?: unknown; model: string };
     const provider = typeof saved.provider === "string" && saved.provider ? saved.provider : undefined;
-    if (saved.source === "cloud" && provider) return { source: "cloud", provider, model: saved.model };
+    // No provider on OpenRouter serves openai/gpt-5-image any more.
+    const model = provider === "openrouter" && saved.model === "openai/gpt-5-image" ? "openai/gpt-5.4-image-2" : saved.model;
+    if (saved.source === "cloud" && provider) return { source: "cloud", provider, model };
     return { source: "local", model: saved.model };
   }
   return { source: "local", model: "" };
 }
 
-export function loadSettings(): AppSettings {
+type SavedSettings = Partial<AppSettings> & { braveApiKey?: unknown; searxngUrl?: unknown };
+
+/** The window's own copy. A damaged one is none, as the database may still have a whole one. */
+function windowCopy(): SavedSettings | null {
   const saved = localStorage.getItem(SETTINGS_KEY);
-  const parsed = saved
-    ? safeJsonParse<Partial<AppSettings> & { braveApiKey?: unknown; searxngUrl?: unknown }>(saved)
-    : null;
+  return saved ? parseSettings(saved) : null;
+}
+
+export function loadSettings(parsed: SavedSettings | null = windowCopy()): AppSettings {
   if (!parsed) {
     writeLocalStorage(VOICE_MIGRATED_KEY, "1");
     return defaultSettings;
@@ -155,6 +175,7 @@ export function loadSettings(): AppSettings {
     delete parsed.braveApiKey;
     migrated = true;
   }
+  if ("samplingPresets" in parsed) parsed.samplingPresets = sanitizePresets(parsed.samplingPresets);
   if ("routines" in parsed) {
     parsed.routines = sanitizeRoutines(parsed.routines);
   }
@@ -170,6 +191,13 @@ export function loadSettings(): AppSettings {
     delete (parsed as { autoMemory?: unknown }).autoMemory;
     migrated = true;
   }
+  // Smart is a permission mode now. Left on, the switch waits for smartMove.ts, which also moves the projects.
+  if ("smartApprovals" in parsed && (parsed as { smartApprovals?: unknown }).smartApprovals !== true) {
+    delete (parsed as { smartApprovals?: unknown }).smartApprovals;
+    migrated = true;
+  }
+  // The default was Accept edits, which smartMove.ts moves like a chosen one.
+  if (!("codePermissionMode" in parsed)) parsed.codePermissionMode = "acceptEdits";
   // Every build is a full release now, so there is no channel to choose.
   if ("updateChannel" in parsed) {
     delete (parsed as { updateChannel?: unknown }).updateChannel;
@@ -221,6 +249,9 @@ export function loadSettings(): AppSettings {
     if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@claude(?:-\d+)?\/)default$/, "$1opus");
     // The ChatGPT backend refuses gpt-5.5 to plan accounts; Codex ranks gpt-6-astra first.
     if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@chatgpt(?:-\d+)?\/)gpt-5\.5$/, "$1gpt-6-astra");
+    // OpenAI and DeepSeek shut these down, so a saved one would fail on every message.
+    if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@openai(?:-\d+)?\/)gpt-5-mini$/, "$1gpt-6-luna");
+    if (typeof parsed[key] === "string") parsed[key] = parsed[key].replace(/^(@deepseek(?:-\d+)?\/)deepseek-(?:chat|reasoner)$/, "$1deepseek-flash");
   }
   // Thinking modes are now effort levels. Old "low" meant thinking off, so it maps to off. A blob
   // with both keys keeps the new one, and an unreadable value reads as the default. The old mode
@@ -239,6 +270,20 @@ export function loadSettings(): AppSettings {
       legacy[key] = EFFORT_DEFAULT;
       migrated = true;
     }
+  }
+  // Max was every new chat's level without anyone choosing it. It becomes Auto once; a later choice sticks.
+  if (!parsed.knowsAuto) {
+    const followedLastPick = parsed.newChatStart === "last";
+    for (const [currentKey, defaultKey] of [["effort", "defaultEffort"], ["codeEffort", "codeDefaultEffort"]] as const) {
+      const neverSet = (legacy[defaultKey] ?? "max") === "max";
+      if (neverSet && (legacy[currentKey] ?? "max") === "max") legacy[currentKey] = "auto";
+      // Any other level in use was picked, so new chats go on with it, unless a fixed default was set for them.
+      if (neverSet || followedLastPick) legacy[defaultKey] = legacy[currentKey] ?? legacy[defaultKey];
+    }
+    // Starting at the fixed level was the default too, so new chats now follow the last pick.
+    parsed.newChatStart = "last";
+    parsed.knowsAuto = true;
+    migrated = true;
   }
   // Text size was Small, Medium or Large for chat text only. The old key stays for older builds.
   const legacySize = LEGACY_TEXT_SIZES[String((parsed as { fontSize?: unknown }).fontSize)];
@@ -267,11 +312,19 @@ export function loadSettings(): AppSettings {
     delete parsed.hookTrust;
     migrated = true;
   }
+  if ("savedPrompts" in parsed) parsed.savedPrompts = sanitizeSavedPrompts(parsed.savedPrompts);
   if ("favoriteModels" in parsed) {
     const favorites = sanitizeFavoriteModels(parsed.favoriteModels);
     if (JSON.stringify(favorites) !== JSON.stringify(parsed.favoriteModels)) migrated = true;
     parsed.favoriteModels = favorites;
   }
+  if ("transcriptView" in parsed && !TRANSCRIPT_VIEWS.some((view) => view === parsed.transcriptView)) {
+    delete parsed.transcriptView;
+    migrated = true;
+  }
+  if ("openPanes" in parsed) parsed.openPanes = sanitizeOpenPanes(parsed.openPanes);
+  if ("dockHidden" in parsed) parsed.dockHidden = parsed.dockHidden === true;
+  if ("personas" in parsed) parsed.personas = sanitizePersonas(parsed.personas);
   // Earlier versions saved the speed line switched on without anyone asking for it.
   const resolved = parsed.metricsChosen
     ? ({ ...defaultSettings, ...parsed } as AppSettings)
@@ -279,6 +332,9 @@ export function loadSettings(): AppSettings {
   if (migrated) writeLocalStorage(SETTINGS_KEY, JSON.stringify(resolved));
   return resolved;
 }
+
+/** The database may be busy for a moment while the computer starts. */
+const READ_AGAIN_AFTER_MS = 5000;
 
 /** The settings object and everything that has to happen when it changes: saved in both places,
  * pushed to the main process, and applied to the document. */
@@ -288,24 +344,39 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   // localStorage is per origin and can be wiped, so an empty one is not a first run: sqlite is asked
   // first, and nothing is saved until it answers, or its copy would be overwritten with defaults.
-  const [hydrated, setHydrated] = useState(() => !window.draggy?.db || localStorage.getItem(SETTINGS_KEY) !== null);
+  const [hydrated, setHydrated] = useState(() => !window.draggy?.db || windowCopy() !== null);
+  // The database could not say what is saved. The defaults hold no permission rule and no hook, so the app opens on
+  // them only when the person says so, and never saves them.
+  const [unread, setUnread] = useState(false);
+  const [openAnyway, setOpenAnyway] = useState(false);
 
   useEffect(() => {
     if (hydrated) return;
     let live = true;
-    storageBackend()
-      .loadSettings()
-      .then((stored) => {
-        if (!live || !stored) return;
-        writeLocalStorage(SETTINGS_KEY, JSON.stringify(stored));
-        setSettings(loadSettings());
-      })
-      .catch(swallowed("app", "falls back to the defaults"))
-      .finally(() => {
-        if (live) setHydrated(true);
-      });
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const read = () =>
+      storageBackend()
+        .loadSettings()
+        .then((stored) => {
+          if (!live) return;
+          if (stored) {
+            restoreThemePacksBackup(stored.themePacks);
+            writeLocalStorage(SETTINGS_KEY, JSON.stringify(stored));
+            setSettings(loadSettings(stored));
+          }
+          setUnread(false);
+          setHydrated(true);
+        })
+        .catch((error: unknown) => {
+          if (!live) return;
+          logSwallow("app", error, "nothing is saved, and they are read again");
+          setUnread(true);
+          again = setTimeout(() => void read(), READ_AGAIN_AFTER_MS);
+        });
+    void read();
     return () => {
       live = false;
+      clearTimeout(again);
     };
   }, [hydrated]);
 
@@ -313,14 +384,16 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
   const saveFailing = useRef(false);
   const dismissSaveProblem = useCallback(() => setSaveProblem(null), []);
+  const openOnDefaults = useCallback(() => setOpenAnyway(true), []);
 
   useEffect(() => {
     if (isSplashMode || !hydrated) return;
 
     // The window starts from its own copy and Rust reads the database, so both have to take the change.
+    const backup = { ...settings, themePacks: exportThemePacksBackup() };
     const keptHere = writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings));
     storageBackend()
-      .saveSettings(settings)
+      .saveSettings(backup)
       .then(() => {
         requireLocalWrite(keptHere);
         saveFailing.current = false;
@@ -343,11 +416,11 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   // Like the updater, the price refresh is the main process's to schedule. It is the only thing that
   // reaches the network for costs, so it waits for the first-run choice too.
   useEffect(() => {
-    if (isSplashMode || holdUpdates) return;
+    if (isSplashMode || holdUpdates || !hydrated) return;
     window.draggy?.pricing
       ?.configure({ automatic: settings.priceRefresh !== false })
       .catch(swallowed("app", "the main process already logged this call"));
-  }, [settings.priceRefresh, isSplashMode, holdUpdates]);
+  }, [settings.priceRefresh, isSplashMode, holdUpdates, hydrated]);
 
   // Costs are stored in dollars. The display currency and its rate are applied where they are shown.
   const displayCurrency = settings.displayCurrency;
@@ -390,8 +463,7 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
   useEffect(() => {
     const query = typeof window.matchMedia === "function" ? window.matchMedia(DARK_QUERY) : null;
     const apply = () => {
-      const dark = applyTheme(settings.theme, query?.matches ?? true);
-      applyAccent(settings.accent, dark, colorTheme(settings.theme)?.raised);
+      paintAppearance(settings.theme, settings.accent, query?.matches ?? true);
     };
     apply();
     if (settings.theme !== "system" || !query) return;
@@ -406,5 +478,6 @@ export function useSettings(isSplashMode: boolean, holdUpdates = false) {
     document.documentElement.style.fontSize = rootFontSize(settings.textSize);
   }, [settings.textSize, settings.language]);
 
-  return [settings, setSettings, hydrated, saveProblem, dismissSaveProblem] as const;
+  const unreadNow = !unread ? null : openAnyway ? ("defaults" as const) : ("closed" as const);
+  return [settings, setSettings, hydrated || openAnyway, saveProblem, dismissSaveProblem, unreadNow, openOnDefaults] as const;
 }

@@ -83,15 +83,16 @@ impl Launcher for NoLauncher {
 async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
     let ports = Ports {
         vault: Arc::new(MemoryVault::default()),
+        sign_outs: Arc::default(),
         provisioner: Arc::new(NoPackages),
         clock: Arc::new(Zero),
     };
-    let mut servers = Servers::new(Offline, NoLauncher, Arc::new(Nothing), ports);
+    let servers = Servers::new(Offline, NoLauncher, Arc::new(Nothing), ports);
     let config = ServerConfig {
         command: Some("fake".to_owned()),
         ..ServerConfig::default()
     };
-    servers.live.push(Live {
+    servers.table().live.push(Live {
         id: "fake".to_owned(),
         launch: Arc::new(Launch {
             definition: direct_definition("fake", &config).expect("it names a program"),
@@ -100,9 +101,7 @@ async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
         tools: Arc::new(Mutex::new(vec![json!({"name": "slow"})])),
         health: None,
         tools_changed: Arc::new(Notify::new()),
-        link: Arc::new(tokio::sync::Mutex::new(Link::Gate(Arc::new(
-            tokio::sync::Notify::new(),
-        )))),
+        link: Arc::new(Link::Gate(Arc::new(Notify::new()))),
         stopped: tokio::sync::watch::channel(false).0,
     });
 
@@ -121,4 +120,50 @@ async fn listing_and_stopping_proceed_while_a_call_is_in_flight() {
     .await
     .expect("listing and stopping must not wait for the call");
     assert!(!outcome.success);
+}
+
+/// A remote server whose tool answers with more than is read.
+#[derive(Clone)]
+struct TooMuch;
+
+impl Http for TooMuch {
+    fn send(&self, request: Request) -> impl Future<Output = Result<Response, NetError>> + Send {
+        let asked: Value =
+            serde_json::from_str(request.body.as_deref().unwrap_or("null")).expect("json");
+        let result = match asked["method"].as_str() {
+            Some("tools/call") => return ready(Err(NetError::TooLarge)),
+            Some("tools/list") => json!({"tools": [{"name": "large"}]}),
+            _ => json!({"capabilities": {}}),
+        };
+        ready(Ok(Response {
+            status: 200,
+            headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+            body: json!({"jsonrpc": "2.0", "id": asked["id"], "result": result}).to_string(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn a_remote_answer_over_the_limit_names_the_server_and_the_limit() {
+    let ports = Ports {
+        vault: Arc::new(MemoryVault::default()),
+        sign_outs: Arc::default(),
+        provisioner: Arc::new(NoPackages),
+        clock: Arc::new(Zero),
+    };
+    let servers = Servers::new(TooMuch, NoLauncher, Arc::new(Nothing), ports);
+    let config = ServerConfig {
+        url: Some("https://tools.example/mcp".to_owned()),
+        ..ServerConfig::default()
+    };
+    assert_eq!(servers.start("docs", &config).await.status, "ready");
+    let outcome = servers
+        .call_tool("docs", "large", json!({}), &CallOptions::default())
+        .await;
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some(
+            "The docs server's answer is larger than 32 MB, the most Draggy reads from one answer."
+        )
+    );
 }

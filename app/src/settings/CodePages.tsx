@@ -12,7 +12,7 @@ import type { ModelManager } from "./useModelManager";
 import LibraryPanel from "./LibraryPanel";
 import type { AppSettings, PermissionMode, PermissionRule, PermissionRuleKind, Workspace, WorkspaceGrant } from "../types";
 import { RULE_KINDS, sameRule, typedRules } from "../agent/permissionRules";
-import SmartApprovalsGroup from "./SmartApprovalsGroup";
+import RiskModelGroup from "./RiskModelGroup";
 import LanguageServersGroup from "./LanguageServersGroup";
 
 const NO_LIMIT = "none";
@@ -41,7 +41,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
   // Provider models only: a Draggy model other than the turn's own never runs a child, see subagentModel.
   const tierOptions = (saved: string) => roleChoices(withProviderModels([], providerGroups, t("draggyEngine")), saved, t);
   return (
-    <Page title={t("preferences")}>
+    <Page title={t("codeMode")}>
       <Group>
         <Row label={t("model")}>
           <Select
@@ -52,6 +52,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
                 selectableModels(manager.installed).map((entry) => ({
                   id: entry.name,
                   label: entry.name,
+                  model: entry.name,
                   hint: entry.parameterSize,
                 })),
                 providerGroups,
@@ -61,9 +62,9 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
             onChange={(codeModel) => onUpdate({ codeModel })}
           />
         </Row>
-        <Row label={t("thinking")}>
+        <Row label={t("effort")}>
           <Segmented
-            label={t("thinking")}
+            label={t("effort")}
             value={settings.codeDefaultEffort}
             options={effortOptions(t)}
             onChange={(codeDefaultEffort) => onUpdate({ codeDefaultEffort, codeEffort: codeDefaultEffort })}
@@ -80,7 +81,7 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <Group title={t("subagentsTitle")}>
-        <Row label={t("subagentsToggle")}>
+        <Row label={t("subagentsToggle")} description={t("subagentsToggleHint")}>
           <Toggle
             checked={settings.subagents !== false}
             onChange={(subagents) => onUpdate({ subagents })}
@@ -135,17 +136,6 @@ export function CodePreferencesPage({ settings, onUpdate, manager, chatModel, t 
       </Group>
 
       <LanguageServersGroup t={t} />
-
-      <Group title={t("defaultPermission")}>
-        <Block>
-          <PermissionChoice
-            label={t("defaultPermission")}
-            value={settings.codePermissionMode}
-            onChange={(codePermissionMode) => onUpdate({ codePermissionMode })}
-            t={t}
-          />
-        </Block>
-      </Group>
 
       <Group title={t("customInstructions")}>
         <Block>
@@ -511,7 +501,17 @@ export function PermissionsPage({
 
   return (
     <Page title={t("permissions")}>
-      <SmartApprovalsGroup settings={settings} onUpdate={onUpdate} t={t} />
+      <Group title={t("defaultPermission")}>
+        <Block>
+          <PermissionChoice
+            label={t("defaultPermission")}
+            value={settings.codePermissionMode}
+            onChange={(codePermissionMode) => onUpdate({ codePermissionMode })}
+            t={t}
+          />
+        </Block>
+      </Group>
+      <RiskModelGroup t={t} />
       <Group title={t("alwaysAllow")}>
         <AddRule effect="allow" projects={projects} onAdd={addRules} t={t} />
         {allowed.length > 0 ? allowed : <EmptyRow text={t("nothingAllowedYet")} />}

@@ -7,6 +7,7 @@ import FilesPane from "../files/FilesPane";
 import BrowserPane from "../browser/BrowserPane";
 import { useBrowserAgent } from "../browser/browserAgent";
 import TerminalPane from "../terminal/TerminalPane";
+import { StartPage, type StartPageProps } from "./StartPage";
 import { baseName, isInsideRoot, relativePath } from "../files/tree";
 import { allSessions, closeSession, subscribeSessions } from "../terminal/terminalSessions";
 import { mentionFile } from "../chat/mentions";
@@ -15,10 +16,11 @@ import {
   movePane,
   filePathOf,
   terminalIdOf,
+  isDockOpen,
   isPaneMaximized,
   togglePaneMaximized,
-  openPane,
   renameFilePane,
+  selectPane,
   splitPane,
   unsplit,
   type DockLayout,
@@ -30,8 +32,14 @@ import type { GitStatus, TaskWorktree } from "../types";
 export interface DockProps {
   layout: DockLayout;
   onLayoutChange: (next: DockLayout) => void;
+  /** The layout without the tabs whose shell is gone. Nobody closed them, so a remembered terminal stays remembered. */
+  onShellsGone: (next: DockLayout) => void;
+  onNewPane: () => void;
+  /** What the start page can open. */
+  start: Omit<StartPageProps, "t">;
   canvasPath: string | null;
   hasPlan: boolean;
+  chatId: string | null;
   planItems?: PlanItem[] | null;
   isRunning: boolean;
   width: number;
@@ -60,8 +68,12 @@ export interface DockProps {
 export function Dock({
   layout,
   onLayoutChange,
+  onShellsGone,
+  onNewPane,
+  start,
   canvasPath,
   hasPlan: _hasPlan,
+  chatId,
   planItems,
   isRunning,
   width,
@@ -87,21 +99,21 @@ export function Dock({
     (pane: PaneId) => {
       const path = filePathOf(pane);
       if (path) onOpenFile?.(path);
-      onLayoutChange(openPane(layout, pane, path ? { file: path } : undefined));
+      onLayoutChange(selectPane(layout, pane));
     },
     [layout, onLayoutChange, onOpenFile],
   );
 
   const sessions = useSyncExternalStore(subscribeSessions, allSessions);
 
-  // A shell's tab goes with the shell: sessions do not outlive the app, so a saved tab with none is stale.
+  // A shell closed in one chat leaves its tab in the others, where it goes once that chat is on screen.
   useEffect(() => {
     const stale = layout.panes.filter((pane) => {
       const id = terminalIdOf(pane);
       return id !== null && !sessions.some((session) => session.id === id);
     });
-    if (stale.length) onLayoutChange(stale.reduce(closePane, layout));
-  }, [layout, sessions, onLayoutChange]);
+    if (stale.length) onShellsGone(stale.reduce(closePane, layout));
+  }, [layout, sessions, onShellsGone]);
 
   const handleClosePane = useCallback(
     (pane: PaneId) => {
@@ -152,6 +164,7 @@ export function Dock({
 
   const paneTitles = useMemo(() => {
     const titles: Partial<Record<PaneId, string>> = {
+      start: t("browserNewTab"),
       plan: t("plan"),
       diff: t("diffPane"),
       files: t("projectFiles"),
@@ -173,9 +186,11 @@ export function Dock({
 
   const renderPane = useCallback(
     (pane: PaneId, isSplit = false) => {
+      if (pane === "start") return <StartPage t={t} {...start} />;
       if (pane === "plan" && planItems) {
         return (
           <PlanPanel
+            chatId={chatId}
             items={planItems}
             running={isRunning}
             onChange={onPlanChange}
@@ -246,9 +261,11 @@ export function Dock({
       return null;
     },
     [
+      start,
       task,
       onTaskDone,
       onOpenParent,
+      chatId,
       planItems,
       isRunning,
       onPlanChange,
@@ -270,6 +287,8 @@ export function Dock({
     ],
   );
 
+  if (!isDockOpen(layout)) return null;
+
   return (
     <UiDock
       layout={layout}
@@ -285,6 +304,7 @@ export function Dock({
       onUnsplit={handleUnsplit}
       isMaximized={isPaneMaximized(layout, layout.active ?? "plan")}
       onToggleMaximize={handleToggleMaximize}
+      onNewPane={onNewPane}
       resize={resize}
       isOverlay={isOverlay}
     />

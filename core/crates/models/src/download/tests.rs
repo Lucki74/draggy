@@ -72,19 +72,105 @@ async fn only_the_public_client_refuses_a_name_that_leads_to_this_machine() {
     let port = listener.local_addr().expect("address").port();
     let url = format!("http://localhost:{port}/favicon.ico");
 
-    // The server never answers, so a client that connects runs into its limit instead.
-    let limit = Some(Duration::from_millis(500));
-
-    let refused = ReqwestClient::public()
-        .expect("client")
-        .get(&url, &[], limit)
-        .await;
-    assert!(matches!(refused, Err(error) if !error.timed_out));
+    // The server never answers, so a client either connects or fails. A time limit could run out on a busy machine
+    // before the client gets that far.
+    let public = ReqwestClient::public().expect("client");
+    tokio::select! {
+        refused = public.get(&url, &[], None) => assert!(refused.is_err()),
+        _ = listener.accept() => panic!("the public client connected"),
+    }
 
     let client = ReqwestClient::new().expect("client");
-    let (_, visitor) = tokio::join!(
-        client.get(&url, &[], limit),
-        tokio::time::timeout(Duration::from_secs(5), listener.accept())
-    );
-    assert!(visitor.is_ok());
+    tokio::select! {
+        ended = client.get(&url, &[], None) => panic!("the client did not connect: {ended:?}"),
+        visitor = listener.accept() => assert!(visitor.is_ok()),
+    }
+}
+
+/// Answers one visitor with `start` and then with `more` again and again, `gap` apart, until the visitor leaves.
+async fn never_ending_reply(start: &str, more: &'static [u8], gap: Duration) -> Reply<ReqwestBody> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}/", listener.local_addr().expect("address"));
+    let head = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{start}");
+    tokio::spawn(async move {
+        let (mut visitor, _) = listener.accept().await.expect("visitor");
+        let _ = visitor.read(&mut [0; 4096]).await;
+        let mut sent = visitor.write_all(head.as_bytes()).await;
+        while sent.is_ok() {
+            tokio::time::sleep(gap).await;
+            sent = visitor.write_all(more).await;
+        }
+    });
+    ReqwestClient::new()
+        .expect("client")
+        .get(&url, &[], None)
+        .await
+        .expect("reply")
+}
+
+/// Far longer than reading up to a limit takes, so a read that ends sooner ended because of its size.
+const AMPLE: Duration = Duration::from_secs(60);
+const SHORT: Duration = Duration::from_millis(300);
+const DRIP: Duration = Duration::from_millis(20);
+
+/// The answer of `read`, or a failed test when it is still reading long after `SHORT`.
+async fn ends<T>(read: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), read)
+        .await
+        .expect("the read never ends")
+}
+
+#[tokio::test]
+async fn a_page_that_never_ends_is_read_up_to_the_limit() {
+    let mut reply = never_ending_reply("<link rel=icon>", &[b'x'; 8192], Duration::ZERO).await;
+
+    let start = ends(read_start_by(
+        &mut reply.body,
+        100_000,
+        Instant::now() + AMPLE,
+    ))
+    .await;
+
+    assert_eq!(start.len(), 100_000);
+    assert!(start.starts_with(b"<link rel=icon>"));
+}
+
+#[tokio::test]
+async fn a_page_that_drips_on_gives_what_arrived_in_time() {
+    let mut reply = never_ending_reply("<link rel=icon>", b"x", DRIP).await;
+
+    let start = ends(read_start_by(
+        &mut reply.body,
+        100_000,
+        Instant::now() + SHORT,
+    ))
+    .await;
+
+    assert!(start.starts_with(b"<link rel=icon>"));
+    assert!(start.len() < 1000, "{} bytes", start.len());
+}
+
+#[tokio::test]
+async fn an_icon_that_never_ends_is_given_up_on() {
+    let mut endless = never_ending_reply("GIF89a", &[b'x'; 8192], Duration::ZERO).await;
+    let too_long = ends(read_whole_by(
+        &mut endless.body,
+        100_000,
+        Instant::now() + AMPLE,
+    ))
+    .await;
+    assert_eq!(too_long, None);
+
+    let mut dripping = never_ending_reply("GIF89a", b"x", DRIP).await;
+    let too_slow = ends(read_whole_by(
+        &mut dripping.body,
+        100_000,
+        Instant::now() + SHORT,
+    ))
+    .await;
+    assert_eq!(too_slow, None);
 }

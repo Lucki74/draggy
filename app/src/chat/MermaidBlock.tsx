@@ -3,31 +3,20 @@ import { Icon } from "../ui";
 import { translate } from "../i18n";
 import { copyText } from "../utils";
 import { logSwallow } from "../logger";
-import { isDarkTheme, renderMermaid, svgDataUrl, svgToPng, svgWithBackground } from "./mermaid";
+import { renderMermaid, svgDataUrl, svgToPng, svgWithBackground } from "./mermaid";
 import { MermaidStreamingContext } from "./mermaidStreaming";
+import { useThemeKey } from "./useThemeKey";
 
 /** A ```mermaid block: a diagram by default, the source on request. Failures keep the source visible. */
 
 const TOOLBAR_BUTTON =
   "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-50 disabled:pointer-events-none";
 
-/** Changes with the page's theme, so a diagram is redrawn in the new colours. */
-function useThemeKey(): string {
-  const read = () => `${isDarkTheme() ? "d" : "l"}${document.body.style.getPropertyValue("--surface-canvas")}`;
-  const [theme, setTheme] = useState(read);
-  useEffect(() => {
-    const observer = new MutationObserver(() => setTheme(read()));
-    observer.observe(document.body, { attributes: true, attributeFilter: ["class", "style"] });
-    return () => observer.disconnect();
-  }, []);
-  return theme;
-}
-
+/** False only when the diagram could not be saved. Cancelling the dialog is no failure. */
 async function saveFile(format: "svg" | "png", svg: string): Promise<boolean> {
   try {
     const content = format === "svg" ? svgWithBackground(svg) : (await svgToPng(svg)).split(",")[1] ?? "";
-    const out = await window.draggy?.exportChat({ defaultName: `mermaid-diagram.${format}`, content, ext: format });
-    return out?.saved === true;
+    return Boolean(await window.draggy?.exportChat({ defaultName: `mermaid-diagram.${format}`, content, ext: format }));
   } catch (error) {
     logSwallow("chat", error, "the diagram was not saved");
     return false;

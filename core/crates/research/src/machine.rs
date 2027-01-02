@@ -53,6 +53,7 @@ pub fn create_run(
         status: RunStatus::Planning,
         started_at: now,
         ended_at: None,
+        open_ms: 0,
         tool_calls: 0,
         sources: Vec::new(),
         notes: Vec::new(),
@@ -428,13 +429,12 @@ pub fn build_contradiction(
     })
 }
 
-pub fn budget_of(run: &ResearchRun, now: i64) -> Budget {
+pub fn budget_of(run: &ResearchRun, open_ms: i64) -> Budget {
     let spec = run.plan.depth.spec();
-    let elapsed_ms = (now - run.started_at).max(0);
-    let used = (elapsed_ms as f64 / spec.wall_ms as f64)
+    let used = (open_ms as f64 / spec.wall_ms as f64)
         .max(f64::from(run.tool_calls) / f64::from(spec.tool_calls));
     Budget {
-        elapsed_ms,
+        elapsed_ms: open_ms,
         wall_ms: spec.wall_ms,
         calls_used: run.tool_calls,
         call_limit: spec.tool_calls,
@@ -522,11 +522,11 @@ fn read_count(run: &ResearchRun) -> usize {
         .count()
 }
 
-pub fn stop_reason(run: &ResearchRun, now: i64) -> Option<StopReason> {
+pub fn stop_reason(run: &ResearchRun, open_ms: i64) -> Option<StopReason> {
     if run.stop_reason.is_some() {
         return run.stop_reason;
     }
-    let budget = budget_of(run, now);
+    let budget = budget_of(run, open_ms);
     let spec = run.plan.depth.spec();
     if budget.over {
         Some(StopReason::Budget)
@@ -544,10 +544,10 @@ pub fn stop_reason(run: &ResearchRun, now: i64) -> Option<StopReason> {
 }
 
 /// What to tell a model that answered mid-run without a tool call, or `None` when it may write.
-pub fn evaluate_gather_nudge(run: &ResearchRun, now: i64) -> Option<String> {
+pub fn evaluate_gather_nudge(run: &ResearchRun, open_ms: i64) -> Option<String> {
     let ask = run.status == RunStatus::Gathering
         && run.gather_nudges < MAX_GATHER_NUDGES
-        && !budget_of(run, now).wrap
+        && !budget_of(run, open_ms).wrap
         && !empty_questions(run).is_empty();
     ask.then(|| {
         "The research is still gathering and some sub-questions have no notes. Do not write the report yet. Call a tool now: add_note for a page you read, search_web or read_url for an open sub-question. Call finish_research only when every sub-question has notes or time runs out.".to_owned()
@@ -564,7 +564,7 @@ pub enum FinishDecision {
     Proceed,
 }
 
-pub fn evaluate_finish(run: &ResearchRun, now: i64) -> FinishDecision {
+pub fn evaluate_finish(run: &ResearchRun, open_ms: i64) -> FinishDecision {
     let mut found: Vec<&str> = Vec::new();
     for url in run.queries.iter().flat_map(|entry| &entry.urls) {
         if !found.contains(&url.as_str()) {
@@ -589,7 +589,7 @@ pub fn evaluate_finish(run: &ResearchRun, now: i64) -> FinishDecision {
     if gathering
         && !found.is_empty()
         && !empty.is_empty()
-        && !budget_of(run, now).wrap
+        && !budget_of(run, open_ms).wrap
         && run.finish_held < MAX_FINISH_HOLDS
     {
         let unnoted: Vec<String> = unnoted_reads(run)
@@ -634,8 +634,8 @@ fn stop_text(reason: StopReason) -> &'static str {
 }
 
 /// The compact run state the model sees each step: plan coverage, notes, queries and budget, never page text.
-pub fn render_run_state(run: &ResearchRun, now: i64) -> String {
-    let budget = budget_of(run, now);
+pub fn render_run_state(run: &ResearchRun, open_ms: i64) -> String {
+    let budget = budget_of(run, open_ms);
     let mut lines = vec![
         format!("RESEARCH: {}", run.plan.question),
         format!("Depth {}.", run.plan.depth.as_str()),
@@ -697,7 +697,7 @@ pub fn render_run_state(run: &ResearchRun, now: i64) -> String {
             .collect();
         lines.push(format!("Searched: {}", searched.join(", ")));
     }
-    if let Some(reason) = stop_reason(run, now) {
+    if let Some(reason) = stop_reason(run, open_ms) {
         lines.push(format!(
             "{} Stop searching and write the report now from your notes, citing note ids like [n1].",
             stop_text(reason)
@@ -744,13 +744,13 @@ pub fn loop_limit_for(run: Option<&ResearchRun>, base: usize) -> usize {
     }
 }
 
-pub fn to_run_view(run: &ResearchRun, now: i64) -> ResearchRunView {
+pub fn to_run_view(run: &ResearchRun) -> ResearchRunView {
     ResearchRunView {
         id: run.id.clone(),
         depth: run.plan.depth,
         started_at: run.started_at,
         ended_at: run.ended_at.filter(|ended| *ended != 0),
-        wall_ms: budget_of(run, now).wall_ms,
+        wall_ms: run.plan.depth.spec().wall_ms,
         gathering: run.status == RunStatus::Gathering,
         questions: coverage(run)
             .into_iter()

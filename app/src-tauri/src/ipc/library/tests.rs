@@ -156,8 +156,26 @@ async fn a_full_library_keeps_the_rows_of_unchanged_files() {
     assert_eq!(outcome["indexed"], json!(0));
     assert_eq!(outcome["ceiling"], json!(true));
     assert_eq!(stored().await.expect("rows").len(), 3);
+}
 
-    files.remove(0);
+#[tokio::test]
+async fn only_files_that_are_really_gone_lose_their_rows() {
+    let _writes = WRITES.lock().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().join("shared");
+    let held = root.join("held");
+    std::fs::create_dir_all(&held).expect("folders");
+    let key = root.to_string_lossy().into_owned();
+    let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
+        .await
+        .expect("source");
+    let fake = Fake {
+        calls: AtomicUsize::new(0),
+        fail: false,
+    };
+    notes(&root, &["a.md", "b.md"]);
+    notes(&held, &["c.md"]);
+    let files = scan::walk(&root).files;
     index_files(
         dir.path(),
         &fake,
@@ -165,12 +183,67 @@ async fn a_full_library_keeps_the_rows_of_unchanged_files() {
         source_id,
         &files,
         "nomic",
-        0,
+        i64::MAX,
         |_, _| {},
     )
     .await
-    .expect("run after a delete");
-    assert_eq!(stored().await.expect("rows").len(), 2);
+    .expect("run");
+    let forget = async |walked: &Walked| {
+        forget_gone_files(dir.path(), None, source_id, &root, walked)
+            .await
+            .expect("looked")
+    };
+    let rows = async || {
+        db(dir.path(), move |s| s.existing_files(source_id))
+            .await
+            .expect("rows")
+            .len()
+    };
+    assert_eq!(rows().await, 3);
+
+    // The folder can't be read, or stands empty because its drive is not connected.
+    let unread = Walked {
+        unread: vec![root.clone()],
+        ..Walked::default()
+    };
+    assert!(!forget(&unread).await);
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::rename(&root, &elsewhere).expect("disconnect");
+    std::fs::create_dir(&root).expect("empty place");
+    assert!(!forget(&scan::walk(&root)).await);
+    assert_eq!(rows().await, 3);
+    std::fs::remove_dir(&root).expect("empty place");
+    std::fs::rename(&elsewhere, &root).expect("connect");
+
+    // One folder inside can't be read: its file stays, and a deleted one goes.
+    std::fs::remove_file(root.join("a.md")).expect("delete");
+    let mut walked = scan::walk(&root);
+    walked.files.retain(|file| !file.path.starts_with(&held));
+    walked.unread.push(held.clone());
+    assert!(forget(&walked).await);
+    assert_eq!(rows().await, 2);
+    std::fs::remove_dir_all(&held).expect("delete");
+    assert!(forget(&scan::walk(&root)).await);
+    assert_eq!(rows().await, 1);
+}
+
+#[tokio::test]
+async fn a_run_that_did_not_work_leaves_the_model_searches_use() {
+    let _writes = WRITES.lock().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let named = async || {
+        db(dir.path(), |s| s.meta("embed_model"))
+            .await
+            .expect("read")
+    };
+    for (model, worked, expected) in [
+        ("nomic", false, "nomic"),
+        ("mxbai", false, "nomic"),
+        ("mxbai", true, "mxbai"),
+    ] {
+        keep_model(dir.path(), model, worked).await.expect("saved");
+        assert_eq!(named().await.as_deref(), Some(expected));
+    }
 }
 
 #[tokio::test]
@@ -490,4 +563,96 @@ async fn index_file_reports_embedding_failure() {
 
     let outcome = index_file(dir.path(), &fake, None, source_id, &info, "nomic", None).await;
     assert!(matches!(outcome, Err(Failure::Embed(ref m)) if m.contains("500")));
+}
+
+#[tokio::test]
+async fn a_folder_inside_an_indexed_one_gets_its_files_too() {
+    let _writes = WRITES.lock().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = Fake {
+        calls: AtomicUsize::new(0),
+        fail: false,
+    };
+    let files = notes(dir.path(), &["a.md", "b.md"]);
+    for folder in ["/outer", "/outer/inner"] {
+        let source_id = db(dir.path(), move |s| s.ensure_source(folder, "nested"))
+            .await
+            .expect("source");
+        let outcome = index_files(
+            dir.path(),
+            &fake,
+            None,
+            source_id,
+            &files,
+            "nomic",
+            i64::MAX,
+            |_, _| {},
+        )
+        .await
+        .expect("run");
+        assert_eq!(
+            (&outcome["indexed"], &outcome["failed"]),
+            (&json!(2), &json!(0))
+        );
+    }
+
+    // Both folders hold the passage, and a search shows it once.
+    let (hits, allowed) = db(dir.path(), |s| {
+        let allowed = s.scope_ids("nested")?;
+        let found = s.keyword_candidates("payment", &allowed, 10);
+        Ok((s.hydrate(&fuse(&[], &found, 10))?, allowed))
+    })
+    .await
+    .expect("hits");
+    assert_eq!(hits.len(), 4);
+    assert_eq!(shown(hits, &allowed, 10).len(), 2);
+}
+
+#[tokio::test]
+async fn a_run_stops_when_its_folder_was_removed_meanwhile() {
+    let _writes = WRITES.lock().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = Fake {
+        calls: AtomicUsize::new(0),
+        fail: false,
+    };
+    let files = notes(dir.path(), &["a.md", "b.md", "c.md"]);
+    let source_id = db(dir.path(), |s| s.ensure_source("/removed", "default"))
+        .await
+        .expect("source");
+    let outcome = index_files(
+        dir.path(),
+        &fake,
+        None,
+        source_id,
+        &files,
+        "nomic",
+        i64::MAX,
+        |position, _| {
+            if position == 2 {
+                let mut store = STORE.lock().expect("store");
+                let store = store.as_mut().expect("open");
+                store.remove_source(source_id).expect("remove");
+            }
+        },
+    )
+    .await
+    .expect("run");
+    assert_eq!(
+        (&outcome["indexed"], &outcome["failed"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_chat_database_that_was_damaged_once_is_remembered() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = |name: &str| std::fs::write(folder.path().join(name), "x").expect("write");
+    file("draggy.db");
+    file("library.db.corrupt-1");
+    assert!(!was_damaged(folder.path()));
+    file("draggy.db.corrupt-2026-12-27");
+    assert!(was_damaged(folder.path()));
+    assert!(was_damaged(&folder.path().join("missing")));
 }

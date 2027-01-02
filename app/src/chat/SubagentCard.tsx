@@ -1,10 +1,11 @@
 import { useContext, useState, useSyncExternalStore } from "react";
 import { StepLine } from "./StepLine";
 import { RailContext } from "./railContext";
+import ThinkingRow from "./ThinkingRow";
 import WorkBlock from "./WorkBlock";
 import SubagentChat from "./SubagentChat";
 import { OpenSubagentContext } from "./turnSettings";
-import { useTranscriptView, useViewOverride } from "./transcriptView";
+import { useRow } from "./transcriptView";
 import { isSubagentRunning, stopSubagent, subscribeSubagentMessages } from "../agent/subagentStop";
 import type { SearchStep } from "../types";
 
@@ -20,8 +21,7 @@ const ACTION = "text-[0.75rem] text-text-secondary underline-offset-2 hover:text
 
 /** A child agent run as one rail row. Its own steps and summary open on a click or in Verbose, the rest stays folded. */
 export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
-  const verbose = useTranscriptView() === "verbose";
-  const [clicked, setClicked] = useViewOverride();
+  const row = useRow("step");
   const [viewing, setViewing] = useState(false);
   const openInTurn = useContext(OpenSubagentContext);
   // Rust says a child ended apart from its steps, so the stop button follows the store too.
@@ -29,7 +29,6 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
   const run = step.subagent;
   if (!run) return null;
   const active = run.status === "running" || run.status === "queued";
-  const open = clicked ?? verbose;
   const count = t(run.toolCount === 1 ? "subagentToolCountOne" : "subagentToolCount").replace("{n}", String(run.toolCount));
   const meta = run.readOnly ? `${count} · ${t("subagentReadOnly")}` : `${count} · ${t("subagentCanEdit")}`;
 
@@ -42,7 +41,7 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
           <div role="list" aria-label={t("subagentSteps")} className="ms-1 flex flex-col gap-0.5 border-s border-rule ps-3">
             {run.steps.map((child) => (
               <div role="listitem" key={child.id}>
-                <WorkBlock step={child} t={t} />
+                {child.type === "thinking" ? <ThinkingRow step={child} isGenerating={active} t={t} /> : <WorkBlock step={child} t={t} />}
               </div>
             ))}
           </div>
@@ -61,13 +60,13 @@ export function SubagentCard({ step, t }: { step: SearchStep; t: (key: string) =
   return (
     <div role="group" aria-label={t("subagentTitle")}>
       <StepLine
+        row={row}
         verb={t(VERB_KEY[run.status] ?? "subagentDone")}
         target={run.label || run.task}
         meta={meta}
         active={active}
         failed={run.status === "failed"}
-        open={open}
-        onToggle={() => setClicked(!open)}
+        whole
         hoverCaret
         actions={
           <>

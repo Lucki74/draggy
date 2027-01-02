@@ -8,6 +8,7 @@ import { TurnSettingsContext } from "./turnSettings";
 import { defaultSettings } from "../app/settings";
 import { isSubagentRunning, messageSubagent, pendingSubagentMessages, subscribeSubagentMessages } from "../agent/subagentStop";
 import { copyText } from "../utils";
+import { copyReply } from "./replyHtml";
 import { logSwallow } from "../logger";
 import { subagentMessages } from "./subagentMessages";
 import type { ApprovalAnswer, SearchStep } from "../types";
@@ -40,8 +41,8 @@ export function SubagentChat({
   const [task, reply] = messages;
   const live = (run.status === "running" || run.status === "queued") && running;
 
-  const copy = (text: string, index: number) => {
-    void copyText(text)
+  const copy = (text: string, index: number, isReply = false) => {
+    void (isReply ? copyReply(text) : copyText(text))
       .then((done) => setCopied(done ? index : null))
       .catch((error: unknown) => logSwallow("chat", error, "the copy button stays as it was"));
   };

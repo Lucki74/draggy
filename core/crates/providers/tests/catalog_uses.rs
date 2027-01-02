@@ -3,18 +3,19 @@
 use std::collections::HashMap;
 
 use draggy_providers::catalog::Catalog;
-use draggy_providers::registry::{Keystore, KvStore, Registry};
+use draggy_providers::registry::{Keystore, KvStore, Registry, Unread};
 use serde_json::json;
 
 struct Records(HashMap<String, String>);
 
 impl KvStore for Records {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.get(key).cloned())
     }
 
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -34,7 +35,7 @@ impl Keystore for Asleep {
         panic!("the keystore was asked");
     }
 
-    fn remove(&mut self, _owner: &str) {
+    fn remove(&mut self, _owner: &str) -> bool {
         panic!("the keystore was asked");
     }
 }

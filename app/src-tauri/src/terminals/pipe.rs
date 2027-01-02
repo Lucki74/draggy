@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
-use draggy_tools::spawn::{CancelToken, hidden_command, kill_tree, spawn_command};
+use draggy_tools::spawn::{
+    CancelToken, LEFT_GRACE, STOP_GRACE, end_watched, ended, hidden_command, spawn_command,
+};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// The most one read of a pipe takes.
@@ -47,6 +50,17 @@ pub fn spawn(
     on_chunk: impl Fn(&str) + Send + Sync + 'static,
     on_exit: impl FnOnce(PipeExit) + Send + 'static,
 ) -> io::Result<Pipe> {
+    spawn_watched(launch, on_chunk, || {}, on_exit)
+}
+
+/// `spawn` for a caller that wants to know when the command itself has ended but a program it started runs on.
+/// `on_left` runs then, once; `kill` still ends that program, and `on_exit` runs when it has ended.
+pub fn spawn_watched(
+    launch: &PipeLaunch<'_>,
+    on_chunk: impl Fn(&str) + Send + Sync + 'static,
+    on_left: impl FnOnce() + Send + 'static,
+    on_exit: impl FnOnce(PipeExit) + Send + 'static,
+) -> io::Result<Pipe> {
     let no_args: [&str; 0] = [];
     let mut command = if launch.verbatim {
         hidden_command(launch.file, &no_args, |command| {
@@ -66,7 +80,7 @@ pub fn spawn(
     let pid = child.id();
     let stop = CancelToken::new();
     let on_chunk = Arc::new(on_chunk);
-    let readers = [
+    let mut readers: Vec<_> = [
         child
             .stdout
             .take()
@@ -75,22 +89,57 @@ pub fn spawn(
             .stderr
             .take()
             .map(|err| read_into(err, Arc::clone(&on_chunk))),
-    ];
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     let token = stop.clone();
     tauri::async_runtime::spawn(async move {
-        let status = tokio::select! {
-            status = child.wait() => status,
-            () = token.cancelled() => {
-                if let Some(pid) = pid {
-                    kill_tree(pid, false).await;
+        let mut on_left = Some(on_left);
+        let (mut has_ended, mut stopped) = (false, false);
+        // Set once the command has ended or was stopped: how much longer its output is waited for.
+        let mut patience: Option<Instant> = None;
+        while !has_ended || !readers.is_empty() {
+            let out_of_patience = async move {
+                match patience {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
                 }
-                let _ = child.start_kill();
-                child.wait().await
+            };
+            tokio::select! {
+                () = ended(&mut child), if !has_ended => {
+                    has_ended = true;
+                    let grace = if stopped { STOP_GRACE } else { LEFT_GRACE };
+                    patience = Some(Instant::now() + grace);
+                }
+                () = read_to_end(&mut readers), if !readers.is_empty() => {}
+                () = token.cancelled(), if !stopped => {
+                    stopped = true;
+                    patience = Some(Instant::now() + STOP_GRACE);
+                    if let Some(pid) = pid {
+                        end_watched(pid, has_ended).await;
+                    }
+                    if !has_ended {
+                        let _ = child.start_kill();
+                    }
+                }
+                () = out_of_patience, if has_ended => {
+                    if stopped {
+                        break;
+                    }
+                    patience = None;
+                    if let Some(on_left) = on_left.take() {
+                        on_left();
+                    }
+                }
             }
-        };
-        for reader in readers.into_iter().flatten() {
-            let _ = reader.await;
         }
+        // A program that left the group can hold the output open after a stop.
+        for reader in readers {
+            reader.abort();
+        }
+        // Only now is the child collected and its number free for others.
+        let status = child.wait().await;
         on_exit(match status {
             Ok(status) => PipeExit {
                 code: status.code().map(i64::from),
@@ -103,6 +152,14 @@ pub fn spawn(
         });
     });
     Ok(Pipe { pid, stop })
+}
+
+/// Waits for the readers and drops each that is done, so a wait that is cut short can go on where it was.
+async fn read_to_end(readers: &mut Vec<tauri::async_runtime::JoinHandle<()>>) {
+    while let Some(reader) = readers.last_mut() {
+        let _ = reader.await;
+        readers.pop();
+    }
 }
 
 fn read_into<R, F>(mut pipe: R, on_chunk: Arc<F>) -> tauri::async_runtime::JoinHandle<()>
@@ -303,5 +360,84 @@ mod tests {
         assert_ne!(exit.code, Some(0));
         assert_eq!(pings_left(mark), 0);
         assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(super) mod left_tests {
+    use super::*;
+    use draggy_tools::spawn::pid_alive;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// Far past anything a slow machine needs, and well under what the program that is left would run.
+    const SOON: Duration = Duration::from_secs(20);
+
+    /// Whether the program ends. A killed one closes its output a moment before its number is gone.
+    pub fn is_gone(pid: u32) -> bool {
+        let started = Instant::now();
+        while pid_alive(pid) && started.elapsed() < SOON {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        !pid_alive(pid)
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Told {
+        Text(String),
+        Left,
+        Exit(PipeExit),
+    }
+
+    fn sh(line: &str) -> (Pipe, mpsc::Receiver<Told>) {
+        let (tx, rx) = mpsc::channel();
+        let (text, left) = (tx.clone(), tx.clone());
+        let env: BTreeMap<String, String> = crate::env_vars().collect();
+        let launch = PipeLaunch {
+            file: Path::new("/bin/sh"),
+            args: &["-c".to_owned(), line.to_owned()],
+            verbatim: false,
+            cwd: &std::env::temp_dir(),
+            env: &env,
+        };
+        let pipe = tauri::async_runtime::block_on(async {
+            spawn_watched(
+                &launch,
+                move |chunk| drop(text.send(Told::Text(chunk.to_owned()))),
+                move || drop(left.send(Told::Left)),
+                move |exit| drop(tx.send(Told::Exit(exit))),
+            )
+        });
+        (pipe.expect("starts"), rx)
+    }
+
+    #[test]
+    fn a_stop_reaches_what_the_command_left_running() {
+        let (pipe, told) = sh("sleep 60 & echo $!");
+        let Ok(Told::Text(pid)) = told.recv_timeout(SOON) else {
+            panic!("no output");
+        };
+        let pid: u32 = pid.trim().parse().expect("the program's number");
+        assert_eq!(told.recv_timeout(SOON), Ok(Told::Left));
+        assert!(pid_alive(pid));
+        pipe.kill();
+        // Its exit code stays the command's own.
+        let exit = PipeExit {
+            code: Some(0),
+            error: None,
+        };
+        assert_eq!(told.recv_timeout(SOON), Ok(Told::Exit(exit)));
+        assert!(is_gone(pid));
+    }
+
+    #[test]
+    fn a_command_that_leaves_nothing_only_ends() {
+        let (_pipe, told) = sh("exit 3");
+        let exit = PipeExit {
+            code: Some(3),
+            error: None,
+        };
+        assert_eq!(told.recv_timeout(SOON), Ok(Told::Exit(exit)));
+        assert!(told.recv().is_err());
     }
 }

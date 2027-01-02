@@ -11,10 +11,9 @@ use serde_json::Value;
 
 use crate::chats::{
     Chat, Message, compaction_text, insert_message, plan_text, replace_messages, save_in, stamp,
-    unique_message_id, write_chat_row, write_message,
+    stored_place, unique_message_id, write_chat_row, write_message,
 };
 use crate::queues::{self, StoredQueueItem};
-use crate::workspaces::DEFAULT_WORKSPACE_ID;
 use crate::{Storage, StorageError, search_index};
 
 /// Chat fields the user sets, written without touching the transcript. A missing field is left as stored;
@@ -131,8 +130,8 @@ impl Storage {
 
     /// Writes only the fields `patch` names. True when the chat exists.
     pub fn patch_chat_meta(&self, id: &str, patch: &ChatMetaPatch) -> Result<bool, StorageError> {
-        let columns = patch.columns(id)?;
         self.write("patchChatMeta", |conn| {
+            let columns = patch.columns(conn, id)?;
             if columns.is_empty() {
                 return chat_exists(conn, id);
             }
@@ -249,10 +248,7 @@ impl Storage {
                 "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2",
                 params![chat_id, message_id],
             )?;
-            tx.execute(
-                "DELETE FROM message_search WHERE chat_id = ?1 AND message_id = ?2",
-                params![chat_id, message_id],
-            )?;
+            search_index::drop_rows(&tx, Some(chat_id), &[message_id.to_owned()])?;
             tx.commit()?;
             Ok(removed > 0)
         })
@@ -272,10 +268,7 @@ impl Storage {
                 params![chat_id, message_id],
             )?;
             if removed > 0 {
-                tx.execute(
-                    "DELETE FROM message_search WHERE chat_id = ?1 AND message_id = ?2",
-                    params![chat_id, message_id],
-                )?;
+                search_index::drop_rows(&tx, Some(chat_id), &[message_id.to_owned()])?;
             }
             tx.commit()?;
             Ok(removed > 0)
@@ -320,7 +313,11 @@ pub(crate) fn chat_exists(conn: &Connection, id: &str) -> Result<bool, StorageEr
 
 impl ChatMetaPatch {
     /// The columns to set and their stored values, encoded the way a full save encodes them.
-    fn columns(&self, id: &str) -> Result<Vec<(&'static str, SqlValue)>, StorageError> {
+    fn columns(
+        &self,
+        conn: &Connection,
+        id: &str,
+    ) -> Result<Vec<(&'static str, SqlValue)>, StorageError> {
         let text = |value: Option<String>| value.map_or(SqlValue::Null, SqlValue::Text);
         let mut columns = Vec::new();
         if let Some(title) = &self.title {
@@ -330,12 +327,9 @@ impl ChatMetaPatch {
             columns.push(("pinned", SqlValue::Integer(pinned.into())));
         }
         if let Some(workspace) = &self.workspace_id {
-            let workspace = if workspace.is_empty() {
-                DEFAULT_WORKSPACE_ID
-            } else {
-                workspace
-            };
+            let (workspace, project) = stored_place(conn, workspace)?;
             columns.push(("workspace_id", SqlValue::Text(workspace.to_string())));
+            columns.push(("project_id", text(project.map(str::to_string))));
         }
         if let Some(view) = &self.view {
             columns.push(("view", text(view.clone())));
@@ -582,6 +576,7 @@ mod tests {
         let item = StoredQueueItem {
             id: "q1".into(),
             content: "later".into(),
+            attachments: None,
             typed_text: None,
             agent: None,
         };

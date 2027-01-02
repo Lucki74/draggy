@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import { useLiveTurn } from "../agent/liveTurn";
 import { IconButton } from "../ui";
 import { VersionSwitch } from "./VersionSwitch";
+import { SpeechActions, type SpeechSettings } from "./SpeechActions";
 import { useDisplayMoney } from "../stats/displayMoney";
 import { turnCostLabel } from "../stats/turnCostLabel";
 import type { TurnMetrics } from "../types";
@@ -108,10 +109,12 @@ export function LiveSpeed({ chatId, t }: { chatId: string; t: (key: string) => s
 export interface TurnActionsProps {
   idx: number;
   text: string;
+  /** Offers to read the reply aloud or save it as audio. */
+  speech?: SpeechSettings;
   isGenerating: boolean;
   isLast: boolean;
   copiedIndex: number | null;
-  copyToClipboard: (text: string, idx: number) => void;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => void;
   onRegenerate: (index: number) => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
   totalVersions: number;
@@ -132,6 +135,7 @@ export interface TurnActionsProps {
 export function TurnActions({
   idx,
   text,
+  speech,
   isGenerating,
   isLast,
   copiedIndex,
@@ -170,8 +174,9 @@ export function TurnActions({
         name={copiedIndex === idx ? "check" : "copy"}
         size="sm"
         label={t("copyMessage")}
-        onClick={() => copyToClipboard(text, idx)}
+        onClick={() => copyToClipboard(text, idx, true)}
       />
+      {speech && text && <SpeechActions text={text} settings={speech} t={t} />}
       {isLast && !isFailed && (
         <IconButton name="arrow-clockwise" size="sm" label={t("regenerateFromScratch")} onClick={() => onRegenerate(idx)} />
       )}

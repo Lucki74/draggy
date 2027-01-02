@@ -11,8 +11,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use super::providers;
 use super::{IpcError, Registry};
+use super::{hardware, providers};
 use crate::{AppState, theme};
 
 #[path = "../diagnostics/bundle.rs"]
@@ -26,6 +26,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "logs:set-level" => set_level);
     register!(registry, "logs:open" => open_folder);
     register!(registry, "logs:tail" => tail);
+    register!(registry, "logs:scrub" => scrub);
     register!(registry, "diagnostics:preview" => preview);
     register!(registry, "diagnostics:export" => export);
     register!(registry, "diagnostics:crash-notice" => crash_notice);
@@ -123,6 +124,17 @@ async fn tail(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!(app.state::<AppState>().diag.read_tail(file, bytes)))
 }
 
+/// Text the person copies for a bug report, cleaned the way the bundle is.
+async fn scrub(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let text = args.first().and_then(Value::as_str).unwrap_or_default();
+    Ok(json!(cleaned(text)))
+}
+
+fn cleaned(text: &str) -> String {
+    let (homes, names) = person();
+    bundle::scrub(text, &homes, &names)
+}
+
 /// What the bundle needs from this process. Settings come from the same store the renderer uses.
 async fn sources(app: &AppHandle) -> bundle::Sources {
     let (diag, mcp) = {
@@ -147,12 +159,13 @@ async fn sources(app: &AppHandle) -> bundle::Sources {
         "aarch64" => "arm64",
         other => other,
     };
+    let (homes, names) = person();
     let mut system = Map::new();
     system.insert(
         "chrome".to_owned(),
         json!(tauri::webview_version().unwrap_or_default()),
     );
-    system.insert("platform".to_owned(), json!("win32"));
+    system.insert("platform".to_owned(), json!(hardware::node_platform()));
     system.insert("arch".to_owned(), json!(arch));
     system.insert("packaged".to_owned(), json!(!cfg!(debug_assertions)));
     system.insert("level".to_owned(), level_json(&diag.level_state()));
@@ -171,8 +184,8 @@ async fn sources(app: &AppHandle) -> bundle::Sources {
     bundle::Sources {
         log_dir: diag.dir().to_path_buf(),
         crash_dumps: crash_dumps(&data_dir.join("Crashpad")),
-        home_dir: std::env::var("USERPROFILE").unwrap_or_default(),
-        user_name: std::env::var("USERNAME").unwrap_or_default(),
+        homes,
+        names,
         app_version: app.package_info().version.to_string(),
         created_at: bundle::iso_from_unix_ms(now_unix_ms()),
         system,
@@ -180,6 +193,58 @@ async fn sources(app: &AppHandle) -> bundle::Sources {
         providers,
         mcp_servers,
     }
+}
+
+/// The home folders and the names of the person at this computer, as a log may hold them.
+fn person() -> (Vec<String>, Vec<String>) {
+    let Some(home) = std::env::home_dir() else {
+        return (Vec::new(), account_names().collect());
+    };
+    // A link to the home folder and a short name on Windows are other ways to write it.
+    let real = std::fs::canonicalize(&home).ok();
+    let folders: Vec<PathBuf> = [Some(home.clone()), real, short_name(&home)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut names: Vec<String> = folders
+        .iter()
+        .filter_map(|folder| folder.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .chain(account_names())
+        .collect();
+    // The longest first, so that one name inside another is not all that is replaced.
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    names.dedup();
+    let homes = folders
+        .iter()
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .collect();
+    (homes, names)
+}
+
+fn account_names() -> impl Iterator<Item = String> {
+    ["USER", "LOGNAME", "USERNAME"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .filter(|name| !name.is_empty())
+}
+
+/// The 8.3 form of a folder, such as `C:\Users\ANNAMA~1`, which the temp folder is often given in.
+#[cfg(windows)]
+fn short_name(folder: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut short = vec![0u16; 1024];
+    // SAFETY: both buffers live for the call, and `short` holds the 1024 units it is said to.
+    let len = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), 1024) } as usize;
+    let short = short.get(..len).filter(|short| !short.is_empty())?;
+    Some(PathBuf::from(std::ffi::OsString::from_wide(short)))
+}
+
+#[cfg(not(windows))]
+fn short_name(_folder: &Path) -> Option<PathBuf> {
+    None
 }
 
 /// Every .dmp under the crash folder, newest first, three folders deep at most.
@@ -299,6 +364,64 @@ mod tests {
     fn open(dir: &std::path::Path) -> Diagnostics {
         let config = Config::from_env(|_| None, "test", 1, true, None);
         Diagnostics::open(dir, config, Arc::new(SystemClock::default()))
+    }
+
+    /// What this computer's own logs hold: the home folder and the person's name as they really are here.
+    #[test]
+    fn the_bundle_does_not_name_the_person_at_this_computer() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let home = std::env::home_dir().expect("home");
+        let temp = std::env::temp_dir();
+        let name = home.file_name().expect("name").to_string_lossy();
+        let model = home.join("models").join("a.gguf");
+        let real = std::fs::canonicalize(&home).expect("real home");
+        let address = tauri::Url::from_file_path(&model).expect("address");
+        let text = format!(
+            "T INFO engine gguf:start model={} by {name}\nT INFO files {} {} {address}\n",
+            model.display(),
+            real.display(),
+            temp.display(),
+        );
+        let event =
+            json!({ "level": "INFO", "data": { "path": model, "real": real, "url": address } });
+        std::fs::write(dir.path().join("app.log"), text).expect("app.log");
+        std::fs::write(dir.path().join("events.jsonl"), format!("{event}\n")).expect("events");
+
+        let (homes, names) = person();
+        let sources = bundle::Sources {
+            log_dir: dir.path().to_path_buf(),
+            crash_dumps: Vec::new(),
+            homes,
+            names,
+            app_version: "1.2.3".to_owned(),
+            created_at: "2026-12-27T10:00:00.000Z".to_owned(),
+            system: Map::new(),
+            settings: json!({}),
+            providers: Vec::new(),
+            mcp_servers: Vec::new(),
+        };
+        let word = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+        let copied = cleaned(&format!("{}\n{name}", model.display()));
+        assert!(
+            copied.starts_with('~') && !copied.contains(&*name),
+            "{copied}"
+        );
+        for entry in bundle::build(&sources, bundle::Choices::default(), None) {
+            // Fixed text, which may hold a word that is someone's name.
+            if entry.name == "README.txt" {
+                continue;
+            }
+            let text = String::from_utf8(entry.data).expect("text");
+            let named = text
+                .split(word)
+                .any(|part| part.eq_ignore_ascii_case(&name));
+            assert!(!named, "{}: {text}", entry.name);
+            if entry.name == "events.jsonl" {
+                let kept: Value = serde_json::from_str(&text).expect("still JSON");
+                let path = kept["data"]["path"].as_str().expect("path");
+                assert!(path.starts_with('~') && path.ends_with("a.gguf"), "{path}");
+            }
+        }
     }
 
     #[test]

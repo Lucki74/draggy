@@ -12,6 +12,9 @@ mod local_state;
 mod read_only;
 mod vault;
 
+#[cfg(test)]
+mod held_tests;
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +27,7 @@ use pbkdf2::pbkdf2_hmac;
 use serde_json::{Map, Value};
 use sha1::Sha1;
 
+use crate::held::{Disk, Files, wait_out, without_waiting};
 use crate::js::{is_truthy, js_text, key_order, parse_any};
 
 pub use keyring::KeyringError;
@@ -194,7 +198,12 @@ struct Cache {
 pub struct SecretStore<V> {
     path: PathBuf,
     vault: V,
+    files: Box<dyn Files>,
     cache: Option<Cache>,
+    /// The file stayed unreadable for a full wait, so until it opens the next reads try once.
+    given_up: bool,
+    /// What was set while the file could not be read. It is never written, and the file replaces it once it opens.
+    unread: Cache,
     known: Option<KnownSecret>,
 }
 
@@ -204,9 +213,18 @@ impl<V: SecretVault> SecretStore<V> {
         Self {
             path: user_data.join(STORE_FILE),
             vault,
+            files: Box::new(Disk),
             cache: None,
+            given_up: false,
+            unread: Cache::default(),
             known: None,
         }
+    }
+
+    /// Reads and replaces the file through `files`, so that a test can make a call fail.
+    pub fn with_files(mut self, files: impl Files + 'static) -> Self {
+        self.files = Box::new(files);
+        self
     }
 
     /// Hands every stored credential to `register` as it is read or kept, so the log scrubber can redact it.
@@ -225,30 +243,44 @@ impl<V: SecretVault> SecretStore<V> {
     }
 
     /// Everything held for one owner, as the reference reads it: the stored value, or an empty object when none is held.
+    /// A file that cannot be read now also reads as empty. `load_checked` tells the two apart.
     pub fn get(&mut self, owner: &str) -> Value {
-        self.cache_mut().get(owner)
+        match self.cache_mut() {
+            Ok(cache) => cache.get(owner),
+            Err(_) => self.unread.get(owner),
+        }
     }
 
     /// Replaces an owner's values. Null and empty values are dropped, and an owner left with none is forgotten.
     /// Returns whether the file was written. Without a keystore the values still last for this run, in memory.
+    /// A file that cannot be read is left alone, or the credentials in it would be lost.
     pub fn set(&mut self, owner: &str, values: &Map<String, Value>) -> bool {
         let kept = kept_fields(values);
+        self.register_strings(kept.values());
+        let readable = self.load_checked().is_ok();
+        let cache = match &mut self.cache {
+            Some(cache) => cache,
+            None => &mut self.unread,
+        };
         if kept.is_empty() {
-            self.cache_mut().owners.shift_remove(owner);
+            cache.owners.shift_remove(owner);
         } else {
-            self.register_strings(kept.values());
-            self.cache_mut().put_owner(owner, kept);
+            cache.put_owner(owner, kept);
         }
-        self.write()
+        readable && self.write()
     }
 
     pub fn remove(&mut self, owner: &str) -> bool {
-        self.cache_mut().owners.shift_remove(owner);
+        let Ok(cache) = self.cache_mut() else {
+            return false;
+        };
+        cache.owners.shift_remove(owner);
         self.write()
     }
 
     pub fn owners(&mut self) -> Vec<String> {
-        self.cache_mut().owners()
+        self.cache_mut()
+            .map_or_else(|_| Vec::new(), |cache| cache.owners())
     }
 
     /// The env a server starts with: its configured env, with its stored secrets laid over it.
@@ -330,29 +362,35 @@ impl<V: SecretVault> SecretStore<V> {
     /// Reads the file into the cache, as the first use does, but fails when the file is there and cannot be read, so
     /// a save that follows never writes over credentials it could not see.
     pub fn load_checked(&mut self) -> io::Result<()> {
-        if self.cache.is_none() {
-            self.cache = Some(self.load()?);
-        }
-        Ok(())
+        self.cache_mut().map(drop)
     }
 
-    /// The cache, read from the file on first use.
-    fn cache_mut(&mut self) -> &mut Cache {
+    /// The cache, read from the file on first use. A read that fails is not remembered, so the next call reads again.
+    fn cache_mut(&mut self) -> io::Result<&mut Cache> {
         if self.cache.is_none() {
-            let loaded = self.load().unwrap_or_default();
-            self.cache = Some(loaded);
+            let loaded = if self.given_up {
+                without_waiting(|| self.load())
+            } else {
+                self.load()
+            };
+            self.given_up = loaded.is_err();
+            self.cache = Some(loaded?);
+            self.unread = Cache::default();
         }
-        self.cache.get_or_insert_with(Cache::default)
+        Ok(self.cache.get_or_insert_with(Cache::default))
     }
 
     /// The stored map, or an empty one when there is no file, no keystore, or a file that holds nothing readable.
     /// A file that could not be read at all is an error and stays where it is.
     fn load(&self) -> io::Result<Cache> {
-        if !self.path.exists() || !self.available() {
+        if !self.available() {
             return Ok(Cache::default());
         }
         // A store written by another machine or install is lost, not fatal: its credentials are entered again.
         self.read().or_else(|failure| {
+            if matches!(&failure, ReadFailure::Read(error) if error.kind() == io::ErrorKind::NotFound) {
+                return Ok(Cache::default());
+            }
             tracing::warn!(target: "storage.secrets", stage = failure.stage(), "could not read the store");
             match failure {
                 ReadFailure::Read(error) => Err(error),
@@ -366,7 +404,8 @@ impl<V: SecretVault> SecretStore<V> {
 
     /// Reads, decrypts and parses the file, changing nothing on disk.
     fn read(&self) -> Result<Cache, ReadFailure> {
-        let blob = fs::read(&self.path).map_err(ReadFailure::Read)?;
+        let blob =
+            wait_out(&*self.files, || self.files.read(&self.path)).map_err(ReadFailure::Read)?;
         let plain = self.vault.decrypt(&blob).map_err(ReadFailure::Decrypt)?;
         // Electron-era safeStorage hands back text, so bytes that are not UTF-8 read as replacement characters.
         let text = String::from_utf8_lossy(&plain);
@@ -390,7 +429,8 @@ impl<V: SecretVault> SecretStore<V> {
             .map_or(0, |elapsed| elapsed.as_millis());
         let mut name = self.path.as_os_str().to_owned();
         name.push(format!(".unreadable-{stamp}"));
-        if fs::rename(&self.path, PathBuf::from(name)).is_err() {
+        let aside = PathBuf::from(name);
+        if wait_out(&*self.files, || self.files.rename(&self.path, &aside)).is_err() {
             tracing::warn!(target: "storage.secrets", stage = "set-aside", "could not keep the unreadable store");
         }
     }
@@ -417,7 +457,7 @@ impl<V: SecretVault> SecretStore<V> {
                 return false;
             }
         };
-        match write_private_atomic(&self.path, &sealed) {
+        match write_private_atomic_with(&*self.files, &self.path, &sealed) {
             Ok(()) => true,
             Err(error) => {
                 tracing::error!(target: "storage.secrets", stage = "write", error = %error, "could not write the store");
@@ -634,6 +674,11 @@ fn js_order_map(map: &Map<String, Value>) -> Map<String, Value> {
 /// Writes the file with owner-only permissions. The bytes go to a uniquely named sibling that is flushed and then
 /// renamed over the target, so a crash, a full disk or a second writer never leaves a half-written file.
 pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_private_atomic_with(&Disk, path, bytes)
+}
+
+/// `write_private_atomic` with the given file calls.
+pub fn write_private_atomic_with(files: &dyn Files, path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -656,11 +701,17 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()
     });
-    if let Err(error) = written.and_then(|()| fs::rename(&temp, path)) {
+    let replaced = written.and_then(|()| wait_out(files, || files.rename(&temp, path)));
+    if let Err(error) = replaced {
         drop(fs::remove_file(&temp));
         return Err(error);
     }
     Ok(())
+}
+
+/// Whether `user_data` may hold saved keys. Only a store that is surely not there counts as none.
+pub fn may_hold_keys(user_data: &Path) -> bool {
+    !matches!(user_data.join(STORE_FILE).try_exists(), Ok(false))
 }
 
 /// Takes the lock every writer of `secrets.bin` holds, so the app and `draggy acp --setup` never save over each other.
@@ -674,7 +725,8 @@ pub fn lock_store(user_data: &Path) -> io::Result<fs::File> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(user_data.join(LOCK_FILE))?;
+    let path = user_data.join(LOCK_FILE);
+    let file = wait_out(&Disk, || options.open(&path))?;
     file.lock()?;
     Ok(file)
 }

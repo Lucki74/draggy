@@ -1,4 +1,4 @@
-//! Runs the real ffmpeg against shared/fixtures/video. Skips with a note when no ffmpeg is found.
+//! Runs the real ffmpeg against shared/fixtures/video. Skips with a note when no ffmpeg is found, except in CI.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ fn ffmpeg() -> Option<FfmpegPaths> {
     }
     let found = FfmpegPaths::find(None, true).ok();
     if found.is_none() {
-        eprintln!("skipping: no ffmpeg found");
+        draggy_testkit::skip_without("ffmpeg", "no ffmpeg was found");
     }
     found
 }
@@ -138,4 +138,30 @@ async fn cancelling_stops_indexing() {
     .await
     .unwrap_err();
     assert_eq!(error.code(), "E_CANCELLED");
+}
+
+#[tokio::test]
+async fn a_list_of_files_with_a_videos_name_is_not_opened() {
+    let Some(paths) = ffmpeg() else { return };
+    let video = fixture("two-scenes.mp4");
+    let meta = probe(&paths, &video).await.expect("probes");
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::copy(&video, folder.join("part.mp4")).expect("copies");
+    let list = folder.join("list.mp4");
+    std::fs::write(&list, "ffconcat version 1.0\nfile part.mp4\n").expect("writes");
+
+    let options = IndexOptions::for_meta(&meta);
+    let refusals = [
+        probe(&paths, &list).await.err(),
+        extract_frame(&paths, &list, 0.0, 768).await.err(),
+        contact_sheet(&paths, &list, &meta, &[0.5, 1.5], 768, 2)
+            .await
+            .err(),
+        index(&paths, &list, &meta, options, |_| {}, &CancelToken::new())
+            .await
+            .err(),
+    ];
+    for refusal in refusals {
+        assert_eq!(refusal.map(|error| error.code()), Some("E_FFMPEG_FAILED"));
+    }
 }

@@ -30,29 +30,31 @@ const INSERT: &str = "INSERT INTO metrics (
     recorded_at, workspace_id, chat_id, model, prompt_tokens, response_tokens,
     response_ms, first_token_ms, load_ms, task_ms, loops, tools,
     provider_id, kind, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-    reasoning_tokens, cost_micros, cost_source, price_updated_at, aborted
-) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)";
+    reasoning_tokens, cost_micros, cost_source, price_updated_at, aborted, background
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)";
 
 const SELECT: &str =
     "SELECT recorded_at, workspace_id, chat_id, model, prompt_tokens, response_tokens,
         response_ms, first_token_ms, load_ms, task_ms, loops, tools,
         provider_id, kind, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
-        reasoning_tokens, cost_micros, cost_source, price_updated_at, aborted
+        reasoning_tokens, cost_micros, cost_source, price_updated_at, aborted, background
    FROM metrics WHERE recorded_at >= ?1 ORDER BY recorded_at DESC LIMIT ?2";
 
 /// Turns summed per local time bucket and model, so a long range never loads every row into the window.
-/// A stopped turn counts in the tokens and the cost but not in the speed sums, which start at `timed`.
+/// A stopped turn counts in the tokens and the cost but not in the speed sums, which start at `timed`; a background
+/// request counts in the tokens and the cost alone.
 const GROUPS: &str = "SELECT strftime(?3, recorded_at / 1000, 'unixepoch', 'localtime') AS bucket,
-        model, provider_id, kind, COUNT(*),
+        model, provider_id, kind, SUM(background = 0),
         SUM(prompt_tokens), SUM(response_tokens),
         SUM(COALESCE(input_tokens, prompt_tokens)), SUM(COALESCE(cache_read_tokens, 0)),
         SUM(COALESCE(cache_write_tokens, 0)), SUM(COALESCE(output_tokens, response_tokens)),
         SUM(COALESCE(reasoning_tokens, 0)), SUM(cost_micros), COUNT(cost_micros),
         MAX(cost_source = 'estimated'),
-        SUM(aborted = 0) AS timed, SUM(CASE WHEN aborted = 0 THEN response_tokens ELSE 0 END),
-        SUM(CASE WHEN aborted = 0 THEN response_ms ELSE 0 END),
-        SUM(CASE WHEN aborted = 0 THEN first_token_ms END),
-        COUNT(CASE WHEN aborted = 0 THEN first_token_ms END)
+        SUM(aborted = 0 AND background = 0) AS timed,
+        SUM(CASE WHEN aborted = 0 AND background = 0 THEN response_tokens ELSE 0 END),
+        SUM(CASE WHEN aborted = 0 AND background = 0 THEN response_ms ELSE 0 END),
+        SUM(CASE WHEN aborted = 0 AND background = 0 THEN first_token_ms END),
+        COUNT(CASE WHEN aborted = 0 AND background = 0 THEN first_token_ms END)
    FROM metrics WHERE recorded_at >= ?1 AND recorded_at < ?2
   GROUP BY bucket, model, provider_id, kind ORDER BY bucket";
 
@@ -148,6 +150,9 @@ pub(crate) const COST_COLUMNS: [(&str, &str); 10] = [
 /// Set on a turn the user stopped: its spend counts toward the budget, its timings stay out of the speed figures.
 pub(crate) const ABORTED_COLUMN: (&str, &str) = ("aborted", "INTEGER NOT NULL DEFAULT 0");
 
+/// Set on a request beside a reply, such as the one for a chat's name: its spend counts, but it is no reply.
+pub(crate) const BACKGROUND_COLUMN: (&str, &str) = ("background", "INTEGER NOT NULL DEFAULT 0");
+
 /// A count that was never reported stays none, so "none" and "zero" remain different things.
 fn de_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
     Ok(match Value::deserialize(deserializer)? {
@@ -220,6 +225,8 @@ pub struct MetricInput {
     pub price_updated_at: Option<String>,
     #[serde(deserialize_with = "de_flag")]
     pub aborted: bool,
+    #[serde(deserialize_with = "de_flag")]
+    pub background: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -270,6 +277,9 @@ pub struct Metric {
     /// Left out unless set, so a finished turn reads back as it did before stopped turns were kept.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub aborted: bool,
+    /// Left out unless set, for the same reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 impl Storage {
@@ -341,6 +351,7 @@ impl Storage {
                 source,
                 text(&row.price_updated_at, MAX_PRICE_DATE_UNITS),
                 row.aborted,
+                row.background,
             ])?;
             Ok(())
         })
@@ -468,5 +479,6 @@ fn metric_from_row(row: &Row<'_>) -> rusqlite::Result<Metric> {
         cost_source: row.get(20)?,
         price_updated_at: row.get(21)?,
         aborted: row.get(22)?,
+        background: row.get(23)?,
     })
 }

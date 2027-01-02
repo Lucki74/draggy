@@ -206,6 +206,22 @@ impl Engines {
             .await
     }
 
+    /// The ports the engines serve on now. A stopped engine has none, so another program there is not hidden.
+    pub fn ports(&self) -> Vec<u16> {
+        let llama = self.llama.get().map(|llama| llama.status());
+        let llama = llama.filter(|status| status.running);
+        [
+            llama.map(|status| status.port),
+            self.colibri.served().map(|served| served.port),
+            self.sd.port(),
+            self.embed.port(),
+            self.aux.port(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     /// The llama.cpp supervisor, created on first use because it needs the CPU topology.
     pub async fn llama(&self) -> Arc<Llama> {
         let topology = self.topology().await;

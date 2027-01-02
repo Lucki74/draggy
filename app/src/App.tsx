@@ -7,6 +7,7 @@ import { writeLocalStorage } from "./utils";
 import AppShell from "./app/AppShell";
 import { CommandTrustDialog } from "./chat/CommandTrustDialog";
 import { useSettings } from "./app/settings";
+import { SettingsSetAsideDialog } from "./settings/SetAsideNotice";
 import { markOpenNoticeSeen, storageProblemText, type ChatStorageProblem } from "./app/useSessions";
 import { Button, Dialog } from "./ui";
 import { translations } from "./translations";
@@ -45,7 +46,7 @@ export default function App() {
   const isSplashMode = window.location.search.includes("splash=true");
   // Main loads the page this way only for a new install; finishing drops it, so a reload opens the app.
   const [onboarding, setOnboarding] = useState(() => window.location.search.includes("onboarding=true"));
-  const [settings, setSettings, settingsLoaded, settingsProblem, dismissSettingsProblem] = useSettings(isSplashMode, onboarding);
+  const [settings, setSettings, settingsLoaded, settingsProblem, dismissSettingsProblem, settingsUnread, openOnDefaults] = useSettings(isSplashMode, onboarding);
 
   // A rebuilt database that came back empty opens the setup, so what happened to the chats is said before it.
   const [setupNotice, setSetupNotice] = useState<ChatStorageProblem | null>(null);
@@ -164,8 +165,9 @@ export default function App() {
     [handleModelReady],
   );
 
+  const text = (key: string) => translations[settings.language]?.[key] || translations.en[key] || key;
+
   if (onboarding) {
-    const text = (key: string) => translations[settings.language]?.[key] || translations.en[key] || key;
     const closeNotice = () => {
       markOpenNoticeSeen();
       setSetupNotice(null);
@@ -212,8 +214,19 @@ export default function App() {
     );
   }
 
-  // Settings still on their way from sqlite may name a model; with none, the app opens without one.
-  if (!model && window.draggy && !settingsLoaded) {
+  if (settingsUnread === "closed") {
+    return (
+      <WindowFrame language={settings.language}>
+        <div role="alert" className="mx-auto flex h-full max-w-md flex-col items-start justify-center gap-4 px-6">
+          <p className="text-[0.875rem] leading-5 text-text-secondary">{text("settingsNotRead")}</p>
+          <Button variant="secondary" onClick={openOnDefaults}>{text("openOnDefaults")}</Button>
+        </div>
+      </WindowFrame>
+    );
+  }
+
+  // Settings still on their way from sqlite hold the permission rules and hooks, so nothing opens before them.
+  if (window.draggy && !settingsLoaded) {
     return (
       <div
         className="w-screen h-screen overflow-hidden flex items-center justify-center bg-[var(--bg-base)] text-[var(--text-main)]"
@@ -240,11 +253,13 @@ export default function App() {
 
   return (
     <>
-      <CommandTrustDialog t={(key) => translations[settings.language]?.[key] || translations.en[key] || key} />
+      <CommandTrustDialog t={text} />
+      <SettingsSetAsideDialog t={text} />
       <AppShell
         model={model ?? ""}
         openSettingsOn={openSettingsOn}
         settings={settings}
+        settingsUnread={settingsUnread !== null}
         onUpdateSettings={setSettings}
         settingsProblem={settingsProblem}
         onDismissSettingsProblem={dismissSettingsProblem}
