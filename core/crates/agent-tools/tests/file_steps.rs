@@ -66,6 +66,14 @@ impl FileChannels for Replying {
         self.answer(json!({"path": target}))
     }
 
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value {
+        let mut request = json!({"path": target, "start": start});
+        if let Some(count) = count {
+            request["count"] = json!(count);
+        }
+        self.answer(request)
+    }
+
     fn write(&self, target: &str, contents: &str) -> Value {
         self.answer(json!({"path": target, "contents": contents}))
     }
@@ -91,6 +99,10 @@ impl FileChannels for Shared {
 
     fn read(&self, target: &str) -> Value {
         self.0.read(target)
+    }
+
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value {
+        self.0.read_lines(target, start, count)
     }
 
     fn write(&self, target: &str, contents: &str) -> Value {

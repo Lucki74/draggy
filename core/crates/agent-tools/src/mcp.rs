@@ -135,7 +135,7 @@ impl McpSession {
         } else {
             tool.description.clone()
         };
-        self.specs.push(ToolSpec {
+        let spec = ToolSpec {
             definition: ToolDefinition {
                 kind: "function".to_owned(),
                 function: FunctionDefinition {
@@ -145,7 +145,9 @@ impl McpSession {
                 },
             },
             annotations: to_annotations(tool.annotations.as_ref()),
-        });
+            may_be_empty: Vec::new(),
+        };
+        self.specs.push(spec.with_any_empty());
         self.tools.push(ServerTool {
             server: server.to_owned(),
             raw: raw.to_owned(),

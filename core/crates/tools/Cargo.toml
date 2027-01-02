@@ -38,3 +38,6 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 draggy-diagnostics = { path = "../diagnostics" }
 draggy-testkit = { path = "../testkit" }
 tempfile = "3"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.30", features = ["fs"] }

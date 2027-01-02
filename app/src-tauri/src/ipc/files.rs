@@ -235,6 +235,7 @@ impl Recycler for TrashBin {
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "fs:list" => fs_list);
     register!(registry, "fs:read" => fs_read);
+    register!(registry, "fs:readLines" => fs_read_lines);
     register!(registry, "fs:reveal" => fs_reveal);
     register!(registry, "fs:write" => fs_write);
     register!(registry, "fs:saveCopy" => fs_save_copy);
@@ -655,6 +656,39 @@ fn write_copy(picked: Option<&Path>, text: &str) -> Result<Value, String> {
     Ok(json!({ "success": true, "saved": picked.is_some() }))
 }
 
+/// Args: workspace, path, the first line, and how many (all the rest when absent).
+async fn fs_read_lines(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let workspace = arg_text(args.first());
+    let target = arg_text(args.get(1));
+    let start = args.get(2).and_then(Value::as_u64).unwrap_or(1);
+    let count = args.get(3).and_then(Value::as_u64);
+    run(&app, "read", move |s| {
+        answer(read_lines_now(s, &workspace, &target, start, count))
+    })
+    .await
+}
+
+fn read_lines_now(
+    s: &Services,
+    workspace: &str,
+    target: &str,
+    start: u64,
+    count: Option<u64>,
+) -> Result<Value, String> {
+    let (path, lines) = s
+        .ops
+        .read_lines(workspace, target, start, count)
+        .map_err(|error| error.to_string())?;
+    Ok(json!({
+        "success": true,
+        "path": path_text(&path),
+        "text": lines.text,
+        "first": lines.first,
+        "last": lines.last,
+        "more": lines.more,
+    }))
+}
+
 async fn fs_reveal(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = arg_text(args.first());
     let target = arg_text(args.get(1));
@@ -843,6 +877,12 @@ impl draggy_agent_tools::FileChannels for ChatFiles {
     fn read(&self, target: &str) -> Value {
         self.answer("read", |services| {
             read_now(services, &self.workspace, target)
+        })
+    }
+
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value {
+        self.answer("read", |services| {
+            read_lines_now(services, &self.workspace, target, start, count)
         })
     }
 
@@ -2127,6 +2167,11 @@ mod tool_files_tests {
             let (asked, asked_root) = chat_folder(path, &input["file"]);
             let files = ChatFiles::at(asked.path(), "chat:c1", "c1", Box::new(Quiet));
             let reply = match tool {
+                "read_file" if request.get("start").is_some() => files.read_lines(
+                    path,
+                    request["start"].as_u64().unwrap(),
+                    request["count"].as_u64(),
+                ),
                 "read_file" => files.read(path),
                 "write_file" => files.write(path, &text("contents")),
                 _ => files.edit(

@@ -332,6 +332,12 @@ describe("keeping the registry in step with the running servers", () => {
 
     expect(result).toContain("missing required argument");
   });
+
+  it("leaves it to the server whether an argument may be empty", async () => {
+    syncMcpTools([server()], call);
+    await runTool("github__create_issue", { repo: "a/b", title: "" }, context(), ENVIRONMENT);
+    expect(call).toHaveBeenLastCalledWith("github", "create_issue", { repo: "a/b", title: "" }, undefined);
+  });
 });
 
 describe("the risk hints a server sends with its tools", () => {

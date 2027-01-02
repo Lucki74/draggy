@@ -317,11 +317,7 @@ impl ToolRegistry {
                 "TOOL RESULT ({name}): This tool is not available here."
             )));
         }
-        let missing: Vec<&str> = spec
-            .required_args()
-            .into_iter()
-            .filter(|key| matches!(args.get(*key), None | Some(Value::Null)) || args[*key] == "")
-            .collect();
+        let missing = spec.missing_args(args);
         if !missing.is_empty() {
             return Err(ToolOutcome::failed(format!(
                 "TOOL ERROR ({name}): missing required argument(s): {}.",
@@ -654,6 +650,7 @@ mod tests {
                 read_only,
                 ..ToolAnnotations::default()
             },
+            may_be_empty: Vec::new(),
         }
     }
 

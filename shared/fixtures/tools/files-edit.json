@@ -1,6 +1,6 @@
 {
   "area": "tools",
-  "description": "The edit_file match (files.apply_edit), which the app's edit and the core tools share. Input: the file text, find, replace and expected count (zero means one). Expected: {next, replaced} for the new text, or {error} for the refusal the model reads. Exact text first, then a CRLF file matches LF text, then whole lines match ignoring whitespace at their ends, then at both ends; a CRLF file keeps CRLF.",
+  "description": "The edit_file match (files.apply_edit), which the app's edit and the core tools share. Input: the file text, find, replace and expected count (zero means one). Expected: {next, replaced} for the new text, or {error} for the refusal the model reads. Exact text first, then a CRLF file matches LF text, then whole lines match ignoring whitespace at their ends, then at both ends; new lines end as most lines of the file do, and no other line changes.",
   "cases": [
     {
       "name": "exact text is replaced where it stands",
@@ -228,6 +228,136 @@
       "expected": {
         "next": "y\nx\n",
         "replaced": 1
+      }
+    },
+    {
+      "name": "one line of a CRLF file that becomes two ends both with CRLF",
+      "input": {
+        "text": "a\r\nconst x = 1;\r\nb\r\n",
+        "find": "const x = 1;",
+        "replace": "const x = 1;\nconst y = 2;",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\r\nconst x = 1;\r\nconst y = 2;\r\nb\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "a mostly CRLF file gets CRLF and keeps its LF line",
+      "input": {
+        "text": "a\r\nb\nc\r\nd\r\n",
+        "find": "c",
+        "replace": "c\ne",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\r\nb\nc\r\ne\r\nd\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "LF text that matches a mostly CRLF file leaves its LF line alone",
+      "input": {
+        "text": "a\r\nb\nc\r\nd\r\n",
+        "find": "c\nd",
+        "replace": "c\nx\nd",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\r\nb\nc\r\nx\r\nd\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "a mostly LF file gets LF and keeps its CRLF line",
+      "input": {
+        "text": "a\nb\r\nc\nd\n",
+        "find": "c",
+        "replace": "c\ne",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\nb\r\nc\ne\nd\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "whole lines that match without their trailing space leave other line ends alone",
+      "input": {
+        "text": "a\nb  \r\nc\r\nd\r\n",
+        "find": "b\nc\n",
+        "replace": "b\nx\nc\n",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\nb\r\nx\r\nc\r\nd\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "text that starts with a line end is not left with half a CRLF",
+      "input": {
+        "text": "a\r\nb\r\n",
+        "find": "\nb",
+        "replace": "\nx\nb",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\r\nx\r\nb\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "a line of a CRLF file is deleted with its line end",
+      "input": {
+        "text": "a\r\ndebugger;\r\nb\r\n",
+        "find": "debugger;\n",
+        "replace": "",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\r\nb\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "a line with trailing space is deleted with its line end",
+      "input": {
+        "text": "a\ndebugger;  \nb\n",
+        "find": "debugger;\n",
+        "replace": "",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\nb\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "the last line is deleted when it ends without a line end",
+      "input": {
+        "text": "a\r\ndebugger; ",
+        "find": "debugger;\n",
+        "replace": "",
+        "expected": 1
+      },
+      "expected": {
+        "next": "a\r\n",
+        "replaced": 1
+      }
+    },
+    {
+      "name": "both places in a CRLF file are replaced",
+      "input": {
+        "text": "x\r\ny\r\nx\r\n",
+        "find": "x",
+        "replace": "x\nz",
+        "expected": 2
+      },
+      "expected": {
+        "next": "x\r\nz\r\ny\r\nx\r\nz\r\n",
+        "replaced": 2
       }
     }
   ]

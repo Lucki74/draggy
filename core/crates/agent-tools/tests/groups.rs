@@ -232,6 +232,36 @@ fn the_wire_and_the_loop_cap_reach_every_group() {
 }
 
 #[test]
+fn missing_arguments_match_the_shared_fixture() {
+    let specs: Vec<ToolSpec> = [
+        include_str!("../../../../shared/tools/files.json"),
+        include_str!("../../../../shared/tools/documents.json"),
+        include_str!("../../../../shared/tools/commands.json"),
+        include_str!("../../../../shared/tools/web.json"),
+    ]
+    .into_iter()
+    .flat_map(parse_specs)
+    .collect();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/tools/missing-arguments.json"
+    ))
+    .expect("the fixture");
+    for case in fixture["cases"].as_array().expect("cases") {
+        let input = &case["input"];
+        let spec = specs
+            .iter()
+            .find(|spec| input["tool"] == spec.name())
+            .expect("a tool");
+        assert_eq!(
+            json!(spec.missing_args(&input["args"])),
+            case["expected"]["missing"],
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+#[test]
 fn every_shared_spec_parses_with_its_required_arguments() {
     let files = [
         include_str!("../../../../shared/tools/plan.json"),
