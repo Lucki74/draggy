@@ -11,8 +11,9 @@ import { errorPage } from "../ai/engineErrors";
 import { sanitizeHookEntries, type HookEntry } from "./hooks";
 import { turnProjectHooks } from "./projectHooks";
 import { loadProjectMemories, loadUserMemories, type Memory } from "../project/autoMemory";
+import { loadProjectFiles, type ProjectFiles } from "../project/projectFiles";
 import type { ToolEnvironment } from "../tools/registry";
-import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule } from "../types";
+import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule, TurnSettings } from "../types";
 import type { SamplingValues } from "../ai/sampling";
 
 /** How the renderer's probe found the model: `ModelProfile` of the Rust loop. */
@@ -66,7 +67,7 @@ export interface CoreTurnSetup {
     | "subagentModelMedium"
     | "subagentModelStrong"
     | "smartApprovals"
-  > & { noLimits: boolean; sampling?: SamplingValues };
+  > & { noLimits: boolean; sampling?: SamplingValues; projectInstructions?: string };
   environment: ToolEnvironment;
   permission: { mode: PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
   contextBase: { tokens: number; chars: number } | null;
@@ -84,11 +85,13 @@ export interface CoreTurnSetup {
   hooks: CoreHookSet;
   /** The saved memories the prompt shows, null with memory off, which also leaves out save_memory. */
   autoMemory: { user: Memory[]; project: Memory[]; proactive: boolean } | null;
+  /** The files kept with the chat's project in Chat. */
+  projectFiles: ProjectFiles | null;
 }
 
 export interface SetupInput {
   model: string;
-  settings: AppSettings;
+  settings: TurnSettings;
   environment: ToolEnvironment;
   permission: CoreTurnSetup["permission"];
   workspaceId: string;
@@ -105,13 +108,14 @@ export interface SetupInput {
  * shelf; the tools, their registry and the prompt are worked out in Rust. */
 export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
   const { model, settings, environment, workspaceId } = input;
-  const [profile, subagentProfiles, memory, skills, hooks, autoMemory] = await Promise.all([
+  const [profile, subagentProfiles, memory, skills, hooks, autoMemory, projectFiles] = await Promise.all([
     modelProfile(model, settings),
     tierProfiles(model, settings),
     environment.hasFolder && environment.projectRoot && workspaceId ? loadProjectMemory(workspaceId, environment.projectRoot) : null,
     environment.hasSkills ? loadSkills(workspaceId || "default", environment.hasFolder ? "code" : "chat") : [],
     hookSet(workspaceId, settings),
     memories(workspaceId, environment, settings),
+    loadProjectFiles(workspaceId, Boolean(environment.hasFolder)),
   ]);
   const clock = new Date();
   return {
@@ -124,6 +128,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       allowMaxInChat: settings.allowMaxInChat,
       webMode: settings.webMode,
       customInstructions: settings.customInstructions,
+      projectInstructions: settings.projectInstructions,
       browserActions: settings.browserActions,
       subagents: settings.subagents,
       subagentConcurrency: settings.subagentConcurrency,
@@ -149,6 +154,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
     subagentProfiles,
     hooks,
     autoMemory,
+    projectFiles,
   };
 }
 

@@ -47,6 +47,12 @@ export function createProject(name: string, rootPath: string): Workspace {
   };
 }
 
+/** A project in Chat: a name to keep chats under, with no folder. */
+export function createChatProject(name: string): Workspace {
+  const now = Date.now();
+  return { ...fallbackWorkspace(), id: generateId(), name: name.trim(), createdAt: now, updatedAt: now };
+}
+
 /** The last segment of a path, whichever separator the platform uses. */
 export function folderName(rootPath: string): string {
   const parts = rootPath.split(/[\\/]+/).filter(Boolean);

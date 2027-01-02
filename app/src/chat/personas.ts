@@ -67,7 +67,7 @@ export function personaOf(settings: AppSettings, chatId: string, session: ChatSe
 }
 
 /** Turns tools off only: a persona never switches on what the settings have off. */
-export function applyPersona(settings: AppSettings, persona: Persona | undefined): AppSettings {
+export function applyPersona<T extends AppSettings>(settings: T, persona: Persona | undefined): T {
   if (!persona) return settings;
   const off = new Set(persona.toolsOff);
   const instructions = persona.instructions.trim();

@@ -9,6 +9,7 @@ import { Button } from "../ui/Button";
 import { Kbd } from "../ui/Kbd";
 import { ResizeHandle } from "../ui/ResizeHandle";
 import { ConfirmDialog } from "../settings/Controls";
+import { ChatProjects, DROP_MARK } from "./ChatProjects";
 import { SessionViewMenu } from "./SessionViewMenu";
 import { IconButton } from "../ui/IconButton";
 import { Chip } from "../ui/Chip";
@@ -40,6 +41,14 @@ export interface SidebarProps {
   codeHome: boolean;
   activeWorkspaceId: string;
   projects: Workspace[];
+  /** The projects in Chat, which hold chats and no folder. */
+  chatProjects?: Workspace[];
+  /** Makes a project in Chat, for the chats named second if there are any. Resolves to its id, or null when it failed. */
+  onNewChatProject?: (name: string, chats?: string[]) => Promise<string | null>;
+  /** Moves a chat into a project in Chat, or with null out of its own. */
+  onMoveChat?: (chatId: string, projectId: string | null) => void;
+  onDeleteChatProject?: (id: string, withChats: boolean) => void;
+  onRenameProject?: (id: string, name: string) => void;
   runningSessionIds: string[];
   sessions: ChatSession[];
   currentChatId?: string | null;
@@ -72,6 +81,7 @@ export interface SidebarProps {
   className?: string;
 }
 
+const NO_PROJECTS: Workspace[] = [];
 const MIN_SIDEBAR_WIDTH = 220;
 const MAX_SIDEBAR_WIDTH = 360;
 const DEFAULT_SIDEBAR_WIDTH = 264;
@@ -133,6 +143,11 @@ export function Sidebar({
   codeHome,
   activeWorkspaceId,
   projects,
+  chatProjects = NO_PROJECTS,
+  onNewChatProject,
+  onMoveChat,
+  onDeleteChatProject,
+  onRenameProject,
   runningSessionIds,
   sessions,
   currentChatId,
@@ -169,6 +184,8 @@ export function Sidebar({
   const [newGroupFor, setNewGroupFor] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  /** The Chat projects the user folded or unfolded. The others show their chats only while they are open. */
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -184,6 +201,11 @@ export function Sidebar({
   const [tagsFor, setTagsFor] = useState<string | null>(null);
   const [namingFolder, setNamingFolder] = useState(false);
   const [folderName, setFolderName] = useState("");
+  /** The chat a project is being picked for. */
+  const [projectFor, setProjectFor] = useState<string | null>(null);
+  /** The chat being dragged, and where it would land: a project, or null for the list below. */
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [dropPlace, setDropPlace] = useState<string | null | undefined>(undefined);
   const [deletingGroup, setDeletingGroup] = useState<{ id: string; name: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -246,8 +268,8 @@ export function Sidebar({
     }));
   };
 
-  const filteredSessions = useMemo(
-    () => filterSessions(sessions, view.filter, view.tags, projects[0]?.id),
+  const matching = useMemo(
+    () => new Set(filterSessions(sessions, view.filter, view.tags, projects[0]?.id)),
     [sessions, view.filter, view.tags, projects],
   );
   const filtering = isFiltering(view.filter);
@@ -258,6 +280,56 @@ export function Sidebar({
   const tagOptions = knownTags.map((tag) => ({ value: tag, label: tag }));
   const modelOptions = knownModels.map((model) => ({ value: model, label: displayModelName(model) }));
   const projectOptions = mode === "code" ? projects.map((project) => ({ value: project.id, label: workspaceLabel(project, t) })) : [];
+
+  /** Each Chat project's chats, newest first. They are listed there and in no group below. */
+  const chatsByProject = useMemo(() => {
+    const byProject = new Map(chatProjects.map((project) => [project.id, [] as ChatSession[]]));
+    for (const session of sessions) byProject.get(session.workspaceId ?? "")?.push(session);
+    for (const [id, list] of byProject) byProject.set(id, sortSessions(list, "activity"));
+    return byProject;
+  }, [chatProjects, sessions]);
+  /** The project's chats that the filter lets through, and with a filter only the projects that have some. */
+  const chatsShownIn = (id: string) => (chatsByProject.get(id) ?? []).filter((session) => matching.has(session));
+  const shownChatProjects = filtering ? chatProjects.filter((project) => chatsShownIn(project.id).length) : chatProjects;
+  const isUnfolded = (id: string) => filtering || (unfolded[id] ?? id === activeWorkspaceId);
+
+  const projectOf = (chatId: string) => chatProjects.find((project) => chatsByProject.get(project.id)?.some((chat) => chat.id === chatId))?.id ?? null;
+
+  /** Moves a chat and unfolds the project it went to, so it can be seen where it now is. */
+  const moveChat = (chatId: string, projectId: string | null) => {
+    if (projectOf(chatId) === projectId) return;
+    if (projectId) setUnfolded((before) => ({ ...before, [projectId]: true }));
+    onMoveChat?.(chatId, projectId);
+  };
+
+  const endDrag = () => {
+    setDragged(null);
+    setDropPlace(undefined);
+  };
+
+  /** Lets the dragged chat land in a project, or with null in the list of the other chats. */
+  const dropTarget = (projectId: string | null) => ({
+    onDragOver: (event: React.DragEvent) => {
+      if (!dragged || projectOf(dragged) === projectId) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropPlace(projectId);
+    },
+    onDragLeave: (event: React.DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropPlace(undefined);
+    },
+    onDrop: (event: React.DragEvent) => {
+      if (!dragged) return;
+      event.preventDefault();
+      moveChat(dragged, projectId);
+      endDrag();
+    },
+  });
+
+  const filteredSessions = useMemo(
+    () => sessions.filter((session) => matching.has(session) && !chatsByProject.has(session.workspaceId ?? "")),
+    [sessions, matching, chatsByProject],
+  );
 
   const codeSessionsByProject = useMemo(() => {
     const map = new Map<string, ChatSession[]>();
@@ -274,6 +346,9 @@ export function Sidebar({
     return map;
   }, [projects, filteredSessions, view.sortBy]);
 
+  // A group made into a project shows as that project alone.
+  const groups = useMemo(() => view.groups.filter((group) => !chatProjects.some((project) => project.id === group.projectId)), [view.groups, chatProjects]);
+
   const sections = useMemo(
     () =>
       view.groupBy !== "folder"
@@ -281,13 +356,13 @@ export function Sidebar({
             sessions: filteredSessions,
             groupBy: view.groupBy,
             sortBy: view.sortBy,
-            groups: view.groups,
+            groups,
             assignments: view.assignments,
             runningIds: runningSessionIds,
             t,
           })
         : null,
-    [view.groupBy, view.sortBy, view.groups, view.assignments, filteredSessions, runningSessionIds, t],
+    [view.groupBy, view.sortBy, groups, view.assignments, filteredSessions, runningSessionIds, t],
   );
 
   const viewMenu = (
@@ -339,7 +414,10 @@ export function Sidebar({
 
   const visibleIds =
     sections
-      ? sections.flatMap((section) => section.sessions.map((s) => s.id))
+      ? [
+          ...shownChatProjects.flatMap((project) => (isUnfolded(project.id) ? chatsShownIn(project.id) : [])),
+          ...sections.flatMap((section) => section.sessions),
+        ].map((session) => session.id)
       : shownProjects.flatMap((project) =>
           collapsedProjects[project.id] ? [] : (codeSessionsByProject.get(project.id) ?? []).map((s) => s.id),
         );
@@ -420,13 +498,28 @@ export function Sidebar({
     })),
   ];
 
+  /** What a chat has to tell in the list: it waits for an answer, works, or has news. */
+  const statusOf = (session: ChatSession) => {
+    if (needsApprovalOf(session)) return { label: t("approvalNeeded"), mark: <StatusDot status="warn" /> };
+    if (runningSessionIds.includes(session.id)) return { label: t("working"), mark: <Spark /> };
+    if (session.unread) return { label: t("unread"), mark: <span className="w-2 h-2 rounded-full border border-text-secondary" /> };
+    return null;
+  };
+
+  const statusMark = (status: ReturnType<typeof statusOf>, className: string) => (
+    <span
+      className={`w-3.5 h-3.5 shrink-0 flex items-center justify-center ${className}`}
+      title={status?.label}
+      role={status ? "img" : undefined}
+      aria-label={status?.label}
+    >
+      {status?.mark}
+    </span>
+  );
+
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = session.id === currentChatId;
-    const isRunning = runningSessionIds.includes(session.id);
-    const needsApproval = needsApprovalOf(session);
-    const isUnread = Boolean(session.unread);
     const isEditing = editingChatId === session.id;
-    const status = needsApproval ? t("approvalNeeded") : isRunning ? t("working") : isUnread ? t("unread") : null;
 
     const items: MenuEntry[] = [
       ...(onRenameChat
@@ -459,12 +552,37 @@ export function Sidebar({
         icon: <Icon name="pencil-simple" size={16} />,
         onSelect: () => setTagsFor(session.id),
       },
-      {
-        id: "move-to-group",
-        label: t("moveToGroupEllipsis"),
-        icon: <Icon name="folder-simple" size={16} />,
-        onSelect: () => setMoveFor(session.id),
-      },
+      ...(onMoveChat && mode === "chat"
+        ? [
+            {
+              id: "move-to-project",
+              label: `${t("moveToProject")}…`,
+              icon: <Icon name="folder-simple" size={16} />,
+              onSelect: () => setProjectFor(session.id),
+            },
+          ]
+        : []),
+      // Groups sort the list below the projects, so a chat in a project has nothing to gain from one.
+      ...(chatsByProject.has(session.workspaceId ?? "")
+        ? [
+            {
+              id: "remove-from-project",
+              label: t("removeFromProject"),
+              icon: <Icon name="sign-out" size={16} />,
+              onSelect: () => {
+                nextRow.current = session.id;
+                moveChat(session.id, null);
+              },
+            },
+          ]
+        : [
+            {
+              id: "move-to-group",
+              label: t("moveToGroupEllipsis"),
+              icon: <Icon name="folder-simple" size={16} />,
+              onSelect: () => setMoveFor(session.id),
+            },
+          ]),
       ...(onChangeChatView ? transcriptEntries(session, onChangeChatView) : []),
       { type: "separator", id: "sep" },
       {
@@ -480,6 +598,13 @@ export function Sidebar({
     return (
       <div
         key={session.id}
+        draggable={mode === "chat" && Boolean(onMoveChat) && !isEditing}
+        onDragStart={(e) => {
+          e.dataTransfer.setData("text/plain", session.title);
+          e.dataTransfer.effectAllowed = "move";
+          setDragged(session.id);
+        }}
+        onDragEnd={endDrag}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenuFor(session.id);
@@ -520,20 +645,7 @@ export function Sidebar({
             onKeyDown={rowKeys(session)}
             className="flex-1 min-w-0 h-full flex items-center ps-2.5 pe-1 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
           >
-            <span
-              className="w-3.5 h-3.5 me-2 shrink-0 flex items-center justify-center"
-              title={status ?? undefined}
-              role={status ? "img" : undefined}
-              aria-label={status ?? undefined}
-            >
-              {needsApproval ? (
-                <StatusDot status="warn" />
-              ) : isRunning ? (
-                <Spark />
-              ) : isUnread ? (
-                <span className="w-2 h-2 rounded-full border border-text-secondary" />
-              ) : null}
-            </span>
+            {statusMark(statusOf(session), "me-2")}
             <ChatTitle title={session.title || t("newDiscussion")} />
           </button>
         )}
@@ -569,6 +681,11 @@ export function Sidebar({
     const index = visibleIds.indexOf(id);
     nextRow.current = visibleIds[index + 1] ?? visibleIds[index - 1] ?? "";
     onDeleteChat(e, id);
+  };
+
+  const makeProject = async (group: string, name: string) => {
+    const projectId = await onNewChatProject?.(name, sessions.filter((session) => view.assignments[session.id] === group && !projectOf(session.id)).map((session) => session.id));
+    if (projectId) view.linkGroup(group, projectId);
   };
 
   const removeGroup = (id: string) => {
@@ -652,11 +769,47 @@ export function Sidebar({
                   title={t("filterClear")}
                   onClick={() => view.setFilter({})}
                 />
-                {filteredSessions.length === 0 && <p className="text-xs text-text-secondary">{t("noMatchingSessions")}</p>}
+                {matching.size === 0 && <p className="text-xs text-text-secondary">{t("noMatchingSessions")}</p>}
               </div>
             )}
+            {mode === "chat" && onNewChatProject && (
+              <ChatProjects
+                projects={chatProjects}
+                listed={shownChatProjects}
+                shownId={sessions.some((session) => session.id === currentChatId) ? null : activeWorkspaceId}
+                isOpen={isUnfolded}
+                onToggle={(id) => !filtering && setUnfolded((before) => ({ ...before, [id]: !isUnfolded(id) }))}
+                rowsOf={(id) => {
+                  const chats = chatsShownIn(id);
+                  if (chats.length === 0) return <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>;
+                  return chats.map(renderSessionRow);
+                }}
+                markOf={(id) => {
+                  const status = (chatsByProject.get(id) ?? []).map(statusOf).find(Boolean);
+                  return status ? statusMark(status, "") : null;
+                }}
+                onShow={onSelectWorkspace}
+                dropTarget={dropTarget}
+                dropId={dropPlace ?? null}
+                moving={projectFor === null ? null : { from: projectOf(projectFor) }}
+                onMove={(projectId) => {
+                  nextRow.current = projectFor;
+                  if (projectFor) moveChat(projectFor, projectId);
+                  setProjectFor(null);
+                }}
+                onMoveCancelled={() => setProjectFor(null)}
+                chatCount={(id) => chatsByProject.get(id)?.length ?? 0}
+                onDelete={onDeleteChatProject}
+                onCreate={(name) => {
+                  void onNewChatProject(name, projectFor ? [projectFor] : undefined);
+                  setProjectFor(null);
+                }}
+                onRename={(id, name) => onRenameProject?.(id, name)}
+                t={t}
+              />
+            )}
             {sections ? (
-              <>
+              <div {...(mode === "chat" ? dropTarget(null) : {})} className={`space-y-3 min-h-16 rounded-sm ${dropPlace === null ? DROP_MARK : ""}`}>
                 {sections.length === 0 && <div className="flex justify-end">{viewMenu}</div>}
                 {sections.map((section, index) => (
                   <div key={section.id} className="space-y-1">
@@ -664,6 +817,17 @@ export function Sidebar({
                       <div className="group flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
                         <span className="flex-1 min-w-0 truncate">{section.label}</span>
                         {index === 0 && viewMenu}
+                        {section.customId && mode === "chat" && onNewChatProject && (
+                          <button
+                            type="button"
+                            onClick={() => void makeProject(section.customId!, section.label)}
+                            title={t("makeProject")}
+                            aria-label={`${t("makeProject")} ${section.label}`}
+                            className="grid size-6 place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
+                          >
+                            <Icon name="folder-simple-plus" size={14} />
+                          </button>
+                        )}
                         {section.customId && (
                           <button
                             type="button"
@@ -702,7 +866,7 @@ export function Sidebar({
                   ) : (
                     <p className="p-4 text-center text-xs text-text-secondary">{t("noSessionsYet")}</p>
                   ))}
-              </>
+              </div>
             ) : (
               <>
                 <div className="flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
@@ -959,11 +1123,11 @@ export function Sidebar({
           </Button>
         }
       >
-        {view.groups.length === 0 ? (
+        {groups.length === 0 ? (
           <p className="text-[0.8125rem] text-text-secondary">{t("noGroupsYet")}</p>
         ) : (
           <div role="group" aria-label={t("moveToGroup")} className="flex flex-col gap-0.5">
-            {view.groups.map((group) => {
+            {groups.map((group) => {
               const current = moveFor !== null && view.assignments[moveFor] === group.id;
               return (
                 <button

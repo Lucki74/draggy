@@ -278,6 +278,7 @@ fn test_context() -> RunContext {
 pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
+        project_files: None,
         resume_research_prompt: None,
         no_limits: false,
         profile: ModelProfile {
@@ -301,6 +302,7 @@ pub(super) fn turn_request(root: &Path, mode: PermissionMode) -> TurnRequest {
             allow_max_in_chat: false,
             web_mode: WebMode::Off,
             custom_instructions: Vec::new(),
+            project_instructions: None,
         },
         environment: PromptEnvironment {
             has_folder: true,

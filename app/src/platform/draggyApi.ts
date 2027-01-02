@@ -365,6 +365,13 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       pickFolder: () => ipc.invoke("workspace:pick-folder"),
     },
 
+    projectFiles: {
+      list: (projectId) => ipc.invoke("project-files:list", projectId),
+      add: (projectId, name, base64) => ipc.invoke("project-files:add", projectId, name, base64),
+      remove: (projectId, name) => ipc.invoke("project-files:remove", projectId, name),
+      turn: (projectId) => ipc.invoke("project-files:turn", projectId),
+    },
+
     library: {
       list: (workspaceId) => ipc.invoke("library:list", workspaceId),
       stats: () => ipc.invoke("library:stats"),

@@ -252,6 +252,9 @@ pub fn without_limits(base: &str) -> String {
     out
 }
 
+/// Heads the instructions of a Chat project. They add to the custom instructions, which hold for every chat.
+pub const PROJECT_INSTRUCTIONS_PROMPT: &str = "The user's instructions for this project. Where they differ from the custom instructions, follow these:\n";
+
 /// The settings a prompt depends on. Mirrors the TypeScript `AppSettings` fields the prompt reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptSettings {
@@ -260,6 +263,8 @@ pub struct PromptSettings {
     pub allow_max_in_chat: bool,
     pub web_mode: WebMode,
     pub custom_instructions: Vec<String>,
+    /// The instructions of the Chat project the chat is in.
+    pub project_instructions: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -604,6 +609,13 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
             "User's custom instructions:\n- {}",
             settings.custom_instructions.join("\n- ")
         ));
+    }
+    if let Some(instructions) = settings
+        .project_instructions
+        .as_deref()
+        .filter(|text| !text.is_empty())
+    {
+        parts.push(format!("{PROJECT_INSTRUCTIONS_PROMPT}{instructions}"));
     }
 
     match settings.web_mode {

@@ -35,6 +35,7 @@ use draggy_agent::permissions::{
     mode_change_note, path_covers, paths_from_args, paths_sent, refusal_for, target_from_args,
 };
 use draggy_agent::pricing::{TurnCost, cost_fields, price_provider_of, with_child_costs};
+use draggy_agent::project_files::render_project_files;
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, InstanceKind, InstanceProfile, ListedModel, ProfileChoice,
     ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings, PromptSkill,
@@ -148,6 +149,10 @@ fn run(file: &str, input: &Value) -> Value {
         "effort.json" => effort_rules(input),
         "imageReference.json" => image_reference(input),
         "videoHandle.json" => video_handle(input),
+        "projectFiles.json" => json!(render_project_files(
+            &serde_json::from_value(input["files"].clone()).expect("project files"),
+            input["canSearch"].as_bool().expect("canSearch"),
+        )),
         "subagentWorktree.json" => subagent_worktree(input),
         "subagentTier.json" => subagent_tier(input),
         "auxJob.json" => json!(draggy_agent::subagent::aux_job_model(
@@ -829,6 +834,8 @@ fn prompts(input: &Value) -> Value {
                 allow_max_in_chat: false,
                 web_mode: web(&input["settings"]["webMode"]),
                 custom_instructions: string_list(&input["settings"]["customInstructions"]),
+                project_instructions: optional(&input["settings"]["projectInstructions"])
+                    .map(str::to_string),
             };
             let mode = PromptMode {
                 native_tools: flag(&input["mode"]["nativeTools"]),

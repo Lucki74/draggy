@@ -47,6 +47,7 @@ import type { CommandSandbox, ToolParameter } from "../../tools/registry";
 import { VOICE_SEARCH_MARKER, buildProjectPrompt, buildSystemPrompt, buildVoicePrompt, currentTimeNote } from "../../prompts";
 import type { PromptMode } from "../../prompts";
 import type { ProjectMemory } from "../../project/memory";
+import { renderProjectFiles, type ProjectFiles } from "../../project/projectFiles";
 import { promptProfileFor } from "../../ai/providers";
 import { imageIndex, referenceStrength } from "../../images/imageTracker";
 import { trackVideos, videoHandleLine, type TrackedVideo } from "../../tools/video";
@@ -552,6 +553,8 @@ function run(file: string, input: Fixture): unknown {
       return runPartialArgs(input);
     case "imageReference":
       return runImageReference(input);
+    case "projectFiles":
+      return renderProjectFiles(input.files as ProjectFiles, input.canSearch as boolean);
     case "videoHandle":
       return runVideoHandle(input);
     case "subagentWorktree":

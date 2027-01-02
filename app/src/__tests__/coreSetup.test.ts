@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { CoreTaskCommand } from "../agent/coreTasks";
 import type { TaskHost } from "../agent/taskManager";
 import { defaultSettings } from "../app/settings";
-import type { AppSettings } from "../types";
+import type { AppSettings, TurnSettings } from "../types";
 import { clearFakeDraggyApi, installFakeDraggyApi, type FakeApi } from "./helpers/draggyApi";
 
 /** The setup the window sends a Rust turn carries what Rust words a failure with: the person's strings and the docs'
@@ -36,6 +36,7 @@ async function setupFor(
     getSettings: () => ({ ...defaultSettings, ...settings }),
     getEnvironment: () => ({ webMode: "off", codeExecution: false, libraryReady: false }),
     getWorkspaceId: () => workspaceId,
+    getProjectInstructions: (id) => (id === "thesis" ? "Cite in APA style." : undefined),
     getPermission: () => ({ mode: "ask" as const, grants: [] }),
     onGrant: vi.fn(),
     getSession: () => (generation ? ({ id: "chat-1", messages: [], generation } as never) : undefined),
@@ -87,6 +88,13 @@ it("sends a Rust turn both scopes' saved memories, or none with memory off", asy
     key === "memory.user" ? { success: true, value: JSON.stringify(user) } : { success: true, value: null };
   expect((await setupFor({ memoryEnabled: true, memoryProactive: false })).autoMemory).toEqual({ user, project: [], proactive: false });
   expect((await setupFor({ memoryEnabled: false })).autoMemory).toBeNull();
+});
+
+it("sends a Rust turn the instructions of the chat's own project", async () => {
+  const told = async (...args: Parameters<typeof setupFor>) => ((await setupFor(...args)).settings as TurnSettings).projectInstructions;
+  expect(await told({}, "thesis")).toBe("Cite in APA style.");
+  expect(await told({}, "default")).toBeUndefined();
+  expect(await told({}, "default", { workspaceId: "thesis", unattended: true })).toBe("Cite in APA style.");
 });
 
 it("gives a chat with its own context, such as a routine's, the hooks of its own project", async () => {

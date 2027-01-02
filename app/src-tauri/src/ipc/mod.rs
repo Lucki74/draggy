@@ -58,6 +58,7 @@ pub mod page_key;
 pub mod pdf_writer;
 pub mod pending;
 mod pricing;
+mod project_files;
 pub(crate) mod providers;
 mod recipes;
 pub(crate) mod remote;
@@ -155,6 +156,7 @@ impl Registry {
         skills::register_all(&mut registry);
         import::register_all(&mut registry);
         library::register_all(&mut registry);
+        project_files::register_all(&mut registry);
         research::register_all(&mut registry);
         documents::register_all(&mut registry);
         recipes::register_all(&mut registry);

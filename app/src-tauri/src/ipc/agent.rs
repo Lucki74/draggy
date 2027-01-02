@@ -15,6 +15,7 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::hook_runner::HookSet;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
+use draggy_agent::project_files::ProjectFiles;
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile,
     PromptSettings, PromptTool, WebMode,
@@ -84,6 +85,9 @@ pub(crate) struct TurnSetup {
     /// The saved memories the prompt shows, or null with memory off, which also hides `save_memory`. Must be there.
     #[serde(deserialize_with = "Option::deserialize")]
     auto_memory: Option<TurnMemories>,
+    /// The files kept with the chat's project, when it is in one that has any.
+    #[serde(default)]
+    project_files: Option<ProjectFiles>,
 }
 
 /// Both scopes' memories as the window read them, build 19's notes carried over.
@@ -139,6 +143,8 @@ struct SettingsPayload {
     web_mode: Web,
     #[serde(default)]
     custom_instructions: Vec<String>,
+    /// The instructions of the Chat project the chat is in.
+    project_instructions: Option<String>,
     browser_actions: Option<bool>,
     /// The chat has No limits on.
     #[serde(default)]
@@ -383,6 +389,7 @@ impl TurnSetup {
         };
         let request = TurnRequest {
             auto_memory: None,
+            project_files: self.project_files,
             resume_research_prompt: None,
             no_limits: self.settings.no_limits,
             profile: self.profile.read(&self.model)?,
@@ -396,6 +403,7 @@ impl TurnSetup {
                     Web::Auto => WebMode::Auto,
                 },
                 custom_instructions: self.settings.custom_instructions,
+                project_instructions: self.settings.project_instructions,
             },
             environment: PromptEnvironment {
                 has_folder: environment.has_folder,
@@ -801,7 +809,7 @@ mod tests {
                 "fixedContext": "max", "constrainedToolCalls": true, "colibri": false
             },
             "messages": [{"id": "u1", "role": "user", "content": "Hello"}],
-            "settings": {"effort": "medium", "allowMaxInChat": true, "webMode": "on", "customInstructions": ["Be brief."]},
+            "settings": {"effort": "medium", "allowMaxInChat": true, "webMode": "on", "customInstructions": ["Be brief."], "projectInstructions": "Cite in APA style."},
             "environment": {
                 "webMode": "on", "hasFolder": true, "projectRoot": "/work/app", "codeExecution": true,
                 "libraryReady": false, "hasSkills": true, "commandSandbox": "notSetUp", "sandboxNetwork": false
@@ -1033,6 +1041,10 @@ mod tests {
         assert_eq!(request.settings.effort, Effort::Medium);
         assert_eq!(request.settings.web_mode, WebMode::On);
         assert_eq!(request.settings.custom_instructions, ["Be brief."]);
+        assert_eq!(
+            request.settings.project_instructions.as_deref(),
+            Some("Cite in APA style.")
+        );
         assert_eq!(
             request.environment.project_root.as_deref(),
             Some("/work/app")

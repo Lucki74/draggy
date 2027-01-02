@@ -10,7 +10,7 @@ Rien de réglé d'un côté n'atteint l'autre. Code travaille dans un seul dossi
 
 |  | Chat | Code |
 | --- | --- | --- |
-| Conversations | Historique | Sessions, une liste par projet |
+| Conversations | Historique, rangé en [projets](doc:chat-projects) si vous voulez | Sessions, une liste par projet |
 | Fichiers | Ce qu'il a écrit pour vous | Le dossier du projet |
 | Modèle | Le sien | Le sien, ou celui de Chat |
 | Outils | Web, navigateur, documents | Fichiers, commandes, code, git, plans |

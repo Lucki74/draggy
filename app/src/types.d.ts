@@ -1669,11 +1669,16 @@ export type WorkspaceOverrides = Partial<
     | "libraryEnabled"
   >
 > & {
+  /** What a Chat project tells the model in each of its chats. */
+  instructions?: string;
   /** The mode Code goes back to once the model can use tools again, saved when a model without tools moved it to Plan only. */
   planReturn?: PermissionMode;
   /** Set on a task project: the project it was made from and its worktree. */
   worktree?: { parentId: string; task: TaskWorktree };
 };
+
+/** What a turn runs with: the user's settings, and the instructions of the Chat project its chat is in. */
+export type TurnSettings = AppSettings & { projectInstructions?: string };
 
 /** A git worktree made for one task, on a branch of its own. */
 export interface TaskWorktree {
@@ -3161,6 +3166,20 @@ declare global {
         resumable: (workspaceId?: string) => Promise<{ success: boolean; runs?: import("./research/library").RunSummary[] }>;
         onRunUpdated: (callback: (update: import("./research/library").ResearchRunUpdate) => void) => Unsubscribe;
         session: import("./research/library").ResearchSessionApi;
+      };
+
+      /** The files kept with a project in Chat: copies in the app's data folder. */
+      projectFiles: {
+        list: (
+          projectId: string,
+        ) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFile[]; folder?: string; error?: string }>;
+        add: (
+          projectId: string,
+          name: string,
+          base64: string,
+        ) => Promise<{ success: boolean; name?: string; refused?: import("./project/projectFiles").FileRefusal; error?: string }>;
+        remove: (projectId: string, name: string) => Promise<{ success: boolean; error?: string }>;
+        turn: (projectId: string) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFiles; error?: string }>;
       };
 
       library: {

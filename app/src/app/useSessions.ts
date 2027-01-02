@@ -66,6 +66,8 @@ export interface SessionStore {
   deleteSessionsWhere: (matches: (session: ChatSession) => boolean) => void;
   /** Before a project is removed: hides its sessions and waits for their saves under way. Returns them. */
   forgetWorkspace: (workspaceId: string) => Promise<ChatSession[]>;
+  /** Resolves once every change made so far is written. */
+  saved: () => Promise<void>;
   /** A chat as Rust stored it under the "core" runtime, shown without being saved again. */
   applyStored: (event: ChatStateEvent) => void;
   /** What a turn Rust runs wrote into its reply, shown without being saved again. */
@@ -240,19 +242,20 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     [noteNotRead, noteSaveFailed],
   );
 
+  // Under "core" only Rust writes a transcript, so the window waits for its own field writes and saves no chat.
+  const saved = useCallback(() => (core ? chatWritesSettled() : flushSessionSaves(sessionsRef.current)), [core]);
+
   useEffect(() => {
-    // Under "core" only Rust writes a transcript, so the window waits for its own field writes and saves no chat.
-    const flush = core ? chatWritesSettled : () => flushSessionSaves(sessionsRef.current);
-    const onUnload = () => void flush();
+    const onUnload = () => void saved();
 
     // Main waits for this before it closes storage; beforeunload alone is not waited for.
-    const stopQuit = window.draggy?.onBeforeQuit?.(flush);
+    const stopQuit = window.draggy?.onBeforeQuit?.(saved);
     window.addEventListener("beforeunload", onUnload);
     return () => {
       stopQuit?.();
       window.removeEventListener("beforeunload", onUnload);
     };
-  }, [core]);
+  }, [saved]);
 
   const getSession = useCallback(
     (chatId: string) => sessionsRef.current.find((s) => s.id === chatId),
@@ -475,6 +478,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     clearSessions,
     deleteSessionsWhere,
     forgetWorkspace,
+    saved,
     applyStored,
     applyTurnPatch,
     noteSaveFailed,
@@ -485,6 +489,6 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     previews,
   }), [
     sessions, hydrated, storageWarning, chatStorageProblem, dismissChatStorageProblem, getSession, addSession, updateSession, patchActiveMessage,
-    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, showChat, holdChat, previews,
+    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, saved, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, showChat, holdChat, previews,
   ]);
 }

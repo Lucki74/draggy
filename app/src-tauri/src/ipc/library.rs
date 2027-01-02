@@ -1,7 +1,7 @@
 //! Handlers for the library channels: a folder index in library.db, searched by keyword and vector and fused by rank.
 
 mod chunk;
-mod scan;
+pub(super) mod scan;
 mod stack;
 mod store;
 
@@ -616,13 +616,21 @@ async fn index_file<E: Embedder>(
     let (mtime, size) = (file.mtime, file.size as i64);
     let model = model.to_owned();
     let pushed = external.map(|_| vectors.clone());
-    let (file_id, ids) = db(dir, move |s| {
-        s.write_file(
+    let written = db(dir, move |s| {
+        // Deleted while it was read: its text must not come back.
+        if !Path::new(&path_text).exists() {
+            return Ok(None);
+        }
+        let rows = s.write_file(
             source_id, &path_text, mtime, size, &passages, &vectors, &model, old_id,
-        )
+        )?;
+        Ok(Some(rows))
     })
     .await
     .map_err(|_| Failure::Other)?;
+    let Some((file_id, ids)) = written else {
+        return Err(Failure::Other);
+    };
     if let (Some(store), Some(vectors)) = (external, pushed)
         && let Err(error) =
             stack::push_file(store, old_id, file_id, source_id, &ids, &vectors).await
@@ -786,12 +794,11 @@ async fn remove_source(app: &AppHandle, dir: &Path, id: i64) -> Result<(), Strin
 }
 
 /// Removes the folders of a project that was just deleted, which no project can list or search any more.
-pub(super) async fn drop_project(app: &AppHandle, project: String) {
+/// False when some of them stay.
+pub(super) async fn drop_project(app: &AppHandle, project: String) -> bool {
     let dir = data_dir(app);
-    if !dir.join("library.db").exists() {
-        return;
-    }
-    drop_sources(app, &dir, move |s| s.sources_of_project(&project)).await;
+    !dir.join("library.db").exists()
+        || drop_sources(app, &dir, move |s| s.sources_of_project(&project)).await
 }
 
 /// Removes at a start what deleted projects left over, unless the chat database may have lost projects to damage.
@@ -833,7 +840,7 @@ async fn drop_sources(
     app: &AppHandle,
     dir: &Path,
     find: impl FnOnce(&mut Store) -> rusqlite::Result<Vec<i64>> + Send + 'static,
-) {
+) -> bool {
     let dropped: Result<(), String> = async {
         for id in db(dir, find).await? {
             remove_source(app, dir, id).await?;
@@ -841,9 +848,10 @@ async fn drop_sources(
         Ok(())
     }
     .await;
-    if let Err(error) = dropped {
-        warn_of_left_over(app, &error);
+    if let Err(error) = &dropped {
+        warn_of_left_over(app, error);
     }
+    dropped.is_ok()
 }
 
 fn warn_of_left_over(app: &AppHandle, reason: &str) {
@@ -852,6 +860,37 @@ fn warn_of_left_over(app: &AppHandle, reason: &str) {
         "folders of a deleted project stay until the next start",
         Some(json!({ "reason": reason })),
     );
+}
+
+/// The names of a workspace's files the search can look through.
+pub(super) async fn indexed_names(app: &AppHandle, workspace: &str) -> HashSet<String> {
+    let workspace = workspace.to_owned();
+    db(&data_dir(app), move |s| s.indexed_names(&workspace))
+        .await
+        .unwrap_or_default()
+}
+
+/// Forgets one file of a workspace, so no search finds what is no longer kept.
+pub(super) async fn forget(app: &AppHandle, workspace: &str, name: &str) -> Result<(), String> {
+    let dir = data_dir(app);
+    let (workspace, name) = (workspace.to_owned(), name.to_owned());
+    let forgotten = db(&dir, move |s| s.forget(&workspace, &name)).await?;
+    // Passages are read from the local index, so nothing finds what an external store out of reach still holds.
+    if let Ok(stack) = stack::load(app, &dir, String::new()).await
+        && let Some(store) = &stack.external
+    {
+        for file in forgotten {
+            if let Err(error) = store.delete_file(file).await {
+                app.state::<AppState>().diag.warn(
+                    "library",
+                    "vector store kept a project's file",
+                    Some(json!({ "reason": error })),
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

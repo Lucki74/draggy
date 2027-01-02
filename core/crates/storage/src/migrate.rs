@@ -82,6 +82,7 @@ pub(crate) fn ensure_columns(conn: &Connection) -> Result<(), StorageError> {
     ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")?;
     ensure_column(conn, "chats", "generation", "TEXT")?;
     ensure_column(conn, "chats", "view", "TEXT")?;
+    ensure_column(conn, "chats", "project_id", "TEXT")?;
     ensure_column(conn, "workspaces", "grants", "TEXT")?;
     for (name, definition) in crate::metrics::COST_COLUMNS {
         ensure_column(conn, "metrics", name, definition)?;

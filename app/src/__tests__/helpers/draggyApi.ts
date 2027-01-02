@@ -380,6 +380,10 @@ export function installFakeDraggyApi(): FakeApi {
       } as Record<string, unknown>,
       { get: (target, key) => (key in target ? target[key as string] : stub()) },
     ),
+    projectFiles: {
+      list: async () => ({ success: true, files: [], folder: "" }),
+      turn: async () => ({ success: true }),
+    },
     library: {
       stats: async () => ({ stats: null }),
       list: async () => ({ success: true, sources: [] }),

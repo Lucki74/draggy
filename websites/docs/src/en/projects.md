@@ -4,7 +4,7 @@ description: "Give Code a folder. It reads, edits and runs commands there, and n
 section: use
 ---
 
-A project is one folder Code works in. Every path is resolved with symlinks followed and then checked against that folder, so neither `..` nor a link out of the tree gets anywhere else.
+A project is one folder Code works in. To keep chats about one topic together, see [Projects in Chat](doc:chat-projects). Every path is resolved with symlinks followed and then checked against that folder, so neither `..` nor a link out of the tree gets anywhere else.
 
 ![A project in Draggy: the file tree with its git changes, the model's edit to the test shown as a diff, npm test allowed and passing, and format.ts open beside a finished plan.](shot:app-project)
 

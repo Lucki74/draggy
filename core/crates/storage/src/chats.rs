@@ -29,8 +29,8 @@ const PREVIEW_ATTACHMENT_BYTES: f64 = 256.0 * 1024.0;
 
 const UPSERT_CHAT: &str =
     "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan,
-       pinned, generation, view)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+       pinned, generation, view, project_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
      ON CONFLICT(id) DO UPDATE SET
        title = excluded.title,
        updated_at = excluded.updated_at,
@@ -40,7 +40,13 @@ const UPSERT_CHAT: &str =
        plan = excluded.plan,
        pinned = excluded.pinned,
        generation = excluded.generation,
-       view = excluded.view";
+       view = excluded.view,
+       project_id = excluded.project_id";
+
+/// The workspace a chat is in: its Chat project while that exists, else the stored one. Reads the columns of `chats`.
+const PLACE: &str = "CASE WHEN COALESCE(chats.workspace_id, '') IN ('', 'default')
+       AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = chats.project_id AND w.kind = 'chat')
+     THEN chats.project_id ELSE chats.workspace_id END";
 
 const INSERT_MESSAGE: &str =
     "INSERT INTO messages (id, chat_id, position, role, payload) VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -269,11 +275,11 @@ impl Storage {
 
     pub fn load_chat_summaries(&self) -> Result<Vec<ChatSummary>, StorageError> {
         let conn = self.lock()?;
-        let mut statement = conn.prepare_cached(
-            "SELECT c.id, c.title, c.updated_at, c.is_out_of_context, c.workspace_id,
-                    (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) AS message_count
-             FROM chats c ORDER BY c.updated_at DESC",
-        )?;
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT id, title, updated_at, is_out_of_context, {PLACE},
+                    (SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.id) AS message_count
+             FROM chats ORDER BY updated_at DESC",
+        ))?;
         let rows = statement
             .query_map([], |row| {
                 Ok(ChatSummary {
@@ -438,11 +444,7 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
 
 /// Writes a chat's own fields, leaving its messages alone.
 pub(crate) fn write_chat_row(conn: &Connection, chat: &Chat) -> Result<(), StorageError> {
-    let workspace_id = if chat.workspace_id.is_empty() {
-        DEFAULT_WORKSPACE_ID
-    } else {
-        chat.workspace_id.as_str()
-    };
+    let (workspace_id, project_id) = stored_place(conn, &chat.workspace_id)?;
     let generation = match &chat.generation {
         Some(value @ Value::Object(_)) => Some(serde_json::to_string(value)?),
         None | Some(Value::Null) => None,
@@ -463,9 +465,29 @@ pub(crate) fn write_chat_row(conn: &Connection, chat: &Chat) -> Result<(), Stora
         plan_text(chat.plan.as_ref())?,
         chat.pinned,
         generation,
-        view
+        view,
+        project_id
     ])?;
     Ok(())
+}
+
+/// How a chat's workspace is stored, as `workspace_id` and `project_id`. A chat of a Chat project stays in the default
+/// workspace: versions without `project_id` would count it as a Code session, and clear it with those.
+pub(crate) fn stored_place<'a>(
+    conn: &Connection,
+    workspace_id: &'a str,
+) -> Result<(&'a str, Option<&'a str>), StorageError> {
+    if workspace_id.is_empty() || workspace_id == DEFAULT_WORKSPACE_ID {
+        return Ok((DEFAULT_WORKSPACE_ID, None));
+    }
+    let chat_project: bool = conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = ?1 AND kind = 'chat')")?
+        .query_row([workspace_id], |row| row.get(0))?;
+    Ok(if chat_project {
+        (DEFAULT_WORKSPACE_ID, Some(workspace_id))
+    } else {
+        (workspace_id, None)
+    })
 }
 
 /// The time a save is stamped with: the one sent, or now when none was.
@@ -806,10 +828,10 @@ pub(crate) fn chat_messages<T>(
 
 /// Every chat row, or only the one with `id`.
 fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRow>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT id, title, updated_at, is_out_of_context, compaction, workspace_id, plan, pinned, generation, view
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT id, title, updated_at, is_out_of_context, compaction, {PLACE}, plan, pinned, generation, view
          FROM chats WHERE ?1 IS NULL OR id = ?1 ORDER BY updated_at DESC",
-    )?;
+    ))?;
     statement
         .query_map([id], |row: &Row<'_>| {
             Ok(ChatRow {

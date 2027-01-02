@@ -10,7 +10,7 @@ Nothing set on one side reaches the other. Code works inside one folder and show
 
 |  | Chat | Code |
 | --- | --- | --- |
-| Conversations | Chat history | Sessions, one list per project |
+| Conversations | Chat history, in [projects](doc:chat-projects) if you like | Sessions, one list per project |
 | Files | What it wrote for you | The project folder |
 | Model | Its own | Its own, or the same as Chat |
 | Tools | Web, browser, documents | Files, commands, code, git, plans |

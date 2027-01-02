@@ -286,6 +286,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const [instanceId, modelId] = model.startsWith("@") ? model.slice(1).split("/") : [null, null];
   vi.stubGlobal("window", {
     draggy: {
+      projectFiles: { turn: async () => ({ success: true, files: input.projectFiles }) },
       gguf: {
         status: async () => ({ running: true, model, contextSize: loaded }),
         listModels: async () => (capabilities === null ? [] : [{ filename: model, contextLength: maxContext, capabilities }]),
@@ -508,6 +509,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         model,
         settings,
         environment: environment as never,
+        ...(input.projectFiles ? { workspaceId: "thesis" } : {}),
         messages: input.messages as Message[],
         isContinuation: Boolean(input.isContinuation),
         seed: (input.seed ?? null) as never,

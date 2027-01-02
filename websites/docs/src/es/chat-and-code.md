@@ -10,7 +10,7 @@ Lo que ajustas en un lado no llega al otro. Code trabaja dentro de una sola carp
 
 |  | Chat | Código |
 | --- | --- | --- |
-| Conversaciones | Historial de chat | Sesiones, una lista por proyecto |
+| Conversaciones | Historial de chat, en [proyectos](doc:chat-projects) si quieres | Sesiones, una lista por proyecto |
 | Archivos | Lo que escribió para ti | La carpeta del proyecto |
 | Modelo | El suyo | El suyo, o el mismo que Chat |
 | Herramientas | Web, navegador, documentos | Archivos, comandos, código, git, planes |

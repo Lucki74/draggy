@@ -912,6 +912,7 @@ fn turn_request(
     let (date, now) = utc_now();
     TurnRequest {
         auto_memory: None,
+        project_files: None,
         resume_research_prompt: None,
         no_limits: false,
         profile: ModelProfile {
@@ -944,6 +945,7 @@ fn turn_request(
                 WebMode::Off
             },
             custom_instructions: instructions,
+            project_instructions: None,
         },
         environment: PromptEnvironment {
             has_folder: true,
