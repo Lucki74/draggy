@@ -96,6 +96,14 @@ describe("attaching a recording", () => {
     expect(screen.getByText("1:05")).toBeTruthy();
   });
 
+  it("takes a recording of an hour, which its player counts a little longer", async () => {
+    length = 3600.1;
+    const { result } = session();
+    await act(() => result.current.processFiles([memo()]));
+    expect(result.current.fileErrors).toEqual([]);
+    expect(result.current.attachedFiles).toHaveLength(1);
+  });
+
   it("learns the length from the sound itself where the player does not know it", async () => {
     length = 0;
     const { result } = session();
@@ -128,7 +136,7 @@ describe("attaching a recording", () => {
 
   it.each([
     [null, "unreadableSound"],
-    [3601, "soundTooLong"],
+    [3661, "soundTooLong"],
   ])("refuses one of %s seconds and says why", async (seconds, reason) => {
     length = seconds;
     const { result, importSound } = session();
