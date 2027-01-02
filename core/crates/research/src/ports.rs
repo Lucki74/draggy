@@ -11,46 +11,46 @@ use crate::machine::NoteInput;
 use crate::types::SourceKind;
 
 pub trait Clock {
+    /// The date and time.
     fn now_ms(&self) -> i64;
-}
 
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now_ms(&self) -> i64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| {
-                i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-            })
-    }
+    /// Time from any fixed start that stands still while the computer sleeps and that nobody can set back.
+    fn awake_ms(&self) -> i64;
 }
 
 /// A clock tests move by hand. Clones share one time, so a test keeps a handle to the session's clock.
 #[derive(Clone, Debug, Default)]
 pub struct ManualClock {
     now: Arc<AtomicI64>,
+    awake: Arc<AtomicI64>,
 }
 
 impl ManualClock {
     pub fn new(now_ms: i64) -> ManualClock {
         ManualClock {
             now: Arc::new(AtomicI64::new(now_ms)),
+            awake: Arc::default(),
         }
     }
 
+    /// Moves the date alone, as setting the clock does, or a sleep.
     pub fn set(&self, now_ms: i64) {
         self.now.store(now_ms, Ordering::SeqCst);
     }
 
     pub fn advance(&self, by_ms: i64) {
         self.now.fetch_add(by_ms, Ordering::SeqCst);
+        self.awake.fetch_add(by_ms, Ordering::SeqCst);
     }
 }
 
 impl Clock for ManualClock {
     fn now_ms(&self) -> i64 {
         self.now.load(Ordering::SeqCst)
+    }
+
+    fn awake_ms(&self) -> i64 {
+        self.awake.load(Ordering::SeqCst)
     }
 }
 

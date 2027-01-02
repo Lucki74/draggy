@@ -56,6 +56,8 @@ pub struct ResearchSession<S: ResearchStore, C: Clock> {
     store: S,
     clock: C,
     run: ResearchRun,
+    /// The awake clock when `run.open_ms` was last brought up to date.
+    counted_at: i64,
     /// Page text by source id, for checking quotes.
     pages: HashMap<String, String>,
 }
@@ -79,7 +81,7 @@ fn append<S: ResearchStore>(
     stored: &StoredEvent,
     snapshot: Option<(&str, &str)>,
 ) -> Result<i64, ResearchError> {
-    let payload = serde_json::to_string(&stored.event)?;
+    let payload = stored.payload_json()?;
     let status = stored.event.status_update(stored.ts_ms);
     store.append_event(
         run_id,
@@ -104,6 +106,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         let mut stored = StoredEvent {
             seq: 0,
             ts_ms: clock.now_ms(),
+            open_ms: None,
             event: ResearchEvent::RunStarted {
                 run_id: id.to_owned(),
                 plan,
@@ -117,6 +120,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         run.last_seq = stored.seq;
         Ok(Self {
             store,
+            counted_at: clock.awake_ms(),
             clock,
             run,
             pages: HashMap::new(),
@@ -157,6 +161,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         }
         Ok(Self {
             store,
+            counted_at: clock.awake_ms(),
             clock,
             run,
             pages,
@@ -180,15 +185,25 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         self.clock.now_ms()
     }
 
+    /// How long the run has been open since its plan was approved, without the time it was closed or the computer slept.
+    pub fn open_ms(&self) -> i64 {
+        if self.run.status.is_settled() {
+            return self.run.open_ms;
+        }
+        self.run.open_ms + self.clock.awake_ms() - self.counted_at
+    }
+
     /// Checks the event against a copy of the run, appends it, then keeps the copy.
     fn commit(
         &mut self,
         event: ResearchEvent,
         snapshot: Option<(&str, &str)>,
     ) -> Result<(), ResearchError> {
+        let counted_at = self.clock.awake_ms();
         let mut stored = StoredEvent {
             seq: self.run.last_seq + 1,
             ts_ms: self.now(),
+            open_ms: Some(self.open_ms()),
             event,
         };
         let mut next = self.run.clone();
@@ -196,6 +211,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         stored.seq = append(&self.store, &self.run.id, &stored, snapshot)?;
         next.last_seq = stored.seq;
         self.run = next;
+        self.counted_at = counted_at;
         Ok(())
     }
 
@@ -272,7 +288,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
             _ => return Ok(false),
         }
         self.commit(ResearchEvent::ToolCallTicked, None)?;
-        match stop_reason(&self.run, self.now()) {
+        match stop_reason(&self.run, self.open_ms()) {
             Some(reason) => {
                 self.end_gathering(reason)?;
                 Ok(true)
@@ -425,7 +441,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
 
     /// What to tell a model that answered mid-run without a tool call, or `None` when it may write.
     pub fn gather_nudge(&mut self) -> Result<Option<String>, ResearchError> {
-        let Some(text) = evaluate_gather_nudge(&self.run, self.now()) else {
+        let Some(text) = evaluate_gather_nudge(&self.run, self.open_ms()) else {
             return Ok(None);
         };
         self.commit(ResearchEvent::GatherNudged, None)?;
@@ -441,7 +457,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
                 to: RunStatus::Writing,
             });
         }
-        match evaluate_finish(&self.run, self.now()) {
+        match evaluate_finish(&self.run, self.open_ms()) {
             FinishDecision::Refuse(text) => {
                 self.commit(ResearchEvent::FinishRefused, None)?;
                 return Ok(FinishOutcome::Refused(text));
@@ -479,8 +495,13 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
         let notes: Vec<String> = kept
             .iter()
             .map(|note| {
+                let newer = kept
+                    .iter()
+                    .find(|newer| newer.supersedes.as_ref() == Some(&note.id))
+                    .map(|newer| format!(" (replaced by {0}, write what {0} says)", newer.id))
+                    .unwrap_or_default();
                 format!(
-                    "{} q{} {}: {}",
+                    "{} q{} {}: {}{newer}",
                     note.id,
                     note.sub_question,
                     note.confidence.as_str(),
@@ -633,7 +654,7 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
             sub_questions: run.plan.sub_questions.clone(),
             started_at: run.started_at,
             ended_at: Some(ended_at),
-            budget_used: budget_of(run, ended_at).used,
+            budget_used: budget_of(run, self.open_ms()).used,
             hosts_json: serde_json::to_string(&run.contacted_hosts)?,
             report_ref: run.report_ref.clone(),
             sources: run
@@ -673,11 +694,15 @@ impl<S: ResearchStore, C: Clock> ResearchSession<S, C> {
 
     /// The run state as a tool-result footer.
     pub fn run_footer(&self) -> String {
-        format!("\n\n{}", render_run_state(&self.run, self.now()))
+        format!("\n\n{}", render_run_state(&self.run, self.open_ms()))
     }
 
     pub fn run_view(&self) -> ResearchRunView {
-        to_run_view(&self.run, self.now())
+        let mut view = to_run_view(&self.run);
+        let closed = view.ended_at.unwrap_or_else(|| self.now()) - view.started_at - self.open_ms();
+        // Whole seconds, since the two clocks drift by a millisecond and each new view redraws the card.
+        view.started_at += closed / 1000 * 1000;
+        view
     }
 
     /// Shrinks the model's messages before a request: receipts for noted pages, then stale footers cut.

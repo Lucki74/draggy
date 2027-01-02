@@ -751,9 +751,13 @@ fn a_resumed_run_says_where_it_stands_and_shows_its_step_again() {
     assert_eq!(step.is_complete, Some(false));
     assert_eq!(view(step)["notes"][0]["id"], "n1");
 
-    // Once the wall budget is spent, the model is told to write.
-    setup.clock.advance(24 * 60 * 60 * 1000);
-    let late = resumed(&setup, &id).resume_prompt().expect("a prompt");
+    // A day the app was closed costs nothing. A day it was open spends the budget, and the model is told to write.
+    let day = 24 * 60 * 60 * 1000;
+    setup.clock.advance(day);
+    let research = resumed(&setup, &id);
+    assert_eq!(research.resume_prompt().expect("a prompt"), prompt);
+    setup.clock.advance(day);
+    let late = research.resume_prompt().expect("a prompt");
     assert!(
         late.contains("0 contradictions recorded. Gathering is over. Call finish_research now, then write the report from the notes it returns.\n\nRESEARCH: "),
         "{late}"

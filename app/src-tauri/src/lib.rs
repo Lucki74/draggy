@@ -24,6 +24,7 @@ pub mod pricing;
 pub mod proc_log;
 pub mod quit;
 mod reload_key;
+mod run_clock;
 pub mod secrets;
 pub mod splash;
 pub mod storage;
