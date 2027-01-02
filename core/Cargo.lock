@@ -1507,6 +1507,7 @@ dependencies = [
  "draggy-testkit",
  "encoding_rs",
  "futures-util",
+ "html5ever",
  "hyper-util",
  "reqwest",
  "rustls",

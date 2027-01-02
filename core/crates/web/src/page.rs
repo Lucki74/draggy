@@ -9,6 +9,7 @@ use scraper::{ElementRef, Html, Node, Selector};
 use serde_json::Value;
 use url::Url;
 
+use crate::html;
 use crate::http::HttpError;
 use crate::policy::{UrlPolicy, refusal_for};
 use crate::public_net::PublicNet;
@@ -60,7 +61,7 @@ const BLOCKS: [&str; 22] = [
 
 /// The title and the visible text of an HTML page, one block per line.
 pub fn page_text(html: &str) -> (String, String) {
-    let document = Html::parse_document(html);
+    let document = html::parse(html);
     let title = Selector::parse("title")
         .ok()
         .and_then(|selector| document.select(&selector).next())
@@ -336,7 +337,7 @@ const ORG_TYPES: [&str; 3] = ["Organization", "NewsMediaOrganization", "WebSite"
 
 /// Title, site, author, dates, language and canonical URL. JSON-LD wins over OpenGraph, then plain meta.
 pub fn extract_metadata(html: &str, page_url: &str) -> PageMeta {
-    let document = Html::parse_document(html);
+    let document = html::parse(html);
     let meta = meta_map(&document);
     let nodes = json_ld_nodes(&document);
     let null = Value::Null;
