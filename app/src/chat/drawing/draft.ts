@@ -1,7 +1,7 @@
 import { bodyOf, headOf, nodesOf, rootOf } from "../domMembers";
 import { bodyStand, drawingHeight, dropTraps, paintDrawing } from "../htmlDrawing";
 import { PLAIN_MEDIA, clean, pageCss } from "../htmlPreview";
-import { heldWindow } from "./fit";
+import { fitTables, heldWindow } from "./fit";
 import { labelOf } from "./labels";
 import { createMoves } from "./moves";
 import { isEmpty, placeOf } from "./places";
@@ -299,6 +299,7 @@ export function createDraft(frame: HTMLIFrameElement, { layer, isStill, onHeight
     write,
     height: () => {
       if (body.childNodes.length === 0 || !view.innerWidth) return 0;
+      fitTables(page);
       // A page as tall as its window has to be measured in one.
       return isWindowTall ? drawingHeight(frame) : Math.ceil(rootOf(page).getBoundingClientRect().height);
     },
