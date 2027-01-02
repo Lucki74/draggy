@@ -12,6 +12,7 @@ const speech = (seconds: number, pauses: number[] = []) =>
 
 beforeEach(() => {
   asked.length = 0;
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 200 }));
   vi.stubGlobal("window", globalThis);
   vi.stubGlobal("document", { baseURI: "http://localhost/" });
   vi.stubGlobal(
@@ -80,6 +81,33 @@ describe("the words of a recording", () => {
     const writing = write(stop, ({ stage }) => stage === "writing" && stop.abort());
     await expect(writing).rejects.toThrow();
     expect(asked).toHaveLength(1);
+  });
+});
+
+describe("downloading speech recognition for a recording", () => {
+  it("says how much has come, and ends when it is stopped", async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const fresh = await import("../speech");
+    const terminate = vi.fn();
+    vi.stubGlobal("Worker", class { terminate = terminate; postMessage() {} });
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return url.endsWith("?stored") ? new Response(null, { status: 404 }) : new Response("20000000");
+    });
+    samples = speech(5);
+    const stop = new AbortController();
+    const seen: RecordingProgress[] = [];
+    const writing = fresh.transcribeRecording(new Blob(["x"]), (progress) => seen.push(progress), stop.signal);
+    const ended = expect(writing).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(seen).toEqual([{ stage: "loading", percent: 25 }]);
+    stop.abort();
+    await ended;
+    expect(terminate).toHaveBeenCalledOnce();
+    expect(urls.at(-1)).toMatch(/models\/onnx-community\/whisper-base\?stop$/);
+    vi.useRealTimers();
   });
 });
 
