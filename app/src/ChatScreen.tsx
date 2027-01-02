@@ -192,7 +192,9 @@ export default function ChatScreen({
   useEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setToolbarWidth(Math.round(entry.contentRect.width)));
+    // Counted in the size of the text: twice as large, the row holds half as much.
+    const zoom = () => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16 || 1;
+    const observer = new ResizeObserver(([entry]) => setToolbarWidth(Math.round(entry.contentRect.width / zoom())));
     observer.observe(toolbar);
     return () => observer.disconnect();
   }, []);
