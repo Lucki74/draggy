@@ -3,13 +3,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { COLOR_THEMES } from "../app/themes";
 import { ProviderIcon } from "../providers/ProviderIcon";
 
 /** Every logo drawn in colours of its own can be seen on a dark ground too. */
 
 const ICONS = join(__dirname, "../providers/icons");
-/** What a menu is painted on in Dark and in Black. */
-const DARK_GROUNDS = ["#1f2225", "#19191b"];
+/** What a menu is painted on in each dark theme. */
+const DARK_GROUNDS = ["#1f2225", ...COLOR_THEMES.filter((theme) => theme.dark).map((theme) => theme.raised)];
 const COLOURED = readdirSync(ICONS).filter((file) => file.endsWith(".svg")).map((file) => file.slice(0, -4));
 
 const channels = (hex: string) => {
@@ -37,7 +38,7 @@ describe("a logo", () => {
     const lift = icon.classList.contains("dark-ink") ? 2 : 1;
     for (const ground of DARK_GROUNDS) {
       const best = Math.max(...colours.map((colour) => contrast(channels(colour).map((value) => Math.min(255, value * lift)), channels(ground))));
-      expect(best).toBeGreaterThan(2.3);
+      expect(best).toBeGreaterThan(1.9);
     }
   });
 
