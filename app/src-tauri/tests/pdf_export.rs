@@ -876,9 +876,15 @@ mod export {
         if expected.text.is_empty() {
             return Ok(());
         }
+        // Without the number at the foot of each page.
+        let feet: Vec<String> = (1..=pages)
+            .map(|number| format!("{number}/{pages}"))
+            .collect();
         let printed: String = read_pdf(&bytes)
             .map_err(|error| error.to_string())?
-            .split_whitespace()
+            .lines()
+            .map(|line| line.split_whitespace().collect::<String>())
+            .filter(|line| !feet.contains(line))
             .collect();
         for text in &expected.text {
             let count = printed.matches(text).count();
