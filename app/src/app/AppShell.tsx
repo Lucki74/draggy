@@ -69,7 +69,7 @@ import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
 import { useSmartMove } from "./smartMove";
 import { useShellLayout } from "./useShellLayout";
-import { useFileTabs, withFileTabs } from "./useFileTabs";
+import { forgetFileTabs, useFileTabs, withFileTabs } from "./useFileTabs";
 import { ProjectNameDialog } from "./ChatProjects";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
@@ -229,6 +229,7 @@ export default function AppShell({
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
   const watchingRef = useRef<string | null>(null);
+  /** The file open in the side panel, and the folder it is in: a project's, or `chat:<id>` for a chat's own. */
   const [canvas, setCanvas] = useState<{ workspaceId: string; path: string } | null>(returning?.canvas ?? null);
 
   const [sidebarOpen, setSidebarOpen] = useState(
@@ -290,16 +291,6 @@ export default function AppShell({
   useEffect(() => {
     logBreadcrumb("workspace:switch", { workspace: active.id, mode });
   }, [active.id, mode]);
-
-  const canvasPath = canvas && canvas.workspaceId === active.id ? canvas.path : null;
-
-  const {
-    setTreeOpen,
-    rightPaneWidth,
-    dockAbove,
-    observeWorkArea,
-    paneResize,
-  } = useShellLayout({ canvasPath, initialRightPaneWidth: returning?.dockWidth });
 
   const gitStatus = useGitStatus(active.id, active.rootPath ?? null);
 
@@ -868,9 +859,13 @@ export default function AppShell({
         if (removed) {
           forgetDraft(session.id);
           forgetOpenEdits(session.id);
+          forgetFileTabs(`chat:${session.id}`);
         } else store.addSession(session);
       }
-      if (removed) chatsDeleted(forgotten.map((session) => session.id));
+      if (removed) {
+        forgetFileTabs(id);
+        chatsDeleted(forgotten.map((session) => session.id));
+      }
       if (!removed) {
         store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
       }
@@ -1277,6 +1272,16 @@ export default function AppShell({
   const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
   const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
 
+  const canvasPath = canvas && canvas.workspaceId === dockWorkspaceId ? canvas.path : null;
+
+  const {
+    setTreeOpen,
+    rightPaneWidth,
+    dockAbove,
+    observeWorkArea,
+    paneResize,
+  } = useShellLayout({ canvasPath, initialRightPaneWidth: returning?.dockWidth });
+
   // The panes someone picks are open in every chat and after a restart, and so is the choice to hide the sidebar.
   const openPanes = settings.openPanes;
   const rememberOpen = useCallback(
@@ -1385,7 +1390,7 @@ export default function AppShell({
     layout: currentDockLayout,
     onRestore: (files, front) => {
       const shown = front ?? files.at(-1);
-      if (shown) setCanvas({ workspaceId: active.id, path: shown });
+      if (shown) setCanvas({ workspaceId: dockWorkspaceId, path: shown });
       saveDockLayout(withFileTabs(currentDockLayout, files, front));
     },
   });
@@ -1517,10 +1522,10 @@ export default function AppShell({
 
   const handleOpenFile = useCallback(
     (path: string) => {
-      setCanvas({ workspaceId: active.id, path });
+      setCanvas({ workspaceId: dockWorkspaceId, path });
       updateDockLayout(openFilePane(currentDockLayout, path));
     },
-    [active.id, currentDockLayout, updateDockLayout],
+    [dockWorkspaceId, currentDockLayout, updateDockLayout],
   );
 
   // A link in an answer that names a file: a project's opens in its pane, any other in its own program.
@@ -2394,7 +2399,7 @@ export default function AppShell({
               }}
               onCloseCanvas={closeCanvas}
               onFollowCanvas={followCanvas}
-              onOpenFile={(path) => setCanvas({ workspaceId: active.id, path })}
+              onOpenFile={(path) => setCanvas({ workspaceId: dockWorkspaceId, path })}
               onSendReviewComment={(prompt) =>
                 currentChatId && runs.send(currentChatId, prompt)
               }
