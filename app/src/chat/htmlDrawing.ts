@@ -227,13 +227,21 @@ export function drawingHeight(frame: HTMLIFrameElement): number {
   const page = frame.contentDocument;
   const view = frame.contentWindow;
   if (!page || !view?.innerWidth) return 0;
-  const height = heightAlone(frame, page.documentElement, view);
-  const shown = frame.style.height;
-  const isMadeForWindow = needsWindow(frame, height);
-  frame.style.height = shown;
-  if (!isMadeForWindow) return height;
-  holdWindow(page, FILLING_PX);
-  return heightAlone(frame, page.documentElement, view);
+  const root = page.documentElement;
+  const { overflow } = root.style;
+  // A scrollbar would take width while this measures, and a picture as wide as the page would come out too low.
+  root.style.overflow = "hidden";
+  try {
+    const height = heightAlone(frame, root, view);
+    const shown = frame.style.height;
+    const isMadeForWindow = needsWindow(frame, height);
+    frame.style.height = shown;
+    if (!isMadeForWindow) return height;
+    holdWindow(page, FILLING_PX);
+    return heightAlone(frame, root, view);
+  } finally {
+    root.style.overflow = overflow;
+  }
 }
 
 /** A part this low in a frame without a height has nothing of its own in it. An empty place of a draft is as tall. */
