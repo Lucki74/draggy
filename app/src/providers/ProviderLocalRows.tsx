@@ -147,7 +147,7 @@ export function DiscoveredRow({ server, providers, pane, t }: { server: Discover
       <>
         <ListItem
           pane={pane}
-          icon={<ProviderIcon type={server.type} name={server.name} size="w-4 h-4" />}
+          icon={<ProviderIcon type={server.type} name={name} size="w-4 h-4" />}
           name={name}
           // The list is narrow: beside the badge a port number would be cut off.
           note={unnamed ? undefined : t("foundBadge")}
@@ -155,7 +155,7 @@ export function DiscoveredRow({ server, providers, pane, t }: { server: Discover
         />
         <Detail
           pane={pane}
-          icon={<ProviderIcon type={server.type} name={server.name} size="w-7 h-7" />}
+          icon={<ProviderIcon type={server.type} name={name} size="w-7 h-7" />}
           name={server.name}
           about={fill(t("foundAbout"), { host })}
           state={t(server.needsKey ? "stateNeedsKey" : "stateNotAdded")}
@@ -179,7 +179,7 @@ export function DiscoveredRow({ server, providers, pane, t }: { server: Discover
   }
   return (
     <div>
-      <RowHead on={false} icon={<ProviderIcon type={server.type} name={server.name} />} name={name} subtitle={server.needsKey ? `${host} · ${t("stateNeedsKey")}` : host}>
+      <RowHead on={false} icon={<ProviderIcon type={server.type} name={name} />} name={name} subtitle={server.needsKey ? `${host} · ${t("stateNeedsKey")}` : host}>
         {toggle}
       </RowHead>
       {(server.guessed || server.needsKey) && (
