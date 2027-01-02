@@ -1,12 +1,17 @@
 /** The most a drawing may take, however much it asks for. */
 const MAX_HEIGHT = 6000;
 
+/** What a page that fills whatever height it is given gets. */
+export const FILLING_PX = 320;
+
 export const capHeight = (height: number): number => Math.min(height, MAX_HEIGHT);
 
 interface Place {
   height: number;
   /** Shown in full, however tall it is. */
   isWhole: boolean;
+  /** How tall its frame was when the page was first laid out. */
+  window?: number;
 }
 
 /** How each drawing stood in the chat, so a row that is built again does not jump. */

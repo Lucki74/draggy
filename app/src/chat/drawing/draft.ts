@@ -1,6 +1,7 @@
 import { bodyOf, headOf, nodesOf, rootOf } from "../domMembers";
 import { bodyStand, drawingHeight, dropTraps, paintDrawing } from "../htmlDrawing";
 import { PLAIN_MEDIA, clean, pageCss } from "../htmlPreview";
+import { heldWindow } from "./fit";
 import { labelOf } from "./labels";
 import { createMoves } from "./moves";
 import { isEmpty, placeOf } from "./places";
@@ -44,6 +45,8 @@ export interface Draft {
   /** Puts in what has been written since. Gives the key of the label for it. */
   write(source: string, isWriting: boolean): string;
   height(): number;
+  /** The height of the window that was held for the page, if it never fitted without. */
+  window(): number | undefined;
   /** Stops its scenes once everything in them has arrived, and says where they are. */
   holdScenes(): Promise<SceneState[]>;
   /** Gives it the colours and the text size the app has by now. */
@@ -299,6 +302,7 @@ export function createDraft(frame: HTMLIFrameElement, { layer, isStill, onHeight
       // A page as tall as its window has to be measured in one.
       return isWindowTall ? drawingHeight(frame) : Math.ceil(rootOf(page).getBoundingClientRect().height);
     },
+    window: () => heldWindow(page),
     holdScenes: async () => (await scenes?.hold()) ?? [],
     repaint() {
       paintDrawing(page);

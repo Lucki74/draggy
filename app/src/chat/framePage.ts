@@ -1,6 +1,7 @@
 import { HANDLER, guardScript } from "./drawing/loopGuard";
 import { bodyOf } from "./domMembers";
 import { sceneCss } from "./drawing/sceneFrame";
+import FIT from "./drawing/fit.ts?page";
 import PAGE from "./drawing/pageScript.ts?page";
 import { markPlaces } from "./drawing/places";
 import type { PageSetup } from "./drawing/pageScript";
@@ -155,7 +156,7 @@ export function buildFramePage(source: string, { looks = frameLooks(), fonts, pa
   const look = style(looks[0].css);
   look.id = "draggy-look";
   const setup = inScript({ looks, armed: ARMED, passwordNote, handler: HANDLER });
-  const first: Element[] = [charset, look, script(`(() => {${START}\nstartFramePage(${setup});})()`)];
+  const first: Element[] = [charset, look, script(`(() => {${FIT}\n${START}\nstartFramePage(${setup});})()`)];
   if (fonts) first.splice(1, 0, style(fonts));
   if (arrival) markPlaces(bodyOf(page));
   if (scenes) first.push(style(sceneCss()), script(`(() => {${scenes.script}\ndraggyPage.startPage(${inScript({ isStill: scenes.isStill, arrives: Boolean(arrival) })});})()`));
