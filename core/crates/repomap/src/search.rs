@@ -2,7 +2,7 @@
 //! reciprocal rank. When an embedding model is at hand the fused candidates are ranked again by meaning and that
 //! order joins the fusion.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::params;
 
@@ -153,14 +153,27 @@ fn best_line(chunk: &str, terms: &[String]) -> (u32, String) {
         .unwrap_or_default()
 }
 
-/// Reciprocal rank fusion of ranked lists, a place counted once per list at its best rank. Two hits within a few
-/// lines of each other in the same file are the same place.
+/// Reciprocal rank fusion of ranked lists, a place counted once per list at its best rank. Hits within a few lines of
+/// each other in the same file are the same place, but every definition is a place of its own.
 fn fuse(lists: &[Vec<Hit>], limit: usize) -> Vec<Hit> {
+    let defined: HashSet<(&str, u32)> = lists
+        .iter()
+        .flatten()
+        .filter(|hit| !hit.kind.is_empty())
+        .map(|hit| (hit.path.as_str(), hit.line))
+        .collect();
+    let place = |hit: &Hit| {
+        let block = hit.line / 8 * 8;
+        let definition = (block..block + 8)
+            .filter(|line| defined.contains(&(hit.path.as_str(), *line)))
+            .min_by_key(|line| line.abs_diff(hit.line));
+        (hit.path.clone(), definition.unwrap_or(block))
+    };
     let mut scores: HashMap<(String, u32), (f64, Hit)> = HashMap::new();
     for list in lists {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for (rank, hit) in list.iter().enumerate() {
-            let key = (hit.path.clone(), hit.line / 8);
+            let key = place(hit);
             if !seen.insert(key.clone()) {
                 continue;
             }
@@ -250,5 +263,28 @@ mod tests {
             10,
         );
         assert_eq!(fused[0].path, "b");
+    }
+
+    #[test]
+    fn two_definitions_close_together_are_two_places() {
+        let hit = |line: u32, kind: &str| Hit {
+            path: "a".into(),
+            line,
+            kind: kind.into(),
+            text: String::new(),
+            score: 0.0,
+        };
+        let fused = fuse(
+            &[
+                vec![hit(1, "function"), hit(5, "function")],
+                vec![hit(6, ""), hit(20, ""), hit(21, "")],
+            ],
+            10,
+        );
+        let found: Vec<(u32, &str)> = fused
+            .iter()
+            .map(|hit| (hit.line, hit.kind.as_str()))
+            .collect();
+        assert_eq!(found, [(5, "function"), (1, "function"), (20, "")]);
     }
 }

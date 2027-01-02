@@ -446,6 +446,13 @@ async fn close_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     }
 }
 
+/// Closes a tab's page and what listens to it.
+fn close_page(webview: &Webview) {
+    let _ = webview.close();
+    #[cfg(windows)]
+    crate::browser::cdp_webview2::forget(webview);
+}
+
 /// Closes one of an owner's tabs and forgets what was tracked for it. The owner's last tab stays.
 fn close_pane_tab(app: &AppHandle, owner: TabOwner, at: usize) -> bool {
     let panes = app.state::<Panes>();
@@ -462,7 +469,7 @@ fn close_pane_tab(app: &AppHandle, owner: TabOwner, at: usize) -> bool {
     locked(&panes.sent).remove(gone.label());
     #[cfg(target_os = "macos")]
     locked(&panes.loads).remove(gone.label());
-    let _ = gone.close();
+    close_page(&gone);
     apply_layout(&panes);
     true
 }
@@ -477,7 +484,7 @@ fn close_agent_tabs(app: &AppHandle) {
         locked(&panes.watched).remove(webview.label());
         locked(&panes.traces).remove(webview.label());
         locked(&panes.sent).remove(webview.label());
-        let _ = webview.close();
+        close_page(&webview);
     }
     apply_layout(&panes);
 }
@@ -601,7 +608,7 @@ fn add_tab_at(app: &AppHandle, owner: TabOwner, at: Option<usize>) -> Result<Web
     let webview = match opened {
         Ok(webview) => webview,
         Err((extra, failed)) => {
-            let _ = extra.close();
+            close_page(&extra);
             return Err(failed);
         }
     };
