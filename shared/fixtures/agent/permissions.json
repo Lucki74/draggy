@@ -1121,6 +1121,79 @@
       ]
     },
     {
+      "name": "the question shows a whole commit message",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "message": "Open every day\n\nFrom 7 to 3."
+        }
+      },
+      "expected": "message: Open every day\n\nFrom 7 to 3."
+    },
+    {
+      "name": "the question shows what is given beside the target",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "path": " a.txt ",
+          "to": "b.txt",
+          "force": true,
+          "note": null,
+          "label": ""
+        },
+        "target": "a.txt"
+      },
+      "expected": "to: b.txt\nforce: true"
+    },
+    {
+      "name": "the question shows an argument that repeats the target",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "path": "a.txt",
+          "copy": "a.txt"
+        },
+        "target": "a.txt"
+      },
+      "expected": "copy: a.txt"
+    },
+    {
+      "name": "the question shows lists and objects as written",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "ids": [
+            1,
+            2
+          ],
+          "options": {
+            "all": true,
+            "name": "é"
+          }
+        }
+      },
+      "expected": "ids: [1,2]\noptions: {\"all\":true,\"name\":\"é\"}"
+    },
+    {
+      "name": "nothing is given beside the target",
+      "input": {
+        "op": "givenBeside",
+        "args": {
+          "url": "https://example.com"
+        },
+        "target": "https://example.com"
+      },
+      "expected": null
+    },
+    {
+      "name": "a call with no arguments gives nothing",
+      "input": {
+        "op": "givenBeside",
+        "args": {}
+      },
+      "expected": null
+    },
+    {
       "name": "a target from a path key",
       "input": {
         "op": "targetFromArgs",

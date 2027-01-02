@@ -1652,6 +1652,27 @@ fn named(value: Option<&Value>) -> Option<String> {
     Some(words).filter(|words| !words.is_empty())
 }
 
+/// What a call was given besides `target`, one argument a line, so its question shows all of it.
+pub fn given_beside(args: &Value, target: Option<&str>) -> Option<String> {
+    let args = args.as_object()?;
+    let about = target.and_then(|target| {
+        args.iter()
+            .find(|(_, value)| named(Some(value)).as_deref() == Some(target))
+            .map(|(key, _)| key)
+    });
+    let lines: Vec<String> = args
+        .iter()
+        .filter(|(key, value)| {
+            Some(*key) != about && !value.is_null() && value.as_str() != Some("")
+        })
+        .map(|(key, value)| match value {
+            Value::String(text) => format!("{key}: {text}"),
+            value => format!("{key}: {}", stringify(value)),
+        })
+        .collect();
+    Some(lines.join("\n")).filter(|lines| !lines.is_empty())
+}
+
 /// The argument a call must have to be about anything, when it is missing: "Always" on such a call would cover every
 /// file or address. `None` for a complete call and for a tool that is about nothing in particular.
 pub fn missing_target<'a>(args: &Value, required: &[&'a str], executes: bool) -> Option<&'a str> {

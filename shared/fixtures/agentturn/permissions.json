@@ -774,7 +774,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -799,7 +800,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -1076,7 +1078,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -1376,7 +1379,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "grant",
@@ -1593,7 +1597,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "outOfContext",
@@ -2163,7 +2168,8 @@
             "type": "approval",
             "tool": "write_file",
             "target": "notes.txt",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "content: hello"
           },
           {
             "type": "tool",
@@ -2935,7 +2941,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "tool",
@@ -3144,7 +3151,8 @@
             "type": "approval",
             "tool": "write_note",
             "target": "notes/paris.md",
-            "reason": "This changes something outside Draggy, so the user is asked first."
+            "reason": "This changes something outside Draggy, so the user is asked first.",
+            "given": "text: Paris is the capital of France."
           },
           {
             "type": "outOfContext",
@@ -4719,7 +4727,8 @@
             "type": "approval",
             "tool": "pr_create",
             "target": "github.com/up/lib",
-            "reason": "This can lose work, so the user is asked first."
+            "reason": "This can lose work, so the user is asked first.",
+            "given": "title: Fix the login"
           },
           {
             "type": "tool",
@@ -5075,7 +5084,8 @@
             "type": "approval",
             "tool": "pr_create",
             "target": "github.com/up/lib",
-            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
           },
           {
             "type": "tool",
@@ -5613,7 +5623,8 @@
             "type": "approval",
             "tool": "pr_create",
             "target": "github.com/up/lib",
-            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
           },
           {
             "type": "tool",
@@ -5895,7 +5906,8 @@
             "type": "approval",
             "tool": "pr_create",
             "target": "github.com/up/lib",
-            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
           },
           {
             "type": "tool",
@@ -5919,7 +5931,8 @@
             "type": "approval",
             "tool": "pr_create",
             "target": "github.com/up/lib",
-            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time."
+            "reason": "This posts to a repository that may belong to someone else, so the user is asked every time.",
+            "given": "title: Fix the login"
           },
           {
             "type": "outOfContext",

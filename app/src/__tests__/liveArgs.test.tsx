@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import LiveArgs from "../chat/LiveArgs";
+import { AnswerAwaitedContext } from "../chat/askPlace";
 import type { SearchStep } from "../types";
 
 afterEach(() => {
@@ -24,6 +25,14 @@ const call = (value: string, open: boolean, complete = false): SearchStep => ({
 });
 
 describe("LiveArgs", () => {
+  it("does not call a command running while the question before it waits", () => {
+    const step: SearchStep = { ...call("npm run deploy", false, true), tool: "run_command" };
+    const { rerender } = render(<AnswerAwaitedContext value={true}><LiveArgs step={step} t={t} /></AnswerAwaitedContext>);
+    expect(screen.getByTestId("live-args").textContent).toBe("askInLinenpm run deploy");
+    rerender(<AnswerAwaitedContext value={false}><LiveArgs step={step} t={t} /></AnswerAwaitedContext>);
+    expect(screen.getByTestId("live-args").textContent).toBe("runningCommandnpm run deploy");
+  });
+
   it("shows a short value on the line and a long one in the box under it", async () => {
     const long = "word ".repeat(60);
     render(<LiveArgs step={{ ...call("hi", false), liveArgs: { entries: [{ key: "a", value: "hi", kind: "string", open: false }, { key: "b", value: long, kind: "string", open: false }], invalid: false, complete: true } }} t={t} />);

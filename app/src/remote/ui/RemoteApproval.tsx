@@ -20,6 +20,8 @@ export function RemoteApproval(props: ApprovalCardProps) {
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
   const typing = approval.tool === "task_input";
+  // A commit counts as a command, but has no command line to show.
+  const line = command && (typing || target != null);
   const remembers = !approval.sandbox && (approval.allows ? approval.allows.length > 0 : !command);
   const notes = [
     command && lines > MANY_LINES ? t("approvalLines").replace("{n}", String(lines)) : "",
@@ -32,7 +34,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
     <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="r-ask">
       <h3>
         <Icon name={approval.concern || approval.sandbox || outside ? "shield-warning" : "shield"} size={20} />
-        {change && target ? t(change.title).replace("{name}", () => fileName(target)) : command ? t(typing ? "approvalTaskInput" : "remoteAskCommand") : t("remoteAskTool")}
+        {change && target ? t(change.title).replace("{name}", () => fileName(target)) : line ? t(typing ? "approvalTaskInput" : "remoteAskCommand") : t("remoteAskTool")}
       </h3>
       {command && typing && target == null ? (
         <p>{t("approvalTaskInputEmpty")}</p>
@@ -42,7 +44,7 @@ export function RemoteApproval(props: ApprovalCardProps) {
           <DiffBlock before={change.before} after={change.after} asked={change} t={t} />
         </>
       ) : (
-        <pre>{command ? (target ?? approval.tool) : [approval.tool, target].filter(Boolean).join("\n")}</pre>
+        <pre>{line ? target : [approval.tool, target, approval.given && plainly(approval.given)].filter(Boolean).join("\n")}</pre>
       )}
       {notes.map((note) => (
         <p key={note}>{note}</p>

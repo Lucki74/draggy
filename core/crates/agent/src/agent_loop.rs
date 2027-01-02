@@ -34,8 +34,9 @@ use crate::parsing::{
 use crate::partial_args::PartialArgsScanner;
 use crate::permissions::{
     Decision, Grant, PermissionMode, PermissionQuery, PermissionRule, ToolAnnotations, Verdict,
-    add_grant, asked_every_time, decide, denied_by_user, grants_for, missing_target, nobody_to_ask,
-    path_covers, paths_from_args, paths_sent, refusal_for, target_from_args, without_blocked_files,
+    add_grant, asked_every_time, decide, denied_by_user, given_beside, grants_for, missing_target,
+    nobody_to_ask, path_covers, paths_from_args, paths_sent, refusal_for, target_from_args,
+    without_blocked_files,
 };
 use crate::project_files::{ProjectFiles, render_project_files};
 use crate::prompts::{
@@ -4127,6 +4128,11 @@ impl<'a> Turn<'a> {
         }
         if let Some(change) = self.ports.tools.file_change(name, call.args) {
             approval.extra.insert("change".into(), change);
+        } else if name != TASK_INPUT && (kind.is_none() || target.is_none()) {
+            // A command line says it all. A commit counts as a command too, and has only its arguments to show.
+            if let Some(given) = given_beside(call.args, target.as_deref()) {
+                approval.extra.insert("given".into(), json!(given));
+            }
         }
         pending.approval = Some(approval);
         self.push_step(pending);
@@ -4150,6 +4156,7 @@ impl<'a> Turn<'a> {
             // The edit's own step keeps what changed, so the chat does not store it twice.
             if let Some(approval) = step.approval.as_mut() {
                 approval.extra.remove("change");
+                approval.extra.remove("given");
             }
         });
         self.sync_steps();

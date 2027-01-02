@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hostnameOf } from "../utils";
 import type { SearchStep } from "../types";
+import { AnswerAwaitedContext } from "./askPlace";
 import { StepLine } from "./StepLine";
 import { advanceReveal, type RevealState } from "./streamReveal";
 import { useRow } from "./transcriptView";
@@ -103,6 +104,7 @@ export default function LiveArgs({ step, t }: { step: SearchStep; t: (key: strin
   const row = useRow("step");
   const args = step.liveArgs;
   const live = !args?.complete;
+  const waits = useContext(AnswerAwaitedContext) && !live;
   // A page address is not a file: it reads as the site, the way the finished step does.
   const address = args?.entries.find((entry) => entry.key === "url" && entry.kind === "string");
   const site = address && (hostnameOf(address.value).replace(/^www\./i, "") || address.value);
@@ -119,10 +121,10 @@ export default function LiveArgs({ step, t }: { step: SearchStep; t: (key: strin
     <div data-testid="live-args">
       <StepLine
         row={row}
-        verb={step.tool ? t(verb ?? "callingTool") : "…"}
+        verb={waits ? t("askInLine") : step.tool ? t(verb ?? "callingTool") : "…"}
         target={step.tool && !verb ? <>{step.tool}{"  "}{written}</> : written}
         mono
-        active
+        active={!waits}
         details={long.length > 0 ? long.map((entry, index) => <LongValue key={`${index}:${entry.key}`} entry={entry} live={live} />) : undefined}
         t={t}
       />

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ApprovalCard from "../chat/ApprovalCard";
+import { coveredParts } from "../chat/approvalDisplay";
 import { registerOverlay, wholeWindow } from "../ui/overlays";
 import { translations } from "../translations";
 import filesOpsJson from "../../../shared/fixtures/tools/files-ops.json";
@@ -35,18 +36,34 @@ const waiting: SearchStep = {
   },
 };
 
+const openMore = () => fireEvent.click(screen.getByRole("button", { name: "More" }));
+
 afterEach(() => {
   cleanup();
   sandbox.mac = false;
 });
 
 describe("a call waiting on the user", () => {
+  it("shows all a call without a file or an address was given", () => {
+    const approval = { ...waiting.approval!, tool: "run_subagent", target: null, given: "task: Check every link\nallow_edits: true" };
+    const { rerender } = render(<ApprovalCard step={{ ...waiting, approval }} t={t} />);
+    expect(screen.getByText("Start a subagent?")).toBeTruthy();
+    expect(document.querySelector("pre")!.textContent).toBe("task: Check every link\nallow_edits: true");
+
+    rerender(<ApprovalCard step={{ ...waiting, approval: { ...approval, tool: "notes__delete", target: "a.txt", given: "force: true" } }} t={t} />);
+    expect(document.querySelector("pre")!.textContent).toBe("a.txt\nforce: true");
+
+    rerender(<ApprovalCard step={{ ...waiting, approval: { ...approval, tool: "git_commit", kind: "command", allows: [], given: "message: Open every day" } }} t={t} />);
+    expect(screen.getByText("Use git_commit?")).toBeTruthy();
+    expect(document.querySelector("pre")!.textContent).toBe("message: Open every day");
+  });
+
   it("says what is being asked for and where", () => {
     render(<ApprovalCard step={waiting} t={t} />);
 
-    expect(screen.getByText("write_file")).toBeTruthy();
+    expect(screen.getByText("Write this file?")).toBeTruthy();
     expect(screen.getByText("C:\\projects\\thing\\notes.md")).toBeTruthy();
-    expect(screen.getByText("Needs your approval")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Needs your approval" })).toBeTruthy();
   });
 
   it("offers no lasting answer for a post to somebody else's repository", () => {
@@ -57,8 +74,12 @@ describe("a call waiting on the user", () => {
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Allow once1", "Don't2"]);
   });
 
-  it("offers the three ways to allow it and one to refuse", () => {
+  it("offers this one call and no at once, and the two wider ways under More", () => {
     render(<ApprovalCard step={waiting} t={t} />);
+    const buttons = () => screen.getAllByRole("button").map((button) => button.textContent);
+    expect(buttons()).toEqual(["Allow once1", "Don't4", "More"]);
+    openMore();
+    expect(buttons()).toEqual(["Allow once1", "Don't4", "More", "Allow for this task2", "Always allow here3"]);
 
     for (const label of [
       "Allow once",
@@ -74,15 +95,16 @@ describe("a call waiting on the user", () => {
     const onAnswer = vi.fn();
     render(<ApprovalCard step={waiting} t={t} onAnswer={onAnswer} />);
 
+    openMore();
     screen.getByRole("button", { name: "Always allow here" }).click();
 
     expect(onAnswer).toHaveBeenCalledWith("step-1", "workspace");
   });
 
-  it("takes the keyboard focus as soon as it appears", () => {
+  it("takes the keyboard focus as soon as it appears, but not onto a button an Enter would press", () => {
     render(<ApprovalCard step={waiting} t={t} onAnswer={vi.fn()} />);
 
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Allow once" }));
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "Needs your approval" }));
   });
 
   it("does not steal focus if the user is actively typing in an input", () => {
@@ -92,6 +114,23 @@ describe("a call waiting on the user", () => {
     render(<ApprovalCard step={waiting} t={t} onAnswer={vi.fn()} />);
     expect(document.activeElement).toBe(input);
     document.body.removeChild(input);
+  });
+
+  it("takes no click that may have been meant for what stood there before", () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const onAnswer = vi.fn();
+    render(<ApprovalCard step={waiting} t={t} onAnswer={onAnswer} />);
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }), { detail: 1 });
+    click("Allow once");
+    expect(onAnswer).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    click("More");
+    click("Always allow here");
+    expect(onAnswer).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    click("Allow once");
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith("step-1", "once");
+    vi.useRealTimers();
   });
 
   it("refuses through the same handler", () => {
@@ -130,7 +169,7 @@ describe("a call waiting on the user", () => {
     const french = (key: string) => translations.fr[key] || key;
     render(<ApprovalCard step={waiting} t={french} />);
 
-    expect(screen.getByText("Demande votre accord")).toBeTruthy();
+    expect(screen.getByText("Écrire ce fichier ?")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Autoriser une fois" }),
     ).toBeTruthy();
@@ -143,7 +182,7 @@ describe("a call waiting on the user", () => {
     };
     render(<ApprovalCard step={noTarget} t={t} />);
 
-    expect(screen.getByText("write_file")).toBeTruthy();
+    expect(screen.getByText("Use write_file?")).toBeTruthy();
   });
 });
 
@@ -161,8 +200,36 @@ describe("a key that answers", () => {
 
   it("takes the number of the answer", () => {
     const onAnswer = show();
-    fireEvent.keyDown(document.body, { key: "2" });
-    expect(onAnswer).toHaveBeenCalledWith("step-1", "task");
+    fireEvent.keyDown(document.body, { key: "4" });
+    expect(onAnswer).toHaveBeenCalledWith("step-1", "no");
+  });
+
+  it.each([["2", "task"], ["3", "workspace"]])("gives a lasting yes only while its button can be read: %s", (key, answer) => {
+    const onAnswer = show();
+    // Taken all the same, so it does not start a message instead.
+    expect(fireEvent.keyDown(document.body, { key })).toBe(false);
+    expect(onAnswer).not.toHaveBeenCalled();
+    openMore();
+    // The question and "Allow once" are in view, the row under More is still below the edge.
+    const lasting = screen.getByRole("button", { name: key === "2" ? "Allow for this task" : /^Always allow/ });
+    allow().getBoundingClientRect = () => new DOMRect(0, 100, 0, 0);
+    lasting.getBoundingClientRect = () => new DOMRect(0, 900, 0, 0);
+    const heading = () => screen.getByText("Write this file?");
+    document.elementFromPoint = (_x, y) => (y > 800 ? document.body : y > 50 ? allow() : heading());
+    fireEvent.keyDown(document.body, { key });
+    expect(onAnswer).not.toHaveBeenCalled();
+    lasting.getBoundingClientRect = () => new DOMRect(0, 200, 0, 0);
+    document.elementFromPoint = (_x, y) => (y > 150 ? lasting : y > 50 ? allow() : heading());
+    fireEvent.keyDown(document.body, { key });
+    expect(onAnswer.mock.calls).toEqual([["step-1", answer]]);
+  });
+
+  it.each([["1", "once"], ["4", "no"]])("means the same with More open or closed: %s", (key, answer) => {
+    const onAnswer = show();
+    fireEvent.keyDown(document.body, { key });
+    openMore();
+    fireEvent.keyDown(document.body, { key });
+    expect(onAnswer.mock.calls).toEqual([["step-1", answer], ["step-1", answer]]);
   });
 
   it("does nothing while a layer such as Settings, the palette or a dialog is open", () => {
@@ -216,6 +283,7 @@ describe("the answers it can give", () => {
   it("covers every one the permission engine understands", () => {
     const onAnswer = vi.fn();
     render(<ApprovalCard step={waiting} t={t} onAnswer={onAnswer} />);
+    openMore();
 
     for (const label of [
       "Allow once",
@@ -247,17 +315,38 @@ describe("a command waiting on the user", () => {
   it("shows the command itself, and what always allowing it would remember", () => {
     render(<ApprovalCard step={command} t={t} />);
 
-    expect(screen.getByText("Run a command")).toBeTruthy();
+    expect(screen.getByText("Run this command?")).toBeTruthy();
     expect(screen.getByText("npm test -- --run")).toBeTruthy();
+    openMore();
     expect(screen.getByRole("button", { name: "Always allow npm test" })).toBeTruthy();
+  });
+
+  it("lights the part of the command a wider answer would allow again, and only while one is pointed at", () => {
+    const target = "npm install vitest && npm test -- --run";
+    const { container } = render(<ApprovalCard step={{ ...command, approval: { ...command.approval!, target, allows: ["npm install", "npm test"] } }} t={t} />);
+    const pre = container.querySelector("pre")!;
+    const lit = () => [...pre.querySelectorAll(".bg-accent-soft")].map((part) => part.textContent);
+    openMore();
+    expect(lit()).toEqual([]);
+    fireEvent.pointerOver(screen.getByRole("button", { name: /Always allow/ }));
+    expect(lit()).toEqual(["npm install", "npm test"]);
+    expect(pre.textContent).toBe(target);
+    fireEvent.pointerLeave(screen.getByRole("button", { name: /Always allow/ }).parentElement!);
+    expect(lit()).toEqual([]);
+  });
+
+  it("points at no part of a command when one it would allow can't be found in it", () => {
+    expect(coveredParts("echo npm test && ls", ["ls"])).toEqual([[17, 19]]);
+    expect(coveredParts("echo npm test", ["npm test"])).toBeNull();
+    expect(coveredParts("npm tester", ["npm test"])).toBeNull();
   });
 
   it("says that text goes into a running task", () => {
     const typing: SearchStep = { ...command, approval: { ...command.approval!, tool: "task_input", target: "rm notes.md", allows: [] } };
     render(<ApprovalCard step={typing} t={t} />);
 
-    expect(screen.getByText("Type into a running task")).toBeTruthy();
-    expect(screen.queryByText("Run a command")).toBeNull();
+    expect(screen.getByText("Type this into a running task?")).toBeTruthy();
+    expect(screen.queryByText("Run this command?")).toBeNull();
   });
 
   it("says that nothing will be typed when the model gave no text", () => {
@@ -270,6 +359,11 @@ describe("a command waiting on the user", () => {
     rerender(<ApprovalCard step={{ ...typing, answer: "once" }} t={t} />);
     expect(container.textContent).toContain("Type into a running task");
     expect(container.textContent).not.toContain("task_input");
+  });
+
+  it("asks about running as administrator in those words", () => {
+    render(<ApprovalCard step={{ ...command, approval: { ...command.approval!, tool: "run_as_admin" } }} t={t} />);
+    expect(screen.getByText("Run this command as administrator?")).toBeTruthy();
   });
 
   it("offers only once for a command that cannot be remembered safely", () => {

@@ -840,14 +840,16 @@ impl TurnHost for FakeHost {
             "target": target,
             "reason": request.reason,
         });
-        // What the card on screen shows of the change while it waits.
+        // What the card on screen shows of the change, or of the call, while it waits.
         let card = log
             .shown
             .steps
             .last()
             .and_then(|step| step.approval.as_ref());
-        if let Some(change) = card.and_then(|approval| approval.extra.get("change")) {
-            event["change"] = change.clone();
+        for field in ["change", "given"] {
+            if let Some(shown) = card.and_then(|approval| approval.extra.get(field)) {
+                event[field] = shown.clone();
+            }
         }
         log.events.push(event);
         Some(
@@ -1371,7 +1373,7 @@ fn step_shape(step: &SearchStep) -> Value {
             "approval".into(),
             json!({"tool": approval["tool"], "target": approval["target"], "reason": approval["reason"]}),
         );
-        for field in ["sandbox", "rerouted", "change"] {
+        for field in ["sandbox", "rerouted", "change", "given"] {
             if !approval[field].is_null() {
                 shape["approval"][field] = approval[field].clone();
             }

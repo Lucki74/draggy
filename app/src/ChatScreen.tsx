@@ -15,7 +15,12 @@ import { copyText } from "./utils";
 import { copyReply } from "./chat/replyHtml";
 import { focusChatBox } from "./chat/typeAnywhere";
 import { translations } from "./translations";
-import { Icon } from "./ui";
+import { Button, Icon } from "./ui";
+import ApprovalCard from "./chat/ApprovalCard";
+import { AtMessageBox } from "./chat/AtMessageBox";
+import QuestionCard from "./chat/QuestionCard";
+import { AskPlaceContext, useOpenAsks } from "./chat/askPlace";
+import { useTypingBeside } from "./chat/useTypingBeside";
 import type { OpenSettings } from "./settings/pages";
 import type { ContextMeasurement } from "./agent/agentLoop";
 import type { CompactOutcome } from "./agent/taskManager";
@@ -146,6 +151,11 @@ export default function ChatScreen({
 
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const { asks, ids: askIds } = useOpenAsks(chat);
+  const [asked] = asks;
+  const behind = asks.length - 1;
+  // The question the user chose to write a message beside.
+  const [writingBeside, setWritingBeside] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const [toolbarWidth, setToolbarWidth] = useState(Infinity);
 
@@ -370,7 +380,17 @@ export default function ChatScreen({
     />
   );
 
+  // The message box steps aside for a question, but never with something in it.
+  const boxAway = asked !== undefined && writingBeside !== asked.step.id && !session.input.trim() && session.attachedFiles.length === 0 && session.micState === "idle";
+
+  const [wasAway, setWasAway] = useState(false);
+  if (boxAway && !wasAway) setWasAway(true);
+
+  const writeBeside = () => setWritingBeside(asked?.step.id ?? null);
+  useTypingBeside(asked !== undefined, boxAway, toolbarRef, writeBeside);
+
   return (
+    <AskPlaceContext value={askIds}>
     <div
       ref={toolbarRef}
       data-chat-screen
@@ -427,7 +447,33 @@ export default function ChatScreen({
           )}
           {!isHome && notice && <div className="px-4">{notice}</div>}
           {siteQuestions}
-          {composer}
+          {/* Always there, so a screen reader hears when something is asked. */}
+          <p role="status" className="sr-only">{asked ? t("askWaiting") : ""}</p>
+          <div className={asked ? "px-4 pt-2 pb-4 bg-surface-canvas z-10" : ""}>
+            <div data-ask-place className="mx-auto max-w-[var(--chat-column)]">
+              {asked && (
+                <AtMessageBox key={asked.step.id}>
+                  {asked.step.type === "question" ? <QuestionCard step={asked.step} t={t} /> : <ApprovalCard step={asked.step} t={t} onAnswer={onApproval} askedBy={asked.by} />}
+                </AtMessageBox>
+              )}
+            </div>
+            {(boxAway || behind > 0) && (
+              <div className="mx-auto mt-2 flex min-h-7 max-w-[var(--chat-column)] items-center justify-between gap-2">
+                <span className="ps-3 text-[0.75rem] text-text-tertiary">{behind > 0 && t("askBehind").replace("{n}", String(behind))}</span>
+                {boxAway && (
+                  <span className="flex items-center gap-1">
+                    <Button variant="ghost" size="dense" icon={<Icon name="stop" size={14} />} onClick={(event) => event.detail < 2 && onStopGeneration()}>
+                      {t("stopGenerating")}
+                    </Button>
+                    <Button variant="ghost" size="dense" icon={<Icon name="pencil-simple" size={14} />} onClick={writeBeside}>
+                      {t("askWriteMessage")}
+                    </Button>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className={boxAway ? "hidden" : `contents ${wasAway ? "ask-back" : ""}`}>{composer}</div>
           {isHome && onToggleTemporary && (
             <button
               type="button"
@@ -442,5 +488,6 @@ export default function ChatScreen({
         </div>
       )}
     </div>
+    </AskPlaceContext>
   );
 }

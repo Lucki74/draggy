@@ -743,6 +743,8 @@ export interface SearchStep {
     concern?: import("./agent/smart").Concern;
     /** What the call would write to the file `target` names, for the card. Gone once it is answered. */
     change?: AskedChange;
+    /** What else the call was given, one argument a line, for the card. Gone once it is answered. */
+    given?: string;
   };
   /** What the user answered. Absent while the card is still waiting. */
   answer?: ApprovalAnswer;

@@ -17,3 +17,16 @@ export function plainly(text: string): string {
   return visibly(text)
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (blank) => `\n⟨⏎ × ${blank.split("\n").length - 2}⟩\n`);
 }
+
+/** Where the remembered starts stand in the command, or null when one can't be pointed at: then nothing is shown,
+ * because a picture of half of what is allowed would be wrong. */
+export function coveredParts(command: string, starts: string[]): [number, number][] | null {
+  const parts: [number, number][] = [];
+  for (const start of starts) {
+    const escaped = start.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const found = [...command.matchAll(new RegExp(`(?<=^|[;&|(\\n])(\\s*)${escaped}(?=$|[\\s;&|)])`, "g"))];
+    if (found.length === 0) return null;
+    for (const match of found) parts.push([match.index + match[1].length, match.index + match[0].length]);
+  }
+  return parts.sort((a, b) => a[0] - b[0]);
+}
