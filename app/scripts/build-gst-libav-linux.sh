@@ -13,8 +13,10 @@ trap 'rm -rf "$work"' EXIT
 # Each archive is checked against the pin before it is unpacked.
 for key in ffmpeg gst-libav; do
   read -r url sha < <(node -p 'const p = require(process.argv[1])[process.argv[2]]; `${p.url} ${p.sha256}`' "$here/gst-libav-pin-linux.json" "$key")
-  curl -sSfL --retry 5 --retry-all-errors -o "$work/$key.tar.xz" "$url"
-  echo "$sha  $work/$key.tar.xz" | sha256sum -c --quiet
+  curl -sSfL --retry 5 --retry-all-errors -o "$work/$key.tar.xz" "$url" \
+    || { echo "::error::the $key source could not be downloaded from $url"; exit 1; }
+  echo "$sha  $work/$key.tar.xz" | sha256sum -c --quiet \
+    || { echo "::error::$url is not the file pinned in gst-libav-pin-linux.json"; exit 1; }
   mkdir "$work/$key"
   tar -xf "$work/$key.tar.xz" -C "$work/$key" --strip-components 1
 done
