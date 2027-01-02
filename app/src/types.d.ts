@@ -2785,6 +2785,8 @@ declare global {
           success: boolean;
           path?: string;
           text?: string;
+          /** The text was read with losses, so it must not be written back. */
+          notUtf8?: boolean;
           bytes?: number;
           isImage?: boolean;
           isMedia?: boolean;

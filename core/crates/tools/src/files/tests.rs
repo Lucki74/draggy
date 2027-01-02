@@ -119,6 +119,103 @@ fn an_edit_leaves_a_file_that_is_not_utf8_untouched() {
     assert!(ops.store.rows.borrow().is_empty());
 }
 
+/// Writes over a file that holds `original` and returns the answer with what is on disk after it.
+fn written_over(
+    original: &[u8],
+    contents: &str,
+    chat: Option<&str>,
+) -> (Result<Written, FileError>, Vec<u8>) {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let file = fx.root.join("legacy.txt");
+    fs::write(&file, original).expect("the file");
+    let answer = ops.write("w1", "legacy.txt", contents, chat);
+    assert_eq!(ops.store.rows.borrow().len(), usize::from(answer.is_ok()));
+    (answer, fs::read(&file).expect("read"))
+}
+
+#[test]
+fn a_write_leaves_a_file_that_is_not_utf8_untouched() {
+    let utf16 = |text: &str, bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        text.encode_utf16().flat_map(bytes).collect()
+    };
+    let files = [
+        b"Gr\xf6\xdfe = 5 \x80\r\n".to_vec(),
+        utf16("\u{feff}x = 1\r\n", u16::to_le_bytes),
+        utf16("\u{feff}x = 1\r\n", u16::to_be_bytes),
+        utf16("x = 1\r\n", u16::to_le_bytes),
+        utf16("\u{feff}\u{4f60}\u{597d}", u16::to_le_bytes),
+        [vec![b'a'; 9_000], b"\xe9".to_vec()].concat(),
+    ];
+    for original in files {
+        for chat in [None, Some("chat-1")] {
+            let (answer, after) = written_over(&original, "x = 2\n", chat);
+            let refused = answer.expect_err("refused").to_string();
+            assert!(refused.contains("not UTF-8"), "{refused}");
+            assert_eq!(after, original);
+        }
+    }
+}
+
+#[test]
+fn a_model_cannot_write_back_text_that_was_read_with_losses() {
+    let lossy = "caf\u{fffd}\n";
+    let (answer, after) = written_over("caf\u{e9}\n".as_bytes(), lossy, Some("chat-1"));
+    assert!(answer.is_err());
+    assert_eq!(after, "caf\u{e9}\n".as_bytes());
+
+    // The person's own typing, and a file that has the character already, are no loss.
+    for (original, chat) in [("caf\u{e9}\n", None), ("a \u{fffd}\n", Some("chat-1"))] {
+        let (answer, after) = written_over(original.as_bytes(), lossy, chat);
+        assert!(answer.is_ok());
+        assert_eq!(after, lossy.as_bytes());
+    }
+}
+
+#[test]
+fn a_write_keeps_the_byte_order_mark_a_file_has() {
+    let marked = "\u{feff}x = 2\n".as_bytes();
+    for contents in ["x = 2\n", "\u{feff}x = 2\n"] {
+        let (answer, after) = written_over("\u{feff}x = 1\n".as_bytes(), contents, None);
+        assert_eq!(answer.expect("written").bytes, marked.len() as u64);
+        assert_eq!(after, marked);
+    }
+    let (_, plain) = written_over(b"x = 1\n", "x = 2\n", None);
+    assert_eq!(plain, b"x = 2\n");
+}
+
+#[test]
+fn an_image_can_be_written_over_a_file_that_is_not_text() {
+    let url = "data:image/png;base64,iVBORw0K";
+    let (answer, after) = written_over(b"\x89PNG\x00\xff", url, None);
+    assert!(answer.is_ok());
+    assert_eq!(after, b"\x89PNG\r\n");
+}
+
+#[test]
+fn a_read_says_whether_the_text_is_the_file_s_own() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let svg =
+        |encoding: &str| format!("<?xml encoding=\"{encoding}\"?><svg><text>\u{e9}</text></svg>");
+    let latin1: Vec<u8> = svg("ISO-8859-1").chars().map(|c| c as u8).collect();
+    let utf16: Vec<u8> = svg("UTF-16")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    for (name, bytes, whole) in [
+        ("plain.txt", "\u{e9}".as_bytes().to_vec(), true),
+        ("latin1.txt", b"\xe9".to_vec(), false),
+        ("plain.svg", svg("UTF-8").into_bytes(), true),
+        ("latin1.svg", latin1, false),
+        ("utf16.svg", utf16, false),
+        ("logo.png", b"\x89PNG\x00\xff".to_vec(), true),
+    ] {
+        fs::write(fx.root.join(name), bytes).expect("the file");
+        assert_eq!(ops.read("w1", name).expect("read").utf8, whole, "{name}");
+    }
+}
+
 #[test]
 fn a_write_that_created_a_file_is_undone_by_removing_it() {
     let fx = fixture();

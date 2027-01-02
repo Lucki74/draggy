@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
 
@@ -8,6 +8,7 @@ import { baseName } from "../files/tree";
 import { ConfirmDialog } from "../settings/Controls";
 import {
   afterSave,
+  fieldText,
   isCodeFile,
   isDirty,
   isHtmlFile,
@@ -21,6 +22,7 @@ import {
   prismLanguageOf,
   readChange,
   takeTheirs,
+  typedInto,
 } from "./drafts";
 import type { CanvasState, FileChange } from "./drafts";
 import { forgetUnsaved, isKept, keepUnsaved, reopenState, takeMove, writeInTurn, writesEnded } from "./unsaved";
@@ -79,6 +81,7 @@ export default function Canvas({
   const [state, setState] = useState<CanvasState | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [copyProblem, setCopyProblem] = useState<string | null>(null);
+  const [notUtf8, setNotUtf8] = useState(false);
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
   const openOutside = useContext(OpenOutsideContext);
@@ -139,6 +142,7 @@ export default function Canvas({
             return;
           }
 
+          setNotUtf8(result.notUtf8 === true);
           if (result.isImage || result.isMedia || isImageFile(path)) {
             setImageDataUrl(result.dataUrl || "");
             setImageBytes(result.bytes || 0);
@@ -181,7 +185,7 @@ export default function Canvas({
   }, [api, workspaceId, path]);
 
   const save = async () => {
-    if (!api || !state || saving || deleting || moving) return;
+    if (!api || !state || notUtf8 || saving || deleting || moving) return;
 
     const text = state.draft;
     writingText.current = text;
@@ -209,7 +213,7 @@ export default function Canvas({
       void save();
       return;
     }
-    if (event.key === "Tab") {
+    if (event.key === "Tab" && !notUtf8) {
       event.preventDefault();
       // Typed by the browser: a value set from code would empty its undo history.
       document.execCommand("insertText", false, "  ");
@@ -217,6 +221,7 @@ export default function Canvas({
   };
 
   const dirty = state ? isDirty(state) : false;
+  const shown = useMemo(() => fieldText(state?.draft ?? ""), [state?.draft]);
 
   // Saving is automatic: a pause in typing writes the file. A change that landed on disk meanwhile
   // is left for the user to settle first.
@@ -348,6 +353,11 @@ export default function Canvas({
             icon: <Icon name="copy" size={16} />,
             onSelect: () => void copy(state.draft),
           } as MenuEntry,
+        ]
+      : []),
+    // Text read with losses must not be written anywhere.
+    ...(state && (!isImage || isSvg) && !isMedia && !notUtf8
+      ? [
           {
             id: "save-as",
             label: t("canvasSaveAs"),
@@ -492,6 +502,11 @@ export default function Canvas({
 
       {problem && <p className="px-3 py-2 text-xs text-danger">{problem}</p>}
       {copyProblem && <p className="px-3 py-2 text-xs text-danger">{copyProblem}</p>}
+      {notUtf8 && !problem && (
+        <p role="status" className="px-3 py-2 pr-12 text-xs text-text-secondary">
+          {t("canvasOnlyRead")}
+        </p>
+      )}
 
       {isPdf ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 bg-surface-base text-text-secondary">
@@ -607,7 +622,7 @@ export default function Canvas({
                 style={{ minWidth: "3.5rem", padding: "12px 8px 12px 12px" }}
               >
                 {/* Holds the gutter as wide as its longest number; the numbers themselves stand beside their lines. */}
-                <span className="invisible">{lineCount(state.draft)}</span>
+                <span className="invisible">{lineCount(shown)}</span>
               </div>
               <div className="relative min-w-0 flex-1">
                 <div
@@ -617,16 +632,19 @@ export default function Canvas({
                   }`}
                   style={CODE_BOX}
                 >
-                  <CodeLayer text={state.draft} language={isCode ? prismLanguageOf(path) : null} />
+                  <CodeLayer text={shown} language={isCode ? prismLanguageOf(path) : null} />
                 </div>
                 <textarea
                   ref={textareaRef}
-                  value={state.draft}
+                  value={shown}
                   onChange={(event) => {
-                    const draft = event.target.value;
-                    setState((previous) => (previous ? { ...previous, draft } : previous));
+                    const typed = event.target.value;
+                    setState((previous) =>
+                      previous ? { ...previous, draft: typedInto(previous.draft, typed) } : previous,
+                    );
                   }}
                   onKeyDown={onKeyDown}
+                  readOnly={notUtf8}
                   spellCheck={false}
                   wrap="soft"
                   aria-label={baseName(path)}
