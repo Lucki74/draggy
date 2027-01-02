@@ -158,6 +158,13 @@ describe("the settings menu", () => {
   });
 });
 
+it("says that running the setup again wipes nothing", async () => {
+  renderSettings("general");
+
+  await screen.findByText("Go through the first-run setup again.");
+  expect(screen.getByText("(Does not wipe your Draggy data)")).toBeTruthy();
+});
+
 describe("the command line tool row", () => {
   const mac = { state: "free", link: "/usr/local/bin/draggy", onPath: true };
   const installHint = "Adds a draggy command line interface (CLI) for using Draggy from a code editor such as Zed.";

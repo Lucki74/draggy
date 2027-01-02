@@ -88,7 +88,15 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
       <SavedPromptsGroup prompts={settings.savedPrompts} onChange={(savedPrompts) => onUpdate({ savedPrompts })} t={t} />
 
       <Group>
-        <Row label={t("onbRunAgain")} description={t("onbRunAgainHint")}>
+        <Row
+          label={t("onbRunAgain")}
+          description={
+            <>
+              {t("onbRunAgainHint")}
+              <span className="block text-xs text-text-tertiary">{t("onbRunAgainKeeps")}</span>
+            </>
+          }
+        >
           <Button onClick={() => setConfirmSetup(true)}>{t("onbRunAgainButton")}</Button>
         </Row>
       </Group>
