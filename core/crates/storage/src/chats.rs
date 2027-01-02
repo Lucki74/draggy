@@ -290,12 +290,21 @@ impl Storage {
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<(), StorageError> {
-        self.write("deleteChat", |conn| {
+        self.delete_chats(&[id])
+    }
+
+    /// Deletes these chats in one transaction, so either all of them go or none.
+    pub fn delete_chats<S: AsRef<str>>(&self, ids: &[S]) -> Result<(), StorageError> {
+        let ids: Vec<&str> = ids.iter().map(AsRef::as_ref).collect();
+        self.write_beside("deleteChats", |conn| {
             let tx = conn.transaction()?;
-            let research = Doomed::find(&tx, &self.gone_chats, &[id], None)?;
-            tx.execute("DELETE FROM chats WHERE id = ?1", [id])?;
-            search_index::drop_chat(&tx, Some(id))?;
-            crate::queues::delete_rows(&tx, id)?;
+            let research = Doomed::find(&tx, &self.gone_chats, &ids, None)?;
+            for id in &ids {
+                tx.prepare_cached("DELETE FROM chats WHERE id = ?1")?
+                    .execute([id])?;
+                search_index::drop_chat(&tx, Some(id))?;
+                crate::queues::delete_rows(&tx, id)?;
+            }
             research.drop_orphans(&tx, &self.gone_chats)?;
             tx.commit()?;
             collect_garbage(conn, &self.blob_dir)?;
@@ -305,15 +314,28 @@ impl Storage {
 
     pub fn clear_chats(&self) -> Result<(), StorageError> {
         self.write("clearChats", |conn| {
-            let tx = conn.transaction()?;
-            crate::research_deletes::clear(&tx, &self.gone_chats)?;
-            tx.execute("DELETE FROM chats", [])?;
-            tx.execute("DELETE FROM message_search", [])?;
-            crate::queues::clear_rows(&tx)?;
-            tx.commit()?;
-            collect_garbage(conn, &self.blob_dir)?;
+            // The file is written again afterwards, so overwriting each row first would be for nothing.
+            crate::scrub::overwrite_deleted(conn, false)?;
+            let cleared = self.clear_all(conn);
+            crate::scrub::overwrite_deleted(conn, true)?;
+            cleared?;
+            if let Err(error) = crate::scrub::finish_clearing(conn) {
+                tracing::warn!(target: "storage.scrub", error = %error, "the next start clears the file");
+            }
             Ok(())
         })
+    }
+
+    pub(crate) fn clear_all(&self, conn: &mut Connection) -> Result<(), StorageError> {
+        let tx = conn.transaction()?;
+        crate::research_deletes::clear(&tx, &self.gone_chats)?;
+        tx.execute("DELETE FROM chats", [])?;
+        crate::search_index::clear(&tx)?;
+        crate::queues::clear_rows(&tx)?;
+        crate::scrub::note_cleared(&tx)?;
+        tx.commit()?;
+        collect_garbage(conn, &self.blob_dir)?;
+        Ok(())
     }
 
     /// Full-text search over message bodies. A query the index cannot parse returns nothing, never an error.

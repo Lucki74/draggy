@@ -39,6 +39,10 @@ const bridge = vi.hoisted(() => {
         state.calls.push(`delete ${id}`);
         return { success: true };
       },
+      deleteChats: async (ids: string[]) => {
+        state.calls.push(`delete ${ids.join(" and ")}`);
+        return { success: true };
+      },
       clearChats: async () => {
         state.calls.push("clear");
         return { success: true };
@@ -361,6 +365,22 @@ describe("removing a chat while it is being saved", () => {
     await quitting;
 
     expect(bridge.calls).toEqual(["save x2", "saved x2", "delete x2"]);
+  });
+
+  it("deletes one side in one step after its saves have landed, and a later save after that", async () => {
+    const result = await hydrate([project("c1", "gone"), project("c2", "gone"), project("c3", "kept")]);
+    const release = await saveInFlight(result, "c1");
+
+    act(() => result.current.deleteSessionsWhere((s) => s.workspaceId === "gone"));
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["c3"]);
+    act(() => result.current.addSession(project("c2", "gone")));
+    const flushing = flushSessionSaves();
+    await advance(20);
+    expect(bridge.calls).toEqual(["save c1"]);
+
+    release();
+    await flushing;
+    expect(bridge.calls).toEqual(["save c1", "saved c1", "delete c1 and c2", "save c2", "saved c2"]);
   });
 
   it("clears every chat only after the saves under way have landed", async () => {

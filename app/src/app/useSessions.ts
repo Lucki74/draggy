@@ -5,6 +5,7 @@ import {
   cancelSessionSave,
   clearStoredSessions,
   deleteStoredSession,
+  deleteStoredSessions,
   flushSessionSaves,
   markSessionsSaved,
   migrateFromLocalStorage,
@@ -14,7 +15,7 @@ import {
 import { backendError } from "../backendErrors";
 import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, swallowed } from "../logger";
-import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
+import { chatWritesSettled, inChatOrder, inOrderOfChats } from "../agent/coreTaskManager";
 import type { CoreAgentEvent } from "../agent/coreBridge";
 import type { ChatStateEvent } from "../types";
 import { useChatLoading, type ChatLoading } from "./chatLoading";
@@ -60,7 +61,7 @@ export interface SessionStore {
   ) => void;
   deleteSession: (chatId: string) => void;
   clearSessions: () => void;
-  /** Deletes the conversations that match, and keeps the rest. */
+  /** Deletes the conversations that match in one step, and keeps the rest. */
   deleteSessionsWhere: (matches: (session: ChatSession) => boolean) => void;
   /** Before a project is removed: hides its sessions and waits for their saves under way. Returns them. */
   forgetWorkspace: (workspaceId: string) => Promise<ChatSession[]>;
@@ -398,6 +399,14 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       );
   }, [core, noteNotDeleted]);
 
+  /** Lists several chats again that are still on disk. */
+  const putBack = useCallback((removed: ChatSession[], error: unknown) => {
+    noteNotDeleted("chatsNotDeleted", error);
+    const listed = new Set(sessionsRef.current.map((session) => session.id));
+    sessionsRef.current = [...sessionsRef.current, ...removed.filter((session) => !listed.has(session.id))];
+    setSessions(sessionsRef.current);
+  }, [noteNotDeleted]);
+
   const clearSessions = useCallback(() => {
     const removed = sessionsRef.current;
     for (const session of sessionsRef.current) forgetChatTasks(session.id);
@@ -405,14 +414,9 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     setSessions(sessionsRef.current);
     clearStoredSessions().then(
       () => chatsDeleted(removed.map((session) => session.id)),
-      (error: unknown) => {
-        noteNotDeleted("chatsNotDeleted", error);
-        const listed = new Set(sessionsRef.current.map((session) => session.id));
-        sessionsRef.current = [...sessionsRef.current, ...removed.filter((session) => !listed.has(session.id))];
-        setSessions(sessionsRef.current);
-      },
+      (error: unknown) => putBack(removed, error),
     );
-  }, [noteNotDeleted]);
+  }, [putBack]);
 
   const deleteSessionsWhere = useCallback(
     (matches: (session: ChatSession) => boolean) => {
@@ -424,9 +428,20 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
         return;
       }
 
-      for (const session of doomed) deleteSession(session.id);
+      const ids = doomed.map((session) => session.id);
+      for (const id of ids) {
+        forgetChatTasks(id);
+        deletedIds.current.add(id);
+      }
+      sessionsRef.current = sessionsRef.current.filter((session) => !doomed.includes(session));
+      setSessions(sessionsRef.current);
+      const remove = () => deleteStoredSessions(ids);
+      (core ? inOrderOfChats(ids, remove) : remove()).then(
+        () => chatsDeleted(ids),
+        (error: unknown) => putBack(doomed, error),
+      );
     },
-    [clearSessions, deleteSession],
+    [clearSessions, core, putBack],
   );
 
   const forgetWorkspace = useCallback(async (workspaceId: string) => {

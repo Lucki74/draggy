@@ -540,6 +540,7 @@ pub fn run() {
                 browser::chrome_session::sweep_stale_process(&leftovers).await;
             });
             ipc::keyring::start(app.handle());
+            ipc::storage::finish_clearing(app.handle());
             ipc::research::prune_at_start(app.handle());
             ipc::providers::start_auto_refresh(app.handle());
             tray::install(app.handle());

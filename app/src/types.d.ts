@@ -2745,6 +2745,8 @@ declare global {
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */
         saveMessages: (save: ChangedMessagesSave) => Promise<{ success: boolean; stale?: boolean; error?: string }>;
         deleteChat: (id: string) => Promise<{ success: boolean; error?: string }>;
+        /** Deletes these chats in one step: all of them, or none when it fails. */
+        deleteChats: (ids: string[]) => Promise<{ success: boolean; error?: string }>;
         clearChats: () => Promise<{ success: boolean; error?: string }>;
         searchChats: (query: string) => Promise<{
           success: boolean;

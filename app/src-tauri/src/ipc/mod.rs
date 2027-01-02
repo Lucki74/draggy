@@ -67,7 +67,7 @@ pub(crate) mod shell;
 pub(crate) mod skills;
 mod splash;
 mod staging;
-mod storage;
+pub(crate) mod storage;
 pub(crate) mod terminals;
 mod tier;
 mod tts;

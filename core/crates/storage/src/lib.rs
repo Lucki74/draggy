@@ -22,6 +22,7 @@ mod research;
 mod research_deletes;
 mod research_library;
 mod schema;
+mod scrub;
 mod search_index;
 pub mod secrets;
 mod videos;
@@ -103,11 +104,14 @@ impl StorageError {
 /// How long an open waits for another writer to let go of the database, rusqlite's own default.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// An open database. Methods take `&self`; calls are serialised on one connection.
+/// An open database. Methods take `&self`; calls are serialised on one connection, except for a long delete.
 pub struct Storage {
     // Before the connection, so a drop stops the check first and the last close still folds the journal in.
     background_check: Mutex<Option<BackgroundCheck>>,
     conn: Mutex<Connection>,
+    /// Held by every write, and always taken before `conn`.
+    writing: Mutex<()>,
+    db_path: PathBuf,
     blob_dir: PathBuf,
     closed: AtomicBool,
     set_aside: Option<PathBuf>,
@@ -174,6 +178,7 @@ impl Storage {
         };
 
         background_check::clear_mark(&db_path);
+        scrub::overwrite_deleted(&conn, true)?;
 
         let migrated = set_aside.is_none()
             && schema_before.is_some_and(|version| version < SCHEMA_VERSION as f64);
@@ -206,6 +211,8 @@ impl Storage {
         Ok(Self {
             background_check: Mutex::new(background_check),
             conn: Mutex::new(conn),
+            writing: Mutex::default(),
+            db_path,
             blob_dir,
             closed: AtomicBool::new(false),
             set_aside,
@@ -227,6 +234,7 @@ impl Storage {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
+        let _writing = self.writing();
         let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         self.closed.store(true, Ordering::SeqCst);
         if let Ok(placeholder) = Connection::open_in_memory() {
@@ -261,13 +269,43 @@ impl Storage {
         op: &str,
         run: impl FnOnce(&mut Connection) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
+        let _writing = self.writing();
         let mut conn = self.lock()?;
-        let result = run(&mut conn);
-        if let Err(error) = &result {
-            tracing::error!(target: "storage.write", op, code = error_code(error), error = %error, "write failed");
+        logged(op, run(&mut conn))
+    }
+
+    /// Runs a write that can take seconds on a connection of its own. Reads go on meanwhile and see nothing of it
+    /// before it is committed; other writes wait.
+    fn write_beside<T>(
+        &self,
+        op: &str,
+        run: impl FnOnce(&mut Connection) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        let writing = self.writing();
+        self.ensure_open()?;
+        let mut conn = Connection::open(&self.db_path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA wal_autocheckpoint = 0")?;
+        scrub::overwrite_deleted(&conn, true)?;
+        let result = logged(op, run(&mut conn));
+        drop(writing);
+        // Folding a large write into the file takes as long as the write itself, so nobody waits for that.
+        if let Err(error) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
+            tracing::warn!(target: "storage.write", op, error = %error, "the journal is folded in later");
         }
         result
     }
+
+    fn writing(&self) -> MutexGuard<'_, ()> {
+        self.writing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn logged<T>(op: &str, result: Result<T, StorageError>) -> Result<T, StorageError> {
+    if let Err(error) = &result {
+        tracing::error!(target: "storage.write", op, code = error_code(error), error = %error, "write failed");
+    }
+    result
 }
 
 /// The SQLite code behind a failed statement, or nothing for a failure that is not from SQLite.
@@ -356,5 +394,35 @@ mod tests {
             .expect("the holder still commits");
         let store = Storage::open(dir.path()).expect("opens once the lock is gone");
         assert_eq!(store.load_chats().expect("chats load").len(), 1);
+    }
+
+    #[test]
+    fn a_save_during_a_delete_that_outlasts_the_busy_wait_still_lands() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let wait = Duration::from_millis(50);
+        let storage =
+            Storage::open_waiting(dir.path(), background_check::DELAY, wait).expect("open");
+        storage.set_value("a", "old").expect("saves");
+        let (started, running) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                storage.write_beside("test", |conn| {
+                    let tx = conn.transaction()?;
+                    tx.execute("DELETE FROM kv WHERE key = 'a'", [])?;
+                    started.send(()).expect("the test waits");
+                    std::thread::sleep(wait * 6);
+                    Ok(tx.commit()?)
+                })
+            });
+            running.recv().expect("starts");
+            let read = storage.get_value("a").expect("reads meanwhile");
+            assert_eq!(read.as_deref(), Some("old"), "before the commit");
+            storage.set_value("b", "new").expect("waits its turn");
+        });
+        assert_eq!(storage.get_value("a").expect("reads"), None);
+        assert_eq!(
+            storage.get_value("b").expect("reads").as_deref(),
+            Some("new")
+        );
     }
 }

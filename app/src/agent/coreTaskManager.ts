@@ -519,3 +519,10 @@ export function inChatOrder<T>(chatId: string, step: () => Promise<T>): Promise<
   return run;
 }
 
+/** Runs `step` once, after the last write the window sent for any of these chats. */
+export function inOrderOfChats<T>(chatIds: string[], step: () => Promise<T>): Promise<T> {
+  const run = Promise.all(chatIds.map((id) => chains.get(id))).then(step);
+  for (const id of chatIds) void inChatOrder(id, () => run);
+  return run;
+}
+

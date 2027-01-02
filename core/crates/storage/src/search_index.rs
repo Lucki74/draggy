@@ -59,6 +59,17 @@ pub(crate) fn drop_chat(conn: &Connection, chat_id: Option<&str>) -> Result<(), 
     Ok(())
 }
 
+/// Removes every row. Making the table anew does not go through all of its words, as deleting the rows does.
+pub(crate) fn clear(conn: &Connection) -> Result<(), StorageError> {
+    let made: String = conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE name = 'message_search'",
+        [],
+        |row| row.get(0),
+    )?;
+    conn.execute_batch(&format!("DROP TABLE message_search; {made}"))?;
+    ensure_content_index(conn)
+}
+
 /// Leaves one message of a chat out of the index until a save where it is finished, or the next start.
 pub(crate) fn wait_for(
     conn: &Connection,
