@@ -1,4 +1,5 @@
 import type { AccountStatus, ProviderCapability } from "../types";
+import { fill } from "../onboarding/text";
 
 export type Translate = (key: string) => string;
 
@@ -20,6 +21,13 @@ export const GENERIC = "openai-compatible";
 
 /** Servers that can repeat at other addresses under one catalog name, so the user may name each. */
 export const NAMEABLE = new Set(["custom", GENERIC]);
+
+/** A provider's name in the narrow list. Found servers were once saved under a long name with the port at its end, which
+ * was cut off, so those go by the port as well. */
+export function listName(label: string, t: Translate): string {
+  const port = /^OpenAI-compatible server \(:(\d+)\)$/.exec(label)?.[1];
+  return port ? fill(t("foundPort"), { port }) : label;
+}
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
