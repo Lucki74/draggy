@@ -48,19 +48,15 @@ export function useShellLayout({
         window.addEventListener("mouseup", onMouseUp);
     }, [treeWidth, workAreaWidth]);
 
-    // Window width only: the dock itself shrinks the work area, so using that would flip the dock to an overlay mid-drag.
-    const isNarrow = typeof window !== "undefined" && window.innerWidth < 1100;
-    const treeFits = workAreaWidth >= TREE_WIDTH + CHAT_WIDTH_BESIDE_TREE + (!isNarrow && canvasPath ? MIN_SIDE_WIDTH : 0);
-    // The work area holds both the chat and the docked pane. The pane floats only when even its minimum would squeeze the chat.
-    const dockOverlay = isNarrow || workAreaWidth - MIN_PANE_WIDTH < CHAT_MIN_WIDTH;
+    // The work area holds both the chat and the docked pane. Where even the pane's minimum would squeeze the chat, the pane stands above it.
+    const dockAbove = workAreaWidth - MIN_PANE_WIDTH < CHAT_MIN_WIDTH;
+    const treeFits = workAreaWidth >= TREE_WIDTH + CHAT_WIDTH_BESIDE_TREE + (!dockAbove && canvasPath ? MIN_SIDE_WIDTH : 0);
     // A docked pane gives way to the chat, as when the window shrinks after a wide drag.
-    const paneWidth = dockOverlay
-        ? rightPaneWidth
-        : Math.max(MIN_PANE_WIDTH, Math.min(rightPaneWidth, workAreaWidth - CHAT_MIN_WIDTH));
+    const paneWidth = Math.max(MIN_PANE_WIDTH, Math.min(rightPaneWidth, workAreaWidth - CHAT_MIN_WIDTH));
 
     // The pane grows only into room the chat can give up, never past the window's edge.
     const paneRoom = Math.min(typeof window === "undefined" ? Infinity : window.innerWidth, workAreaWidth) - CHAT_MIN_WIDTH;
-    const maxPaneWidth = Math.max(dockOverlay ? paneWidth : MIN_PANE_WIDTH, MIN_PANE_WIDTH, paneRoom);
+    const maxPaneWidth = Math.max(MIN_PANE_WIDTH, paneRoom);
 
     const resizeRightPane = useCallback((width: number) => {
         setRightPaneWidth(width);
@@ -100,7 +96,7 @@ export function useShellLayout({
         treeFits,
         treeWidth,
         rightPaneWidth: paneWidth,
-        dockOverlay,
+        dockAbove,
         observeWorkArea,
         startResizeTree,
         paneResize: { min: MIN_PANE_WIDTH, max: maxPaneWidth, onStart: startResizeRightPane, onResize: resizeRightPane },
