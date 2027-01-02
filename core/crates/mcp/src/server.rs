@@ -32,6 +32,8 @@ use crate::result::{render_tool_result, widget_uri};
 use crate::signin::forget_sign_in;
 use crate::stdio::{Conn, Health};
 
+/// How many servers start at the same time when the app opens. Each is a program of its own that loads at once.
+const STARTS_AT_ONCE: usize = 4;
 /// How long a server may take to answer `initialize` and `tools/list`.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(60_000);
 
@@ -670,7 +672,7 @@ struct Gate {
     stops: tokio::sync::watch::Sender<u64>,
 }
 
-/// The servers in the order they started, and a gate for each one ever started.
+/// The servers in the order they were first asked for, and a gate for each one ever started, in that order too.
 struct Table<H: Http, P: Process> {
     live: Vec<Live<H, P>>,
     gates: Vec<(String, Arc<Gate>)>,
@@ -687,6 +689,15 @@ impl<H: Http, P: Process> Table<H, P> {
         });
         self.gates.push((id.to_owned(), Arc::clone(&gate)));
         gate
+    }
+
+    /// Puts a server in its place. Which one is ready first changes from start to start, and the tools the model is told
+    /// about should not move with it.
+    fn add(&mut self, live: Live<H, P>) {
+        self.live.push(live);
+        let gates = &self.gates;
+        self.live
+            .sort_by_key(|live| gates.iter().position(|(id, _)| *id == live.id));
     }
 
     fn running(&self, id: &str) -> Option<&Live<H, P>> {
@@ -784,6 +795,39 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
         self.launch(id, Some((definition, config))).await
     }
 
+    /// Starts servers side by side, [`STARTS_AT_ONCE`] at a time and in this order, so one that is slow to answer does
+    /// not hold up the rest. `started` is called after each one, whether it runs or not.
+    pub async fn start_all(
+        &self,
+        servers: &[(String, ServerConfig)],
+        started: impl Fn() + Send + Sync,
+    ) {
+        let waiting = Mutex::new(servers.iter());
+        let lanes: [_; STARTS_AT_ONCE] =
+            std::array::from_fn(|_| self.start_waiting(&waiting, &started));
+        let [a, b, c, d] = lanes;
+        tokio::join!(a, b, c, d);
+    }
+
+    /// Starts one waiting server after another until none is left.
+    async fn start_waiting(
+        &self,
+        waiting: &Mutex<std::slice::Iter<'_, (String, ServerConfig)>>,
+        started: &(impl Fn() + Sync),
+    ) {
+        loop {
+            let next = waiting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .next();
+            let Some((id, config)) = next else {
+                return;
+            };
+            self.start(id, config).await;
+            started();
+        }
+    }
+
     /// Starts a server an editor defined, by its program or URL alone, so an id such as `github` never picks up the
     /// catalogue's server of that name.
     pub async fn start_direct(&self, id: &str, config: &ServerConfig) -> ServerState {
@@ -839,7 +883,7 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
                         if state.status == "idle" {
                             state.status = "ready";
                         }
-                        table.live.push(live);
+                        table.add(live);
                         state
                     }
                     Err(error) => failed(id, error),
