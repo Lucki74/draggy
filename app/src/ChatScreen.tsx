@@ -329,7 +329,8 @@ export default function ChatScreen({
       input={session.input}
       setInput={session.setInput}
       attachedFiles={session.attachedFiles}
-      readingFiles={session.readingFiles}
+      reading={session.reading}
+      remarks={session.remarks}
       fileErrors={[...session.fileErrors, ...agentErrors]}
       notice={session.notice}
       micState={session.micState}
@@ -365,6 +366,7 @@ export default function ChatScreen({
       workContext={workContext}
       onCompact={onCompact}
       clearAttachments={pastedText.clearFiles}
+      stopReading={session.stopReading}
       onOpenUsage={onOpenUsage}
       onProjectMemory={onProjectMemory}
       removeFile={pastedText.removeFile}
@@ -382,7 +384,7 @@ export default function ChatScreen({
   );
 
   // The message box steps aside for a question, but never with something in it.
-  const boxAway = asked !== undefined && writingBeside !== asked.step.id && !session.input.trim() && session.attachedFiles.length === 0 && session.micState === "idle";
+  const boxAway = asked !== undefined && writingBeside !== asked.step.id && !session.input.trim() && session.attachedFiles.length === 0 && session.reading.length === 0 && session.micState === "idle";
 
   const [wasAway, setWasAway] = useState(false);
   if (boxAway && !wasAway) setWasAway(true);

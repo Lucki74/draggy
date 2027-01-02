@@ -43,7 +43,9 @@ export function ComposerPreview({
     clearAttachments = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
     pickFiles,
-    readingFiles,
+    reading = [],
+    remarks = 0,
+    stopReading = noop,
     noLimits,
     onNoLimits,
     effort = "medium",
@@ -71,7 +73,9 @@ export function ComposerPreview({
     noLimits?: boolean;
     onNoLimits?: (on: boolean) => void;
     pickFiles?: ComposerProps["pickFiles"];
-    readingFiles?: string[];
+    reading?: ComposerProps["reading"];
+    remarks?: number;
+    stopReading?: ComposerProps["stopReading"];
     /** The thinking level it starts at. */
     effort?: EffortLevel;
     /** A model without tools, which turns the Code tab to its warning. */
@@ -132,7 +136,9 @@ export function ComposerPreview({
         onDrop: noop,
         processFiles: async () => {},
         pickFiles,
-        readingFiles,
+        reading,
+        remarks,
+        stopReading,
         setCompactLimit: () => false,
         workContext: surface === "code" ? workContext : undefined,
         noLimits,
