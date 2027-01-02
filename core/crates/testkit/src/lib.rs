@@ -40,6 +40,14 @@ pub fn files(area: &str) -> Vec<String> {
     names
 }
 
+/// Notes that a test skips for want of `tool`. Where `DRAGGY_REQUIRE_<TOOL>` is set, as CI does, the test fails instead.
+pub fn skip_without(tool: &str, why: &str) {
+    let switch = format!("DRAGGY_REQUIRE_{}", tool.to_uppercase());
+    let required = std::env::var_os(&switch).is_some_and(|value| !value.is_empty());
+    assert!(!required, "{switch} is set but {why}");
+    eprintln!("skipping: {why}");
+}
+
 /// A path as the fixtures write it: forward slashes and no drive letter, whatever platform produced it.
 pub fn posix_path(path: &str) -> String {
     let slashed = path.replace(std::path::MAIN_SEPARATOR, "/");
