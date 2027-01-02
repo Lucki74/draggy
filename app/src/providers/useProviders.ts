@@ -62,7 +62,7 @@ export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: fal
 const neverTicked = (instance: ProviderInstance) =>
   instance.kind !== "account" && !instance.needsKey && instance.pinnedModels.length === 0 && !instance.seenModels;
 
-/** Asks the providers for their models in the background, so one added to a server since is in the menus by itself. */
+/** Asks the servers for their models in the background, so one added to a server since is in the menus by itself. */
 export function refreshModels(): void {
   void api()?.refresh?.().catch(swallowed("providers", "the menus keep the models they know"));
 }
@@ -152,7 +152,7 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     // Read again: the user may have switched it, ticked a model or changed its address while it answered.
     const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
     const kept = list?.find((instance) => instance.id === server.id);
-    if (!kept || kept.pinnedModels.length > 0 || kept.enabled !== server.enabled || kept.baseUrl !== server.baseUrl) return;
+    if (!kept || !neverTicked(kept) || kept.enabled !== server.enabled || kept.baseUrl !== server.baseUrl) return;
     // With what it listed, so the background refresh can tell a model added later from one left out here.
     const ticks = { pinnedModels, seenModels: listed.map((model) => model.id) };
     await change((p) => p.update(server.id, server.enabled ? ticks : { enabled: true, ...ticks }));
