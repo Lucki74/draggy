@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
+import { forgetOpenEdits } from "../chat/openEdits";
 import { SETTINGS_KEY } from "../storage";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
 import { FIRST_LOAD } from "./helpers/waits";
@@ -41,6 +42,7 @@ describe("saving an edit in the app", () => {
 
   afterEach(() => {
     cleanup();
+    forgetOpenEdits("c1");
     clearFakeDraggyApi();
     localStorage.clear();
   });

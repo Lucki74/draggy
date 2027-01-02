@@ -29,6 +29,7 @@ import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
 import { draftKeyFor, forgetDraft, returnToDraft, updateDraft } from "../chat/composerDrafts";
+import { forgetOpenEdits } from "../chat/openEdits";
 import { focusChatBox } from "../chat/typeAnywhere";
 import { useUnsentVideos } from "../chat/unsentVideos";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
@@ -798,8 +799,10 @@ export default function AppShell({
         .remove(id)
         .catch((failure: unknown) => ({ removed: false, error: failure instanceof Error ? failure.message : String(failure) }));
       for (const session of forgotten) {
-        if (removed) forgetDraft(session.id);
-        else store.addSession(session);
+        if (removed) {
+          forgetDraft(session.id);
+          forgetOpenEdits(session.id);
+        } else store.addSession(session);
       }
       if (removed) chatsDeleted(forgotten.map((session) => session.id));
       if (!removed) {

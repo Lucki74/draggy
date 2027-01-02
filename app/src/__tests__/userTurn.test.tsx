@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { forgetOpenEdits } from "../chat/openEdits";
 import { UserTurn } from "../chat/UserTurn";
 import MessageItem from "../chat/MessageItem";
 import { defaultSettings } from "../app/settings";
 import { translations } from "../translations";
 import type { Attachment } from "../types";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  forgetOpenEdits("");
+});
 
 describe("UserTurn", () => {
   it("shows markdown in a user message as raw text", () => {
@@ -159,6 +163,7 @@ describe("UserTurn", () => {
       fireEvent.keyDown(box, { key: "Enter" });
       expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
       expect(onEditMessage).not.toHaveBeenCalled();
+      fireEvent.keyDown(box, { key: "Escape" });
       cleanup();
       const withFile = edit(onEditMessage, [{ name: "a.txt", type: "text/plain", content: "a" }]);
       fireEvent.change(withFile, { target: { value: "" } });

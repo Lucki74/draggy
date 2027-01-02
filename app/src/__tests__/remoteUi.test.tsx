@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { forgetOpenEdits } from "../chat/openEdits";
 import type { RemoteChatPatch, RemoteGitStatus } from "../remote/protocol";
 import type { ConnectionStatus, RemoteConnection } from "../remote/ui/connection";
 import { plainFile } from "../remote/ui/plainFile";
@@ -392,7 +393,10 @@ describe("Enter on the phone's page", () => {
     return { message: screen.getByLabelText("composerReply"), edit: screen.getByRole("textbox", { name: "Edit" }), onSend, call };
   }
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    forgetOpenEdits("c1");
+  });
 
   it("starts a new line in the message box and in an edited question on a touch screen", () => {
     const { message, edit, onSend, call } = boxes(false);

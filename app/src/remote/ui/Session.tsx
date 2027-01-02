@@ -4,6 +4,7 @@ import { defaultSettings } from "../../app/settings";
 import type { ApprovalCardProps } from "../../chat/ApprovalCard";
 import { ApprovalCardContext } from "../../chat/approvalCardContext";
 import { EnterSendsContext } from "../../chat/enterSendsContext";
+import { forgetOpenEdits } from "../../chat/openEdits";
 import { AnswerQuestionContext } from "../../chat/questionContext";
 import { Transcript } from "../../chat/Transcript";
 import Logo from "../../Logo";
@@ -53,7 +54,13 @@ function SessionMenu({ summary, onGone }: { summary: RemoteChatSummary; onGone: 
     close();
   };
   const remove = () => {
-    connection.call("chats.delete", { chatId }).then(onGone).catch(fail);
+    connection
+      .call("chats.delete", { chatId })
+      .then(() => {
+        forgetOpenEdits(chatId);
+        onGone();
+      })
+      .catch(fail);
     close();
   };
   return (
