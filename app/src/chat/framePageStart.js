@@ -470,84 +470,8 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
   });
 
   const sheet = document.getElementById("draggy-look");
-  /** Red, green and blue up to 255, and how solid it is. A mixed colour is given in shares of 1. */
-  const numbers = (color) => {
-    const [, name] = /^(rgba?\(|color\(srgb )/.exec(color) ?? [];
-    if (!name) return null;
-    const parts = (color.slice(name.length).match(/[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
-    return name[0] === "r" ? parts : parts.map((part, index) => (index < 3 ? part * 255 : part));
-  };
-  const light = ([r, g, b]) => {
-    const part = (value) => ((value /= 255) <= 0.04 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
-  };
-  const contrast = (a, b) => {
-    const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
-    return (high + 0.05) / (low + 0.05);
-  };
-  /** The solid colour behind an element, or null when a picture or a gradient is there. */
-  const behind = (element) => {
-    for (let at = element; at; at = at.parentElement) {
-      const style = getComputedStyle(at);
-      if (style.backgroundImage !== "none") return null;
-      const color = numbers(style.backgroundColor);
-      if (color && (color[3] ?? 1) > 0.5) return color;
-    }
-    return null;
-  };
-  const SHAPES = "svg text, svg path, svg line, svg polyline, svg polygon, svg rect, svg circle, svg ellipse";
-  const LOOKED_AT = 400;
-  /** Whether some text, or a drawing on a dark page, has nearly the colour of what is behind it. */
-  const unreadable = (dark, least = 1.7) => {
-    const hidden = (element, color) => {
-      const paint = numbers(color);
-      const strength = paint?.[3] ?? 1;
-      // A page may want faint text. The look's own colours must not make any.
-      if (!paint || (strength <= 0.5 && least < EASY)) return false;
-      const back = behind(element);
-      return back !== null && contrast(back.map((part, index) => part + (paint[index] - part) * strength), back) < least;
-    };
-    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let seen = 0; seen < LOOKED_AT && texts.nextNode(); seen += 1) {
-      const element = texts.currentNode.parentElement;
-      if (!element || !texts.currentNode.data.trim() || element.closest("script, style, svg") || !element.getClientRects().length) continue;
-      if (hidden(element, getComputedStyle(element).color)) return true;
-    }
-    if (!dark) return false;
-    return [...document.querySelectorAll(SHAPES)].slice(0, LOOKED_AT).some((shape) => {
-      const { fill, stroke } = getComputedStyle(shape);
-      // A line has the default fill too, which nobody sees.
-      return hidden(shape.closest("svg"), fill === "none" || shape.localName === "line" ? stroke : fill);
-    });
-  };
-  const VARIABLES = /^:where\(:root\)\{([^}]*)\}/;
-  const OWN_COLOURS = /--(?:canvas|surface|raised|text|muted|line|accent|series-\d)\s*:/;
-  const EASY = 2.2;
-  /** A colour on its way to another one would be read as the old one. */
-  const AT_ONCE = "*{transition:none!important}";
   let current = looks;
-  // A page with a light or dark background of its own gets fields and buttons that go with it. Most pages are written for
-  // black text on white. One that cannot be read in its colours gets the other ones.
-  const paint = () => {
-    const order = [...current];
-    sheet.textContent = order[0].css + AT_ONCE;
-    const { backgroundColor, backgroundImage } = getComputedStyle(document.body);
-    const paper = numbers(backgroundColor) ?? [0, 0, 0, 0];
-    const isCard = backgroundImage !== "none" || (paper[3] ?? 1) > 0;
-    // White and black text are read equally well at 0.18.
-    if (order.length > 1 && backgroundImage === "none" && (paper[3] ?? 1) > 0.5 && light(paper) < 0.18 !== order[0].dark) order.reverse();
-    let shown = "";
-    const set = (look, css = look.css) => {
-      shown = css + ((isCard && look.card) || "");
-      sheet.textContent = shown + AT_ONCE;
-    };
-    const chosen = [...order, order[0]].find((look) => (set(look), !unreadable(look.dark))) ?? order[0];
-    // A page may give the look's colours other values and mix up text and background. It gets ours after all, but only if
-    // that makes all of it easy to read.
-    const isMixedUp = [...document.querySelectorAll("style")].some((style) => style !== sheet && OWN_COLOURS.test(style.textContent));
-    if (isMixedUp && unreadable(chosen.dark, EASY) && !order.some((look) => (set(look, look.css.replace(VARIABLES, (_, all) => `html,body{${all.replace(/;|$/g, "!important;")}}`)), !unreadable(look.dark, EASY)))) set(chosen);
-    sheet.textContent = shown;
-  };
+  const paint = () => draggyPage.paintPage(document, sheet, current);
 
   /** The height of the window that the page's scripts are told, while it is not the frame's. */
   let kept = 0;

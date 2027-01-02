@@ -1,11 +1,12 @@
 import { attributesOf, bodyOf, dropAttribute, nodesOf, rootOf, tagOf } from "./domMembers";
+import { paintPage } from "./drawing/colours";
 import { holdWindow } from "./drawing/fit";
 import { FILLING_PX } from "./drawing/heights";
 import { mendPage } from "./drawing/mending";
 import { sanitizeHtml } from "./htmlPreview";
 import { hasScene, sceneCss } from "./drawing/sceneFrame";
 import { hasOwnLook } from "./rawHtml";
-import { widgetLooks, type WidgetLook } from "./widgetLook";
+import { widgetLooks } from "./widgetLook";
 
 /** Turns HTML from a reply into a page for a frame that runs no scripts and loads nothing. */
 
@@ -116,100 +117,12 @@ export async function setFonts(page: Document): Promise<boolean> {
   return true;
 }
 
-/** Red, green and blue up to 255, and how solid it is. A mixed colour is given in shares of 1. */
-function channels(color: string): number[] | null {
-  const [, name] = /^(rgba?\(|color\(srgb )/.exec(color) ?? [];
-  if (!name) return null;
-  const parts = (color.slice(name.length).match(/[\d.]+(?:e-?\d+)?/g) ?? []).map(Number);
-  return name.startsWith("rgb") ? parts : parts.map((part, index) => (index < 3 ? part * 255 : part));
-}
-
-function luminance([red, green, blue]: number[]): number {
-  const part = (value: number) => (value / 255 <= 0.04 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * part(red) + 0.7152 * part(green) + 0.0722 * part(blue);
-}
-
-function contrast(one: number[], other: number[]): number {
-  const [low, high] = [luminance(one), luminance(other)].sort((a, b) => a - b);
-  return (high + 0.05) / (low + 0.05);
-}
-
-/** The solid colour behind an element, or null when a picture or a gradient is there. */
-function behind(element: Element, view: Window): number[] | null {
-  for (let at: Element | null = element; at; at = at.parentElement) {
-    const style = view.getComputedStyle(at);
-    if (style.backgroundImage !== "none") return null;
-    const color = channels(style.backgroundColor);
-    if (color && (color[3] ?? 1) > 0.5) return color;
-  }
-  return null;
-}
-
-const SHAPES = "svg text, svg path, svg line, svg polyline, svg polygon, svg rect, svg circle, svg ellipse";
 /** Enough of a page to know. */
 const LOOKED_AT = 400;
-/** Below this, text is as good as invisible. */
-const MIN_CONTRAST = 1.7;
-/** From here on it is easy to read. */
-const EASY_CONTRAST = 2.2;
-/** A colour on its way to another one would be read as the old one. */
-const AT_ONCE = "*{transition:none!important}";
-/** The page gives the look's colours other values. */
-const OWN_COLOURS = /--(?:canvas|surface|raised|text|muted|line|accent|series-\d)\s*:/;
-/** The colours in the style sheet of a look. */
-const VARIABLES = /^:where\(:root\)\{([^}]*)\}/;
-const firm = ({ css }: WidgetLook) => css.replace(VARIABLES, (_, all: string) => `html,body{${all.replace(/;|$/g, "!important;")}}`);
-/** White and black text are read equally well on a colour of this brightness. */
-const MIDDLE = 0.18;
 
-/** Whether some text, or a drawing on a dark page, has nearly the colour of what is behind it. */
-function isUnreadable(page: Document, view: Window, dark: boolean, least = MIN_CONTRAST): boolean {
-  const hides = (element: Element, color: string) => {
-    const paint = channels(color);
-    const strength = paint?.[3] ?? 1;
-    // A page may want faint text. The look's own colours must not make any.
-    if (!paint || (strength <= 0.5 && least < EASY_CONTRAST)) return false;
-    const back = behind(element, view);
-    return back !== null && contrast(back.map((part, index) => part + (paint[index] - part) * strength), back) < least;
-  };
-  const texts = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT);
-  for (let seen = 0; seen < LOOKED_AT && texts.nextNode(); seen++) {
-    const element = texts.currentNode.parentElement;
-    if (!element || !texts.currentNode.nodeValue?.trim() || element.closest("style, svg") || element.getClientRects().length === 0) continue;
-    if (hides(element, view.getComputedStyle(element).color)) return true;
-  }
-  if (!dark) return false;
-  return [...page.querySelectorAll(SHAPES)].slice(0, LOOKED_AT).some((shape) => {
-    const { fill, stroke } = view.getComputedStyle(shape);
-    // A line has the default fill too, which nobody sees.
-    return hides(shape.closest("svg")!, fill === "none" || shape.localName === "line" ? stroke : fill);
-  });
-}
-
-/** Gives the page its first colours. One with a light or dark background of its own gets fields and buttons that go with
- * it. Most pages are written for black text on white, so one that cannot be read in its colours gets the other ones. */
 export function paintDrawing(page: Document): void {
   const sheet = page.getElementById(LOOK_ID);
-  const view = page.defaultView;
-  if (!sheet || !view) return;
-  const looks = widgetLooks();
-  sheet.textContent = looks[0].css + AT_ONCE;
-  const { backgroundColor, backgroundImage } = view.getComputedStyle(bodyOf(page)!);
-  const paper = channels(backgroundColor) ?? [0, 0, 0, 0];
-  const isCard = backgroundImage !== "none" || (paper[3] ?? 1) > 0;
-  if (backgroundImage === "none" && (paper[3] ?? 1) > 0.5 && luminance(paper) < MIDDLE !== looks[0].dark) looks.reverse();
-  let shown = "";
-  const isReadableIn = (look: WidgetLook, css = look.css, least = MIN_CONTRAST) => {
-    shown = isCard ? css + look.card : css;
-    sheet.textContent = shown + AT_ONCE;
-    return !isUnreadable(page, view, look.dark, least);
-  };
-  const chosen = [...looks, looks[0]].find((look) => isReadableIn(look)) ?? looks[0];
-  // A page may mix up text and background when it sets the look's colours itself. It gets ours after all, but only if that
-  // makes all of it easy to read.
-  const isMixedUp = [...page.querySelectorAll("style")].some((style) => style !== sheet && OWN_COLOURS.test(style.textContent!));
-  if (isMixedUp && isUnreadable(page, view, chosen.dark, EASY_CONTRAST) && !looks.some((look) => isReadableIn(look, firm(look), EASY_CONTRAST))) isReadableIn(chosen);
-  sheet.textContent = shown;
+  if (sheet && page.defaultView) paintPage(page, sheet, widgetLooks());
 }
 
 /** Room around a page that centres itself, above and below together. */
