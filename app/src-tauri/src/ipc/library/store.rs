@@ -1,6 +1,6 @@
 //! The library database: sources, files, passages with embeddings, and the keyword index.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -359,6 +359,34 @@ impl Store {
         remove_file_rows(&self.conn, file_id)?;
         self.matrix = None;
         Ok(())
+    }
+
+    /// The names of a workspace's files that have passages.
+    pub fn indexed_names(&self, workspace: &str) -> Result<HashSet<String>> {
+        let mut names = HashSet::new();
+        for source in self.scope_ids(workspace)? {
+            let files = self.existing_files(source)?.into_iter();
+            names.extend(
+                files
+                    .filter(|(_, row)| row.chunks > 0)
+                    .map(|(path, _)| basename(&path)),
+            );
+        }
+        Ok(names)
+    }
+
+    /// Drops one file of a workspace by its exact name. Returns the ids it had.
+    pub fn forget(&mut self, workspace: &str, name: &str) -> Result<Vec<i64>> {
+        let mut forgotten = Vec::new();
+        for source in self.scope_ids(workspace)? {
+            for (path, row) in self.existing_files(source)? {
+                if basename(&path) == name {
+                    self.drop_file(row.id)?;
+                    forgotten.push(row.id);
+                }
+            }
+        }
+        Ok(forgotten)
     }
 
     pub fn list_sources(&self, workspace: Option<&str>) -> Result<Vec<Value>> {
@@ -846,6 +874,68 @@ mod tests {
         let store = Store::init(conn).expect("migrates");
         let files = store.existing_files(1).expect("files");
         assert_eq!(files["C:/docs/a.md"].model.as_deref(), Some("mxbai"));
+    }
+
+    #[test]
+    fn a_projects_file_is_forgotten_by_its_exact_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let open = || Store::open(&dir.path().join("library.db")).expect("open");
+        let mut store = open();
+        let folder = dir.path().join("project-files").join("thesis");
+        let names = ["interview.pdf", "my interview.pdf", "notes.md"];
+        let mut fill = |root: &Path, workspace: &str| {
+            let source = store
+                .ensure_source(&root.to_string_lossy(), workspace)
+                .expect("source");
+            for name in names {
+                let chunk = Chunk {
+                    heading: String::new(),
+                    text: format!("shade in {name}"),
+                };
+                let path = root.join(name);
+                store
+                    .write_file(
+                        source,
+                        &path.to_string_lossy(),
+                        1,
+                        1,
+                        &[chunk],
+                        &[vec![1.0]],
+                        "m",
+                        None,
+                    )
+                    .expect("write");
+            }
+        };
+        fill(&folder, "thesis");
+        fill(&dir.path().join("notes"), DEFAULT_WORKSPACE);
+        drop(store);
+
+        // After a restart, so what is asserted is what the file holds.
+        let mut store = open();
+        let found = |store: &Store, workspace: &str| {
+            let scope = store.scope_ids(workspace).expect("scope");
+            let hits = store.keyword_candidates("shade", &scope, 10).len();
+            assert_eq!(store.indexed_names(workspace).expect("names").len(), hits);
+            hits
+        };
+        for not_a_name in ["", ".", "thesis", "thesis/notes.md", "view.pdf", "Notes.md"] {
+            let forgotten = store.forget("thesis", not_a_name).expect("forget");
+            assert!(forgotten.is_empty(), "{not_a_name}");
+        }
+        assert_eq!(found(&store, "thesis"), 3);
+        let forgotten = store.forget("thesis", "interview.pdf").expect("forget");
+        assert_eq!(forgotten.len(), 1);
+        let left = store.indexed_names("thesis").expect("names");
+        assert_eq!(
+            left,
+            HashSet::from(["my interview.pdf".to_owned(), "notes.md".to_owned()])
+        );
+
+        drop(store);
+        let store = open();
+        assert_eq!(found(&store, "thesis"), 2);
+        assert_eq!(found(&store, DEFAULT_WORKSPACE), 3);
     }
 
     #[test]

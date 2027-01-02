@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button, FIELD, Toggle } from "../settings/Controls";
-import { fill } from "../onboarding/text";
+import { counted, fill } from "../onboarding/text";
 import { ProviderIcon } from "./ProviderIcon";
 import Logo from "../Logo";
 import { formatBytes } from "../formatBytes";
@@ -56,12 +56,6 @@ export function EngineRow({ models, pane, t }: { models: InstalledModel[]; pane:
       </Detail>
     </>
   );
-}
-
-/** One count in the scan summary, in the plural form the app's language takes for it. */
-function counted(n: number, one: string, other: string): string {
-  const form = new Intl.PluralRules(document.documentElement.lang || "en").select(n);
-  return fill(form === "one" ? one : other, { n: String(n) });
 }
 
 function scanText(state: Exclude<ScanState, { phase: "idle" }>, t: Translate): string {

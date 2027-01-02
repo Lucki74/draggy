@@ -307,8 +307,9 @@ describe("the chat and code switch", () => {
     expect(screen.getByRole("radio", { name: "Code" }).getAttribute("aria-checked")).toBe("false");
     // Talk is offered from the sidebar only; the empty chat no longer repeats it.
     expect(screen.getAllByRole("button", { name: /talk/i })).toHaveLength(1);
-    // The settings menu names Projects too, so the sidebar is checked by its own button.
-    expect(screen.queryByRole("button", { name: /new project/i })).toBeNull();
+    // A project in Chat needs a name only, so nothing here asks for a folder.
+    expect(screen.getByRole("button", { name: /new project/i })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /open a folder/i })).toBeNull();
   });
 
   it("switches to Code, which asks for a folder when there is no project", async () => {

@@ -32,6 +32,15 @@ export function isProject(workspace: Workspace | null | undefined): boolean {
   return Boolean(workspace && workspace.kind === "project" && workspace.rootPath);
 }
 
+/** A project in Chat, which has a name and no folder. Very old builds could leave an unnamed row, which is none. */
+export function isChatProject(workspace: Workspace | null | undefined): boolean {
+  return workspace?.kind === "chat" && workspace.id !== DEFAULT_WORKSPACE_ID && workspace.name.trim() !== "";
+}
+
+export function chatProjectsOf(workspaces: Workspace[]): Workspace[] {
+  return workspaces.filter(isChatProject);
+}
+
 export function modeOf(workspace: Workspace | null | undefined): AppMode {
   return isProject(workspace) ? "code" : "chat";
 }

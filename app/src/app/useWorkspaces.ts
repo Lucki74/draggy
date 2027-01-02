@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isChatProject } from "./modes";
 import {
   DEFAULT_WORKSPACE_ID,
+  createChatProject,
   createProject,
   fallbackWorkspace,
 } from "../workspaces";
@@ -41,11 +43,15 @@ export interface WorkspaceStore {
   select: (id: string) => void;
   /** Asks for a folder, makes a project of it at the given permission mode, and switches to it. */
   addProject: (permissionMode?: PermissionMode) => Promise<Workspace | null>;
+  /** Makes a project in Chat, and switches to it unless `stay` is set. */
+  addChatProject: (name: string, stay?: boolean) => Promise<{ workspace?: Workspace; error?: string }>;
   /** Removes a project and the sessions in it. The folder is left alone. */
   remove: (id: string) => Promise<{ removed: boolean; error?: string }>;
   /** Makes a task project in a new git worktree of a project, and switches to it. */
   addTask: (parentId: string) => Promise<{ workspace?: Workspace; error?: string }>;
   rename: (id: string, name: string) => Promise<void>;
+  /** Saves what a Chat project tells the model. */
+  setInstructions: (id: string, instructions: string) => void;
   /** Changes a workspace's permission mode, and saves it with the mode to go back to, if any. */
   setPermissionMode: (id: string, mode: PermissionMode, planReturn?: PermissionMode) => void;
   /** Takes back something the user had always allowed in a workspace. */
@@ -159,7 +165,9 @@ export function useWorkspaces(): WorkspaceStore {
 
   const select = useCallback((id: string) => {
     setActiveId(id);
-    writeLocalStorage(ACTIVE_WORKSPACE_KEY, id);
+    // Versions without Chat projects would start new chats inside a workspace they cannot show.
+    const inChat = isChatProject(latest.current.find((one) => one.id === id));
+    writeLocalStorage(ACTIVE_WORKSPACE_KEY, inChat ? DEFAULT_WORKSPACE_ID : id);
   }, []);
 
   const addProject = useCallback(
@@ -184,6 +192,15 @@ export function useWorkspaces(): WorkspaceStore {
     },
     [select, setWorkspaces],
   );
+
+  const addChatProject = useCallback(async (name: string, stay = false) => {
+    const saved = await window.draggy?.workspaces?.save(createChatProject(name));
+    const workspace = saved?.workspace;
+    if (!saved?.success || !workspace) return { error: saved?.error };
+    setWorkspaces([...latest.current, workspace]);
+    if (!stay) select(workspace.id);
+    return { workspace };
+  }, [select, setWorkspaces]);
 
   /** Makes a task project in a new worktree of a project and opens it. */
   const addTask = useCallback(
@@ -229,6 +246,13 @@ export function useWorkspaces(): WorkspaceStore {
     [change],
   );
 
+  const setInstructions = useCallback(
+    (id: string, instructions: string) => {
+      void change(id, (current) => ({ settings: { ...current.settings, instructions: instructions.trim() || undefined } }));
+    },
+    [change],
+  );
+
   const setPermissionMode = useCallback(
     (id: string, mode: PermissionMode, planReturn?: PermissionMode) => {
       void change(id, (current) => ({ permissionMode: mode, settings: { ...current.settings, planReturn } }));
@@ -265,9 +289,11 @@ export function useWorkspaces(): WorkspaceStore {
     activeId,
     select,
     addProject,
+    addChatProject,
     addTask,
     remove,
     rename,
+    setInstructions,
     setPermissionMode,
     revokeGrant,
     addGrant,

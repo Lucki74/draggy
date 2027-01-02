@@ -37,6 +37,7 @@ use crate::permissions::{
     add_grant, asked_every_time, decide, denied_by_user, grants_for, missing_target, nobody_to_ask,
     path_covers, paths_from_args, paths_sent, refusal_for, target_from_args, without_blocked_files,
 };
+use crate::project_files::{ProjectFiles, render_project_files};
 use crate::prompts::{
     CommandSandbox, ProjectMemory, PromptEnvironment, PromptMode, PromptProfile, PromptSettings,
     PromptSkill, PromptTool, SystemPromptInput, WebMode, build_system_prompt, current_time_note,
@@ -1375,6 +1376,8 @@ pub struct TurnRequest {
     pub subagent: SubagentConfig,
     /// The saved memories, rendered with their guide, for the system prompt.
     pub auto_memory: Option<String>,
+    /// The files kept with the chat's project, sent ahead of the conversation.
+    pub project_files: Option<ProjectFiles>,
     /// What carries the model on with a research run the app was closed during. It goes on the last user message.
     pub resume_research_prompt: Option<String>,
     /// The chat has No limits on: the prompt leaves Draggy's own content rules out.
@@ -1629,6 +1632,13 @@ pub fn prepare_turn(
         tail_notes,
         refs,
     );
+    let files = request
+        .project_files
+        .as_ref()
+        .and_then(|files| render_project_files(files, environment.library_ready));
+    if let Some(files) = files {
+        wire.insert(1, WireMessage::pinned(files));
+    }
     if let Some(resumed) = request.resume_research_prompt.as_deref() {
         add_resume_prompt(&mut wire, resumed);
     }

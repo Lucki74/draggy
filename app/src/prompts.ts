@@ -1,4 +1,4 @@
-import type { AppSettings } from "./types";
+import type { AppSettings, TurnSettings } from "./types";
 import type { ToolEnvironment } from "./tools/registry";
 import { availableTools, describeDeferredTools, describeToolsForPrompt } from "./tools/registry";
 import { renderMemory } from "./project/memory";
@@ -359,6 +359,10 @@ You are ${name}, running on ${engine} inside Draggy. When asked which model you 
 
 const QUANT_TAG = /^(i?q\d[a-z0-9_]*|bf16|f16|fp16|f32|mxfp4)$/i;
 
+/** Heads the instructions of a Chat project. They add to the custom instructions, which hold for every chat. */
+export const PROJECT_INSTRUCTIONS_PROMPT =
+  "The user's instructions for this project. Where they differ from the custom instructions, follow these:\n";
+
 /** A GGUF file's model name: no folder, `.gguf`, split counter or quantization tags. Qwen4-35B-A3B-UD-Q4_K_XL.gguf is Qwen4-35B-A3B. */
 export function localModelName(file: string): string {
   let name = file.slice(Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\")) + 1);
@@ -379,7 +383,7 @@ export function remoteModelName(id: string): string {
 }
 
 export function buildSystemPrompt(
-  settings: AppSettings,
+  settings: TurnSettings,
   mode: PromptMode,
   environment: ToolEnvironment,
   memory?: ProjectMemory | null,
@@ -467,6 +471,7 @@ export function buildSystemPrompt(
       "User's custom instructions:\n- " + settings.customInstructions.join("\n- "),
     );
   }
+  if (settings.projectInstructions) parts.push(PROJECT_INSTRUCTIONS_PROMPT + settings.projectInstructions);
 
   if (settings.webMode === "off") {
     parts.push(NO_BROWSING_PROMPT);

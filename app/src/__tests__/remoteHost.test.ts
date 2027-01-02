@@ -137,6 +137,14 @@ describe("requests from a paired device", () => {
     expect(runs.answerApproval).toHaveBeenCalledWith("a1", "task");
   });
 
+  it("lists a chat of a project in Chat with the other chats", async () => {
+    const { call, deps } = setup([chat({ workspaceId: "thesis" })]);
+    deps.workspaces = [deps.workspaces[0], { ...deps.workspaces[0], id: "thesis", name: "Thesis", kind: "chat" }, ...deps.workspaces.slice(1)];
+    const started = (await call("start")).value as { state: { defaultWorkspaceId: string; projects: { id: string }[] }; chats: { workspaceId: string }[] };
+    expect(started.chats.map((one) => one.workspaceId)).toEqual([started.state.defaultWorkspaceId]);
+    expect(started.state.projects.map((one) => one.id)).not.toContain("thesis");
+  });
+
   it("stays inside the projects registered here", async () => {
     const { call, shell } = setup([chat({ workspaceId: "gone" })]);
     for (const [name, args] of [

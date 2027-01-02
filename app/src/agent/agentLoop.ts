@@ -37,6 +37,7 @@ import type { GenerationMetrics } from "../llama";
 import { buildSystemPrompt, currentTimeNote } from "../prompts";
 import { loadProjectMemory } from "../project/load";
 import { loadAutoMemory } from "../project/autoMemory";
+import { loadProjectFiles, renderProjectFiles } from "../project/projectFiles";
 import {
   describeSkills,
   loadSingleSkill,
@@ -155,7 +156,6 @@ import { charsPerTokenOf } from "./tokenCount";
 import { canContinueStop, type HookDecision } from "./hooks";
 import type { HookRunner } from "./hookRunner";
 import type {
-  AppSettings,
   ApprovalAnswer,
   CompactionState,
   Message,
@@ -163,6 +163,7 @@ import type {
   ReplyEnding,
   SearchStep,
   SubagentStepState,
+  TurnSettings,
   UserQuestion,
   UserReply,
 } from "../types";
@@ -372,7 +373,7 @@ export interface AgentSeed {
 
 export interface AgentRequest {
   model: string;
-  settings: AppSettings;
+  settings: TurnSettings;
   environment: ToolEnvironment;
   messages: Message[];
   isContinuation?: boolean;
@@ -602,7 +603,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   // composer shows both as off. A probe that got no answer proves nothing, so an unknown model is
   // left as it was asked for.
   const cannotUseTools = needsTextModeTools(info);
-  const settings: AppSettings = {
+  const settings: TurnSettings = {
     ...request.settings,
     ...(cannotUseTools ? { webMode: "off" as const } : {}),
   };
@@ -658,6 +659,8 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     proactive: settings.memoryProactive !== false,
     canSave: availableTools(environment).some((spec) => spec.name === "save_memory"),
   });
+
+  const projectFiles = await loadProjectFiles(request.workspaceId, Boolean(environment.hasFolder));
 
   // A project is Code's; everything else is Chat's, and each side has its own skills switched on.
   const skills = environment.hasSkills
@@ -782,6 +785,8 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
   // A provider decides for itself what to do with earlier reasoning, and some refuse a request without it.
   const sendsThinkingBack = nativeThinking || isRemote(model);
   const wire: WireMessage[] = [{ role: "system", content: systemPrompt }];
+  const files = projectFiles && renderProjectFiles(projectFiles, environment.libraryReady);
+  if (files) wire.push({ role: "user", content: files, pinned: true });
   if (compaction) wire.push({ role: "user", content: renderCompactionBlock(compaction), pinned: true });
   // What a session-start hook said stays word for word, also once the reply it came with is folded into the notes.
   const pushStart = (message?: Message) => message?.startContext && wire.push({ role: "user", content: message.startContext, pinned: true });

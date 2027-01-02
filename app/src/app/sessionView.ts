@@ -9,6 +9,8 @@ export type SortBy = "activity" | "title";
 export interface CustomGroup {
   id: string;
   name: string;
+  /** The project in Chat it was made into. The group stays stored for a version without projects, and for when the project is deleted. */
+  projectId?: string;
 }
 
 /** What the list is narrowed to. A field left out matches every session. */
@@ -126,6 +128,8 @@ export function useSessionView(mode: ViewMode = "code") {
         groups: current.groups.filter((group) => group.id !== id),
         assignments: Object.fromEntries(Object.entries(current.assignments).filter(([, group]) => group !== id)),
       })),
+    linkGroup: (id: string, projectId: string) =>
+      update((current) => ({ ...current, groups: current.groups.map((group) => (group.id === id ? { ...group, projectId } : group)) })),
     assign: (sessionId: string, groupId: string | null) =>
       update((current) => {
         const assignments = { ...current.assignments };

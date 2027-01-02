@@ -4,7 +4,7 @@ import { pickedEffort } from "../app/useChatGeneration";
 import { allSteps } from "../agent/allSteps";
 import { rulesFor } from "../agent/permissionRules";
 import { shownSlot } from "../agent/turnHistory";
-import { isProject, modeOf, patchForMode, settingsForMode, type AppMode } from "../app/modes";
+import { isChatProject, isProject, modeOf, patchForMode, settingsForMode, type AppMode } from "../app/modes";
 import { environmentFor } from "../app/useBackgroundChats";
 import type { AgentRuns } from "../app/useAgentRuns";
 import type { SessionStore } from "../app/useSessions";
@@ -247,6 +247,12 @@ export function createRemoteHost(deps: () => HostDeps) {
 
   const workspaceOf = (session: ChatSession) => deps().workspaces.find((one) => one.id === workspaceIdOf(session));
 
+  /** Where a device lists a chat. It knows Chat and the folder projects, so a chat of a project in Chat counts as Chat's. */
+  const listedIn = (session: ChatSession) => {
+    const workspace = workspaceOf(session);
+    return isChatProject(workspace) ? deps().workspaces[0].id : workspaceIdOf(session);
+  };
+
   function workspaceNamed(args: Arguments): Workspace {
     const id = text(args, "workspaceId");
     const workspace = deps().workspaces.find((one) => one.id === id);
@@ -330,7 +336,7 @@ export function createRemoteHost(deps: () => HostDeps) {
       .map((session) => ({
         id: session.id,
         title: session.title,
-        workspaceId: workspaceIdOf(session),
+        workspaceId: listedIn(session),
         updatedAt: session.updatedAt,
         status: chatStatus(session, runs.running.includes(session.id)),
         unread: Boolean(session.unread),
@@ -344,7 +350,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     const chat = {
       id: session.id,
       title: session.title,
-      workspaceId: workspaceIdOf(session),
+      workspaceId: listedIn(session),
       updatedAt: session.updatedAt,
       running: runs.running.includes(session.id),
       outOfContext: Boolean(session.isOutOfContext),

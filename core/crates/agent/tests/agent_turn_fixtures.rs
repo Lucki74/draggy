@@ -1483,6 +1483,9 @@ fn turn_request(input: &Value) -> TurnRequest {
     let tools = input["tools"].as_array().cloned().unwrap_or_default();
     TurnRequest {
         auto_memory: None,
+        project_files: input
+            .get("projectFiles")
+            .map(|files| serde_json::from_value(files.clone()).expect("project files")),
         resume_research_prompt: None,
         no_limits: false,
         profile: ModelProfile {
@@ -1517,6 +1520,7 @@ fn turn_request(input: &Value) -> TurnRequest {
             allow_max_in_chat: true,
             web_mode: web_mode(settings["webMode"].as_str().unwrap_or("on")),
             custom_instructions: Vec::new(),
+            project_instructions: None,
         },
         environment: PromptEnvironment {
             has_folder: flag(environment, "hasFolder"),

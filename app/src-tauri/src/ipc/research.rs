@@ -340,6 +340,7 @@ pub(crate) fn prune_at_start(app: &AppHandle) {
             (copied, pruned)
         })
         .await;
+        super::project_files::drop_left_over(&app).await;
         super::library::drop_left_over(&app).await;
         let (copied, pruned) = match outcome {
             Ok(done) => done,

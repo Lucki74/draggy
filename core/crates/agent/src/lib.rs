@@ -27,6 +27,7 @@ pub mod parsing;
 pub mod partial_args;
 pub mod permissions;
 pub mod pricing;
+pub mod project_files;
 pub mod project_memory;
 pub mod prompts;
 pub mod repetition;

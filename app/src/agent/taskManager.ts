@@ -47,6 +47,7 @@ import type {
   TurnCost,
   TurnErrorKind,
   TurnMetrics,
+  TurnSettings,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
 import { lateWrites, stopReply } from "./stoppedReply";
@@ -76,6 +77,8 @@ export interface TaskHost {
   /** The resolved model for a background role, or null to use the active model. */
   getRoleModel?: (role: "plan" | "summary") => string | null;
   getPermission: () => { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
+  /** The instructions of a Chat project, as they are now. */
+  getProjectInstructions?: (workspaceId: string) => string | undefined;
   /** Live mode of every project, so off-screen chats still hear of stricter modes. */
   getProjectModes?: () => Record<string, PermissionMode>;
   /** A permission to keep for this workspace, beyond the task that asked. */
@@ -145,6 +148,14 @@ export interface ChatContext {
   onQueueCleared?: (chatId: string) => void;
   /** The context lasts for one turn: `onEnded` clears it, before the chat's queue moves on, unless it is `continuing`. */
   endsWithTurn?: boolean;
+}
+
+/** The settings a chat's next turn starts with. The instructions are its own project's, whatever is on screen. */
+export function settingsForChat(host: TaskHost, chatId: string, context?: ChatContext): TurnSettings {
+  const settings = context?.settings ?? host.getSettings();
+  const workspaceId = context?.workspaceId ?? host.getSession(chatId)?.workspaceId ?? host.getWorkspaceId();
+  const projectInstructions = host.getProjectInstructions?.(workspaceId);
+  return projectInstructions ? { ...settings, projectInstructions } : settings;
 }
 
 export interface RunOptions {
@@ -454,7 +465,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
     return agent?.model ?? planned;
   }
 
-  const baseSettingsOf = (chatId: string) => chatContexts.get(chatId)?.settings ?? host.getSettings();
+  const baseSettingsOf = (chatId: string) => settingsForChat(host, chatId, chatContexts.get(chatId));
   const chatPersona = (chatId: string) => personaOf(baseSettingsOf(chatId), chatId, host.getSession(chatId));
   const settingsOf = (chatId: string) => applyPersona(baseSettingsOf(chatId), chatPersona(chatId));
 

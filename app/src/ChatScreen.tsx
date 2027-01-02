@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-async";
 import { Transcript } from "./chat/Transcript";
 import { Composer, type WorkContext } from "./chat/Composer";
@@ -10,8 +9,11 @@ import { useToollessPlan } from "./chat/useToollessPlan";
 import { ErrorHelpContext, type ErrorHelpActions } from "./chat/errorHelp";
 import { pickGreeting } from "./greetings";
 import TypedGreeting from "./TypedGreeting";
+import { DropOverlay } from "./ui/DropOverlay";
+import { ProjectHome, type ProjectPage } from "./app/ProjectHome";
 import { copyText } from "./utils";
 import { copyReply } from "./chat/replyHtml";
+import { focusChatBox } from "./chat/typeAnywhere";
 import { translations } from "./translations";
 import { Icon } from "./ui";
 import type { OpenSettings } from "./settings/pages";
@@ -38,6 +40,8 @@ interface ChatScreenProps {
   chat: ChatSession;
   /** Messages to show until those of the chat are read. */
   preview?: Message[];
+  /** Shown in place of the greeting while the chat is empty and belongs to a project in Chat. */
+  projectPage?: ProjectPage;
   onSendMessage: (content: string, attachments?: Attachment[]) => void;
   onRegenerate: (index: number) => void;
   onSwitchVersion: (messageIndex: number, versionIndex: number) => void;
@@ -93,6 +97,7 @@ export default function ChatScreen({
   agentErrors = [],
   chat,
   preview,
+  projectPage,
   onSendMessage,
   onRegenerate,
   onSwitchVersion,
@@ -288,6 +293,14 @@ export default function ChatScreen({
   const shownChat = useMemo(() => (chat.unloaded && preview ? { ...chat, messages: preview } : chat), [chat, preview]);
   const isHome = chat.messages.length === 0 && !chat.unloaded;
 
+  // The project's page holds its own message box, so the one the chat goes on with takes over the focus it had.
+  const onProjectPage = isHome && Boolean(projectPage);
+  const wasOnProjectPage = useRef(onProjectPage);
+  useEffect(() => {
+    if (wasOnProjectPage.current && !onProjectPage && document.activeElement === document.body) focusChatBox();
+    wasOnProjectPage.current = onProjectPage;
+  }, [onProjectPage]);
+
   const [modelMenuAsks, setModelMenuAsks] = useState(0);
   const errorHelp = useMemo<ErrorHelpActions>(
     () => ({ model, openSettings: onOpenSettings, pickModel: () => setModelMenuAsks((asks) => asks + 1) }),
@@ -368,21 +381,7 @@ export default function ChatScreen({
       onKeyDown={pastedText.onKeyDown}
     >
       <p role="status" className="sr-only">{pastedText.announcement}</p>
-      <AnimatePresence>
-        {isDragging && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="absolute inset-3 z-50 rounded-lg border border-dashed border-rule-strong bg-surface-base/80 flex items-center justify-center pointer-events-none"
-          >
-            <div className="flex flex-col items-center gap-2 text-text-secondary">
-              <Icon name="file-arrow-up" size={24} />
-              <p className="text-[0.9375rem] font-medium text-text-primary">{t("dropFiles")}</p>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <DropOverlay open={isDragging} label={t("dropFiles")} />
 
       {chat.temporary && !isHome && <p className="shrink-0 px-4 py-1 text-center text-[0.75rem] text-text-tertiary">{t("temporaryChatOn")}</p>}
 
@@ -390,54 +389,58 @@ export default function ChatScreen({
         <PromptFillDialog prompt={session.filling} onInsert={session.placePrompt} onClose={session.closeFill} t={t} />
       )}
 
-      {/* One wrapper for both layouts: the composer keeps its place in the tree, and so the focus, when the first message is sent. */}
-      <div
-        className={
-          isHome
-            ? "flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2"
-            : "contents"
-        }
-      >
-        {isHome ? (
-          <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 [@media(max-height:560px)]:mb-3 [@media(max-height:560px)]:text-[1.25rem] [@media(max-height:560px)]:leading-7 font-semibold tracking-[-0.01em] text-text-primary text-balance">
-            <TypedGreeting key={greeting} text={greeting} />
-          </h1>
-        ) : (
-          <ErrorHelpContext.Provider value={errorHelp}>
-            <Transcript
-              // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
-              key={chat.unloaded && !preview ? "unloaded" : "loaded"}
-              chat={shownChat}
-              copiedIndex={copiedIndex}
-              settings={settings}
-              onRegenerate={onRegenerate}
-              onResume={onContinueGeneration}
-              onSwitchVersion={onSwitchVersion}
-              onEditMessage={onEditMessage}
-              onFork={onFork}
-              onRewind={onRewind}
-              onApproval={onApproval}
-              onRevert={onRevert}
-              copyToClipboard={copyToClipboard}
-              t={t}
-            />
-          </ErrorHelpContext.Provider>
-        )}
-        {!isHome && notice && <div className="px-4">{notice}</div>}
-        {siteQuestions}
-        {composer}
-        {isHome && onToggleTemporary && (
-          <button
-            type="button"
-            onClick={onToggleTemporary}
-            aria-pressed={Boolean(chat.temporary)}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.8125rem] text-text-tertiary hover:text-text-primary aria-pressed:text-text-primary"
-          >
-            <Icon name="eye-slash" size={14} />
-            {t(chat.temporary ? "temporaryChatOn" : "temporaryChat")}
-          </button>
-        )}
-      </div>
+      {isHome && projectPage ? (
+        <ProjectHome key={projectPage.project.id} page={projectPage} composer={composer} t={t} />
+      ) : (
+        <div
+          // One wrapper for both layouts: the composer keeps its place in the tree, and so the focus, when the first message is sent.
+          className={
+            isHome
+              ? "flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 pb-[10vh] [@media(max-height:560px)]:pb-2"
+              : "contents"
+          }
+        >
+          {isHome ? (
+            <h1 className="max-w-[720px] mb-6 text-center display-line text-[2rem] leading-10 [@media(max-height:560px)]:mb-3 [@media(max-height:560px)]:text-[1.25rem] [@media(max-height:560px)]:leading-7 font-semibold tracking-[-0.01em] text-text-primary text-balance">
+              <TypedGreeting key={greeting} text={greeting} />
+            </h1>
+          ) : (
+            <ErrorHelpContext.Provider value={errorHelp}>
+              <Transcript
+                // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
+                key={chat.unloaded && !preview ? "unloaded" : "loaded"}
+                chat={shownChat}
+                copiedIndex={copiedIndex}
+                settings={settings}
+                onRegenerate={onRegenerate}
+                onResume={onContinueGeneration}
+                onSwitchVersion={onSwitchVersion}
+                onEditMessage={onEditMessage}
+                onFork={onFork}
+                onRewind={onRewind}
+                onApproval={onApproval}
+                onRevert={onRevert}
+                copyToClipboard={copyToClipboard}
+                t={t}
+              />
+            </ErrorHelpContext.Provider>
+          )}
+          {!isHome && notice && <div className="px-4">{notice}</div>}
+          {siteQuestions}
+          {composer}
+          {isHome && onToggleTemporary && (
+            <button
+              type="button"
+              onClick={onToggleTemporary}
+              aria-pressed={Boolean(chat.temporary)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[0.8125rem] text-text-tertiary hover:text-text-primary aria-pressed:text-text-primary"
+            >
+              <Icon name="eye-slash" size={14} />
+              {t(chat.temporary ? "temporaryChatOn" : "temporaryChat")}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

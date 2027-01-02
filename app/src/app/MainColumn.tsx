@@ -11,6 +11,7 @@ import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue"
 import { folderName, permissionModeOf } from "../workspaces";
 import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";
+import type { ProjectPage } from "./ProjectHome";
 import DownloadBar from "../onboarding/DownloadBar";
 import { noticesOver } from "../ui/notices";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
@@ -43,6 +44,8 @@ export interface MainColumnProps {
     projects: Workspace[];
     active: Workspace;
     canvasPath: string | null;
+    /** Set inside a project in Chat, whose empty chat is the project's page. */
+    projectPage?: ProjectPage;
     currentChatId: string | null;
     currentSession?: ChatSession;
     /** Messages to show until those of the chat are read. */
@@ -121,6 +124,7 @@ export function MainColumn({
     projects,
     active,
     canvasPath,
+    projectPage,
     currentChatId,
     currentSession,
     preview,
@@ -243,6 +247,7 @@ export function MainColumn({
                                 }
                             }
                             preview={preview?.messages}
+                            projectPage={projectPage}
                             onSendMessage={onSendMessage}
                             agentErrors={agentErrors}
                             notice={chatNotice}

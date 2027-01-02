@@ -34,7 +34,7 @@ Cada conversación de Chat tiene su propia carpeta. Los archivos que crea el mod
 
 ## Tus propios documentos
 
-Apunta `Ajustes → Documentos` a una carpeta y su contenido se indexa en tu equipo, y luego se busca por significado.
+Apunta `Ajustes → Documentos` a una carpeta y su contenido se indexa en tu equipo, y luego se busca por significado. Un [proyecto en Chat](doc:chat-projects) puede tener sus propios archivos.
 
 **Documentos**, en los ajustes de un proyecto, añade carpetas que solo buscan los chats de ese proyecto. El chat y otros proyectos nunca las ven, y las respuestas citan las fuentes que usaron. Los embeddings se calculan por defecto en el motor de Draggy, o a través de una API compatible con OpenAI, y el índice puede guardarse en Qdrant o Chroma.
 

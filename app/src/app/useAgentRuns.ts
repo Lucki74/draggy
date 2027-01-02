@@ -27,6 +27,8 @@ interface AgentRunsInput {
   /** The model a background role (plan turn, summary) runs on. */
   resolveRole?: (role: ModelRole) => string;
   settings: AppSettings;
+  /** The instructions of a Chat project. */
+  projectInstructions?: (workspaceId: string) => string | undefined;
   environment: ToolEnvironment;
   workspaceId: string;
   permission: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
@@ -138,6 +140,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     getModel: () => input.model,
     getRoleModel: (role) => input.resolveRole?.(role) || null,
     getSettings: () => input.settings,
+    getProjectInstructions: (workspaceId) => input.projectInstructions?.(workspaceId),
     getEnvironment: () => input.environment,
     getWorkspaceId: () => input.workspaceId,
     getPermission: () => input.permission,

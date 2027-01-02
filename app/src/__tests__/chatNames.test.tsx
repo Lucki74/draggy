@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
 import { runAgentTurn, type AgentResult } from "../agent/agentLoop";
 import { askForChatName } from "../agent/askName";
@@ -71,7 +71,8 @@ async function send(text: string) {
   await act(async () => fireEvent.submit(composer.closest("form") as HTMLFormElement));
 }
 
-const row = (name: string) => document.querySelector("[data-region='sidebar']")?.textContent?.includes(name) ?? false;
+const sidebar = () => document.querySelector<HTMLElement>("[data-region='sidebar']")!;
+const row = (name: string) => sidebar()?.textContent?.includes(name) ?? false;
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 80)));
 const asking = () => waitFor(() => expect(askForChatName).toHaveBeenCalledTimes(1));
 
@@ -124,6 +125,21 @@ describe("the name of a new chat", () => {
     const [input] = vi.mocked(askForChatName).mock.calls[0];
     expect(input.settings.customInstructions).toContain(persona.instructions);
     expect(input.environment.webMode).toBe("off");
+  });
+
+  it("is asked for with the instructions of the chat's project", async () => {
+    await open();
+    await act(async () => within(sidebar()).getByRole("button", { name: "New project" }).click());
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Lisbon" } });
+    await act(async () => screen.getByRole("button", { name: "Save" }).click());
+    await act(async () => screen.getByRole("button", { name: "Add instruction" }).click());
+    fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Think of the kids." } });
+    await act(async () => screen.getByRole("button", { name: "Save" }).click());
+    await send(QUESTION);
+    await asking();
+    const [input] = vi.mocked(askForChatName).mock.calls[0];
+    expect(input.settings.projectInstructions).toBe("Think of the kids.");
+    expect(input.workspaceId).not.toBe("default");
   });
 
   it("never replaces a name typed while the request runs", async () => {

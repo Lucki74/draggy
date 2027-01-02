@@ -69,6 +69,7 @@ import { useSettingsFocus } from "./useSettingsFocus";
 import { useSiteQuestions } from "./useSiteQuestions";
 import { useShellLayout } from "./useShellLayout";
 import { Sidebar } from "./Sidebar";
+import { sortSessions } from "./sessionView";
 import { TitleBar } from "./TitleBar";
 import { useUpdateOffer } from "../updates/offer";
 import { MainColumn } from "./MainColumn";
@@ -91,6 +92,8 @@ import {
   LAST_PROJECT_KEY,
   MODE_KEY,
   initialMode,
+  chatProjectsOf,
+  isChatProject,
   isProject,
   modeOf,
   patchForMode,
@@ -263,6 +266,7 @@ export default function AppShell({
     initialMode(localStorage.getItem(MODE_KEY), localStorage.getItem(ACTIVE_WORKSPACE_KEY)),
   );
   const projects = projectsOf(workspaces.workspaces);
+  const chatProjects = chatProjectsOf(workspaces.workspaces);
   const defaultWorkspace =
     workspaces.workspaces.find((one) => isDefault(one)) ?? fallbackWorkspace();
 
@@ -502,10 +506,12 @@ export default function AppShell({
 
   const resolveRole = useRoleResolver(effectiveSettings, turnModel ?? "");
   const [notices] = useState(createAnswerNotices);
+  const projectInstructions = (workspaceId: string) => chatProjects.find((one) => one.id === workspaceId)?.settings.instructions;
   const runs = useAgentRuns({
     model: turnModel,
     resolveRole,
     settings: effectiveSettings,
+    projectInstructions,
     environment,
     workspaceId: active.id,
     permission: { mode: permissionMode, grants: active.grants, rules: projectRules.rules },
@@ -529,8 +535,8 @@ export default function AppShell({
       : undefined,
   });
   const runWorkspaces = useMemo(
-    () => [defaultWorkspace, ...projects.filter((one) => one.id !== defaultWorkspace.id)],
-    [defaultWorkspace, projects],
+    () => [defaultWorkspace, ...chatProjects, ...projects.filter((one) => one.id !== defaultWorkspace.id)],
+    [defaultWorkspace, chatProjects, projects],
   );
   const background = useBackgroundChats({
     store,
@@ -662,11 +668,19 @@ export default function AppShell({
     [active.id, sayFileProblem, t],
   );
 
+  // A chat for a project is started on its page, so everywhere else a new chat belongs to none.
+  const { select: selectWorkspace } = workspaces;
+  const inChatProject = isChatProject(active);
+  const leaveChatProject = useCallback(() => {
+    if (inChatProject) selectWorkspace(DEFAULT_WORKSPACE_ID);
+  }, [inChatProject, selectWorkspace]);
+
   const handleNewChat = useCallback(() => {
+    leaveChatProject();
     setSelectedChatId(generateId());
     setViewMode("chat");
     focusChatBox();
-  }, []);
+  }, [leaveChatProject]);
 
   // Global hotkeys for palette, shortcuts, sidebar, new session and settings.
   useEffect(() => {
@@ -699,7 +713,9 @@ export default function AppShell({
   const toggleTemporaryChat = () => {
     if (store.getSession(selectedChatId ?? "")?.temporary) return handleNewChat();
     const id = generateId();
-    store.addSession(newTemporaryChat(id, t("temporaryChat"), active.id));
+    // It is kept nowhere, so it belongs to no project in Chat either.
+    leaveChatProject();
+    store.addSession(newTemporaryChat(id, t("temporaryChat"), inChatProject ? DEFAULT_WORKSPACE_ID : active.id));
     setSelectedChatId(id);
   };
   const selectChat = useCallback((id: string) => {
@@ -711,8 +727,8 @@ export default function AppShell({
 
   const clearSide = useCallback(
     (side: AppMode) => {
-      const inSide = (session: ChatSession) =>
-        (workspaceIdOf(session) === defaultWorkspace.id) === (side === "chat");
+      const projectIds = new Set(projects.map((project) => project.id));
+      const inSide = (session: ChatSession) => projectIds.has(workspaceIdOf(session)) === (side === "code");
 
       for (const session of store.sessions) {
         if (!inSide(session)) continue;
@@ -722,7 +738,7 @@ export default function AppShell({
       store.deleteSessionsWhere(inSide);
       setSelectedChatId(null);
     },
-    [runs, store, defaultWorkspace.id],
+    [runs, store, projects],
   );
 
   const enterMode = useCallback((next: AppMode) => {
@@ -762,11 +778,34 @@ export default function AppShell({
       const workspace = workspaces.workspaces.find((one) => one.id === id);
       if (isProject(workspace)) writeLocalStorage(LAST_PROJECT_KEY, id);
       enterMode(modeOf(workspace));
-      setSelectedChatId(null);
+      // A project in Chat opens on its page, which is a chat with nothing sent yet.
+      setSelectedChatId(isChatProject(workspace) ? generateId() : null);
       setViewMode("chat");
     },
     [workspaces, enterMode],
   );
+
+  /** Makes a project and opens its page, or moves the chats into it that it was made for. Returns its id. */
+  const handleNewChatProject = async (name: string, chats?: string[]): Promise<string | null> => {
+    const withOpenChat = Boolean(currentChatId && chats?.includes(currentChatId));
+    const made = await workspaces
+      .addChatProject(name, chats !== undefined && !withOpenChat)
+      .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
+    if (!made.workspace) {
+      store.setStorageWarning(t("projectNotCreated").replace("{reason}", () => backendError(made.error) || t("databaseNoResult")));
+      return null;
+    }
+    const { id } = made.workspace;
+    if (chats) {
+      for (const chat of chats) store.updateSession(chat, (session) => ({ ...session, workspaceId: id }));
+      if (withOpenChat) setSelectedChatId(currentChatId);
+      return id;
+    }
+    setSelectedChatId(generateId());
+    setViewMode("chat");
+    focusChatBox();
+    return id;
+  };
 
   const handleSwitchMode = useCallback(
     (next: AppMode) => {
@@ -848,6 +887,42 @@ export default function AppShell({
     },
     [workspaces, store, runs, t],
   );
+
+  /** Puts a chat into a project in Chat, or back among the others. The open chat takes the screen along. */
+  const moveChat = (chatId: string, projectId: string | null) => {
+    const workspaceId = projectId ?? DEFAULT_WORKSPACE_ID;
+    store.updateSession(chatId, (session) => ({ ...session, workspaceId }));
+    if (chatId !== currentChatId) return;
+    setSelectedChatId(chatId);
+    workspaces.select(workspaceId);
+  };
+
+  /** Deletes a project in Chat. Its chats go back among the others first, so a failure part-way loses none. */
+  const deleteChatProject = async (id: string, withChats: boolean) => {
+    const chats = sessionsIn(store.sessions, id).map((session) => session.id);
+    const place = (workspaceId: string) => chats.forEach((chat) => store.updateSession(chat, (session) => ({ ...session, workspaceId })));
+    place(DEFAULT_WORKSPACE_ID);
+    await store.saved();
+    const { removed, error } = await workspaces
+      .remove(id)
+      .catch((failure: unknown) => ({ removed: false, error: failure instanceof Error ? failure.message : String(failure) }));
+    if (!removed) {
+      place(id);
+      store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
+      return;
+    }
+    onUpdateSettings((current) => ({
+      ...current,
+      routines: current.routines.map((routine) => (routine.workspaceId === id ? { ...routine, workspaceId: DEFAULT_WORKSPACE_ID } : routine)),
+    }));
+    if (!withChats) return;
+    for (const chat of chats) {
+      runs.forget(chat);
+      forgetDraft(chat);
+    }
+    store.deleteSessionsWhere((session) => chats.includes(session.id));
+    if (currentChatId && chats.includes(currentChatId)) setSelectedChatId(null);
+  };
 
   const handleRemoveWorkspace = useCallback((id: string) => setRemovingProjectId(id), []);
 
@@ -984,7 +1059,7 @@ export default function AppShell({
     session: currentSession,
     running: runs.running,
     model: turnModel ?? "",
-    turn: { settings: effectiveSettings, environment, workspaceId: active.id },
+    turn: { settings: { ...effectiveSettings, projectInstructions: projectInstructions(active.id) }, environment, workspaceId: active.id },
     updateSession: store.updateSession,
     t,
   });
@@ -1785,7 +1860,7 @@ export default function AppShell({
       });
     }
 
-    for (const p of projects) {
+    for (const p of mode === "chat" ? [...chatProjects, ...projects] : [...projects, ...chatProjects]) {
       items.push({
         id: `project-${p.id}`,
         label: workspaceLabel(p, t),
@@ -1836,6 +1911,7 @@ export default function AppShell({
     store.sessions,
     openChat,
     projects,
+    chatProjects,
     handleSelectWorkspace,
     paletteModels,
     selectModelHere,
@@ -2010,6 +2086,11 @@ export default function AppShell({
           codeHome={codeHome}
           activeWorkspaceId={active.id}
           projects={projects}
+          chatProjects={chatProjects}
+          onNewChatProject={handleNewChatProject}
+          onMoveChat={moveChat}
+          onDeleteChatProject={(id, withChats) => void deleteChatProject(id, withChats)}
+          onRenameProject={(id, name) => void workspaces.rename(id, name)}
           runningSessionIds={runningHere}
           sessions={sidebarSessions}
           currentChatId={currentChatId}
@@ -2094,6 +2175,7 @@ export default function AppShell({
               });
           }}
           onViewTalk={() => {
+            leaveChatProject();
             setSelectedChatId(generateId());
             setViewMode("talk");
           }}
@@ -2120,6 +2202,19 @@ export default function AppShell({
           projects={projects}
           active={active}
           canvasPath={canvasPath}
+          projectPage={
+            mode === "chat" && inChatProject
+              ? {
+                  project: active,
+                  chats: sortSessions(visibleSessions, "activity"),
+                  onOpenChat: openChat,
+                  onInstructions: (text) => workspaces.setInstructions(active.id, text),
+                  embedModel: settings.embedModel,
+                  libraryOn: settings.libraryEnabled,
+                  onFilesIndexed: refreshLibraryReadiness,
+                }
+              : undefined
+          }
           currentChatId={currentChatId}
           currentSession={currentSession}
           preview={preview}

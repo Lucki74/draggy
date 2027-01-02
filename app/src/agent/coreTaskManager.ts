@@ -13,7 +13,7 @@ import { setLiveTurn } from "./liveTurn";
 import { createReplyReader } from "./replyDelta";
 import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
-import { summarizeFold } from "./taskManager";
+import { settingsForChat, summarizeFold } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
 import { DRAFT_ID, modelHistory } from "./turnHistory";
 import { readFiles, withFiles } from "./queuedFiles";
@@ -160,7 +160,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     host.onTurnStart?.();
     return turnSetup({
       model,
-      settings: temporary ? temporarySettings(applyPersona(context?.settings ?? host.getSettings(), persona)) : applyPersona(context?.settings ?? host.getSettings(), persona),
+      settings: temporary ? temporarySettings(applyPersona(settingsForChat(host, chatId, context), persona)) : applyPersona(settingsForChat(host, chatId, context), persona),
       environment,
       permission,
       workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
@@ -418,7 +418,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       const measurement = await measureTurn(
         {
           model,
-          settings: applyPersona(host.getSettings(), chatPersona(chatId)),
+          settings: applyPersona(settingsForChat(host, chatId, contexts.get(chatId)), chatPersona(chatId)),
           environment: applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)),
           messages,
           compaction: session?.compaction,
