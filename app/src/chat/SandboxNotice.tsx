@@ -15,6 +15,8 @@ function gitOffText(t: (key: string) => string, off: SandboxGitOff): string {
   switch (off.reason) {
     case "unpinned":
       return fill(t("sandboxGitOffUnpinned"), "path", off.path);
+    case "away":
+      return fill(t("sandboxGitOffAway"), "path", off.path);
     case "unreadable":
       return fill(fill(t("sandboxGitOffUnreadable"), "file", off.file), "error", off.error);
   }
@@ -56,7 +58,7 @@ export function SandboxNotice({
   onOpenSettings?: () => void;
 }) {
   const sandbox = useSandbox();
-  const { status, checking, bootFailure } = sandbox;
+  const { status, checking, bootFailure, bootGitAway } = sandbox;
   const failure = sandboxFailureText(sandbox, t);
   const [asking, setAsking] = useState(false);
   const commands = commandSandbox(status, yolo, sandbox);
@@ -71,7 +73,9 @@ export function SandboxNotice({
   if (commands === "vm" && bootFailure !== null) {
     return (
       <div role="status" className="mb-2 px-1 text-[0.8125rem] text-danger">
-        {`${t("sandboxBootFailed")} ${bootFailure}`}
+        {bootGitAway === null
+          ? `${t("sandboxBootFailed")} ${bootFailure}`
+          : fill(t("sandboxBootGitAway"), "path", bootGitAway)}
         {settings}
       </div>
     );

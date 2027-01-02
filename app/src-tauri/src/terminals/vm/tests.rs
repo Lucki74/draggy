@@ -15,6 +15,10 @@ fn each_reason_git_is_off_has_its_own_case() {
         unpinned["gitOff"],
         json!({ "reason": "unpinned", "path": "/p/.git" })
     );
+    assert_eq!(
+        notice_json(notice(GitOff::Away(PathBuf::from("/p/.git"))))["gitOff"],
+        json!({ "reason": "away", "path": "/p/.git" })
+    );
     let unreadable = GitOff::Unreadable {
         file: PathBuf::from("/d/sandbox-git.json"),
         error: "bad".into(),

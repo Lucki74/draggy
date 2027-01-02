@@ -109,6 +109,10 @@ function statusView({ sandbox, language, t }: PartProps): StatusView {
         const place = t(backend === "docker" ? "sandboxBackendDocker" : "sandboxBackendSsh");
         return { icon: "check-circle", tone: "text-ok", label: t("onbPartReady"), text: fill(t("sandboxElsewhere"), { place }) };
       }
+      if (sandbox.bootGitAway !== null) {
+        const text = fill(t("sandboxBootGitAway"), { path: sandbox.bootGitAway });
+        return { icon: "warning-circle", tone: "text-warn", label: t("sandboxStateNotStarted"), text };
+      }
       if (sandbox.bootFailure !== null) return warning("sandboxStateNotStarted", sandbox.bootFailure);
       return { icon: "check-circle", tone: "text-ok", label: t("onbPartReady"), text: t("sandboxReadyHint") };
     }

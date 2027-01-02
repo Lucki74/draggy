@@ -21,6 +21,8 @@ export interface SandboxState {
   wslOffline: boolean;
   /** Why the VM did not boot although setup is done. The next boot that works clears it. */
   bootFailure: string | null;
+  /** The project's file that leads to a git repository on another computer, when that is the reason. */
+  bootGitAway: string | null;
   /** The open chat's project, whose git notice shows. */
   workspaceId: string | null;
   /** What a sandbox did to git, by project. */
@@ -40,6 +42,7 @@ let state: SandboxState = {
   progress: null,
   wslOffline: false,
   bootFailure: null,
+  bootGitAway: null,
   workspaceId: null,
   gitNotices: {},
 };
@@ -234,7 +237,7 @@ export async function removeSandbox(): Promise<string | null> {
     logRendererError("sandbox", "removal failed", error);
     failure = String(error);
   }
-  if (failure === null) publish({ failure: null, failureReason: null, bootFailure: null });
+  if (failure === null) publish({ failure: null, failureReason: null, bootFailure: null, bootGitAway: null });
   await refreshSandbox();
   return failure;
 }
@@ -329,7 +332,9 @@ export function useVmBoot(chat: {
     if (commands !== "vm" || !runsCommands) return;
     lastBoot = async () => {
       const answer = await window.draggy?.sandbox?.prepare(workspaceId, { chatId, chatFolder, vmNetwork: network });
-      if (answer) publish({ bootFailure: answer.success ? null : (answer.error ?? null) });
+      if (!answer) return;
+      const failed = answer.success ? null : answer;
+      publish({ bootFailure: failed?.error ?? null, bootGitAway: failed?.gitAway ?? null });
     };
     void lastBoot().catch(swallowed("sandbox", "the first command boots the VM instead"));
   }, [commands, runsCommands, workspaceId, chatId, chatFolder, network]);

@@ -24,12 +24,13 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "ne
 icu_collator = { version = "2", features = ["compiled_data"] }
 regex = "1"
 
-# A safe call for System32, since this crate forbids unsafe code; windows-sys 0.61 is already in the tree through tokio.
+# Safe calls for System32 and for an open file's path, since this crate forbids unsafe code.
 [target.'cfg(windows)'.dependencies]
+filepath = "0.2"
 known-folders = "1"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.30", features = ["signal", "process", "user"] }
+nix = { version = "0.30", features = ["fs", "process", "signal", "user"] }
 
 # Unpacks the sandbox's root disk on macOS, which ships no zstd.
 [target.'cfg(target_os = "macos")'.dependencies]
