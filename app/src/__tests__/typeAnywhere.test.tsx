@@ -388,8 +388,9 @@ describe("in the app", () => {
 
   it("New chat under an open dialog leaves the focus in the dialog", async () => {
     await openApp();
-    press("/", { ctrlKey: true });
-    const dialog = await screen.findByRole("dialog", { name: t("keyboardShortcuts") });
+    render(<Dialog open title="Question" closeLabel="Close" onClose={() => {}}><button>Yes</button></Dialog>);
+    const dialog = await screen.findByRole("dialog", { name: "Question" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     await act(async () => press("n", { ctrlKey: true }));
     await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(dialog.contains(document.activeElement)).toBe(true);
