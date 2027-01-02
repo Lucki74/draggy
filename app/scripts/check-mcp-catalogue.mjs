@@ -47,7 +47,7 @@ async function get(url) {
 }
 
 async function newest(name, range = "latest") {
-  const manifest = await (await get(`${REGISTRY}${name.replace("/", "%2f")}/${encodeURIComponent(range)}`)).json();
+  const manifest = await (await get(`${REGISTRY}${name.replaceAll("/", "%2f")}/${encodeURIComponent(range)}`)).json();
   return { manifest, files: filesIn(Buffer.from(await (await get(manifest.dist.tarball)).arrayBuffer())) };
 }
 
