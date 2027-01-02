@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskChip } from "../chat/TaskChip";
 import { applyTaskEvent, failedOf, forgetChatTasks, latestForeground, markForeground, resetTaskStore, runningOf, taskSnapshot, unmarkForeground, watchTasks } from "../tasks/taskStore";
-import { currentTerminalView, resetTerminalBus } from "../terminal/terminalBus";
+import { agentBlocks, currentTerminalView, resetTerminalBus, startAgentBlock } from "../terminal/terminalBus";
 import type { BackgroundTask, TaskEvent } from "../types";
 
 const task = (patch: Partial<BackgroundTask> = {}): BackgroundTask => ({
@@ -97,6 +97,14 @@ describe("task store", () => {
     forgetChatTasks("chat");
     applyTaskEvent({ type: "ended", chatId: "chat", task: task({ status: "exited", endedAt: 5_000 }), wake: false });
     expect(taskSnapshot().tasks).toHaveLength(0);
+  });
+
+  it("drops a deleted chat's commands from the terminal and keeps the others", () => {
+    startAgentBlock({ id: "a", command: "npm test", chatId: "chat" });
+    startAgentBlock({ id: "b", command: "ls", chatId: "other" });
+    forgetChatTasks("chat");
+    expect(agentBlocks().map((block) => block.command)).toEqual(["ls"]);
+    resetTerminalBus();
   });
 
   it("keeps only the end of a long output", () => {
