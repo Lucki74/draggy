@@ -15,7 +15,7 @@ import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
 import { summarizeFold } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
-import { modelHistory } from "./turnHistory";
+import { DRAFT_ID, modelHistory } from "./turnHistory";
 import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues } from "./turnQueue";
 import type { ResearchPlan } from "../research/run";
@@ -414,7 +414,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       const session = host.getSession(chatId);
       if (!model || running.includes(chatId)) return null;
       const messages: Message[] = modelHistory(session?.messages ?? []);
-      if (draft.trim() || attachments.length > 0) messages.push({ id: "draft", role: "user", content: draft, attachments });
+      if (draft.trim() || attachments.length > 0) messages.push({ id: DRAFT_ID, role: "user", content: draft, attachments });
       const measurement = await measureTurn(
         {
           model,

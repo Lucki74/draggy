@@ -74,6 +74,7 @@ import {
 
 import { WORK_RECAP_HEADING, buildResumeMessage, describeCompletedWork, joinContinuation, stripWorkRecap } from "./resume";
 import { detectRepetition } from "./repetition";
+import { DRAFT_ID } from "./turnHistory";
 import { callLane, runCalls } from "./parallelCalls";
 import { announcesAction } from "./announcement";
 import { ggufModelName } from "../ai/engineAdapter";
@@ -840,18 +841,15 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     const key = messageAt.get(i)?.id || String(i);
     const isLast = i === lastUserIndex;
 
-    let tail = preservePastNotes ? userTailNotes.get(key) : undefined;
+    // A draft is only measured, and the next one may say something else, so its note is not kept.
+    const keepsNote = preservePastNotes && key !== DRAFT_ID;
+
+    let tail = keepsNote ? userTailNotes.get(key) : undefined;
     if (!tail && isLast) {
-      if (preservePastNotes && userTailNotes.has("draft")) {
-        tail = userTailNotes.get("draft");
-        userTailNotes.delete("draft");
-        userTailNotes.set(key, tail!);
-      } else {
-        const skillPart = invoked && invokedSkill ? `\n\n${renderInvokedSkills(invokedSkills, invoked.request)}` : "";
-        const modeNote = modeNoteFor(request);
-        tail = `${skillPart}${modeNote ? `\n\n${modeNote}` : ""}\n\n${currentTimeNote()}`;
-        if (preservePastNotes) userTailNotes.set(key, tail);
-      }
+      const skillPart = invoked && invokedSkill ? `\n\n${renderInvokedSkills(invokedSkills, invoked.request)}` : "";
+      const modeNote = modeNoteFor(request);
+      tail = `${skillPart}${modeNote ? `\n\n${modeNote}` : ""}\n\n${currentTimeNote()}`;
+      if (keepsNote) userTailNotes.set(key, tail);
     }
     if (tail) {
       wire[i] = { ...wire[i], content: `${wire[i].content}${tail}` };

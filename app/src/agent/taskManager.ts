@@ -49,7 +49,7 @@ import type {
   TurnMetrics,
 } from "../types";
 import type { GenerationMetrics } from "../llama";
-import { classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
+import { DRAFT_ID, classifyTurnError, editAt, modelHistory, promoteShown, retryAt, switchAt } from "./turnHistory";
 import { rewindCut } from "../chat/rewind";
 import { withChildCosts } from "../stats/pricing";
 import { readFiles, withFiles } from "./queuedFiles";
@@ -1679,7 +1679,7 @@ export function createTaskManager(initialHost: TaskHost): TaskManager {
 
     const messages: Message[] = modelHistory(session?.messages ?? []);
     if (draft.trim() || attachments.length > 0) {
-      messages.push({ id: "draft", role: "user", content: draft, attachments });
+      messages.push({ id: DRAFT_ID, role: "user", content: draft, attachments });
     }
 
     const measurement = await measureTurn(
