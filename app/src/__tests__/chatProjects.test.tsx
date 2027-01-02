@@ -153,7 +153,8 @@ describe("a project in Chat", () => {
     await send("A secret");
     await waitFor(() => expect(runAgentTurn).toHaveBeenCalled());
     expect(vi.mocked(runAgentTurn).mock.calls[0][0].workspaceId).toBe("default");
-    expect(calls).toEqual([]);
+    // The chats that were open are saved a moment later with the model they used, so only a new one counts.
+    expect(calls.filter((call) => !stored.some((one) => call.startsWith(`${one.id} `)))).toEqual([]);
   });
 
   it("isn't where New chat starts one", async () => {
