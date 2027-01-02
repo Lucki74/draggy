@@ -24,7 +24,7 @@ import { useTypingBeside } from "./chat/useTypingBeside";
 import type { OpenSettings } from "./settings/pages";
 import type { ContextMeasurement } from "./agent/agentLoop";
 import type { CompactOutcome } from "./agent/taskManager";
-import { escapeIsFree } from "./ui/overlays";
+import { useEscapeStops } from "./chat/useEscapeStops";
 import type {
   AppSettings,
   ApprovalAnswer,
@@ -270,15 +270,7 @@ export default function ChatScreen({
     }
   };
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      // An open menu, image or settings page takes Escape first, even when its listener runs after this one.
-      if (event.key === "Escape" && chat.isGenerating && escapeIsFree(event)) onStopGeneration();
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [chat.isGenerating, onStopGeneration]);
+  useEscapeStops(chat.isGenerating, onStopGeneration);
 
   const copyToClipboard = useCallback(async (text: string, idx: number, isReply = false) => {
     if (!(await (isReply ? copyReply(text) : copyText(text)))) return;
