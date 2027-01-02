@@ -52,6 +52,19 @@ export function isUnencrypted(baseUrl: string): boolean {
   }
 }
 
+const OWN_RANGES = /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\./;
+const OWN_NAMES = /^(\[(::1\]|f[cd]|fe[89ab]).*|[^.[]+|.+\.(local|lan|internal|home\.arpa|ts\.net))$/;
+
+/** Whether an address is on this computer or in a network of the person's own, where a request costs no money. */
+export function isOwnNetwork(baseUrl: string): boolean {
+  try {
+    const { hostname } = new URL(baseUrl);
+    return /^[\d.]+$/.test(hostname) ? OWN_RANGES.test(hostname) : OWN_NAMES.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** The fullest plan-wide window, for the note beside the plan in the list. */
 export function usageNote(status: AccountStatus | null): string | null {
   const used = (status?.signedIn ? (status.limits ?? []) : [])

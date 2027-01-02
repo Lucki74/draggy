@@ -2,12 +2,12 @@ import { chatEndpoint, isAux, isRemote, providerOf, remoteModelInfo } from "../a
 import { ggufModelName } from "../ai/engineAdapter";
 import { NAME_MIN_SPEED, NAME_START, NAME_TOKENS, nameMessages, nameQuestion, readName, type FirstExchange } from "../chat/chatName";
 import { loggedFetch, swallowed } from "../logger";
-import { NAMEABLE } from "../providers/providerFacts";
+import { NAMEABLE, isOwnNetwork } from "../providers/providerFacts";
 import { budgetVerdict } from "../stats/budgetGuard";
 import { turnPricer } from "../stats/pricing";
 import { readTokenUsage, type TokenUsage } from "../stats/tokenUsage";
 import { safeJsonParse } from "../utils";
-import { askAtChatEnd, type TurnInput } from "./agentLoop";
+import { askAtChatEnd, askAtServerChatEnd, type TurnInput } from "./agentLoop";
 
 interface Asked {
   text: string;
@@ -17,13 +17,23 @@ interface Asked {
   passUsage?: TokenUsage[];
 }
 
-/** Whether a model runs at a company that answers many at once. A server of the person's own may hold one prompt, as
- * the built-in engine does, and nothing here can tell. */
-async function answersManyAtOnce(model: string): Promise<boolean> {
+/** Where a model runs. A company answers many at once. A server of the person's own may hold one prompt, as the built-in
+ * engine does. Null for an address on the internet that says neither: a whole chat sent there again may cost money. */
+async function placeOf(model: string): Promise<"company" | "own" | null> {
   const instances = (await window.draggy?.providers?.list?.().catch(swallowed("chat", "the chat keeps its first name", []))) ?? [];
   const instance = instances.find((one) => one.id === providerOf(model));
-  return instance !== undefined && instance.kind !== "local" && !NAMEABLE.has(instance.type);
+  if (!instance) return null;
+  if (instance.kind === "local") return "own";
+  if (NAMEABLE.has(instance.type)) return isOwnNetwork(instance.baseUrl) ? "own" : null;
+  return "company";
 }
+
+/** The name without the label and the marks a model likes to put around one. */
+const unwrapped = (text: string) =>
+  text
+    .trim()
+    .replace(/^topic\s*[:：]\s*/iu, "")
+    .replace(/^(["“«„*]+)([^"“”«»„*]+)["”»“*]+\.?$/u, "$2");
 
 /** A small request with a prompt of its own, to the provider that answered the chat. A model that would think first is
  * not asked: the thoughts use up the limit and are paid for, and no name comes. */
@@ -61,17 +71,30 @@ async function askProvider(model: string, exchange: FirstExchange, signal: Abort
 }
 
 /** Asks once for the name of a chat after its first answer. Null keeps the name it has: too slow, too busy, over budget,
- * refused or no good. It writes to Usage as spending, never as a reply. */
-export async function askForChatName(input: TurnInput, chatId: string, exchange: FirstExchange, signal: AbortSignal): Promise<string | null> {
+ * refused or no good. It writes to Usage as spending, never as a reply. `isLatest` says that no other chat was answered
+ * since: an engine or a server of the person's own then still holds this one's prompt, and is not asked otherwise. */
+export async function askForChatName(
+  input: TurnInput,
+  chatId: string,
+  exchange: FirstExchange,
+  signal: AbortSignal,
+  isLatest = true,
+): Promise<string | null> {
   const { model } = input;
   if (isAux(model)) return null;
   let asked: Asked | null;
   if (!isRemote(model)) {
-    if (exchange.speed < NAME_MIN_SPEED) return null;
+    if (!isLatest || exchange.speed < NAME_MIN_SPEED) return null;
     asked = await askAtChatEnd(input, nameQuestion(exchange.question), NAME_START, NAME_TOKENS, signal);
   } else {
-    if (!(await answersManyAtOnce(model)) || (await budgetVerdict(model, input.settings.budgets)) || signal.aborted) return null;
-    asked = await askProvider(model, exchange, signal);
+    const place = await placeOf(model);
+    if (!place || (await budgetVerdict(model, input.settings.budgets)) || signal.aborted) return null;
+    if (place === "company") asked = await askProvider(model, exchange, signal);
+    else {
+      if (!isLatest || exchange.speed < NAME_MIN_SPEED) return null;
+      asked = await askAtServerChatEnd(input, nameQuestion(exchange.question), NAME_TOKENS, signal);
+      if (asked) asked.text = unwrapped(asked.text);
+    }
   }
   if (!asked) return null;
 
