@@ -1319,13 +1319,17 @@ export default function AppShell({
     if (currentDockLayout.active === "start") focusStartPage();
   }, [dockOpen, hideDock, dockHidden, openPanes, active.rootPath, currentDockLayout, openStartPage, updateSettings]);
 
-  // Mod+J shows and hides the right sidebar, keeping its tabs. dockUsable already
-  // leaves out Settings, Talk and CodeHome, where there is no dock to show.
+  // Mod+J shows and hides the right sidebar, keeping its tabs. The key is taken even where there is none to show,
+  // since a web view has a use of its own for it, such as its downloads.
   useEffect(() => {
-    const handleDockKey = (e: KeyboardEvent) => {
-      if (!modHeld(e) || e.altKey || e.shiftKey || e.repeat || letterKey(e) !== "j" || !dockUsable || topModal()) return;
-      e.preventDefault();
+    const handleDockKey = (event: KeyboardEvent) => {
+      if (!modHeld(event) || event.altKey || event.shiftKey || letterKey(event) !== "j") return;
+      event.preventDefault();
+      if (event.repeat || !dockUsable || topModal()) return;
+      const wasInside = document.activeElement?.closest("[data-region=dock]");
       toggleDock();
+      // The focused control goes with the sidebar, and the keys would be left with nothing.
+      if (wasInside) focusChatBox();
     };
     window.addEventListener("keydown", handleDockKey);
     return () => window.removeEventListener("keydown", handleDockKey);
