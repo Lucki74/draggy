@@ -39,6 +39,21 @@ describe("the files of an unsent message", () => {
     await waitFor(() => expect(again.result.current.files).toEqual([file("a.png"), file("b.png")]));
   });
 
+  it("are waited for while they are being written", async () => {
+    const key = `draft_${newChat()}`;
+    updateDraft(key, () => ({ files: [file("first.png")] }));
+    await keepDraftFiles();
+    const save = chats().saveDraftFiles;
+    let written = () => {};
+    const disk = new Promise<void>((resolve) => (written = resolve));
+    vi.spyOn(chats(), "saveDraftFiles").mockImplementation(async (...args) => (await disk, save(...args)));
+    updateDraft(key, () => ({ files: [file("big.png")] }));
+    const kept = keepDraftFiles();
+    setTimeout(written, 20);
+    expect(await kept).toBe(true);
+    expect(names(fake.draftFiles.get(key))).toEqual(["big.png"]);
+  });
+
   it("do not replace the stored ones when one is attached before those are read", async () => {
     const chat = newChat();
     fake.draftFiles.set(`draft_${chat}`, [stored("before.png")]);

@@ -126,9 +126,9 @@ const syncing = new Map<string, Promise<void>>();
 
 /** Brings back the files a draft had before a restart, then stores the ones it has now. */
 function syncFiles(key: string): Promise<void> {
-  if (memoryOnly(key) || !window.draggy?.chats || (fetched.has(key) && !unsaved.has(key))) return Promise.resolve();
   let work = syncing.get(key);
   if (!work) {
+    if (memoryOnly(key) || !window.draggy?.chats || (fetched.has(key) && !unsaved.has(key))) return Promise.resolve();
     work = (async () => {
       try {
         if (!fetched.has(key)) await fetchFiles(key);
