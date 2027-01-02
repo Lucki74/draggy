@@ -47,8 +47,8 @@ export default defineConfig({
     alias: [
       // A phone opens links itself, where the app asks the system browser.
       { find: /^.*\/platform\/externalLinks$/, replacement: path.join(source, "remote/ui/links.ts") },
-      // Speech runs on the PC and its voice worker cannot live inside one module.
-      { find: /^.*\/SpeechActions$/, replacement: path.join(source, "remote/ui/noSpeech.ts") },
+      // Speech runs on the PC and its workers cannot live inside one module.
+      { find: /^.*\/(?:SpeechActions|speech)$/, replacement: path.join(source, "remote/ui/noSpeech.ts") },
     ],
   },
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
