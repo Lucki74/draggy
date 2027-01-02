@@ -80,7 +80,8 @@ export interface SystemSpecs {
   arch?: string;
 }
 
-/** `content` of a `video/*` attachment is `draggy-video:` followed by a `VideoRef` as JSON; the bytes stay in storage. */
+/** `content` of a `video/*` or `audio/*` attachment is `draggy-video:` followed by a `VideoRef` or `SoundRef` as JSON;
+ * the bytes stay in storage. */
 export interface Attachment {
   name: string;
   type: string;
@@ -104,6 +105,16 @@ export interface VideoRef {
   hash: string;
   name: string;
   meta: VideoMeta | null;
+}
+
+export interface SoundRef {
+  kind: "sound";
+  hash: string;
+  name: string;
+  /** Null where the file does not say. */
+  duration_s: number | null;
+  /** What speech recognition heard. Absent while nobody wrote it down, empty when there were no words. */
+  words?: string;
 }
 
 export type VideoSegmentKind = "static" | "motion";
@@ -2812,6 +2823,8 @@ declare global {
         ) => Promise<VideoReply<{ hash: string; name: string; size: number; meta: VideoMeta }>>;
         /** Names the videos that only unsent messages hold, so deleting a chat does not remove them. */
         keep: (hashes: string[]) => Promise<VideoReply<object>>;
+        /** Keeps a sound where the videos are. Nothing looks into it, so only one that played goes in. */
+        importSound: (name: string, bytes: Uint8Array) => Promise<VideoReply<{ hash: string; name: string; size: number }>>;
         index: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         indexStatus: (hash: string) => Promise<VideoReply<{ state: VideoIndexState }>>;
         getIndex: (hash: string) => Promise<VideoReply<{ index: VideoIndex | null }>>;

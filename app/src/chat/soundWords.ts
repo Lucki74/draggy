@@ -1,0 +1,93 @@
+import { useSyncExternalStore } from "react";
+import { logRendererError } from "../logger";
+import { speechDownloadBytes, transcribeRecording, type HeardRecording } from "../speech";
+import type { Attachment } from "../types";
+import { soundRefOf } from "./soundRef";
+
+/** The attached recordings whose words are still missing. A finished one is gone from here and has its words in the attachment. */
+
+export type SoundWords =
+  | { status: "loading" | "writing"; percent: number }
+  /** Speech recognition is not on this computer. It weighs `bytes`, and only a click downloads it. */
+  | { status: "ask"; bytes: number }
+  | { status: "failed" };
+
+interface Job {
+  recording: Blob;
+  onHeard: (heard: HeardRecording) => void;
+  stop: AbortController;
+  state: SoundWords;
+}
+
+const jobs = new Map<string, Job>();
+const listeners = new Set<() => void>();
+
+function show(hash: string, job: Job, state: SoundWords) {
+  // One that was removed, or finished, has nothing left to show.
+  if (jobs.get(hash) !== job) return;
+  job.state = state;
+  tell();
+}
+
+function tell() {
+  for (const listener of listeners) listener();
+}
+
+async function write(hash: string, job: Job, mayDownload: boolean): Promise<void> {
+  show(hash, job, { status: "loading", percent: 0 });
+  try {
+    const bytes = mayDownload ? 0 : await speechDownloadBytes();
+    if (bytes > 0) return show(hash, job, { status: "ask", bytes });
+    const heard = await transcribeRecording(job.recording, ({ stage, percent }) => show(hash, job, { status: stage, percent }), job.stop.signal);
+    if (jobs.get(hash) !== job) return;
+    jobs.delete(hash);
+    job.onHeard(heard);
+    tell();
+  } catch (error) {
+    if (job.stop.signal.aborted) return;
+    logRendererError("chat", "the words of a recording could not be written down", error);
+    show(hash, job, { status: "failed" });
+  }
+}
+
+/** Follows a recording that was just attached. Its words come by themselves unless something has to be downloaded first. */
+export function followSound(hash: string, recording: Blob, onHeard: (heard: HeardRecording) => void): void {
+  const running = jobs.get(hash);
+  if (running) {
+    // The same recording in another chat needs its words only once.
+    const { onHeard: tellFirst } = running;
+    running.onHeard = (heard) => [tellFirst, onHeard].forEach((tellOne) => tellOne(heard));
+    return;
+  }
+  const job: Job = { recording, onHeard, stop: new AbortController(), state: { status: "loading", percent: 0 } };
+  jobs.set(hash, job);
+  void write(hash, job, false);
+}
+
+/** What the button under a recording does: download speech recognition, or try once more. */
+export function writeWords(hash: string): void {
+  const job = jobs.get(hash);
+  if (job) void write(hash, job, true);
+}
+
+export function stopWords(hash: string | undefined): void {
+  if (!hash) return;
+  jobs.get(hash)?.stop.abort();
+  jobs.delete(hash);
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+export const useSoundWords = (hash: string): SoundWords | undefined => useSyncExternalStore(subscribe, () => jobs.get(hash)?.state);
+
+/** Whether the words of one of these files are being written down right now, so sending waits for them. */
+export const useWritingWords = (files: Attachment[]): boolean =>
+  useSyncExternalStore(subscribe, () =>
+    files.some((file) => {
+      const status = jobs.get(soundRefOf(file)?.hash ?? "")?.state.status;
+      return status === "loading" || status === "writing";
+    }),
+  );

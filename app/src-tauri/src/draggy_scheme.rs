@@ -2,6 +2,7 @@
 //! `protocol.handle("draggy")` (main.cjs serveCachedModelFile, imageIpc.cjs, favicon.cjs, modelCache.cjs).
 
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -550,7 +551,30 @@ fn byte_range(header: Option<&str>, size: u64) -> Option<(u64, u64)> {
     (start <= end && start < size).then(|| (start, end.min(start + VIDEO_CHUNK - 1)))
 }
 
-/// A stored video, served in ranges so the player can seek. Only a hash the store knows is ever opened.
+/// What a stored file is by its first bytes. A sound served as a video does not play everywhere.
+fn stored_type(head: &[u8]) -> &'static str {
+    let at = |from: usize, mark: &[u8]| head.get(from..).is_some_and(|rest| rest.starts_with(mark));
+    if at(0, b"OggS") {
+        return "audio/ogg";
+    }
+    if at(0, b"fLaC") {
+        return "audio/flac";
+    }
+    if at(0, b"RIFF") && at(8, b"WAVE") {
+        return "audio/wav";
+    }
+    if at(4, b"ftypM4A") {
+        return "audio/mp4";
+    }
+    match head {
+        [b'I', b'D', b'3', ..] => "audio/mpeg",
+        [0xff, second, ..] if second & 0xf6 == 0xf0 => "audio/aac",
+        [0xff, second, ..] if second & 0xe0 == 0xe0 => "audio/mpeg",
+        _ => "video/mp4",
+    }
+}
+
+/// A stored video or sound, served in ranges so the player can seek. Only a hash the store knows is ever opened.
 async fn video(app: &AppHandle, hash: &str, range: Option<String>) -> Response<Vec<u8>> {
     let Some(storage) = app.state::<AppState>().storage.handle() else {
         return text(404, "Not found");
@@ -558,7 +582,10 @@ async fn video(app: &AppHandle, hash: &str, range: Option<String>) -> Response<V
     let key = hash.to_owned();
     answer_with(move || {
         let path = storage.video_path(&key).ok().flatten()?;
-        piece(&path, "video/mp4", range.as_deref())
+        let mut head = Vec::new();
+        let file = fs::File::open(&path).ok()?;
+        file.take(12).read_to_end(&mut head).ok()?;
+        piece(&path, stored_type(&head), range.as_deref())
     })
     .await
 }
@@ -600,7 +627,7 @@ async fn answer_with(
 
 /// The part of a file a player asked for.
 fn piece(path: &Path, mime: &str, range: Option<&str>) -> Option<Response<Vec<u8>>> {
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::{Seek, SeekFrom};
     let mut file = fs::File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
     let Some((start, end)) = byte_range(range, size) else {
@@ -801,6 +828,24 @@ mod tests {
             byte_range(Some("bytes=0-"), big),
             Some((0, VIDEO_CHUNK - 1))
         );
+    }
+
+    #[test]
+    fn a_stored_sound_is_served_as_the_sound_it_is() {
+        for (head, mime) in [
+            (&b"OggS\0\x02\0\0"[..], "audio/ogg"),
+            (b"fLaC\0\0\0\x22", "audio/flac"),
+            (b"RIFF\x24\x08\0\0WAVE", "audio/wav"),
+            (b"RIFF\x24\x08\0\0AVI ", "video/mp4"),
+            (b"\0\0\0\x1cftypM4A ", "audio/mp4"),
+            (b"\0\0\0\x1cftypisom", "video/mp4"),
+            (b"ID3\x04\0", "audio/mpeg"),
+            (b"\xff\xfb\x90\x64", "audio/mpeg"),
+            (b"\xff\xf1\x50\x80", "audio/aac"),
+            (b"", "video/mp4"),
+        ] {
+            assert_eq!(stored_type(head), mime, "{head:?}");
+        }
     }
 
     #[test]

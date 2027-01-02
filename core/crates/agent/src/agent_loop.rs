@@ -53,6 +53,7 @@ use crate::skills::{
     InstalledSkill, LoadedSkill, Side, SkillReader, loaded_skill_ids, render_invoked_skill,
     render_loaded_skills, render_skill, skill_invocation, skills_for,
 };
+use crate::sound_text::{is_sound, sound_text};
 use crate::stopped_reply::stopped_reply_note;
 use crate::subagent::{
     ChildRunResult, ChildRunSpec, MAX_SUBAGENT_LOOPS, ParentSpend, RUN_SUBAGENT, SubagentConfig,
@@ -611,6 +612,9 @@ pub fn to_wire_message_with_videos(
                     attachment.name
                 )),
             }
+        } else if is_sound(attachment) {
+            content.push_str("\n\n");
+            content.push_str(&sound_text(attachment));
         } else if !is_binary(&attachment.content) {
             content.push_str(&format!(
                 "\n\n--- ATTACHED FILE: {} ---\n{}\n--- END ATTACHED FILE ---",

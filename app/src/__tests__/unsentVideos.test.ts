@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
 import { forgetDraft, updateDraft } from "../chat/composerDrafts";
 import { useUnsentVideos } from "../chat/unsentVideos";
+import { soundAttachment } from "../chat/soundRef";
 import { formatVideoRef } from "../chat/videoRef";
 import type { Attachment, QueuedMessage } from "../types";
 
@@ -54,5 +55,10 @@ describe("videos in unsent messages", () => {
     updateDraft("draft_d", () => ({ files: [video("b")] }));
     vi.advanceTimersByTime(HOUR);
     expect(keep.mock.calls).toEqual([[[hashOf("b")]]]);
+  });
+
+  it("names a recording as well", () => {
+    renderHook(() => useUnsentVideos(queueOf(soundAttachment("audio/mpeg", { kind: "sound", hash: hashOf("c"), name: "memo.mp3", duration_s: 5 }))));
+    expect(keep.mock.calls).toEqual([[[hashOf("c")]]]);
   });
 });

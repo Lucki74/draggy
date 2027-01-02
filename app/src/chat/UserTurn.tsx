@@ -11,6 +11,8 @@ import { VideoTurnCard } from "./VideoAttachment";
 import { PastedCard } from "./PastedCard";
 import { isPasted } from "./pastedText";
 import { videoRefOf } from "./videoRef";
+import { SoundTurnCard } from "./SoundAttachment";
+import { soundRefOf } from "./soundRef";
 import { VersionSwitch } from "./VersionSwitch";
 import type { Message } from "../types";
 
@@ -113,10 +115,12 @@ export function UserTurn({
     // Full width only while editing, so the edit box's min width resolves but hover still reveals the actions only over the turn.
     <div className={`group/turn flex flex-col items-end gap-1.5 max-w-full ${isEditing ? "w-full" : ""}`}>
       {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-2 justify-end">
+        <div className="flex flex-wrap items-start gap-2 justify-end">
           {attachments.map((file, fIdx) => {
             const video = videoRefOf(file);
             if (video) return <VideoTurnCard key={fIdx} video={video} t={t} />;
+            const sound = soundRefOf(file);
+            if (sound) return <SoundTurnCard key={fIdx} sound={sound} t={t} />;
             if (isPasted(file)) return <PastedCard key={fIdx} file={file} t={t} />;
             const picture = attachmentItem(file);
             if (picture) return <AttachedPicture key={fIdx} item={picture} className="h-40 w-40" />;

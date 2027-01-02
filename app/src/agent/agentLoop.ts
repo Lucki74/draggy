@@ -1,6 +1,7 @@
 import { imageIndex, trackImages } from "../images/imageTracker";
 import { loadSegmentCounts, trackVideos, videoHandleLine, VIDEO_GUIDANCE, type TrackedVideo } from "../tools/video";
 import { videoRefOf } from "../chat/videoRef";
+import { isSound, soundText } from "../chat/soundRef";
 
 /** How the answer shows a picture; the chat draws the token as the picture itself. */
 const IMAGE_PLACEMENT =
@@ -289,6 +290,8 @@ export function toWireMessage(
       const ref = videoRefOf(attachment);
       const video = ref && videos.find((known) => known.hash === ref.hash);
       content += video ? `\n\n${videoHandleLine(video, allowImages, videoTools)}` : `\n\n[Attached video: ${attachment.name}. It could not be read.]`;
+    } else if (isSound(attachment)) {
+      content += `\n\n${soundText(attachment)}`;
     } else if (!isBinary(attachment.content)) {
       content += `\n\n--- ATTACHED FILE: ${attachment.name} ---\n${attachment.content}\n--- END ATTACHED FILE ---`;
     } else {

@@ -8,6 +8,7 @@ use crate::agent_loop::{is_binary, is_remote};
 use crate::context_fit::shrink_text;
 use crate::js::{trim_js, utf16_len, utf16_suffix};
 use crate::parsing::strip_thought;
+use crate::sound_text::{is_sound, sound_words};
 use crate::task_manager::{Attachment, Message};
 
 /// Characters a token is worth before anything was counted. Code, JSON and non-English text run well under four,
@@ -251,13 +252,18 @@ pub fn plan_compaction(
     })
 }
 
-/// Whether an attachment's content is words the summariser can read, not a picture, a video or bytes.
-fn is_text_file(file: &Attachment) -> bool {
+/// The words of an attachment the summariser can read: a file's text or what was said in a sound. A picture, a video and bytes have none.
+fn words_of(file: &Attachment) -> Option<String> {
+    if is_sound(file) {
+        return sound_words(file);
+    }
     let media = file.kind.starts_with("image/") || file.kind.starts_with("video/");
-    !media
-        && !trim_js(&file.content).is_empty()
+    let text = trim_js(&file.content);
+    let readable = !media
+        && !text.is_empty()
         && !file.content.starts_with("data:")
-        && !is_binary(&file.content)
+        && !is_binary(&file.content);
+    readable.then(|| text.to_string())
 }
 
 /// One message for the summariser, at most about `room_chars` long. Files and tool output come as excerpts, since the
@@ -270,7 +276,10 @@ fn render_message(message: &Message, room_chars: Option<usize>) -> String {
     };
     let body = shrink_text(trim_js(&message.content), TRANSCRIPT_MESSAGE_LIMIT);
     let files: Vec<&Attachment> = message.attachments.iter().flatten().collect();
-    let texts: Vec<&&Attachment> = files.iter().filter(|file| is_text_file(file)).collect();
+    let texts: Vec<(&str, String)> = files
+        .iter()
+        .filter_map(|file| Some((file.name.as_str(), words_of(file)?)))
+        .collect();
     let results: Vec<&str> = message
         .tool_results
         .iter()
@@ -287,9 +296,9 @@ fn render_message(message: &Message, room_chars: Option<usize>) -> String {
         let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
         parts.push(format!("[attached: {}]", names.join(", ")));
     }
-    for file in &texts {
-        let excerpt = shrink_text(trim_js(&file.content), TRANSCRIPT_FILES_LIMIT / texts.len());
-        parts.push(format!("[from {}]\n{excerpt}", file.name));
+    for (name, text) in &texts {
+        let excerpt = shrink_text(text, TRANSCRIPT_FILES_LIMIT / texts.len());
+        parts.push(format!("[from {name}]\n{excerpt}"));
     }
     for result in &results {
         let excerpt = shrink_text(result, TRANSCRIPT_RESULTS_LIMIT / results.len());

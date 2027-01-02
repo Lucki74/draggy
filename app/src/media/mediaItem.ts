@@ -1,9 +1,10 @@
 import { draggyUrl } from "../appUrl";
 import { looksLikeImage } from "../chat/attachments";
+import { soundRefOf } from "../chat/soundRef";
 import { videoRefOf } from "../chat/videoRef";
 import type { ImageRecipe } from "../chat/ImageBatchDialog";
 import type { TrackedImage } from "../images/imageTracker";
-import type { Attachment, ImageStepInfo, Message, VideoRef } from "../types";
+import type { Attachment, ImageStepInfo, Message, SoundRef, VideoRef } from "../types";
 import type { Size } from "../ui/imageView";
 
 /** One picture, video or sound, whoever sent or made it, and where its bytes are. */
@@ -113,10 +114,14 @@ export const videoItem = (video: VideoRef): MediaItem => ({
   size: video.meta ? { width: video.meta.width, height: video.meta.height } : undefined,
 });
 
-/** The picture or video in an attachment, or null for any other file and for a picture whose bytes are gone. */
+export const soundItem = (sound: SoundRef): MediaItem => ({ kind: "audio", name: sound.name, source: { from: "stored", hash: sound.hash } });
+
+/** The picture, video or sound in an attachment, or null for any other file and for a picture whose bytes are gone. */
 export function attachmentItem(file: Attachment): MediaItem | null {
   const video = videoRefOf(file);
   if (video) return videoItem(video);
+  const sound = soundRefOf(file);
+  if (sound) return soundItem(sound);
   const { name, type, content } = file;
   if (!content) return null;
   const isPicture = type.startsWith("image/") || (content.startsWith("data:image") && looksLikeImage({ name, type, size: 0 }));

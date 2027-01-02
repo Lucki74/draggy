@@ -13,6 +13,8 @@ export const VIDEO_EXTENSIONS = [
   "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp", "ts", "mts", "m2ts", "ogv",
 ];
 
+export const SOUND_EXTENSIONS = ["m4a", "mp3", "wav", "ogg", "oga", "opus", "flac", "aac"];
+
 export const DOCUMENT_EXTENSIONS = ["docx", "pptx", "xlsx", "pdf"];
 
 export const TEXT_EXTENSIONS = [
@@ -28,7 +30,7 @@ export const TEXT_EXTENSIONS = [
 
 /** The extensions the web picker offers, images aside. Any other text file is taken too, by its contents. */
 export const ACCEPTED_EXTENSIONS = [
-  ...new Set([...VIDEO_EXTENSIONS, ...DOCUMENT_EXTENSIONS, ...TEXT_EXTENSIONS]),
+  ...new Set([...VIDEO_EXTENSIONS, ...SOUND_EXTENSIONS, ...DOCUMENT_EXTENSIONS, ...TEXT_EXTENSIONS]),
 ];
 
 /** Formats Draggy can't read, and the one nearly every program that writes them can save instead. */
@@ -47,7 +49,11 @@ export const MAX_PASTED_VIDEO_BYTES = 45 * 1024 * 1024;
 /** Videos are copied into storage by path and never read into memory, so the cap is the indexer's. */
 export const MAX_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
 
-export type AttachmentKind = "image" | "video" | "document" | "text";
+/** Most of an hour of speech from a phone. The bytes cross to the backend, and speech recognition holds the whole recording. */
+export const MAX_SOUND_BYTES = 25 * 1024 * 1024;
+export const MAX_SOUND_SECONDS = 60 * 60;
+
+export type AttachmentKind = "image" | "video" | "sound" | "document" | "text";
 
 export type AttachmentPlan =
   | { kind: AttachmentKind; extension: string }
@@ -80,6 +86,10 @@ export function looksLikeVideo(file: FileFacts): boolean {
   return type.startsWith("video/") || VIDEO_EXTENSIONS.includes(extension);
 }
 
+export function looksLikeSound(file: FileFacts): boolean {
+  return String(file.type || "").startsWith("audio/") || SOUND_EXTENSIONS.includes(extensionOf(file.name));
+}
+
 /** What happens to this file, before anything is read. Reasons are translation keys: a plan
  * carrying English is a bug only somebody else would see. */
 export function planAttachment(
@@ -102,6 +112,11 @@ export function planAttachment(
   if (looksLikeVideo(file)) {
     if (file.size > MAX_VIDEO_BYTES) return { kind: "reject", reason: "fileTooLarge" };
     return { kind: "video", extension };
+  }
+
+  if (looksLikeSound(file)) {
+    if (file.size > MAX_SOUND_BYTES) return { kind: "reject", reason: "fileTooLarge" };
+    return { kind: "sound", extension };
   }
 
   if (DOCUMENT_EXTENSIONS.includes(extension)) {
