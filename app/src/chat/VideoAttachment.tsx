@@ -89,7 +89,7 @@ export function VideoStepFrames({ hash, times }: { hash: string; times: number[]
   );
 }
 
-const PlayBadge = ({ className, icon }: { className: string; icon: number }) => (
+export const PlayBadge = ({ className, icon }: { className: string; icon: number }) => (
   <span className="absolute inset-0 grid place-items-center">
     <span className={`grid place-items-center rounded-full bg-black/60 text-white ${className}`}>
       <Icon name="play" size={icon} />

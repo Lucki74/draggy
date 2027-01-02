@@ -35,7 +35,7 @@ function isNamed(item: MediaItem, asked: string): boolean {
 /** Finds the media file a link in an answer names. The nearest place wins: this chat, then its folder, then the
  * created files, which every chat shares. The app looks a file up under the rules of its file tools. */
 async function findMedia(link: string, chat: MediaItem[], workspaceId: string): Promise<Found> {
-  const asked = slashes(decoded(link).trim()).replace(/^(\.\/)+/, "");
+  const asked = slashes(decoded(link).trim()).replace(/^(\.\/)+|^\/(?=[a-z]:\/)/i, "");
   const problem = (reason: "missing" | "refused") => ({ problem: openFileProblem(uiText, asked, { success: false, reason }) ?? "" });
   const kind = mediaKindOf(asked);
   if (!kind) return problem("missing");

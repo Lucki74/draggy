@@ -95,7 +95,8 @@ function pageEnd(children: Nodes[], at: number, source: string, unfinished: bool
   const node = children[at];
   if (node.type !== "html" && node.type !== "paragraph") return -1;
   let tag = firstTag(source.slice(from(node), to(node)));
-  if (!tag || (IN_TEXT.has(tag) && node.type === "paragraph")) return -1;
+  // A player is the app's own, which a drawing's frame could not give a file.
+  if (!tag || tag === "video" || tag === "audio" || (IN_TEXT.has(tag) && node.type === "paragraph")) return -1;
   const looks = (end: number) => (needsFrame(source.slice(from(node), to(children[end]))) ? end : -1);
 
   let opened = 0;
