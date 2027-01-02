@@ -7,6 +7,7 @@ import { Icon, type IconName } from "../ui";
 import type { ImageRecipe } from "../chat/ImageBatchDialog";
 import { useModal } from "../ui/modal";
 import { topModal } from "../ui/overlays";
+import { modHeld } from "../ui/shortcuts";
 import { hostnameOf } from "../utils";
 import { copyPicture } from "./copyPicture";
 import { isVector, mediaKey, type MediaItem, type MediaKind } from "./mediaItem";
@@ -153,6 +154,18 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
     setShownKey(key);
     picture.reset();
   }
+
+  useEffect(() => {
+    if (leaving) return;
+    // What these shortcuts of the app change lies behind the viewer.
+    const giveWay = (event: KeyboardEvent) => {
+      const changesPage = (modHeld(event) && /^[bknop/]$/i.test(event.key)) || (event.ctrlKey && event.key === "Tab");
+      if (changesPage && !event.altKey && topModal() === rootRef.current) onClose();
+    };
+    // Heard first: the app's own listener would already have changed the page.
+    window.addEventListener("keydown", giveWay, true);
+    return () => window.removeEventListener("keydown", giveWay, true);
+  }, [leaving, onClose]);
 
   useEffect(() => {
     if (leaving) return;

@@ -80,6 +80,16 @@ describe("a picture in the viewer", () => {
     expect(level()).toBe("40%");
   });
 
+  it.each(["n", "k", "Tab"])("gives way to the app's shortcut Ctrl+%s, whose effect it would hide", (key) => {
+    // On a real key press the app redraws between two listeners, which takes the ones on the page away for that press.
+    const appHears = (event: KeyboardEvent) => event.stopImmediatePropagation();
+    window.addEventListener("keydown", appHears);
+    openPicture();
+    press(key, { ctrlKey: true });
+    window.removeEventListener("keydown", appHears);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("zooms with the wheel and goes between fit and its own size on a double click", () => {
     openPicture();
     fireEvent.wheel(screen.getByTestId("media-stage"), { deltaY: -200, clientX: 400, clientY: 300 });
