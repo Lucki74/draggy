@@ -41,6 +41,8 @@ export function ComposerPreview({
     onSendMessage = noop,
     onStopGeneration = noop,
     clearAttachments = noop,
+    refusedFiles = [],
+    dismissRefused = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
     pickFiles,
     reading = [],
@@ -69,6 +71,8 @@ export function ComposerPreview({
     onSendMessage?: ComposerProps["onSendMessage"];
     onStopGeneration?: () => void;
     clearAttachments?: () => void;
+    refusedFiles?: string[];
+    dismissRefused?: (message: string) => void;
     attachedFiles?: ComposerProps["attachedFiles"];
     noLimits?: boolean;
     onNoLimits?: (on: boolean) => void;
@@ -101,6 +105,8 @@ export function ComposerPreview({
         setInput,
         attachedFiles,
         fileErrors: [],
+        refusedFiles,
+        dismissRefused,
         notice: null,
         micState: "idle",
         micDetail: "",

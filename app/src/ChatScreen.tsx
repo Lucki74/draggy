@@ -332,6 +332,8 @@ export default function ChatScreen({
       reading={session.reading}
       remarks={session.remarks}
       fileErrors={[...session.fileErrors, ...agentErrors]}
+      refusedFiles={session.refusedFiles}
+      dismissRefused={session.dismissRefused}
       notice={session.notice}
       micState={session.micState}
       micAnalyser={session.micAnalyser}

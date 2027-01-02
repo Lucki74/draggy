@@ -181,7 +181,7 @@ describe("adding files", () => {
     const { session } = open();
     await act(() => session().pickFiles());
     expect(session().attachedFiles.map((file) => file.name)).toEqual(["b.csv"]);
-    expect(session().fileErrors).toEqual(["a.mp4 - unsupportedFile"]);
+    expect(session().refusedFiles).toEqual(["a.mp4 - unsupportedFile"]);
   });
 
   it("says plainly that a video is damaged, not what ffmpeg printed", async () => {
@@ -189,7 +189,7 @@ describe("adding files", () => {
     video.import.mockResolvedValue({ success: false, code: "E_FFMPEG_FAILED", error: "ffmpeg exited with Some(1): moov atom not found" });
     const { session } = open();
     await act(() => session().pickFiles());
-    expect(session().fileErrors).toEqual(["a.mp4 - unreadableVideo"]);
+    expect(session().refusedFiles).toEqual(["a.mp4 - unreadableVideo"]);
   });
 
   it("takes a file of any name whose contents are text, and offers every file for it", async () => {
@@ -212,7 +212,7 @@ describe("adding files", () => {
       ["LICENSE", "MIT"],
       ["main.tf", "terraform {}"],
     ]);
-    expect(session().fileErrors).toEqual([
+    expect(session().refusedFiles).toEqual([
       "small.zip - unsupported file type",
       "big.zip - unsupported file type",
       "big.proto is 1.3 MB, but a text file can be at most 1 MB.",
@@ -227,7 +227,7 @@ describe("adding files", () => {
     ]);
     const { session } = open((key) => translations.en[key]);
     await act(() => session().pickFiles());
-    expect(session().fileErrors).toEqual([
+    expect(session().refusedFiles).toEqual([
       "scan.pdf is 31 MB, but a document can be at most 25 MB.",
       "film.mp4 is 5 GB, but a video can be at most 4 GB.",
     ]);

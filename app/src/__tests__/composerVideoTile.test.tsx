@@ -145,12 +145,12 @@ describe("a file that takes a while to read", () => {
     let picking = Promise.resolve();
     await act(async () => void (picking = box.current.pickFiles()));
     await act(() => box.current.processFiles([new File([new Uint8Array(64)], "odd.bin")]));
-    expect(box.current.fileErrors.join()).toContain("odd.bin");
+    expect(box.current.refusedFiles.join()).toContain("odd.bin");
     await act(async () => {
       finish({ success: false, error: "broken" });
       await picking;
     });
-    expect(box.current.fileErrors.join()).toMatch(/odd\.bin.*clip\.mp4/);
+    expect(box.current.refusedFiles.join()).toMatch(/odd\.bin.*clip\.mp4/);
   });
 });
 

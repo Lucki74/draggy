@@ -68,6 +68,7 @@ import {
     draftForgotten,
     draftKeyFor,
     draftKeyOfChat,
+    readDraft,
     updateDraft,
     useDraft,
     type Draft,
@@ -91,7 +92,7 @@ const MEASURE_DELAY_MS = 400;
 type VideoApi = NonNullable<Window["draggy"]>["video"];
 type PickedFile = Extract<Awaited<ReturnType<VideoApi["pick"]>>, { success: true }>["files"][number];
 
-/** What reading one file gave: the attachment, a line for the user, or both when only its start was read. */
+/** What reading one file gave: the attachment, why it was refused, or both an attachment and a note about it. */
 interface FileRead {
     file?: Attachment;
     remark?: string;
@@ -147,8 +148,10 @@ export function useChatSession({
         files: attachedFiles,
         reading,
         remarks,
+        refused: refusedFiles,
         setText: setInput,
         setFiles: setAttachedFiles,
+        setRefused,
     } = useDraft(chat.id, draftKey);
 
     useEffect(() => {
@@ -337,8 +340,11 @@ export function useChatSession({
     const clearAttachments = () => {
         for (const file of attachedFiles) stopWords(soundRefOf(file)?.hash);
         setAttachedFiles([]);
+        setRefused([]);
         setFileErrors([]);
     };
+
+    const dismissRefused = (message: string) => setRefused((lines) => lines.filter((line) => line !== message));
 
     const setCompactLimit = (argument: string) => {
         const limit = parseTokenCount(argument);
@@ -536,6 +542,8 @@ export function useChatSession({
     const readInto = async (chatId: string, files: { facts: FileFacts; read: () => Promise<FileRead> }[]) => {
         if (draftForgotten(chatId)) return;
         setFileErrors([]);
+        // A file that is taken stands in for the ones refused before it, so their lines go.
+        const settled = new Set(readDraft(draftKeyOfChat(chatId)).refused);
         const queue = files.map(({ facts, read }) => {
             const isMedia = ["image", "video", "sound"].includes(planAttachment(facts, { visionSupported }).kind);
             return { facts, read, entry: { name: facts.name, isMedia, takenOut: new AbortController() } };
@@ -559,15 +567,18 @@ export function useChatSession({
             // Before the file is in, so that a message waiting for it waits for its words as well.
             const sound = file && soundRefOf(file);
             if (sound && recording) followWords(chatId, sound.hash, recording);
+            const refusal = file ? undefined : remark;
+            if (refusal) settled.delete(refusal);
             const change = (draft: Draft) => ({
                 reading: draft.reading.filter((other) => other !== entry),
                 files: file ? [...draft.files, file] : draft.files,
                 remarks: draft.remarks + (remark ? 1 : 0),
+                refused: refusal ? [...new Set([...draft.refused, refusal])] : draft.refused.filter((line) => !settled.has(line)),
             });
             if (file) deliver(chatId, change);
             else updateDraft(draftKeyOfChat(chatId), change);
-            // Another batch may be read meanwhile, and its lines are still to be read too.
-            if (remark) setFileErrors((shown) => [...new Set([...shown, remark])]);
+            // Another batch may be read meanwhile, and its notes are still to be read too.
+            if (file && remark) setFileErrors((shown) => [...new Set([...shown, remark])]);
         }
     };
 
@@ -758,6 +769,8 @@ export function useChatSession({
         attachedFiles,
         reading,
         remarks,
+        refusedFiles,
+        dismissRefused,
         fileErrors,
         notice,
         micState,

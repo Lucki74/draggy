@@ -113,6 +113,9 @@ export interface ComposerProps {
     reading: FileBeingRead[];
     remarks: number;
     fileErrors: string[];
+    /** Files that were not taken, each until the message goes or the person closes it. */
+    refusedFiles: string[];
+    dismissRefused: (message: string) => void;
     notice: string | null;
     micState: MicState;
     micAnalyser?: AnalyserNode | null;
@@ -236,6 +239,8 @@ export function Composer({
     reading,
     remarks,
     fileErrors,
+    refusedFiles,
+    dismissRefused,
     notice,
     micState,
     micAnalyser,
@@ -936,7 +941,7 @@ export function Composer({
                             />
                         )}
 
-                        {(notice || fileErrors.length > 0 || attachedFiles.length > 0 || isReading) && (
+                        {(notice || fileErrors.length > 0 || refusedFiles.length > 0 || attachedFiles.length > 0 || isReading) && (
                             <div className="px-3 pt-2.5 pb-1 flex flex-col gap-1.5">
                                 {/* Image, video and sound tiles */}
                                 {(attachedFiles.some(isTile) || reading.some((file) => file.isMedia)) && (
@@ -980,7 +985,7 @@ export function Composer({
                                     />
                                 )}
                                 {/* Non-image file chips */}
-                                {(notice || fileErrors.length > 0 || reading.some((file) => !file.isMedia) || attachedFiles.some((f) => !isTile(f))) && (
+                                {(notice || fileErrors.length > 0 || refusedFiles.length > 0 || reading.some((file) => !file.isMedia) || attachedFiles.some((f) => !isTile(f))) && (
                                     <div className="flex flex-wrap gap-1.5">
                                         {notice && (
                                             <span role="status" className="inline-flex items-center gap-1.5 h-6 px-2 rounded-pill bg-surface-tint text-[0.75rem] text-text-secondary">
@@ -988,6 +993,28 @@ export function Composer({
                                                 {notice}
                                             </span>
                                         )}
+                                        {refusedFiles.map((message) => (
+                                            <span
+                                                key={message}
+                                                role="alert"
+                                                className="inline-flex items-center gap-1.5 min-h-6 ps-2 pe-1 py-0.5 rounded-lg bg-danger/10 text-[0.75rem] text-danger wrap-anywhere"
+                                            >
+                                                <Icon name="warning-circle" size={16} />
+                                                {message}
+                                                <button
+                                                    type="button"
+                                                    aria-label={`${t("dismiss")}: ${message}`}
+                                                    title={t("dismiss")}
+                                                    onClick={() => {
+                                                        dismissRefused(message);
+                                                        inputRef.current?.focus();
+                                                    }}
+                                                    className="shrink-0 p-0.5 rounded-xs hover:bg-danger/10"
+                                                >
+                                                    <Icon name="x" size={14} />
+                                                </button>
+                                            </span>
+                                        ))}
                                         {fileErrors.map((message) => (
                                             <span
                                                 key={message}

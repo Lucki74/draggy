@@ -143,7 +143,7 @@ describe("attaching a recording", () => {
     await act(() => result.current.processFiles([memo()]));
 
     expect(result.current.attachedFiles).toEqual([]);
-    expect(result.current.fileErrors).toEqual([`memo.m4a - ${en[reason]}`]);
+    expect(result.current.refusedFiles).toEqual([`memo.m4a - ${en[reason]}`]);
     expect(importSound).not.toHaveBeenCalled();
   });
 
@@ -161,7 +161,7 @@ describe("attaching a recording", () => {
   it("keeps recordings out of a temporary chat, which leaves nothing on the disk", async () => {
     const { result, importSound } = session({}, { temporary: true });
     await act(() => result.current.processFiles([memo()]));
-    expect(result.current.fileErrors).toEqual([`memo.m4a - ${en.temporaryNoMedia}`]);
+    expect(result.current.refusedFiles).toEqual([`memo.m4a - ${en.temporaryNoMedia}`]);
     expect(importSound).not.toHaveBeenCalled();
   });
 
