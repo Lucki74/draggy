@@ -95,6 +95,18 @@ describe("the undo keys in the Linux app", () => {
     expect(edits).toEqual([]);
   });
 
+  it("follow the focus when the press moved it from a button into a field", () => {
+    render(<><textarea aria-label="message" /><button aria-label="web" onKeyDown={() => field("message").focus()} /><button aria-label="other" /></>);
+    history.undo = [field("message")];
+    field("web").focus();
+    expect(press(field("web"), "z")).toBe(false);
+    expect(edits).toEqual(["undo message"]);
+    history.undo = [field("message")];
+    field("other").focus();
+    expect(press(field("other"), "z")).toBe(true);
+    expect(edits).toEqual(["undo message"]);
+  });
+
   it("go to the terminal and the page of the browser pane as before", () => {
     render(
       <>

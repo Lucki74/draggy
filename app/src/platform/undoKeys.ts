@@ -12,6 +12,8 @@ function commandFor(event: KeyboardEvent): "undo" | "redo" | null {
   return letter === "y" && !event.shiftKey ? "redo" : null;
 }
 
+const isField = (target: EventTarget | null) => target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+
 const OPPOSITE = { undo: "redo", redo: "undo" } as const;
 
 /** Far more steps than anyone leaves behind in a closed dialog, so the search below always ends. */
@@ -37,8 +39,9 @@ function runIn(field: Element, command: "undo" | "redo"): void {
 export function undoByKey(target: Window = window): () => void {
   if (!hasNoUndoKeys(target.navigator.userAgent)) return () => {};
   const onKeyDown = (event: KeyboardEvent) => {
-    const field = event.target;
-    if (event.defaultPrevented || !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+    // Beside the message box the press has just moved the focus into it.
+    const field = isField(event.target) ? event.target : document.activeElement;
+    if (event.defaultPrevented || !isField(field)) return;
     const command = commandFor(event);
     // The terminal gives these keys to its shell.
     if (!command || field.closest(".xterm")) return;

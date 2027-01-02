@@ -143,7 +143,8 @@ export interface ComposerProps {
     onCompact?: () => Promise<CompactOutcome>;
     onOpenUsage?: () => void;
     onProjectMemory?: () => void;
-    removeFile: (index: number) => void;
+    /** With the message box, the removal of a pasted card can be undone from there. */
+    removeFile: (index: number, field?: HTMLTextAreaElement | null) => void;
     handleMicClick: () => void;
     /** Returns where the caret goes when the command was written into the text. */
     runSlashCommand: (id: string) => number | void;
@@ -481,7 +482,7 @@ export function Composer({
     };
 
     const removePasted = (file: Attachment) => {
-        removeFile(attachedFiles.indexOf(file));
+        removeFile(attachedFiles.indexOf(file), inputRef.current);
         inputRef.current?.focus();
     };
 
@@ -891,7 +892,7 @@ export function Composer({
                                         {attachedFiles
                                             .filter((file) => !isTile(file))
                                             .map((file, idx) => isPasted(file) ? (
-                                                <PastedCard key={`non-img-${idx}`} file={file} t={t} onPutBack={() => putBackPasted(file)} onRemove={() => removePasted(file)} />
+                                                <PastedCard key={`non-img-${idx}`} file={file} t={t} onPutBack={() => putBackPasted(file)} onRemove={() => removePasted(file)} messageBox={inputRef} />
                                             ) : (
                                                 <Chip
                                                     key={`non-img-${idx}`}
