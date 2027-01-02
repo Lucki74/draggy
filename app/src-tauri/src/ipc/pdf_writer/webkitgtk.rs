@@ -181,10 +181,9 @@ async fn print_page(
 ) -> Result<Vec<u8>, String> {
     let html = html.to_owned();
     on_view(webview, move |view| {
-        // The page's own scripts stay off, and only the app's may run.
+        // The page's own scripts stay off, also while `prepare` runs the app's.
         if let Some(settings) = WebViewExt::settings(view) {
             settings.set_enable_javascript_markup(false);
-            settings.set_enable_javascript(true);
         }
         if let Some(styles) = view.user_content_manager() {
             styles.add_style_sheet(&UserStyleSheet::new(
@@ -241,20 +240,32 @@ async fn print_page(
     number_pages(&printed).map_err(|error| error.to_string())
 }
 
+/// Lets scripts run in the window or not. With them on, WebKit leaves out what a page says in `noscript`.
+async fn let_scripts_run(webview: &Webview, on: bool) -> Result<(), String> {
+    on_view(webview, move |view| {
+        if let Some(settings) = WebViewExt::settings(view) {
+            settings.set_enable_javascript(on);
+        }
+    })
+    .await
+}
+
 /// Runs [`PREPARE`] and answers the page's width, or the paper's if the page does not tell.
 async fn prepare(webview: &Webview) -> Result<f64, String> {
+    let_scripts_run(webview, true).await?;
     let (tx, mut rx) = mpsc::unbounded_channel();
     webview
         .eval_with_callback(PREPARE, move |width| {
             let _ = tx.send(width);
         })
         .map_err(|error| error.to_string())?;
-    match tokio::time::timeout(PRINT_TIMEOUT, rx.recv()).await {
-        Ok(width) => Ok(width
-            .and_then(|width| width.parse().ok())
-            .unwrap_or(f64::from(WIDTH))),
-        Err(_) => Err("The document took too long to lay out.".to_owned()),
-    }
+    let width = tokio::time::timeout(PRINT_TIMEOUT, rx.recv())
+        .await
+        .map_err(|_| "The document took too long to lay out.".to_owned())?;
+    let_scripts_run(webview, false).await?;
+    Ok(width
+        .and_then(|width| width.parse().ok())
+        .unwrap_or(f64::from(WIDTH)))
 }
 
 /// Starts printing. `done` hears once the file is written or printing has failed.

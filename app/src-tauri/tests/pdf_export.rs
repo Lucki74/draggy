@@ -141,6 +141,12 @@ mod export {
             failures.push(format!("GTK's settings: {why}"));
         }
         #[cfg(target_os = "linux")]
+        for (name, page, wanted) in linux::KEPT {
+            if let Err(why) = linux::keeps(app, folder, page, wanted).await {
+                failures.push(format!("{name}: {why}"));
+            }
+        }
+        #[cfg(target_os = "linux")]
         if let Err(why) = linux::a_lost_page_is_an_error(app, folder).await {
             failures.push(format!("a page whose process ends: {why}"));
         }
@@ -1023,6 +1029,29 @@ mod export {
                 }
             }
             Ok(())
+        }
+
+        /// Pages, and a text in each that must be on paper.
+        pub const KEPT: [(&str, &str, &str); 1] = [(
+            "text for a browser without scripts",
+            "<html><body><p>text</p><noscript><p>Without scripts.</p></noscript></body></html>",
+            "Without scripts.",
+        )];
+
+        pub async fn keeps(
+            app: &AppHandle,
+            folder: &Path,
+            page: &str,
+            wanted: &str,
+        ) -> Result<(), String> {
+            let path = folder.join("kept.pdf");
+            write_pdf(app, &path, page).await?;
+            let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+            let text = read_pdf(&bytes).map_err(|error| error.to_string())?;
+            match text.contains(wanted) {
+                true => Ok(()),
+                false => Err(format!("{wanted:?} is missing from:\n{text}")),
+            }
         }
 
         /// WebKit lays a page out in a process of its own. Printing one whose process had ended took the app with it.
