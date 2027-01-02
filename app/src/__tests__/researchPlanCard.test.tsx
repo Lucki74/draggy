@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { forgetOpenEdits } from "../chat/openEdits";
 import ResearchPlanCard from "../chat/ResearchPlanCard";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import type { SearchStep } from "../types";
@@ -30,7 +31,10 @@ function show(one: SearchStep) {
 
 const sent = (answer: ReturnType<typeof vi.fn>) => JSON.parse(answer.mock.calls[0][1].text);
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  forgetOpenEdits("");
+});
 
 describe("ResearchPlanCard", () => {
   it("sends the edited plan when approved", () => {

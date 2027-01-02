@@ -22,6 +22,7 @@ import ResearchReadRow from "./ResearchReadRow";
 import MadeThings from "./MadeThings";
 import TurnActions from "./TurnActions";
 import SkillDraftCard from "./SkillDraftCard";
+import { skillEdits, useOpenEdit } from "./openEdits";
 import { Button, Icon, Lightbox, Spark } from "../ui";
 import { formatTokenCount } from "../agent/contextBreakdown";
 import { withoutControlChars } from "../utils";
@@ -161,7 +162,9 @@ export function AssistantTurn({
   t,
 }: AssistantTurnProps) {
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
-  const [draftingSkill, setDraftingSkill] = useState(false);
+  const [askedForSkill, setAskedForSkill] = useState(false);
+  const [skillEdit] = useOpenEdit(skillEdits, skillOffer?.id ?? "");
+  const draftingSkill = askedForSkill || skillEdit !== undefined;
   const [viewedSubagent, setViewedSubagent] = useState<string | null>(null);
   const isFailed = Boolean(displayMsg.failed) && !isGenerating;
   const errorMessage = displayMsg.error || (isFailed ? text : "");
@@ -544,12 +547,12 @@ export function AssistantTurn({
           showMetrics={settings.showMetrics}
           chatId={chatId}
           isFailed={isFailed}
-          onDraftSkill={skillOffer && !draftingSkill ? () => setDraftingSkill(true) : undefined}
+          onDraftSkill={skillOffer && !draftingSkill ? () => setAskedForSkill(true) : undefined}
           t={t}
         />
       )}
 
-      {skillOffer && draftingSkill && <SkillDraftCard msg={skillOffer} t={t} onClose={() => setDraftingSkill(false)} />}
+      {skillOffer && draftingSkill && <SkillDraftCard msg={skillOffer} t={t} onClose={() => setAskedForSkill(false)} />}
 
       {msg.fold && <FoldLine fold={msg.fold} t={t} />}
 

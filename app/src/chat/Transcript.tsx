@@ -12,6 +12,7 @@ import { Button, Icon } from "../ui";
 import { ComposerQueueContext } from "./composerQueue";
 import { restoreToComposer } from "./mentions";
 import { ChatImagesContext } from "./AnswerImage";
+import { ChatIdContext } from "./openEdits";
 import { trackImages } from "../images/imageTracker";
 import { shownMessage } from "../agent/turnHistory";
 import type { AppSettings, ApprovalAnswer, ChatSession } from "../types";
@@ -413,7 +414,9 @@ export function Transcript({
         style={{ overflowAnchor: scrolledAway ? undefined : "none" }}
       >
         <div ref={contentRef} className="space-y-6">
-        <ViewWatcherContext.Provider value={watcher}>{rows}</ViewWatcherContext.Provider>
+        <ViewWatcherContext.Provider value={watcher}>
+          <ChatIdContext.Provider value={chatId}>{rows}</ChatIdContext.Provider>
+        </ViewWatcherContext.Provider>
         {pendingNotes.map((note, index) => (
           <div key={`${index}:${note}`} className="group/steer max-w-[var(--chat-column)] mx-auto flex items-start gap-2 text-[0.875rem] text-text-secondary">
             <Icon name="user" size={14} className="mt-1 flex-shrink-0" />

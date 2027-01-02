@@ -1,6 +1,7 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect } from "react";
 import { Button, Icon } from "../ui";
 import { AnswerQuestionContext } from "./questionContext";
+import { planEdits, useOpenEdit } from "./openEdits";
 import { clampDepth, DEPTH_IDS, DEPTHS, SOURCE_KINDS, type Depth, type ResearchPlan, type SourceKind } from "../research/run";
 import type { SearchStep } from "../types";
 
@@ -29,12 +30,16 @@ const chip = (on: boolean) =>
 export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (key: string) => string }) {
   const answer = useContext(AnswerQuestionContext);
   const drafted = step.researchPlan;
-  const [questions, setQuestions] = useState<string[]>(drafted?.subQuestions ?? []);
-  const [depth, setDepth] = useState<Depth>(drafted?.depth ?? "standard");
-  const [sources, setSources] = useState<SourceKind[]>(drafted?.sources ?? ["web"]);
+  const [edit, setEdit] = useOpenEdit(planEdits, step.question?.id ?? step.id);
+  const isAnswered = Boolean(step.reply);
+  useEffect(() => {
+    if (isAnswered) setEdit();
+  }, [isAnswered, setEdit]);
 
   if (!drafted || !step.question) return null;
   const id = step.question.id;
+  const { subQuestions: questions, depth, sources } = edit ?? drafted;
+  const change = (part: Partial<ResearchPlan>) => setEdit({ subQuestions: questions, depth, sources, ...part });
 
   if (step.reply) {
     const approved = step.reply !== "cancelled" && step.reply.choices.includes(PLAN_APPROVE);
@@ -57,7 +62,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
     answer?.(id, { choices: [PLAN_APPROVE], text: JSON.stringify(plan) });
   };
   const toggleSource = (kind: SourceKind) =>
-    setSources((now) => (now.includes(kind) ? (now.length > 1 ? now.filter((one) => one !== kind) : now) : [...now, kind]));
+    change({ sources: sources.includes(kind) ? (sources.length > 1 ? sources.filter((one) => one !== kind) : sources) : [...sources, kind] });
 
   return (
     <div
@@ -87,7 +92,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
                 value={text}
                 onChange={(event) => {
                   const value = event.target.value.replace(/\n/g, " ");
-                  setQuestions((now) => now.map((one, i) => (i === at ? value : one)));
+                  change({ subQuestions: questions.map((one, i) => (i === at ? value : one)) });
                 }}
                 aria-label={`${t("researchSubQuestions")} ${at + 1}`}
                 className="min-w-0 flex-1 resize-none rounded-sm border border-rule bg-surface-canvas px-2.5 py-1.5 text-[0.875rem] [field-sizing:content] text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-focus"
@@ -97,7 +102,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
                 aria-label={t("researchRemoveQuestion")}
                 title={t("researchRemoveQuestion")}
                 disabled={questions.length <= 1}
-                onClick={() => setQuestions((now) => now.filter((_, i) => i !== at))}
+                onClick={() => change({ subQuestions: questions.filter((_, i) => i !== at) })}
                 className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-sm text-text-tertiary outline-none hover:bg-surface-canvas hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-40"
               >
                 <Icon name="x" size={14} />
@@ -107,7 +112,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
           {questions.length < max && (
             <button
               type="button"
-              onClick={() => setQuestions((now) => [...now, ""])}
+              onClick={() => change({ subQuestions: [...questions, ""] })}
               className="ms-6 flex items-center gap-1.5 self-start rounded-sm px-1.5 py-1 text-[0.8125rem] text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
             >
               <Icon name="plus" size={14} />
@@ -121,7 +126,7 @@ export default function ResearchPlanCard({ step, t }: { step: SearchStep; t: (ke
             <span className="text-[0.75rem] text-text-tertiary">{t("researchDepth")}</span>
             <div className="flex flex-wrap gap-1.5">
               {DEPTH_IDS.filter((one) => clampDepth(one, step.researchMaxDepth) === one).map((one) => (
-                <button key={one} type="button" role="radio" aria-checked={depth === one} onClick={() => setDepth(one)} className={chip(depth === one)}>
+                <button key={one} type="button" role="radio" aria-checked={depth === one} onClick={() => change({ depth: one })} className={chip(depth === one)}>
                   {t(DEPTH_KEY[one])}
                   <span className="ms-1.5 text-[0.6875rem] text-text-tertiary">
                     {t("researchMinutes").replace("{n}", String(DEPTHS[one].wallMs / 60_000))}

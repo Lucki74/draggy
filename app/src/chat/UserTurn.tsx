@@ -1,11 +1,11 @@
-import { useContext, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { withoutControlChars } from "../utils";
-import { useUnfinished } from "../reload/unfinished";
 import { Button, IconButton, Lightbox } from "../ui";
 import { composing, modHeld } from "../ui/shortcuts";
 import { AttachedFile } from "./AttachedFile";
 import { looksLikeImage } from "./attachments";
 import { EnterSendsContext } from "./enterSendsContext";
+import { messageEdits, useOpenEdit } from "./openEdits";
 import { VideoTurnCard } from "./VideoAttachment";
 import { PastedCard } from "./PastedCard";
 import { isPasted } from "./pastedText";
@@ -47,12 +47,15 @@ export function UserTurn({
   currentVersionIndex,
   t,
 }: UserTurnProps) {
-  // Open until the edit lands as a new version, so cancelling the rewind it asks for keeps the typed text.
-  const [editingAt, setEditingAt] = useState<number | null>(null);
-  const isEditing = editingAt === totalVersions;
-  const [editContent, setEditContent] = useState("");
+  const [edit, setEdit] = useOpenEdit(messageEdits, msg.id);
+  // Open until the sent edit is the message, so cancelling the rewind it asks for keeps the typed text.
+  const hasLanded = edit?.sentAt !== undefined && (totalVersions !== edit.sentAt || text === edit.text);
+  const isEditing = edit !== undefined && !hasLanded;
+  const editContent = edit?.text ?? "";
+  const editWidth = edit?.width ?? 0;
+  // Only the button gives the box the focus. A row that comes back into view leaves it where it is.
+  const [openedHere, setOpenedHere] = useState(false);
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
-  const [editWidth, setEditWidth] = useState(0);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const editButtonRef = useRef<HTMLButtonElement>(null);
@@ -62,12 +65,18 @@ export function UserTurn({
   const typed = msg.typedText ?? msg.content;
   const emptyEdit = !editContent.trim() && attachments.length === 0;
 
+  useEffect(() => {
+    if (hasLanded) setEdit();
+  }, [hasLanded, setEdit]);
+
   const sendEdit = () => {
-    if (!emptyEdit) onEditMessage?.(idx, editContent);
+    if (emptyEdit) return;
+    setEdit({ text: editContent, width: editWidth, sentAt: totalVersions });
+    onEditMessage?.(idx, editContent);
   };
   const cancelEdit = () => {
     cancelled.current = true;
-    setEditingAt(null);
+    setEdit();
   };
 
   // The box that had the focus is gone, so the keyboard goes on from the button that opened it.
@@ -91,8 +100,6 @@ export function UserTurn({
     event.preventDefault();
     if (!event.repeat) sendEdit();
   };
-
-  useUnfinished("text", isEditing && editContent !== typed);
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {
@@ -138,12 +145,12 @@ export function UserTurn({
             ref={editorRef}
             rows={1}
             value={editContent}
-            onChange={(e) => setEditContent(e.target.value)}
+            onChange={(e) => setEdit({ text: e.target.value, width: editWidth })}
             onKeyDown={onEditKeyDown}
             aria-label={t("edit")}
             enterKeyHint={enterSends ? "send" : "enter"}
             dir="auto"
-            autoFocus
+            autoFocus={openedHere}
             className="w-full bg-transparent outline-none resize-none overflow-hidden text-text-primary leading-6"
             style={{ fontSize: "var(--chat-font-size)" }}
           />
@@ -198,9 +205,8 @@ export function UserTurn({
                 size="sm"
                 disabled={forkDisabled}
                 onClick={() => {
-                  setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
-                  setEditingAt(totalVersions);
-                  setEditContent(text);
+                  setOpenedHere(true);
+                  setEdit({ text, width: bubbleRef.current?.offsetWidth ?? 0 });
                 }}
               />
             )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forgetChatTasks } from "../tasks/taskStore";
+import { forgetOpenEdits } from "../chat/openEdits";
 import type { ChatSession, MessageVersion } from "../types";
 import {
   cancelSessionSave,
@@ -381,6 +382,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const deleteSession = useCallback((chatId: string) => {
     forgetChatTasks(chatId);
+    forgetOpenEdits(chatId);
     deletedIds.current.add(chatId);
     const removed = sessionsRef.current.find((s) => s.id === chatId);
     sessionsRef.current = sessionsRef.current.filter((s) => s.id !== chatId);
@@ -409,7 +411,10 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const clearSessions = useCallback(() => {
     const removed = sessionsRef.current;
-    for (const session of sessionsRef.current) forgetChatTasks(session.id);
+    for (const session of sessionsRef.current) {
+      forgetChatTasks(session.id);
+      forgetOpenEdits(session.id);
+    }
     sessionsRef.current = [];
     setSessions(sessionsRef.current);
     clearStoredSessions().then(
@@ -431,6 +436,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
       const ids = doomed.map((session) => session.id);
       for (const id of ids) {
         forgetChatTasks(id);
+        forgetOpenEdits(id);
         deletedIds.current.add(id);
       }
       sessionsRef.current = sessionsRef.current.filter((session) => !doomed.includes(session));
