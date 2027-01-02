@@ -107,6 +107,20 @@ function statusOf(
   return { kind: "idle", text: t("mcpDisabled") };
 }
 
+/** The lines typed in a field with several values, without the empty ones. */
+const withoutEmptyLines = (config: McpServerConfig): McpServerConfig => ({
+  ...config,
+  arguments: Object.fromEntries(
+    Object.entries(config.arguments).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? value.map((line) => line.trim()).filter(Boolean) : value,
+    ]),
+  ),
+});
+
+const SERVER_FIELD =
+  "mt-1 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus";
+
 export default function McpPanel({ t }: { t: (key: string) => string }) {
   const [catalogue, setCatalogue] = useState<McpCatalogueEntry[]>([]);
   const [config, setConfig] = useState<Record<string, McpServerConfig>>({});
@@ -179,7 +193,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     saves.current[id] = turn;
     const isLast = () => saves.current[id] === turn;
     setConfig((previous) => ({ ...previous, [id]: next }));
-    const answer = await api?.save(id, next).catch((error: unknown) => ({ success: false, error: String(error) }));
+    const answer = await api?.save(id, withoutEmptyLines(next)).catch((error: unknown) => ({ success: false, error: String(error) }));
     if (!isLast()) return answer?.success !== false;
     if (!settled(id, answer)) return false;
     if (next.keysUnread) {
@@ -434,6 +448,11 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
               }
             };
 
+            const setArgument = (key: string, value: string | string[]) => {
+              void persist(entry.id, { ...current, arguments: { ...current.arguments, [key]: value } });
+              clearStale();
+            };
+
             const menu: MenuEntry[] = [
               ...(hasConfig
                 ? [{ id: "configure", label: t("mcpConfigure"), icon: <Icon name="sliders-horizontal" size={16} />, onSelect: () => setExpanded(open ? null : entry.id) }]
@@ -494,27 +513,22 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                     {(entry.arguments || []).map((argument) => (
                       <label key={argument.key} className="block">
                         <span className="text-[0.75rem] font-medium text-text-secondary">{argument.label}</span>
-                        <input
-                          value={
-                            argument.multiple
-                              ? ((current.arguments[argument.key] as string[]) || []).join("\n")
-                              : String(current.arguments[argument.key] || "")
-                          }
-                          placeholder={argument.placeholder}
-                          onChange={(event) => {
-                            void persist(entry.id, {
-                              ...current,
-                              arguments: {
-                                ...current.arguments,
-                                [argument.key]: argument.multiple
-                                  ? event.target.value.split("\n").filter(Boolean)
-                                  : event.target.value,
-                              },
-                            });
-                            clearStale();
-                          }}
-                          className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                        />
+                        {argument.multiple ? (
+                          <textarea
+                            rows={3}
+                            value={((current.arguments[argument.key] as string[]) || []).join("\n")}
+                            placeholder={argument.placeholder}
+                            onChange={(event) => setArgument(argument.key, event.target.value.split("\n"))}
+                            className={`py-1.5 ${SERVER_FIELD}`}
+                          />
+                        ) : (
+                          <input
+                            value={String(current.arguments[argument.key] || "")}
+                            placeholder={argument.placeholder}
+                            onChange={(event) => setArgument(argument.key, event.target.value)}
+                            className={`h-8 ${SERVER_FIELD}`}
+                          />
+                        )}
                       </label>
                     ))}
 
@@ -536,7 +550,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                               });
                               clearStale();
                             }}
-                            className="mt-1 h-8 w-full rounded-sm bg-surface-base px-3 text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] placeholder:text-text-tertiary outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                            className={`h-8 ${SERVER_FIELD}`}
                           />
                         </label>
                         {variable.hint && (
