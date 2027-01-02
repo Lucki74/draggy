@@ -403,6 +403,10 @@ body.browser-bar {
     overflow-wrap: anywhere;
     text-decoration: inherit;
 }
+/* As one box its ground lies behind every line of it. */
+.markdown-body code:has(> .long-word) {
+    display: inline-block;
+}
 .markdown-body th:first-child,
 .markdown-body td:first-child {
     padding-inline-start: 0;
