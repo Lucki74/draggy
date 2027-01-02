@@ -153,6 +153,12 @@ pub enum SandboxError {
     /// Only the reason: the app's notice and the CLI's command error already say the VM failed.
     #[error("{0}")]
     Boot(String),
+    /// The project's `.git` or `commondir` that names a repository no sandbox can share read-only.
+    #[error(
+        "{} leads to a git repository on another computer or a device, which the sandbox cannot protect",
+        .0.display()
+    )]
+    GitAway(PathBuf),
     #[error("the guest agent is unreachable: {0}")]
     Agent(#[source] io::Error),
     #[error("the guest agent broke the protocol: {0}")]

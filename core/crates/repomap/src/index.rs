@@ -543,7 +543,7 @@ fn index_file(
              VALUES (?1, ?2, ?3, 0, 0, 0, 0)",
         )?
         .execute(params![path, mtime, size])?;
-    let Ok(bytes) = plain_file::read(&root.join(path), MAX_BYTES) else {
+    let Ok(bytes) = plain_file::read_below(root, Path::new(path), MAX_BYTES) else {
         return Ok(false);
     };
     if bytes.iter().take(8192).any(|byte| *byte == 0) {
@@ -931,6 +931,27 @@ mod tests {
         update(&index, &["foo/one.rs"]);
         assert!(index.find("first_thing", 5).unwrap().is_empty());
         assert_like_new(&index);
+    }
+
+    /// The walk names a file first and it is read later, so its folder may be a link by then.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_becomes_a_link_before_the_read_is_not_followed() {
+        let dir = project();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "one.rs", &code("far_thing"));
+        let index = RepoIndex::in_memory(dir.path()).unwrap();
+        let (mtime, size) = stamp(&index.root, "foo/one.rs").unwrap();
+        fs::rename(dir.path().join("foo"), dir.path().join("moved")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("foo")).unwrap();
+        {
+            let mut conn = index.conn.lock().unwrap();
+            let transaction = conn.transaction().unwrap();
+            let read = index_file(&transaction, &index.root, "foo/one.rs", mtime, size);
+            assert!(!read.unwrap());
+            transaction.commit().unwrap();
+        }
+        assert!(index.find("far_thing", 5).unwrap().is_empty());
     }
 
     #[test]

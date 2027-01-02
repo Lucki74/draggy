@@ -96,7 +96,7 @@ impl Sandbox for WslcSandbox {
             spawn::current_pid(),
             NEXT_VM.fetch_add(1, Ordering::Relaxed)
         );
-        let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
+        let git = git_guard::inspect(&config.vm.project)?;
         let pointer = match git.as_ref().and_then(|git| git.worktree.as_deref()) {
             Some(inner) => {
                 let text = format!("gitdir: {}\n", guest_path(GUEST_GIT, inner));

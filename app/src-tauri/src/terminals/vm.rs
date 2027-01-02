@@ -16,7 +16,6 @@ mod host {
     use draggy_models::download::{Env, SystemEnv};
     use draggy_tools::shell::{CommandRequest, NO_LIMIT_MS, run_in_vm};
     use draggy_tools::spawn::CancelToken;
-    use draggy_tools::vm::Sandbox;
     use draggy_tools::vm::docker::{self, DockerConfig, DockerPool};
     #[cfg(target_os = "linux")]
     use draggy_tools::vm::linux::{LinuxPool as HostPool, Setup};
@@ -29,6 +28,7 @@ mod host {
     use draggy_tools::vm::ssh::{self, SshConfig, SshPool, SyncHook};
     #[cfg(windows)]
     use draggy_tools::vm::windows::{Setup, WindowsPool as HostPool};
+    use draggy_tools::vm::{Sandbox, SandboxError};
     use serde::{Deserialize, Serialize};
     use serde_json::{Value, json};
 
@@ -700,8 +700,17 @@ mod host {
         };
         match prepared {
             Ok(()) => json!({ "success": true }),
-            Err(error) => json!({ "success": false, "error": error.to_string() }),
+            Err(error) => not_prepared(&error),
         }
+    }
+
+    /// The page words `gitAway` itself, in its own language.
+    fn not_prepared(error: &SandboxError) -> Value {
+        let away = match error {
+            SandboxError::GitAway(path) => json!(path),
+            _ => Value::Null,
+        };
+        json!({ "success": false, "error": error.to_string(), "gitAway": away })
     }
 
     pub async fn run(data_dir: &Path, resource_dir: Option<&Path>, run: VmRun) -> Value {
@@ -1248,6 +1257,7 @@ const NAMED: usize = 5;
 fn notice_json(notice: Notice) -> Value {
     let git_off = notice.git_off.and_then(|off| match off {
         GitOff::Unpinned(path) => Some(json!({ "reason": "unpinned", "path": path })),
+        GitOff::Away(path) => Some(json!({ "reason": "away", "path": path })),
         GitOff::Unreadable { file, error } => {
             Some(json!({ "reason": "unreadable", "file": file, "error": error }))
         }

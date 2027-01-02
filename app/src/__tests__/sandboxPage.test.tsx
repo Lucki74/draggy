@@ -23,7 +23,7 @@ const tiers = (["minimal", "standard", "full"] as const).map((id, index): Sandbo
 const missing: SandboxStatus = { state: "missing", bytes: 491_000_000, selectedTier: "standard", tier: null, tiers };
 const ready: SandboxStatus = { state: "ready", selectedTier: "standard", tier: "standard", tiers };
 
-type Answer = { success: boolean; busy?: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean };
+type Answer = { success: boolean; busy?: boolean; error?: string; failure?: SandboxSetupFailure; cancelled?: boolean; gitAway?: string };
 
 function fakeApi(status: SandboxStatus) {
   let hear: (progress: SandboxProgress) => void = () => {};
@@ -192,9 +192,13 @@ describe("the page in each state", () => {
     });
     expect(screen.getByText(en("sandboxStateNotStarted"))).toBeTruthy();
     expect(text()).toContain("the guest agent did not answer");
+    api.prepare.mockResolvedValue({ success: false, error: "in English", gitAway: "/p/.git" });
+    await click(en("sandboxTryAgain"));
+    expect(text()).toContain(en("sandboxBootGitAway").replace("{path}", "/p/.git"));
+    expect(text()).not.toContain("in English");
     api.prepare.mockResolvedValue({ success: true });
     await click(en("sandboxTryAgain"));
-    expect(api.prepare).toHaveBeenCalledTimes(2);
+    expect(api.prepare).toHaveBeenCalledTimes(3);
     expect(screen.getByText(en("sandboxReadyHint"))).toBeTruthy();
   });
 });

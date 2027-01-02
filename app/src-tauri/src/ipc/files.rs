@@ -390,8 +390,7 @@ fn is_change(event: &notify::Event) -> bool {
 
 #[cfg(test)]
 mod watcher_tests {
-    use super::{ignored_change, is_change};
-    use notify::{RecursiveMode, Watcher};
+    use super::{as_opened, ignored_change, is_change, watch, watched_folder};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -441,16 +440,7 @@ mod watcher_tests {
         ]);
         std::fs::write(root.join("new.txt"), "untracked\n").unwrap();
         let (sender, events) = mpsc::channel();
-        let mut watcher =
-            notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
-                if let Ok(event) = result
-                    && is_change(&event)
-                {
-                    let _ = sender.send(event);
-                }
-            })
-            .unwrap();
-        watcher.watch(root, RecursiveMode::Recursive).unwrap();
+        let _watcher = watch(root, send_changes(sender)).unwrap();
         // FSEvents can deliver the setup writes late, so marker writes bound what `act` caused.
         until_marker(root, &events, "before");
         act(root);
@@ -469,6 +459,46 @@ mod watcher_tests {
             })
             .filter(|rel| !ignored_change(rel))
             .collect()
+    }
+
+    fn send_changes(sender: mpsc::Sender<notify::Event>) -> impl notify::EventHandler {
+        move |result: notify::Result<notify::Event>| {
+            if let Ok(event) = result
+                && is_change(&event)
+            {
+                let _ = sender.send(event);
+            }
+        }
+    }
+
+    /// A project with the folder `inside` and a link to a folder elsewhere, opened by its own path and through a link.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_is_watched_but_not_what_a_link_in_it_leads_to() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (project, outside) = (dir.path().join("project"), dir.path().join("outside"));
+        std::fs::create_dir_all(project.join("inside")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        symlink(&outside, project.join("link")).unwrap();
+        symlink(&project, dir.path().join("opened")).unwrap();
+        for root in [&project, &dir.path().join("opened")] {
+            let folder = watched_folder(root);
+            let (sender, events) = mpsc::channel();
+            let _watcher = watch(&folder, send_changes(sender)).unwrap();
+            // Directly in the project too, which a watched link would leave out.
+            until_marker(root, &events, "first");
+            std::fs::write(outside.join("far"), "").unwrap();
+            let seen = until_marker(&root.join("inside"), &events, "second");
+            let paths: Vec<_> = seen.iter().flat_map(|event| &event.paths).collect();
+            assert!(!paths.iter().any(|path| path.ends_with("far")), "{paths:?}");
+            let place = |root: &std::path::Path| root.join("inside/second");
+            assert_eq!(as_opened(&place(&folder), &folder, root), place(root));
+            assert_eq!(as_opened(&folder, &folder, root), **root);
+            std::fs::remove_file(project.join("first")).unwrap();
+            std::fs::remove_file(project.join("inside/second")).unwrap();
+        }
     }
 
     #[test]
@@ -497,6 +527,32 @@ mod watcher_tests {
     }
 }
 
+/// The folder to watch for the project `root`. On Linux one that is a link would not be watched itself, and macOS names
+/// changes by their real path. Windows takes the link, and its real paths begin in a way nothing else here expects.
+fn watched_folder(root: &Path) -> PathBuf {
+    if cfg!(windows) {
+        return root.to_path_buf();
+    }
+    root.canonicalize().unwrap_or_else(|_| root.to_path_buf())
+}
+
+/// The path of a change in `watched` below `root`, the path that the page knows the project by.
+fn as_opened(changed: &Path, watched: &Path, root: &Path) -> PathBuf {
+    changed.strip_prefix(watched).map_or_else(
+        |_| changed.to_path_buf(),
+        |below| root.components().chain(below.components()).collect(),
+    )
+}
+
+/// Watches `folder` and what lies below it, but not where a link in it leads: that can be a whole disk. macOS and
+/// Windows never follow one.
+fn watch(folder: &Path, handler: impl notify::EventHandler) -> notify::Result<RecommendedWatcher> {
+    let config = notify::Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(handler, config)?;
+    watcher.watch(folder, RecursiveMode::Recursive)?;
+    Ok(watcher)
+}
+
 /// Starts the watcher for a workspace root unless one runs. Outside changes reach the canvas as `file-changed`,
 /// coalesced over 150 ms.
 pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &Path) {
@@ -507,7 +563,8 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
     // Latest generation per changed path, so a burst across several files reports every one of them.
     let pending: Arc<Mutex<(u64, HashMap<PathBuf, u64>)>> =
         Arc::new(Mutex::new((0, HashMap::new())));
-    let root_path = root.to_path_buf();
+    let (root_path, folder) = (root.to_path_buf(), watched_folder(root));
+    let watched = folder.clone();
     let (handler_app, id) = (app.clone(), workspace.to_owned());
     let handler = move |result: notify::Result<notify::Event>| {
         let Ok(event) = result else { return };
@@ -516,6 +573,7 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
         }
         draggy_repomap::changed(&event.paths);
         for changed in event.paths {
+            let changed = as_opened(&changed, &watched, &root_path);
             let rel = changed
                 .strip_prefix(&root_path)
                 .unwrap_or(&changed)
@@ -550,11 +608,7 @@ pub(crate) fn ensure_workspace_watcher(app: &AppHandle, workspace: &str, root: &
             });
         }
     };
-    let started = notify::recommended_watcher(handler).and_then(|mut watcher| {
-        watcher.watch(root, RecursiveMode::Recursive)?;
-        Ok(watcher)
-    });
-    match started {
+    match watch(&folder, handler) {
         Ok(watcher) => {
             map.insert(workspace.to_owned(), watcher);
         }

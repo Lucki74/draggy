@@ -2110,6 +2110,7 @@ export interface SandboxBackendInfo {
 /** Why Draggy's own git does not run for a project, one case per reason core gives. */
 export type SandboxGitOff =
   | { reason: "unpinned"; path: string }
+  | { reason: "away"; path: string }
   | { reason: "unreadable"; file: string; error: string };
 
 /** What a sandbox did to git in a project: repositories it made, ones whose config, hooks or attributes it changed,
@@ -3189,7 +3190,12 @@ declare global {
         prepare: (
           workspaceId: string,
           options: { chatId?: string; chatFolder?: boolean; vmNetwork?: boolean },
-        ) => Promise<{ success: boolean; error?: string }>;
+        ) => Promise<{
+          success: boolean;
+          error?: string;
+          /** The project's file that leads to a git repository on another computer, when that is why. */
+          gitAway?: string | null;
+        }>;
         /** What a sandbox did to git in the chat's folder, whether or not its VM runs now. */
         gitNotice: (workspaceId: string, options: { chatId?: string; chatFolder?: boolean }) => Promise<SandboxGitNotice | null>;
         /** Where commands run, with what Docker and `~/.ssh/config` offer here. */
