@@ -37,6 +37,9 @@ const STARTS_AT_ONCE: usize = 4;
 /// How long a server may take to answer `initialize` and `tools/list`.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(60_000);
 
+/// How long a remote server that is up may take to show that it still answers.
+const REACH_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// How long any single tool call, or widget read, may take.
 pub const CALL_TIMEOUT: Duration = Duration::from_millis(120_000);
 
@@ -221,6 +224,14 @@ impl<H: Http, P: Process> Link<H, P> {
             Self::Stdio(conn) => OpenLink::Stdio(conn),
             #[cfg(test)]
             Self::Gate(gate) => OpenLink::Gate(gate),
+        }
+    }
+
+    /// A turn on a remote server that nobody else is talking to right now.
+    fn open_idle_remote(&self) -> Option<OpenLink<'_, H, P>> {
+        match self {
+            Self::Http(transport) => transport.try_lock().ok().map(OpenLink::Http),
+            _ => None,
         }
     }
 }
@@ -795,6 +806,29 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
         self.launch(id, Some((definition, config))).await
     }
 
+    /// Whether a server answers now. One that is not up is started. A remote one that is up is asked for its tools, and
+    /// stays listed when it gives no answer, since its next call asks again.
+    pub async fn reach(&self, id: &str, config: &ServerConfig) -> ServerState {
+        let listed = {
+            let table = self.table();
+            table.running(id).map(|live| {
+                let needs_key = live.launch.definition.declares_env();
+                (state_of(live), Arc::clone(&live.link), needs_key)
+            })
+        };
+        let Some((state, link, needs_key)) = listed else {
+            return self.start(id, config).await;
+        };
+        // A server in the middle of a call is there, and a local one is as long as its program runs.
+        let Some(mut link) = link.open_idle_remote() else {
+            return state;
+        };
+        match list_tools(&mut link, REACH_TIMEOUT).await {
+            Ok(_) => state,
+            Err(error) => failed(id, remote_problem(error, needs_key)),
+        }
+    }
+
     /// Starts servers side by side, [`STARTS_AT_ONCE`] at a time and in this order, so one that is slow to answer does
     /// not hold up the rest. `started` is called after each one, whether it runs or not.
     pub async fn start_all(
@@ -1110,13 +1144,7 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
                     json!({"server": id, "transport": "http", "status": error.status, "reason": reason}),
                 );
 
-                // A refusal on a server with no key of its own is most likely a missing sign-in.
-                let refused = error.message.contains("401") || error.message.contains("403");
-                Err(if refused && !definition.declares_env() {
-                    "That server wants you to sign in first.".to_owned()
-                } else {
-                    error.message
-                })
+                Err(remote_problem(error, definition.declares_env()))
             }
         }
     }
@@ -1416,6 +1444,17 @@ impl<H: Http + Clone + 'static, L: Launcher> Servers<H, L> {
 
 fn not_running(id: &str) -> String {
     format!("The {id} server is not running.")
+}
+
+/// What is said about a remote server that gave no useful answer. A refusal by one with no key of its own is most
+/// likely a missing sign-in.
+fn remote_problem(error: LinkError, needs_key: bool) -> String {
+    let refused = error.message.contains("401") || error.message.contains("403");
+    if refused && !needs_key {
+        "That server wants you to sign in first.".to_owned()
+    } else {
+        error.message
+    }
 }
 
 fn was_stopped(id: &str) -> String {
