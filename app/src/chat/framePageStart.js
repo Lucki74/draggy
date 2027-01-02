@@ -623,6 +623,7 @@ function startFramePage({ looks, armed, passwordNote, handler }) {
     if (isTelling || !innerWidth || !frame) return;
     const isSameWidth = innerWidth === width;
     width = innerWidth;
+    draggyPage.fitTables(document);
     const root = document.documentElement;
     let height = 0;
     if (root.scrollHeight > frame) {
