@@ -33,6 +33,9 @@ const COLOR_THEMES: [(&str, bool, [u8; 3]); 16] = [
 /// The key the renderer saves its settings JSON under.
 pub(crate) const SETTINGS_KEY: &str = "draggy_settings";
 
+/// The key the renderer saves its zoom factor under.
+pub(crate) const ZOOM_KEY: &str = "draggy_zoom";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeSetting {
     Light,
@@ -80,22 +83,30 @@ pub fn background_for(setting: ThemeSetting, system_is_dark: bool) -> [u8; 3] {
     }
 }
 
-/// Reads the saved settings from `draggy.db` without writing: the file may not exist yet, or be
-/// open in an Electron build. Anything unreadable counts as no settings.
-pub fn saved_settings(db: &Path) -> Option<String> {
+/// Reads one saved value from `draggy.db` without writing: the file may not exist yet, or be
+/// open in an Electron build. Anything unreadable counts as not saved.
+fn saved_value(db: &Path, key: &str) -> Option<String> {
     let conn = Connection::open_with_flags(
         db,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .ok()?;
-    conn.query_row(
-        "SELECT value FROM kv WHERE key = ?1",
-        [SETTINGS_KEY],
-        |row| row.get::<_, String>(0),
-    )
+    conn.query_row("SELECT value FROM kv WHERE key = ?1", [key], |row| {
+        row.get::<_, String>(0)
+    })
     .optional()
     .ok()
     .flatten()
+}
+
+pub fn saved_settings(db: &Path) -> Option<String> {
+    saved_value(db, SETTINGS_KEY)
+}
+
+/// The zoom to open the window at. The limits are those of the renderer's `zoom.ts`.
+pub fn saved_zoom(db: &Path) -> Option<f64> {
+    let zoom: f64 = saved_value(db, ZOOM_KEY)?.parse().ok()?;
+    (0.5..=3.0).contains(&zoom).then_some(zoom)
 }
 
 #[cfg(test)]
@@ -149,6 +160,25 @@ mod tests {
             background_for(ThemeSetting::System, false),
             BACKGROUND_LIGHT
         );
+    }
+
+    #[test]
+    fn reads_the_saved_zoom_and_opens_at_full_size_without_a_usable_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("draggy.db");
+        assert_eq!(saved_zoom(&db), None);
+
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+            .unwrap();
+        for (saved, zoom) in [("1.3", Some(1.3)), ("0", None), ("NaN", None), ("", None)] {
+            conn.execute(
+                "INSERT OR REPLACE INTO kv VALUES (?1, ?2)",
+                [ZOOM_KEY, saved],
+            )
+            .unwrap();
+            assert_eq!(saved_zoom(&db), zoom, "{saved}");
+        }
     }
 
     #[test]

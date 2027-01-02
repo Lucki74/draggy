@@ -111,6 +111,11 @@ pub(crate) fn paint_and_show(window: &tauri::WebviewWindow, data_dir: &Path) -> 
     let system_dark = matches!(window.theme(), Ok(tauri::Theme::Dark));
     let [r, g, b] = theme::background_for(setting, system_dark);
     window.set_background_color(Some(Color(r, g, b, 255)))?;
+    if window.label() == "main"
+        && let Some(zoom) = theme::saved_zoom(&data_dir.join("draggy.db"))
+    {
+        let _ = window.set_zoom(zoom);
+    }
     window.show()
 }
 
@@ -200,7 +205,6 @@ pub(crate) fn build_main_window(app: &tauri::AppHandle, setup: bool) -> tauri::R
         .data_directory(profile)
         .shadow(true)
         .visible(false)
-        .zoom_hotkeys_enabled(true)
         // Tauri's own drop handler keeps every drop from the page, which attaches files and moves tabs itself.
         .disable_drag_drop_handler()
         .on_navigation(move |url| match load_target(url) {

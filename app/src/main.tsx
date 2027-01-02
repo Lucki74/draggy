@@ -24,6 +24,7 @@ import { keepFocus } from "./platform/keepFocus";
 import { sendModifierClicksOut } from "./platform/externalLinks";
 import { stayInApp } from "./platform/stayInApp";
 import { undoByKey } from "./platform/undoKeys";
+import { installZoom } from "./platform/zoom";
 
 installGlobalHandlers();
 stayInApp();
@@ -59,6 +60,7 @@ if (isBrowserBar) {
 if (!isBrowserBar) {
   watchModelLoads();
   followPageZoom();
+  installZoom();
 }
 
 createRoot(document.getElementById("root")!).render(
