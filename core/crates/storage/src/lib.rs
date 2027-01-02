@@ -20,6 +20,7 @@ mod queues;
 mod recovery;
 mod research;
 mod research_deletes;
+mod research_library;
 mod schema;
 mod search_index;
 pub mod secrets;
@@ -46,6 +47,7 @@ pub use research::{
     NoteSave, ResearchEventRow, RunHeaderSave, RunHit, RunSave, RunSummary, SavedRun, SourceSave,
     hash_text, retention_days, to_match,
 };
+pub use research_library::LIBRARY_COPIED_KEY;
 pub use schema::SCHEMA_VERSION;
 pub use videos::{StoredVideoIndex, VIDEO_REF_PREFIX, video_hash_of};
 pub use workspaces::{DEFAULT_WORKSPACE_ID, Workspace, WorkspaceKind, read_projects};

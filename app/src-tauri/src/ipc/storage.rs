@@ -389,12 +389,15 @@ async fn db_search_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     .await
 }
 
-/// Removes research that chats deleted by an older build left behind, after the answer, since it can take seconds.
-fn sweep_research(app: &AppHandle) {
+/// Removes research that chats deleted by an older build left behind, and the old copy in library.db of all that is
+/// gone, after the answer, since it can take seconds.
+pub(super) fn sweep_research(app: &AppHandle) {
     let app = app.clone();
+    let dir = app.state::<AppState>().storage.data_dir().to_path_buf();
     tauri::async_runtime::spawn(async move {
-        let _ = with_storage(&app, "research", closed(), |storage| {
+        let _ = with_storage(&app, "research", closed(), move |storage| {
             storage.drop_research_leftovers()?;
+            storage.drop_deleted_library_research(&dir)?;
             Ok(Value::Null)
         })
         .await;
@@ -425,12 +428,14 @@ async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 async fn db_clear_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let root = app.state::<AppState>().storage.chats_root();
     let owner = chat_owner(&app);
-    with_storage(&app, "db", closed(), move |storage| {
+    let answer = with_storage(&app, "db", closed(), move |storage| {
         deleting(owner.as_deref(), |_| true, || storage.clear_chats())?;
         let _ = std::fs::remove_dir_all(root);
         Ok(json!({ "success": true }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn chats_folder(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {

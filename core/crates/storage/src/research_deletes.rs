@@ -67,8 +67,8 @@ struct Run {
 }
 
 /// Leftover runs removed at a time, so other work on the database waits only briefly.
-const BATCH: usize = 5;
-const PAUSE: Duration = Duration::from_millis(20);
+pub(crate) const BATCH: usize = 5;
+pub(crate) const PAUSE: Duration = Duration::from_millis(20);
 
 /// The runs a delete may take. Messages and search rows are read once, however many chats and runs go.
 pub(crate) struct Doomed {
