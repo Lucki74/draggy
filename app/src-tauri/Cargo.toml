@@ -62,6 +62,7 @@ draggy-risk = { path = "../../core/crates/risk", features = ["onnx"] }
 draggy-voice = { path = "../../core/crates/voice", features = ["native"] }
 draggy-web = { path = "../../core/crates/web" }
 draggy-storage = { path = "../../core/crates/storage" }
+flate2 = "1"
 futures-util = "0.3"
 getrandom = "0.3"
 sha1 = "0.10"

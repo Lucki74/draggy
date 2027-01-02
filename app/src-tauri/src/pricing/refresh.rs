@@ -365,7 +365,7 @@ fn read_json(file: &Path) -> Option<Value> {
 }
 
 /// Writes beside the target and renames over it, so a reader never sees half a file.
-fn write_atomic(file: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_atomic(file: &Path, text: &str) -> std::io::Result<()> {
     let temp = PathBuf::from(format!("{}.{}.tmp", file.display(), std::process::id()));
     fs::write(&temp, text)?;
     fs::rename(&temp, file)
