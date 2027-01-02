@@ -307,7 +307,15 @@ body.browser-bar {
 .markdown-body h4 {
     color: var(--text-primary);
     font-weight: 600;
-    @apply mt-6 mb-2 first:mt-0;
+    @apply mt-6 mb-2;
+}
+/* Not `first:mt-0` above: on a list that becomes `:is(…):first-child`. WebKit tries it on every element, so one put
+   first in its parent restyles the one that was first before, with all it holds. */
+.markdown-body h1:first-child,
+.markdown-body h2:first-child,
+.markdown-body h3:first-child,
+.markdown-body h4:first-child {
+    margin-top: 0;
 }
 .markdown-body h1 {
     font-size: 1.25rem;
