@@ -58,6 +58,16 @@ export type ScanState =
 
 export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: false; error: ProviderFailure };
 
+/** No model of it was ever ticked or unticked, and it is a server, not a service whose list runs into the hundreds. */
+const neverTicked = (instance: ProviderInstance) =>
+  instance.kind !== "account" && !instance.needsKey && instance.pinnedModels.length === 0 && !instance.seenModels;
+
+/** The chat models a provider lists; none when it gives no answer. */
+async function chatModelsOf(id: string): Promise<string[]> {
+  const answer = await api()?.models(id).catch(swallowed("providers", "the main process already logged this call", null));
+  return answer?.success ? answer.models.filter((model) => !model.noise).map((model) => model.id) : [];
+}
+
 /** The providers the user set up, the catalog to add from, and the servers found on this computer.
  * `scanOnOpen` asks this computer's ports once, when the page opens: never in the background. */
 export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {}) {
@@ -132,6 +142,24 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     [reload],
   );
 
+  /** Ticks the models a server lists while nobody has chosen any, and switches it on with them if it is still off, so
+   * they reach the menus by themselves. Every way of adding one ends here. */
+  const tickListed = async (server: ProviderInstance) => {
+    if (!neverTicked(server)) return;
+    const pinnedModels = await chatModelsOf(server.id);
+    if (pinnedModels.length === 0) return;
+    // Read again: the user may have switched it, ticked a model or changed its address while it answered.
+    const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
+    const kept = list?.find((instance) => instance.id === server.id);
+    if (!kept || kept.pinnedModels.length > 0 || kept.enabled !== server.enabled || kept.baseUrl !== server.baseUrl) return;
+    await change((p) => p.update(server.id, server.enabled ? { pinnedModels } : { enabled: true, pinnedModels }));
+  };
+  const thenTick = async (changing: Promise<ChangeResult>) => {
+    const result = await changing;
+    if (result.ok && result.instance) void tickListed(result.instance);
+    return result;
+  };
+
   return {
     instances,
     unread,
@@ -141,22 +169,30 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     scanState,
     scanning: scanState.phase === "scanning",
     scan,
-    add: (input: Parameters<Api["add"]>[0]) => change((p) => p.add(input)),
-    /** Adds a server with its key and switches it on, in one change: the list is read again only once all of it is done.
-     * A key that can't be saved takes the server back out. */
-    addWithKey: (input: Parameters<Api["add"]>[0], key: string) =>
-      change(async (p) => {
+    /** Adds a provider, off until it lists models. */
+    add: (input: Parameters<Api["add"]>[0]) => thenTick(change((p) => p.add(input))),
+    /** Adds a found server, with its key if it wants one, and switches it on, in one change: the list is read again only
+     * once all of it is done. A key that can't be saved takes the server back out. */
+    addFound: (input: Parameters<Api["add"]>[0], key?: string) =>
+      thenTick(change(async (p) => {
         const added = await p.add(input);
         if (!added.success) return added;
         const { id } = added.instance;
+        if (!key) return p.update(id, { enabled: true });
         const stored = await p.setKey(id, key).catch((error: unknown) => ({ success: false as const, error: { kind: "provider-unknown-error" as const, message: String(error) } }));
         if (stored.success) return p.update(id, { enabled: true });
         await p.remove(id);
         return stored;
-      }),
-    update: (id: string, patch: Parameters<Api["update"]>[1]) => change((p) => p.update(id, patch)),
+      })),
+    update: (id: string, patch: Parameters<Api["update"]>[1]) => {
+      const changing = change((p) => p.update(id, patch));
+      return patch.enabled ? thenTick(changing) : changing;
+    },
     remove: (id: string, anyway = false) => change((p) => p.remove(id, anyway)),
-    setKey: (id: string, key: string) => change((p) => p.setKey(id, key)),
+    setKey: (id: string, key: string) => {
+      const changing = change((p) => p.setKey(id, key));
+      return key ? thenTick(changing) : changing;
+    },
     addKey: (id: string, label: string, key: string) => change((p) => p.addKey(id, label, key)),
     removeKey: (id: string, slot: string) => change((p) => p.removeKey(id, slot)),
   };

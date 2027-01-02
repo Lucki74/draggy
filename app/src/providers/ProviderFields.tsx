@@ -311,7 +311,9 @@ export function ModelList({
     const pinned = saved.current.pinned;
     saved.current.pinned = on ? [...pinned.filter((p) => p !== id), id] : pinned.filter((p) => p !== id);
     onModels((list) => list.map((model) => (model.id === id ? { ...model, pinned: on } : model)));
-    void providers.update(instance.id, { pinnedModels: saved.current.pinned });
+    // Seen and left empty is a choice, which keeps Draggy from ticking them all when the provider is switched on again.
+    const emptied = saved.current.pinned.length === 0 && !instance.seenModels;
+    void providers.update(instance.id, { pinnedModels: saved.current.pinned, ...(emptied ? { seenModels: models.map((model) => model.id) } : {}) });
   };
   /** The user's yes or no for a capability, or null to go by what Draggy finds out. */
   const choose = (model: ProviderModel, flag: ProviderCapability, choice: boolean | null) => {
