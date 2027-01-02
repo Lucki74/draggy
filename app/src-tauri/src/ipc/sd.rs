@@ -12,7 +12,6 @@ use draggy_engine::sd_runner;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::files::TrashBin;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::engines::image_models::families::{self, Family, ModelFile};
@@ -23,6 +22,7 @@ use crate::engines::sysinfo;
 use crate::engines::{Engines, host_platform, locked, now_ms, to_fixed1};
 use crate::images::cloud::jobs::Jobs;
 use crate::models::hub;
+use crate::storage::checkpoints::RecycleBin;
 use draggy_models::download::{
     Cancel, DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
 };
@@ -465,7 +465,7 @@ async fn remove_unused_parts(app: AppHandle, args: Vec<Value>) -> Result<Value, 
     let dir = image_dir(&app.state::<AppState>().engines);
     let running = RUNNING.lock().await;
     let failed = tokio::task::spawn_blocking(move || {
-        let recycle = |path: &Path| TrashBin.recycle(path);
+        let recycle = |path: &Path| RecycleBin.recycle(path);
         image_models::remove_unused_parts(&dir, &in_flight(&running), &offered, recycle)
     })
     .await

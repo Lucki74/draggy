@@ -31,6 +31,7 @@ use super::documents::{pick_save_path, safe_name};
 use super::pdf_writer;
 use super::{IpcError, Registry};
 use crate::AppState;
+use crate::storage::checkpoints::RecycleBin;
 
 /// The most a preview of a created file shows.
 const PREVIEW_LIMIT: usize = 200 * 1024;
@@ -41,7 +42,7 @@ type Roots = Box<dyn Fn(&str) -> Vec<PathBuf> + Send + Sync>;
 
 /// Everything the file channels share, built once on first use.
 pub struct Services {
-    ops: FileOps<Checkpoints, TrashBin, Roots>,
+    ops: FileOps<Checkpoints, RecycleBin, Roots>,
     guard: Guard,
     store: Checkpoints,
     storage: Arc<Mutex<Storage>>,
@@ -72,7 +73,7 @@ fn build(data: PathBuf) -> Result<Services, String> {
     let roots: Roots =
         Box::new(move |workspace| folders_for(&roots_storage, &roots_chats, workspace));
     Ok(Services {
-        ops: FileOps::new(Guard::new([data.clone()]), store.clone(), TrashBin, roots),
+        ops: FileOps::new(Guard::new([data.clone()]), store.clone(), RecycleBin, roots),
         guard: Guard::new([data.clone()]),
         store,
         storage,
@@ -221,15 +222,6 @@ fn store_io(error: io::Error) -> StoreError {
 
 fn store_db(error: draggy_storage::StorageError) -> StoreError {
     StoreError(error.to_string())
-}
-
-/// Undo and delete go to the Recycle Bin, not gone, so a mistake stays recoverable.
-pub struct TrashBin;
-
-impl Recycler for TrashBin {
-    fn recycle(&self, path: &Path) -> io::Result<()> {
-        trash::delete(path).map_err(io::Error::other)
-    }
 }
 
 pub fn register_all(registry: &mut Registry) {
@@ -1625,7 +1617,7 @@ async fn delete_created_file(app: AppHandle, args: Vec<Value>) -> Result<Value, 
             return outside();
         };
         // Into the recycle bin rather than gone, so a mis-click is recoverable.
-        match TrashBin.recycle(&path) {
+        match RecycleBin.recycle(&path) {
             Ok(()) => json!({ "success": true }),
             Err(error) => fail(error.to_string()),
         }
