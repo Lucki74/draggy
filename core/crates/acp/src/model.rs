@@ -624,6 +624,7 @@ mod tests {
             tools: Some(Vec::new()),
             think: None,
             thinking_level: None,
+            thinking_budget: None,
             grammar: None,
         };
         let sampling = Sampling {
@@ -654,6 +655,7 @@ mod tests {
             tools: None,
             think: None,
             thinking_level: None,
+            thinking_budget: None,
             grammar: None,
         };
         let request = provider_request(&request, Sampling::default());

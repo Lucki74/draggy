@@ -374,7 +374,7 @@ describe("the preferences step", () => {
     expect(screen.getByRole("switch", { name: en("showMetrics") })).toBeTruthy();
     expect(screen.getByText(en("showMetricsHint"))).toBeTruthy();
     const thinking = screen.getByRole("radiogroup", { name: en("effort") });
-    expect(within(thinking).getByRole("radio", { name: en("effortMax") }).getAttribute("aria-checked")).toBe("true");
+    expect(within(thinking).getByRole("radio", { name: en("effortAuto") }).getAttribute("aria-checked")).toBe("true");
   });
 
   it("queues the speech recognizer and the Supertonic voice behind the model, and no chat model", async () => {

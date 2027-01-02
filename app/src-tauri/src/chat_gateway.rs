@@ -19,7 +19,9 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use draggy_api::server::{HOST, generate_key, same_key};
 
-use draggy_providers::gateway::{Gateway, GatewayRequest, ReplySink, Sleeper};
+use draggy_providers::gateway::{
+    Gateway, GatewayRequest, ReplySink, Sleeper, parse_ref, requested_model,
+};
 use draggy_providers::http::TransportError;
 use draggy_providers::registry::Registry;
 use serde::Serialize;
@@ -436,6 +438,11 @@ pub fn production_serve(app: AppHandle) -> Serve {
         let learned = gateway.learned.into_inner();
         if !learned.is_empty() {
             registry.learn(learned, clock());
+            // What the model can do has changed, so the open screens ask again.
+            let model = requested_model(&request.body);
+            if let Some((instance_id, _)) = parse_ref(&model) {
+                crate::ipc::providers::models_changed(&app, instance_id);
+            }
         }
         served
     })

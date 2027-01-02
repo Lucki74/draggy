@@ -165,7 +165,11 @@ fn message_of(body: &Value) -> String {
         .iter()
         .filter_map(|key| error.get(*key))
         .find(|value| truthy(*value))
-        .map(to_string)
+        // Some servers list what is wrong with each field here.
+        .map(|value| match value {
+            Value::Array(_) | Value::Object(_) => json_text(value),
+            _ => to_string(value),
+        })
         .unwrap_or_else(|| json_text(error));
     slice_units(&message, MAX_MESSAGE)
 }
@@ -247,7 +251,7 @@ fn context_pattern(text: &str) -> bool {
     static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     matches(
         &CELL,
-        "context.?length|context window|maximum context|too many tokens|prompt is too long|reduce the length",
+        "context.?length|context window|maximum context|too many tokens|prompt is too long|reduce the length|exceeds the maximum number of tokens|exceed context limit",
         text,
     )
 }
@@ -275,7 +279,7 @@ fn key_pattern(text: &str) -> bool {
     static CELL: OnceLock<Option<Regex>> = OnceLock::new();
     matches(
         &CELL,
-        "invalid.?api.?key|incorrect api key|unauthorized|authentication",
+        "invalid.?api.?key|incorrect api key|api key not valid|unauthorized|authentication",
         text,
     )
 }

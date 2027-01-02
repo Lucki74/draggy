@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import RoutinesPage from "../settings/RoutinesPage";
-import { parseRoutineDraft } from "../routines/draft";
+import { parseRoutineDraft, requestRoutineDraft } from "../routines/draft";
 import { parseSchedule } from "../routines/schedule";
 import type { AppSettings, Workspace } from "../types";
 
@@ -19,6 +19,27 @@ describe("routine from a sentence", () => {
     expect(parseSchedule(reply.schedule).ok).toBe(true);
     expect(parseRoutineDraft("I cannot do that.")).toBeNull();
     expect(parseRoutineDraft('{"name":"x"}')).toBeNull();
+  });
+
+  it("leaves a provider's model room to reason and never takes the reasoning for the draft", async () => {
+    const ask = async (model: string, message: Record<string, string>) => {
+      let body: Record<string, unknown> = {};
+      vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+        body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(JSON.stringify({ choices: [{ message }] }));
+      });
+      return { draft: await requestRoutineDraft(model, "sum up my mail"), body };
+    };
+    const text = JSON.stringify(reply);
+    const local = await ask("local-model", { content: text });
+    expect(local.draft).toEqual(reply);
+    expect(local.body).toMatchObject({ temperature: 0.2, thinking_budget_tokens: 0 });
+    const cloud = await ask("@c1/unknown", { content: text, reasoning_content: "Let me think." });
+    expect(cloud.draft).toEqual(reply);
+    expect(cloud.body.max_tokens).toBeGreaterThan(local.body.max_tokens as number);
+    expect(cloud.body).not.toHaveProperty("temperature");
+    expect(cloud.body).not.toHaveProperty("thinking_budget_tokens");
+    expect((await ask("@c1/unknown", { content: "", reasoning_content: text })).draft).toBeNull();
   });
 
   it("fills the form for review and saves only when asked", async () => {

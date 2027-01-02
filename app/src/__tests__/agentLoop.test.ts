@@ -2532,6 +2532,8 @@ describe("a tool call the model got wrong", () => {
     await run([userMessage("where is Paris")]).promise;
 
     expect(repairs).toHaveLength(1);
+    // Its reply has room for the call alone, so the model is kept from reasoning first.
+    expect(repairs[0]).toMatchObject({ chat_template_kwargs: { enable_thinking: false }, thinking_budget_tokens: 0 });
     expect(toolCalls).toEqual([{ name: "search_web", args: { query: "paris" } }]);
   });
 

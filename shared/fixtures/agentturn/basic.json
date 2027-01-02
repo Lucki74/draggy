@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -88,8 +88,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
-          "hasThinking": true
+          "canThink": true
         },
         "passes": [
           {
@@ -101,7 +100,10 @@
               "Paris."
             ]
           }
-        ]
+        ],
+        "settings": {
+          "effort": "medium"
+        }
       },
       "expected": {
         "outcome": "ok",
@@ -110,6 +112,7 @@
             "hasSystem": true,
             "tools": [],
             "think": true,
+            "thinkingBudget": 1024,
             "messages": [
               {
                 "role": "user",
@@ -171,8 +174,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
-          "hasThinking": true
+          "canThink": true
         },
         "passes": [
           {
@@ -185,7 +187,10 @@
               "Paris."
             ]
           }
-        ]
+        ],
+        "settings": {
+          "effort": "medium"
+        }
       },
       "expected": {
         "outcome": "ok",
@@ -194,6 +199,7 @@
             "hasSystem": true,
             "tools": [],
             "think": true,
+            "thinkingBudget": 1024,
             "messages": [
               {
                 "role": "user",
@@ -205,6 +211,7 @@
             "hasSystem": true,
             "tools": [],
             "think": true,
+            "thinkingBudget": 1024,
             "messages": [
               {
                 "role": "user",
@@ -279,7 +286,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -417,7 +424,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {

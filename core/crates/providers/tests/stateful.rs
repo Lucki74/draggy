@@ -14,6 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use draggy_providers::catalog::{Catalog, CatalogEntry};
 use draggy_providers::discovery::{Discovery, Progress, REFUSED, Target, targets};
+use draggy_providers::facts::{Learned, Lesson};
 use draggy_providers::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, Method, TransportError, read_text,
 };
@@ -138,23 +139,28 @@ fn a_listing_is_kept_a_day_and_asked_again_on_refresh_or_after() {
     let net = openai_net(200, r#"{"data":[{"id":"gpt-5.5"}]}"#);
     let calls = net.calls.clone();
     let vault = Vault::default();
-    let registry = openai_registry(&vault);
+    let mut registry = openai_registry(&vault);
     let mut lister = ModelLister::new(net);
     let day = 24 * 60 * 60 * 1000;
 
     lister
-        .list(&registry, "openai", false, 0)
+        .list(&mut registry, "openai", false, 0)
         .expect("the listing answers");
     lister
-        .list(&registry, "openai", false, 23 * 60 * 60 * 1000)
+        .list(&mut registry, "openai", false, 23 * 60 * 60 * 1000)
         .expect("the cache answers");
     assert_eq!(calls.get(), 1, "a day-old listing is served from the cache");
     lister
-        .list(&registry, "openai", true, 23 * 60 * 60 * 1000)
+        .list(&mut registry, "openai", true, 23 * 60 * 60 * 1000)
         .expect("refresh asks again");
     assert_eq!(calls.get(), 2);
     lister
-        .list(&registry, "openai", false, 23 * 60 * 60 * 1000 + day + 1)
+        .list(
+            &mut registry,
+            "openai",
+            false,
+            23 * 60 * 60 * 1000 + day + 1,
+        )
         .expect("an old listing is asked again");
     assert_eq!(calls.get(), 3);
 }
@@ -164,18 +170,18 @@ fn a_refusal_is_kept_a_minute_so_the_menu_does_not_ask_every_time() {
     let net = openai_net(401, r#"{"error":{"message":"Incorrect API key provided"}}"#);
     let calls = net.calls.clone();
     let vault = Vault::default();
-    let registry = openai_registry(&vault);
+    let mut registry = openai_registry(&vault);
     let mut lister = ModelLister::new(net);
 
     let first = lister
-        .list(&registry, "openai", false, 0)
+        .list(&mut registry, "openai", false, 0)
         .expect_err("the refusal is named");
     assert!(matches!(&first, ListError::Failure(f) if f.kind == ErrorKind::InvalidKey));
-    assert!(lister.list(&registry, "openai", false, 0).is_err());
+    assert!(lister.list(&mut registry, "openai", false, 0).is_err());
     assert_eq!(calls.get(), 1, "the second look is answered from the cache");
-    assert!(lister.list(&registry, "openai", false, 61_000).is_err());
+    assert!(lister.list(&mut registry, "openai", false, 61_000).is_err());
     assert_eq!(calls.get(), 2, "after a minute the listing is asked again");
-    assert!(lister.list(&registry, "openai", true, 61_000).is_err());
+    assert!(lister.list(&mut registry, "openai", true, 61_000).is_err());
     assert_eq!(calls.get(), 3, "a refresh always asks");
 }
 
@@ -260,9 +266,9 @@ fn rules_this_version_cannot_read_do_not_lose_the_providers() {
 fn every_listing_request_carries_the_fifteen_second_timeout() {
     let net = openai_net(200, r#"{"data":[]}"#);
     let seen = net.requests.clone();
-    let registry = openai_registry(&Vault::default());
+    let mut registry = openai_registry(&Vault::default());
     ModelLister::new(net)
-        .list(&registry, "openai", false, 0)
+        .list(&mut registry, "openai", false, 0)
         .expect("the listing answers");
     let requests = seen.borrow();
     assert_eq!(requests.len(), 1);
@@ -1048,4 +1054,84 @@ fn a_stored_record_this_build_cannot_read_survives_other_changes() {
     let after = store.0.borrow().get("providers").cloned().expect("stored");
     assert!(after.contains("future-thing"), "{after}");
     assert!(after.contains("openai"), "{after}");
+}
+
+const LISTED: &str = r#"{"data":[{"id":"a","context_length":10},{"id":"b"}]}"#;
+const A_CHANGED: &str = r#"{"data":[{"id":"a","context_length":20},{"id":"b"}]}"#;
+const OPENAI: &str = "https://api.openai.com/v1";
+
+/// A registry where both listed models have been seen thinking, and the net that lists them.
+fn both_think() -> (Registry<Kv, Vault>, FakeNet) {
+    let mut registry = openai_registry(&Vault::default());
+    let learned = ["a", "b"].map(|model| Learned {
+        base_url: OPENAI.to_owned(),
+        model: model.to_owned(),
+        lesson: Lesson::Thinks,
+    });
+    registry.learn(learned.to_vec(), 0);
+    (registry, openai_net(200, LISTED))
+}
+
+fn lister_on(net: &FakeNet) -> ModelLister<FakeNet> {
+    ModelLister::new(FakeNet {
+        answers: Rc::clone(&net.answers),
+        ..FakeNet::default()
+    })
+}
+
+#[test]
+fn a_changed_listing_entry_forgets_what_the_model_taught() {
+    let (mut registry, net) = both_think();
+    let mut lister = lister_on(&net);
+    for _ in 0..2 {
+        lister
+            .list(&mut registry, "openai", true, 0)
+            .expect("the listing answers");
+        assert!(registry.facts_of(OPENAI, "a").thinks);
+    }
+    net.answer(OPENAI_MODELS, 200, A_CHANGED);
+    lister
+        .list(&mut registry, "openai", true, 0)
+        .expect("the listing answers");
+    assert!(!registry.facts_of(OPENAI, "a").thinks);
+    assert!(registry.facts_of(OPENAI, "b").thinks);
+}
+
+#[test]
+fn a_changed_entry_is_noticed_after_a_failed_listing_and_after_a_restart() {
+    for restarted in [false, true] {
+        let (mut registry, net) = both_think();
+        let mut lister = lister_on(&net);
+        lister
+            .list(&mut registry, "openai", true, 0)
+            .expect("the listing answers");
+        net.answer(OPENAI_MODELS, 503, "{}");
+        assert!(lister.list(&mut registry, "openai", true, 0).is_err());
+        assert!(registry.facts_of(OPENAI, "a").thinks);
+        net.answer(OPENAI_MODELS, 200, A_CHANGED);
+        if restarted {
+            lister = lister_on(&net);
+        }
+        lister
+            .list(&mut registry, "openai", true, 0)
+            .expect("the listing answers");
+        assert!(!registry.facts_of(OPENAI, "a").thinks, "{restarted}");
+        assert!(registry.facts_of(OPENAI, "b").thinks, "{restarted}");
+    }
+}
+
+#[test]
+fn a_model_that_thinks_only_without_tools_says_so_for_the_gauge() {
+    let (mut registry, net) = both_think();
+    let lesson = Learned {
+        base_url: OPENAI.to_owned(),
+        model: "a".to_owned(),
+        lesson: Lesson::ToolsStopThinking,
+    };
+    registry.learn(vec![lesson], 0);
+    let models = lister_on(&net)
+        .list(&mut registry, "openai", true, 0)
+        .expect("the listing answers");
+    let says_so: Vec<bool> = models.iter().map(|m| m.tools_stop_auto).collect();
+    assert_eq!(says_so, [true, false]);
 }

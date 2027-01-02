@@ -1,5 +1,6 @@
 import { allowedEfforts } from "../ai/effort";
-import { isRemote, listAllModels } from "../ai/providers";
+import { isRemote, levelPicked, listAllModels, unsettledCapabilities } from "../ai/providers";
+import { pickedEffort } from "../app/useChatGeneration";
 import { allSteps } from "../agent/allSteps";
 import { rulesFor } from "../agent/permissionRules";
 import { shownSlot } from "../agent/turnHistory";
@@ -570,9 +571,9 @@ export function createRemoteHost(deps: () => HostDeps) {
   async function models(): Promise<RemoteModelGroup[]> {
     const [installed, groups] = await Promise.all([listInstalledModels(), listAllModels()]);
     const names = installedModelDisplayNames(installed);
-    const able = async (ref: string, detected: string[]) => {
+    const able = async (ref: string, detected: string[], unsettled: string[] = []) => {
       const forced = await missingForced(ref, detected);
-      const has = (capability: "tools" | "thinking") => detected.includes(capability) || forced.includes(capability);
+      const has = (capability: "tools" | "thinking") => [detected, unsettled, forced].some((list) => (list as string[]).includes(capability));
       return { tools: has("tools"), thinking: has("thinking"), forced };
     };
     const listed = await Promise.all([
@@ -596,7 +597,7 @@ export function createRemoteHost(deps: () => HostDeps) {
             ref: model.ref,
             name: model.name || model.id,
             cloud: isRemote(model.ref) && model.cloud,
-            ...(await able(model.ref, model.capabilities)),
+            ...(await able(model.ref, model.capabilities, unsettledCapabilities(model))),
           })),
         ),
       })),
@@ -762,7 +763,11 @@ export function createRemoteHost(deps: () => HostDeps) {
       const { settings, updateSettings, selectChatModel } = deps();
       const mode = oneOf(args, "mode", ["chat", "code"] as const);
       const patch: Partial<AppSettings> = {};
-      if (args.effort !== undefined) patch.effort = oneOf(args, "effort", allowedEfforts(mode, settings.allowMaxInChat));
+      if (args.effort !== undefined) {
+        const effort = oneOf(args, "effort", allowedEfforts(mode, settings.allowMaxInChat));
+        Object.assign(patch, pickedEffort(settings.newChatStart, effort));
+        levelPicked(composerOf(mode).model, effort);
+      }
       if (args.webMode !== undefined) patch.webMode = oneOf(args, "webMode", ["on", "off"] as const);
       if (args.model !== undefined) {
         const model = await modelListed(text(args, "model"));

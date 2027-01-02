@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -191,7 +191,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -364,7 +364,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -524,7 +524,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -843,7 +843,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1138,7 +1138,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1443,7 +1443,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1628,7 +1628,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1808,7 +1808,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -1992,7 +1992,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2206,7 +2206,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2392,7 +2392,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2578,7 +2578,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,
@@ -2764,7 +2764,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -2983,7 +2983,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -3179,7 +3179,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -3435,7 +3435,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -3688,7 +3688,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -3945,7 +3945,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -4153,7 +4153,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": true,
@@ -4340,7 +4340,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "environment": {
           "hasFolder": false,

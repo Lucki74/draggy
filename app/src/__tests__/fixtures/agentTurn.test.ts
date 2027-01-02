@@ -59,7 +59,8 @@ interface FixturePass {
   streamCalls?: boolean;
   /** The first call's arguments arrive in these pieces, a chunk each, before the finish. The name is only on the first. */
   argumentPieces?: string[];
-  counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
+  /** `reasoning` is a provider's own count of thinking tokens, which it may report without sending the thinking. */
+  counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number; reasoning?: number };
   /** The stream fails here: llama-server's words, or the gateway's `{ kind, message }`. */
   error?: string | Json;
   abortAfterChunks?: number;
@@ -113,7 +114,11 @@ function passEvents(pass: FixturePass): unknown[] {
   const counts = pass.counts ?? {};
   events.push({
     choices: [{ delta: calls.length > 0 && !written ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
-    usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
+    usage: {
+      prompt_tokens: counts.prompt ?? 120,
+      completion_tokens: counts.eval ?? 40,
+      ...(counts.reasoning === undefined ? {} : { draggy_usage: { reasoning: counts.reasoning, source: "reported" } }),
+    },
     timings: { prompt_ms: counts.promptMs ?? 60, prompt_n: counts.prompt ?? 120, predicted_ms: counts.evalMs ?? 400, predicted_n: counts.eval ?? 40 },
   });
   return events;
@@ -178,6 +183,8 @@ function requestShape(body: Json, windowDetails: boolean): Json {
     hasSystem: messages[0]?.role === "system",
     tools: tools ? tools.map((tool) => tool.function.name) : null,
     think: (body.think as boolean | undefined) ?? null,
+    ...(body.thinking_level === undefined ? {} : { thinkingLevel: body.thinking_level }),
+    ...(body.thinking_budget_tokens === undefined ? {} : { thinkingBudget: body.thinking_budget_tokens }),
     messages: messages.filter((message) => message.role !== "system").map(wireMessage),
     ...(windowDetails ? { numCtx: (body.options as Json).num_ctx, grammar: typeof body.grammar === "string" } : {}),
   };
@@ -189,6 +196,7 @@ function stepShape(step: SearchStep): Json {
     type: step.type,
     content: step.content,
     isComplete: step.isComplete,
+    ...(step.hiddenTokens ? { hiddenTokens: step.hiddenTokens } : {}),
     ...(step.answer ? { answer: step.answer } : {}),
     ...(step.approval
       ? {
@@ -212,12 +220,12 @@ function stepShape(step: SearchStep): Json {
 function capabilitiesOf(profile: Json): string[] | null {
   const access = profile.toolAccess as string;
   if (access === "text") {
-    if (profile.probed === true) throw new Error("a text-channel model is one the probe could not identify");
+    if (profile.canThink !== null) throw new Error("a text-channel model is one the probe could not identify");
     return null;
   }
   return [
     ...(access === "native" ? ["tools"] : []),
-    ...(profile.hasThinking ? ["thinking"] : []),
+    ...(profile.canThink ? ["thinking"] : []),
     ...(profile.nativeVision ? ["vision"] : []),
   ];
 }
@@ -292,7 +300,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         ? {
             providers: {
               list: async () => [{ id: instanceId, type: slow ? "colibri" : "openai", kind: "local", promptProfile: "compact" }],
-              models: async () => ({ success: true, models: [{ id: modelId, contextLength: maxContext, capabilities: capabilities ?? [] }] }),
+              models: async () => ({ success: true, models: [{ id: modelId, contextLength: maxContext, capabilities: capabilities ?? [], unknown: profile.canThink === null ? ["thinking"] : [], efforts: (profile.efforts as string[] | undefined) ?? null }] }),
             },
             colibri: { status: async () => ({ engine: { slow } }) },
           }

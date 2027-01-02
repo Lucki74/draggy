@@ -51,7 +51,7 @@ import type {
     PermissionMode,
     ProviderInstance,
 } from "../types";
-import { effectiveEffort, nextEffort } from "../ai/effort";
+import { effectiveEffort, nextEffort, supportedEfforts } from "../ai/effort";
 import { composing, keyLabel, modHeld } from "../ui/shortcuts";
 import { useUnfinished } from "../reload/unfinished";
 
@@ -653,8 +653,8 @@ export function Composer({
         asked: settings.effort,
         mode: surface,
         allowMaxInChat: settings.allowMaxInChat,
-        canThink: true,
-        supported: null,
+        canThink: thinkingUnavailable ? false : null,
+        supported: supportedEfforts(modelInfo?.efforts),
         slowBlocksThinking: false,
     }).sent;
     const toolsStopThinking = modelInfo?.toolsStopThinking === true && !toolsUnavailable;
@@ -1068,9 +1068,11 @@ export function Composer({
                                 <EffortGauge
                                     value={settings.effort}
                                     sent={toolsStopThinking ? "off" : sentLevel}
-                                    toolsStopThinking={toolsStopThinking}
                                     mode={surface}
                                     allowMaxInChat={settings.allowMaxInChat}
+                                    endpointDefault={modelInfo?.defaultEffort}
+                                    toolsStopThinking={toolsStopThinking}
+                                    toolsStopAuto={modelInfo ? modelInfo.toolsStopAuto === true : undefined}
                                     unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
                                     onEnableThinking={askForThinking}
                                     onChange={(effort) => onPatchSettings({ effort })}

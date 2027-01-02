@@ -612,7 +612,7 @@ static EMBED_NAME: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)(^|[^a-z])embed").ok());
 static TOOLS_TEMPLATE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\btools?\b").ok());
 static THINK_TEMPLATE: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"<think>|enable_thinking").ok());
+    LazyLock::new(|| Regex::new(r"<think>|enable_thinking|reasoning_effort|\[THINK\]").ok());
 static THINK_NAME: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)(^|[^a-z0-9])(r1|qwq|thinking|reasoning)([^a-z0-9]|$)").ok());
 static PARAMETER_COUNT: LazyLock<Option<Regex>> =

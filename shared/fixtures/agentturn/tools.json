@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -179,7 +179,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -452,7 +452,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -585,7 +585,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3256,
+            "promptTokens": 3046,
             "responseTokens": 42
           }
         ]
@@ -605,7 +605,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -760,7 +760,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -995,7 +995,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "slow": true
         },
         "tools": [
@@ -1666,7 +1666,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -1871,7 +1871,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "passes": [
           {
@@ -1991,7 +1991,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 3267,
+            "promptTokens": 3057,
             "responseTokens": 42
           }
         ]
@@ -2040,7 +2040,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -2271,7 +2271,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -2582,7 +2582,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {

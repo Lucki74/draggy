@@ -389,6 +389,19 @@ describe("RemoteComposer with a model detected without tools", () => {
     expect(setModels).toHaveBeenCalledWith([]);
   });
 
+  it("asks before a level this model lacks, but not before Auto", async () => {
+    const { connection } = composer();
+    const pick = async (level: string) => {
+      fireEvent.click(screen.getByLabelText(/^effort: /));
+      await act(async () => fireEvent.click(screen.getByText(level)));
+    };
+    await pick("effortAuto");
+    expect(connection.call).toHaveBeenCalledWith("composer.set", { mode: "chat", effort: "auto" });
+    await pick("effortHigh");
+    expect(connection.call).toHaveBeenCalledOnce();
+    expect(screen.getByText("forceThinkingTitle")).toBeTruthy();
+  });
+
   it("changes nothing after a no", () => {
     const { connection } = composer();
     fireEvent.click(screen.getByLabelText("webSearchPage"));

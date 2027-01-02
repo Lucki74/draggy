@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { BURST_MS, LABEL_MS, EffortGauge, IGNITION_MS } from "../chat/EffortGauge";
 import { ComposerPreview } from "../ui/gallery/ComposerPreview";
+import { effortName } from "../settings/pages";
 import { translations } from "../translations";
 import type { EffortLevel } from "../types";
 
@@ -71,6 +72,76 @@ describe("the effort gauge", () => {
     renderGauge({ value: "max" });
     const tones = [...gauge().querySelectorAll<HTMLElement>(".effort-cell")].map((el) => el.dataset.tone);
     expect(tones).toEqual(["1", "1", "2", "3"]);
+  });
+
+  it("shows Auto with no cell lit, one step under Off, and goes back to it on a click", () => {
+    const { onChange } = renderGauge({ value: "auto" });
+    const auto = screen.getByRole("button", { name: "Auto" });
+    expect(lit()).toEqual([]);
+    expect(auto.getAttribute("aria-pressed")).toBe("true");
+    expect(gauge().getAttribute("aria-valuenow")).toBe("-1");
+
+    fireEvent.keyDown(gauge(), { key: "ArrowUp" });
+    expect(onChange).toHaveBeenLastCalledWith("off");
+    fireEvent.keyDown(gauge(), { key: "ArrowDown" });
+    expect(onChange).toHaveBeenLastCalledWith("auto");
+    click("high");
+    fireEvent.click(auto);
+    expect(onChange).toHaveBeenLastCalledWith("auto");
+  });
+
+  it("says that Auto does not think with tools, by itself once that is found out", () => {
+    const show = (value: EffortLevel, toolsStopAuto: boolean) => (
+      <EffortGauge value={value} sent={value} mode="code" allowMaxInChat toolsStopAuto={toolsStopAuto} onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />
+    );
+    const words = t("effortAutoStopsWithTools");
+    const { rerender } = render(show("auto", false));
+    expect(screen.queryByRole("button", { name: words })).toBeNull();
+
+    rerender(show("auto", true));
+    expect(screen.getByRole("status").textContent).toBe(words);
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: words }));
+    expect(screen.getByRole("status").textContent).toBe(words);
+
+    rerender(show("high", true));
+    expect(screen.queryByText(words)).toBeNull();
+    expect(screen.queryByRole("button", { name: words })).toBeNull();
+  });
+
+  it("keeps the note closed when the model was already known not to think with tools", () => {
+    const show = (toolsStopAuto?: boolean) => (
+      <EffortGauge value="auto" sent="auto" mode="code" allowMaxInChat toolsStopAuto={toolsStopAuto} onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />
+    );
+    const { rerender } = render(show(undefined));
+    rerender(show(true));
+    expect(screen.getByRole("button", { name: t("effortAutoStopsWithTools") })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("says at every level but Off that a documented model does not think with tools", () => {
+    const show = (value: EffortLevel) => (
+      <EffortGauge value={value} sent="off" mode="code" allowMaxInChat toolsStopThinking onChange={vi.fn()} onAllowMax={vi.fn()} t={t} />
+    );
+    const words = t("effortStopsWithTools");
+    const { rerender } = render(show("auto"));
+    expect(screen.getByRole("button", { name: words })).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    click("high");
+    expect(screen.getByRole("status").textContent).toBe(words);
+    rerender(show("high"));
+    expect(screen.getByRole("button", { name: words })).toBeTruthy();
+    rerender(show("off"));
+    expect(screen.queryByRole("button", { name: words })).toBeNull();
+  });
+
+  it("says which level Auto is, where the endpoint names one", () => {
+    expect(effortName(t, "auto", "high")).toBe("Auto (high)");
+    expect(effortName(t, "auto", "adaptive")).toBe("Auto (adaptive)");
+    expect(effortName(t, "auto", null)).toBe("Auto");
+    expect(effortName(t, "low", "high")).toBe("Low");
   });
 
   it("names the level and its shortcut in the tooltip, with no flyout", () => {
@@ -160,7 +231,7 @@ describe("the effort gauge", () => {
     fireEvent.keyDown(gauge(), { key: "ArrowLeft" });
     expect(onChange).toHaveBeenLastCalledWith("medium");
     fireEvent.keyDown(gauge(), { key: "Home" });
-    expect(onChange).toHaveBeenLastCalledWith("off");
+    expect(onChange).toHaveBeenLastCalledWith("auto");
     fireEvent.keyDown(gauge(), { key: "End" });
     expect(onChange).toHaveBeenLastCalledWith("max");
   });

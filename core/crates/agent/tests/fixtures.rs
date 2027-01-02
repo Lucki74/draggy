@@ -16,7 +16,7 @@ use draggy_agent::context_fit::{
 };
 use draggy_agent::effort::{
     EFFORT_DEFAULT, Effort, EffortInput, Surface, allowed_efforts, clamp_effort, effective_effort,
-    effort_from_legacy, local_budget, next_effort,
+    effort_from_legacy, effort_on_wire, local_budget, next_effort, supported_efforts,
 };
 use draggy_agent::engine_errors::gateway_failure;
 use draggy_agent::image_reference::{ImageOrigin, TrackedImage, image_index, reference_strength};
@@ -608,6 +608,10 @@ fn surface_of(value: &Value) -> Surface {
     }
 }
 
+fn names_of(value: &Value) -> Option<Vec<String>> {
+    serde_json::from_value(value.clone()).ok()
+}
+
 fn level_list(value: &Value) -> Option<Vec<Effort>> {
     value
         .as_array()
@@ -746,6 +750,14 @@ fn effort_rules(input: &Value) -> Value {
             )
             .name()
         ),
+        "supported" => json!(
+            supported_efforts(names_of(&input["listed"]).as_deref())
+                .map(|levels| levels.iter().map(|level| level.name()).collect::<Vec<_>>())
+        ),
+        "wire" => json!(effort_on_wire(
+            level_of(&input["level"]),
+            names_of(&input["listed"]).as_deref()
+        )),
         "allowed" => json!(
             allowed_efforts(surface_of(&input["mode"]), flag(&input["allowMaxInChat"]))
                 .iter()

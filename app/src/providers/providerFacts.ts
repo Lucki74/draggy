@@ -8,6 +8,13 @@ export const CAPABILITIES: { flag: ProviderCapability; label: string }[] = [
   { flag: "thinking", label: "capabilityThinking" },
 ];
 
+/** What the user may say about an ability. Null leaves it to what Draggy finds. */
+export const CHOICES = [
+  { value: null, name: "automatic" },
+  { value: true, name: "answerYes" },
+  { value: false, name: "answerNo" },
+] as const;
+
 /** The catalog entry a found server with no known signature is named after. */
 export const GENERIC = "openai-compatible";
 

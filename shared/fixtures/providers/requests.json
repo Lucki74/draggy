@@ -629,8 +629,8 @@
         "url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
         "method": "POST",
         "headers": {
-          "Content-Type": "application/json",
-          "Authorization": "Bearer sk"
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
         },
         "body": {
           "model": "qwen3-max",
@@ -652,7 +652,9 @@
                   "type": "function",
                   "function": {
                     "name": "read_file",
-                    "arguments": "{\"path\":\"a\"}"
+                    "arguments": {
+                      "path": "a"
+                    }
                   }
                 }
               ]
@@ -684,7 +686,8 @@
               }
             }
           ],
-          "enable_thinking": true
+          "enable_thinking": true,
+          "reasoning_effort": "high"
         }
       }
     },
@@ -800,7 +803,9 @@
                   "type": "function",
                   "function": {
                     "name": "read_file",
-                    "arguments": "{\"path\":\"a\"}"
+                    "arguments": {
+                      "path": "a"
+                    }
                   }
                 }
               ],
@@ -833,9 +838,7 @@
               }
             }
           ],
-          "chat_template_kwargs": {
-            "enable_thinking": true
-          }
+          "reasoning_effort": "high"
         }
       }
     },
@@ -929,8 +932,8 @@
         "url": "https://api.deepseek.com/v1/chat/completions",
         "method": "POST",
         "headers": {
-          "Content-Type": "application/json",
-          "Authorization": "Bearer sk"
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
         },
         "body": {
           "model": "deepseek-chat",
@@ -952,7 +955,9 @@
                   "type": "function",
                   "function": {
                     "name": "read_file",
-                    "arguments": "{\"path\":\"a\"}"
+                    "arguments": {
+                      "path": "a"
+                    }
                   }
                 }
               ]
@@ -983,7 +988,8 @@
                 }
               }
             }
-          ]
+          ],
+          "reasoning_effort": "high"
         }
       }
     },
@@ -6177,7 +6183,12 @@
                 }
               ]
             }
-          ]
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true
+            }
+          }
         }
       }
     },
@@ -6243,6 +6254,11 @@
                 "text": "A\n\nB"
               }
             ]
+          },
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true
+            }
           }
         }
       }
@@ -6553,6 +6569,666 @@
       }
     },
     {
+      "name": "Auto says nothing about thinking: custom",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "custom",
+        "apiKey": "sk",
+        "modelId": "mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false
+        }
+      }
+    },
+    {
+      "name": "Auto says nothing about thinking: vllm",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "vllm",
+        "apiKey": "sk",
+        "modelId": "m",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:8000/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "m",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false
+        }
+      }
+    },
+    {
+      "name": "Auto says nothing about thinking: openrouter",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "openrouter",
+        "apiKey": "sk",
+        "modelId": "mistralai/mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistralai/mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false
+        }
+      }
+    },
+    {
+      "name": "Auto asks Anthropic only to see the thinking",
+      "input": {
+        "protocol": "anthropic",
+        "op": "request",
+        "provider": "anthropic",
+        "apiKey": "sk",
+        "modelId": "claude-opus-5-5",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "sk"
+        },
+        "body": {
+          "model": "claude-opus-5-5",
+          "max_tokens": 32000,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          }
+        }
+      }
+    },
+    {
+      "name": "Auto asks Gemini only to see the thinking",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-3-flash",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Auto says nothing about thinking: ollama",
+      "input": {
+        "protocol": "ollama",
+        "op": "request",
+        "provider": "ollama",
+        "apiKey": "sk",
+        "modelId": "qwen3:8b",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:11434/api/chat",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "qwen3:8b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false
+        }
+      }
+    },
+    {
+      "name": "a picked level goes to a server Draggy does not know as `reasoning_effort`",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "custom",
+        "apiKey": "sk",
+        "modelId": "mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "max",
+          "think": true,
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "expected": {
+        "url": "/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "max"
+        }
+      }
+    },
+    {
+      "name": "Off is `none` there",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "custom",
+        "apiKey": "sk",
+        "modelId": "mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "off",
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "none"
+        }
+      }
+    },
+    {
+      "name": "A local server is told Off both ways, since an older one reads only the switch",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "llamacpp",
+        "apiKey": "sk",
+        "modelId": "mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "off",
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:8080/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "none",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      }
+    },
+    {
+      "name": "vLLM is told Off by the level alone, since a Mistral tokenizer refuses any switch",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "vllm",
+        "apiKey": "sk",
+        "modelId": "mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "off",
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:8000/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "none"
+        }
+      }
+    },
+    {
+      "name": "a call of Draggy's own says nothing to a server it does not know",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "custom",
+        "apiKey": "sk",
+        "modelId": "mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false
+        }
+      }
+    },
+    {
+      "name": "a local server gets a picked level alone, since some refuse it beside a switch",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "vllm",
+        "apiKey": "sk",
+        "modelId": "m",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "low",
+          "think": true,
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:8000/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "m",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "low"
+        }
+      }
+    },
+    {
+      "name": "a call of Draggy's own still switches a local server's template",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "vllm",
+        "apiKey": "sk",
+        "modelId": "m",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:8000/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "m",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenRouter gets the picked level unchanged",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "openrouter",
+        "apiKey": "sk",
+        "modelId": "mistralai/mistral-5-nano",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "max",
+          "think": true,
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "expected": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "mistralai/mistral-5-nano",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenRouter is told `none` when the user picks Off",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "openrouter",
+        "apiKey": "sk",
+        "modelId": "a/b",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "thinking_level": "off",
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "a/b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning": {
+            "effort": "none"
+          }
+        }
+      }
+    },
+    {
+      "name": "a call of Draggy's own asks OpenRouter for the least and hides it",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "openrouter",
+        "apiKey": "sk",
+        "modelId": "a/b",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "a/b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning": {
+            "effort": "low",
+            "exclude": true
+          }
+        }
+      }
+    },
+    {
       "name": "Anthropic: Sonnet 5.6 refuses `between_tools`, so off is the least effort",
       "input": {
         "protocol": "anthropic",
@@ -6602,6 +7278,217 @@
           },
           "output_config": {
             "effort": "low"
+          }
+        }
+      }
+    },
+    {
+      "name": "Anthropic: a call of Draggy's own on Sonnet 5.6",
+      "input": {
+        "protocol": "anthropic",
+        "op": "request",
+        "provider": "anthropic",
+        "apiKey": "sk",
+        "modelId": "claude-sonnet-5-6",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "sk"
+        },
+        "body": {
+          "model": "claude-sonnet-5-6",
+          "max_tokens": 32000,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      }
+    },
+    {
+      "name": "Anthropic: Haiku 5.5 is disabled when off",
+      "input": {
+        "protocol": "anthropic",
+        "op": "request",
+        "provider": "anthropic",
+        "apiKey": "sk",
+        "modelId": "claude-haiku-5-5",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "sk"
+        },
+        "body": {
+          "model": "claude-haiku-5-5",
+          "max_tokens": 32000,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "thinking": {
+            "type": "disabled"
+          }
+        }
+      }
+    },
+    {
+      "name": "Anthropic: a picked Low thinks at low effort",
+      "input": {
+        "protocol": "anthropic",
+        "op": "request",
+        "provider": "anthropic",
+        "apiKey": "sk",
+        "modelId": "claude-sonnet-5",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": true,
+          "thinking_level": "low",
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "sk"
+        },
+        "body": {
+          "model": "claude-sonnet-5",
+          "max_tokens": 32000,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        }
+      }
+    },
+    {
+      "name": "Anthropic: a picked Max is sent as max",
+      "input": {
+        "protocol": "anthropic",
+        "op": "request",
+        "provider": "anthropic",
+        "apiKey": "sk",
+        "modelId": "claude-opus-5-6",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": true,
+          "thinking_level": "max",
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.anthropic.com/v1/messages",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": "sk"
+        },
+        "body": {
+          "model": "claude-opus-5-6",
+          "max_tokens": 32000,
+          "messages": [
+            {
+              "role": "user",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "thinking": {
+            "type": "adaptive",
+            "display": "summarized"
+          },
+          "output_config": {
+            "effort": "max"
           }
         }
       }
@@ -6747,6 +7634,458 @@
               "thinkingLevel": "minimal"
             }
           }
+        }
+      }
+    },
+    {
+      "name": "Gemini: a picked Low shows its thoughts",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-4-neon",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": true,
+          "thinking_level": "low",
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          }
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-neon:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "thinkingLevel": "low",
+              "includeThoughts": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI is told `none` when the user picks Off",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "openai",
+        "apiKey": "sk",
+        "modelId": "gpt-5.5",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "gpt-5.5",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "none"
+        }
+      }
+    },
+    {
+      "name": "a call of Draggy's own asks OpenAI for low, which every model takes",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "openai",
+        "apiKey": "sk",
+        "modelId": "gpt-5.5",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          }
+        }
+      },
+      "expected": {
+        "url": "https://api.openai.com/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "gpt-5.5",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "low"
+        }
+      }
+    },
+    {
+      "name": "Ollama gets a picked level by its name",
+      "input": {
+        "protocol": "ollama",
+        "op": "request",
+        "provider": "ollama",
+        "apiKey": "sk",
+        "modelId": "gpt-oss:20b",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": true,
+          "thinking_level": "high"
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:11434/api/chat",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "gpt-oss:20b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "think": "high"
+        }
+      }
+    },
+    {
+      "name": "Ollama is told false when the user picks Off",
+      "input": {
+        "protocol": "ollama",
+        "op": "request",
+        "provider": "ollama",
+        "apiKey": "sk",
+        "modelId": "qwen3:8b",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "think": false,
+          "thinking_level": "off"
+        }
+      },
+      "expected": {
+        "url": "http://127.0.0.1:11434/api/chat",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "qwen3:8b",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "think": false
+        }
+      }
+    },
+    {
+      "name": "Off on Kimi is its own `thinking` field",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "moonshot",
+        "apiKey": "sk",
+        "modelId": "kimi-k2.6",
+        "body": {
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          },
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://api.moonshot.ai/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "kimi-k2.6",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "thinking": {
+            "type": "disabled"
+          }
+        }
+      }
+    },
+    {
+      "name": "Off on GLM is its own `thinking` field",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "zai",
+        "apiKey": "sk",
+        "modelId": "glm-4.7",
+        "body": {
+          "think": false,
+          "thinking_level": "off",
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          },
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://api.z.ai/api/paas/v4/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "glm-4.7",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "thinking": {
+            "type": "disabled"
+          }
+        }
+      }
+    },
+    {
+      "name": "a picked level on GLM is still `reasoning_effort`",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "zai",
+        "apiKey": "sk",
+        "modelId": "glm-5.4",
+        "body": {
+          "think": true,
+          "thinking_level": "high",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://api.z.ai/api/paas/v4/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "glm-5.4",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false,
+          "reasoning_effort": "high"
+        }
+      }
+    },
+    {
+      "name": "Auto says nothing about thinking: Kimi",
+      "input": {
+        "protocol": "openai",
+        "op": "request",
+        "provider": "moonshot",
+        "apiKey": "sk",
+        "modelId": "kimi-k2.6",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://api.moonshot.ai/v1/chat/completions",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer sk",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "kimi-k2.6",
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ],
+          "stream": false
+        }
+      }
+    },
+    {
+      "name": "Auto asks a Gemini name without a version to show its thinking",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemini-flash-latest",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ],
+          "generationConfig": {
+            "thinkingConfig": {
+              "includeThoughts": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Auto says nothing to a model of Google's that is no Gemini",
+      "input": {
+        "protocol": "gemini",
+        "op": "request",
+        "provider": "gemini",
+        "apiKey": "sk",
+        "modelId": "gemma-4-31b-it",
+        "body": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "hi"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemma-4-31b-it:generateContent",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json",
+          "x-goog-api-key": "sk"
+        },
+        "body": {
+          "contents": [
+            {
+              "role": "user",
+              "parts": [
+                {
+                  "text": "hi"
+                }
+              ]
+            }
+          ]
         }
       }
     },

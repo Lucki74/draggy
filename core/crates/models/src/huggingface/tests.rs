@@ -240,3 +240,20 @@ fn query_escaping_matches_encode_uri_component() {
     assert_eq!(draggy_js::encode_uri_component("qwen 2.5"), "qwen%202.5");
     assert_eq!(draggy_js::encode_uri_component("a&b"), "a%26b");
 }
+
+#[test]
+fn a_template_that_takes_an_effort_or_writes_mistrals_tags_can_think() {
+    let context = super::Context {
+        repo: "org/model",
+        author: "org",
+        base: "",
+        task: "text-generation",
+        tags: &[],
+        kind: None,
+    };
+    let thinks =
+        |template| detect_capabilities(&context, template).contains(&"thinking".to_owned());
+    assert!(thinks("{{ reasoning_effort }}"));
+    assert!(thinks("[THINK]{{ thinking }}[/THINK]"));
+    assert!(!thinks("{{ messages }}"));
+}

@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -101,7 +101,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -195,7 +195,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -309,7 +309,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [],
@@ -455,11 +455,13 @@
             "content": "Read a.txt."
           }
         ],
+        "settings": {
+          "effort": "medium"
+        },
         "profile": {
           "toolAccess": "native",
-          "probed": true,
-          "fixedContext": null,
-          "hasThinking": true
+          "canThink": true,
+          "fixedContext": null
         },
         "tools": [
           {
@@ -524,6 +526,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingLevel": "medium",
             "messages": [
               {
                 "role": "user",
@@ -539,6 +542,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingLevel": "medium",
             "messages": [
               {
                 "role": "user",
@@ -563,6 +567,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingLevel": "medium",
             "messages": [
               {
                 "role": "user",
@@ -687,11 +692,13 @@
             "content": "Read a.txt."
           }
         ],
+        "settings": {
+          "effort": "medium"
+        },
         "profile": {
           "toolAccess": "native",
-          "probed": true,
-          "fixedContext": 4096,
-          "hasThinking": true
+          "canThink": true,
+          "fixedContext": 4096
         },
         "tools": [
           {
@@ -759,6 +766,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingBudget": 1024,
             "messages": [
               {
                 "role": "user",
@@ -774,6 +782,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingBudget": 1024,
             "messages": [
               {
                 "role": "user",
@@ -798,6 +807,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingBudget": 1024,
             "messages": [
               {
                 "role": "user",
@@ -922,11 +932,13 @@
             "content": "Read a.txt."
           }
         ],
+        "settings": {
+          "effort": "medium"
+        },
         "profile": {
           "toolAccess": "native",
-          "probed": true,
-          "fixedContext": null,
-          "hasThinking": true
+          "canThink": true,
+          "fixedContext": null
         },
         "tools": [
           {
@@ -989,6 +1001,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingBudget": 2048,
             "messages": [
               {
                 "role": "user",
@@ -1004,6 +1017,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingBudget": 2048,
             "messages": [
               {
                 "role": "user",
@@ -1038,6 +1052,7 @@
               "read_file"
             ],
             "think": true,
+            "thinkingBudget": 2048,
             "messages": [
               {
                 "role": "user",
@@ -1169,7 +1184,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [
@@ -1414,7 +1429,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [
@@ -1573,7 +1588,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [
@@ -1767,7 +1782,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "tools": [

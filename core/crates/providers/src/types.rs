@@ -24,6 +24,12 @@ pub struct ChatRequest {
     pub response_format: Option<Value>,
     #[serde(default)]
     pub options: Options,
+    /// Set by the gateway once a server has refused to show its thoughts.
+    #[serde(skip)]
+    pub hide_thoughts: bool,
+    /// The levels the server has named, set by the gateway. Empty when it has named none.
+    #[serde(skip)]
+    pub levels_named: Vec<String>,
 }
 
 /// The local-server knobs a request may carry.
@@ -264,6 +270,9 @@ pub enum ErrorKind {
     ModelNotFound,
     #[serde(rename = "provider-tools-unsupported")]
     ToolsUnsupported,
+    /// The model takes tools, but not together with the thinking level the user picked.
+    #[serde(rename = "provider-tools-or-thinking")]
+    ToolsOrThinking,
     #[serde(rename = "provider-rate-limited")]
     RateLimited,
     #[serde(rename = "provider-unknown-error")]

@@ -167,6 +167,13 @@ describe("a provider's failure", () => {
     expect(said).toContain("/error#provider-tools-unsupported");
   });
 
+  it("says which levels go with tools, not to turn the tools off", () => {
+    const said = engineFailure(failureOf({ kind: "provider-tools-or-thinking", status: 400, provider: "OpenAI", providerMessage: "Function tools with reasoning_effort are not supported" }));
+    expect(said).toContain("Set thinking to Off or Auto, or choose another model");
+    expect(said).toContain("Function tools with reasoning_effort are not supported");
+    expect(said).not.toContain("turn off Tools");
+  });
+
   it("says that a silent provider was given up, and does not send the message again by itself", () => {
     const said = engineFailure(failureOf({ kind: "provider-silent", message: "Nothing arrived for 600 seconds.", provider: "OpenRouter" }));
     expect(said).toContain("OpenRouter sent nothing for a long time");

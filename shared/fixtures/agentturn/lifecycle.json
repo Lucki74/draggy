@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -60,7 +60,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "abortBeforeStart": true,
         "passes": []
@@ -104,7 +104,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -176,7 +176,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "passes": [
           {
@@ -253,7 +253,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -376,7 +376,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -465,7 +465,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -586,7 +586,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -699,7 +699,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": true,
         "seed": {
@@ -795,7 +795,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true,
+          "canThink": false,
           "fixedContext": null
         },
         "isContinuation": true,
@@ -904,7 +904,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": false,
         "passes": [
@@ -983,7 +983,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "isContinuation": false,
         "passes": [

@@ -1,5 +1,5 @@
 import type { ContextBreakdown } from "./agent/contextBreakdown";
-import { AUX_CONTEXT, AUX_PREFIX, isAux, isRemote, parseRef, remoteModelInfo } from "./ai/providers";
+import { AUX_CONTEXT, AUX_PREFIX, isAux, isRemote, parseRef, remoteModelInfo, unsettledCapabilities } from "./ai/providers";
 import { safeJsonParse } from "./utils";
 import type { PromptProfile } from "./prompts";
 import { logSwallow, newCorrelationId, swallowed } from "./logger";
@@ -24,6 +24,14 @@ export interface ModelInfo {
   promptProfile?: PromptProfile;
   /** A provider's model that runs on someone else's servers, and is billed or counted there. */
   cloud?: boolean;
+  /** Capabilities nobody has settled yet: tried as if the model had them, and never shown as missing. */
+  unknown?: string[];
+  /** The thinking levels the model takes, in its endpoint's own names, where they are known. */
+  efforts?: string[] | null;
+  /** The level the endpoint runs at when none is asked for. Shown, never sent. */
+  defaultEffort?: string | null;
+  /** With tools it answers without thinking on Auto, since its endpoint was seen to refuse the two together. */
+  toolsStopAuto?: boolean;
   /** Its provider takes tools from it only with thinking off. */
   toolsStopThinking?: boolean;
   /** Capabilities the user turned on for a model detected without them; also listed in `capabilities`. */
@@ -265,7 +273,19 @@ function detectedModelInfo(model: string): Promise<ModelInfo | null> {
     const remote = remoteModelInfo(model).then((found) => {
       if (!found) modelInfoCache.delete(model);
       return found
-        ? { contextLength: found.contextLength, capabilities: found.capabilities, parameterCount: null, quantization: null, promptProfile: found.promptProfile, cloud: found.cloud, toolsStopThinking: found.toolsStopThinking }
+        ? {
+            contextLength: found.contextLength,
+            capabilities: found.capabilities,
+            unknown: unsettledCapabilities(found),
+            efforts: found.efforts ?? null,
+            defaultEffort: found.defaultEffort ?? null,
+            toolsStopAuto: found.toolsStopAuto,
+            toolsStopThinking: found.toolsStopThinking,
+            parameterCount: null,
+            quantization: null,
+            promptProfile: found.promptProfile,
+            cloud: found.cloud,
+          }
         : null;
     });
     modelInfoCache.set(model, remote);
@@ -347,8 +367,14 @@ export function hasCapability(
   return info?.capabilities.includes(capability) ?? false;
 }
 
+/** Whether a model has a capability: yes, no, or null while nobody knows. Only a no may take something away. */
+export function knownCapability(info: ModelInfo | null, capability: string): boolean | null {
+  if (hasCapability(info, capability)) return true;
+  return info === null || info.unknown?.includes(capability) ? null : false;
+}
+
 export function needsTextModeTools(info: ModelInfo | null): boolean {
-  return info !== null && !hasCapability(info, "tools");
+  return knownCapability(info, "tools") === false;
 }
 
 /** How far a model's window can grow: its own maximum, or the fallback a turn is held to without one.

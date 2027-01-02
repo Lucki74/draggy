@@ -2936,6 +2936,36 @@
       }
     },
     {
+      "name": "the notes leave out bracketed thinking",
+      "input": {
+        "op": "readSummaryReply",
+        "response": "{\"choices\":[{\"message\":{\"content\":\"[THINK]Let me summarize this.[/THINK]Extracted notes.\"}}]}"
+      },
+      "expected": {
+        "notes": "Extracted notes."
+      }
+    },
+    {
+      "name": "notes that name a tag stay whole when the reasoning came apart",
+      "input": {
+        "op": "readSummaryReply",
+        "response": "{\"choices\":[{\"message\":{\"content\":\"The template ends with\\n</think>\\nand the parser cut there.\",\"reasoning_content\":\"List the facts.\"}}]}"
+      },
+      "expected": {
+        "notes": "The template ends with\n</think>\nand the parser cut there."
+      }
+    },
+    {
+      "name": "reasoning alone under its other name is not taken for the notes either",
+      "input": {
+        "op": "readSummaryReply",
+        "response": "{\"choices\":[{\"message\":{\"content\":\"\",\"reasoning\":\"Notes from reasoning.\"}}]}"
+      },
+      "expected": {
+        "refused": "onlyThoughts"
+      }
+    },
+    {
       "name": "reasoning alone is never taken for the notes",
       "input": {
         "op": "readSummaryReply",
@@ -3006,6 +3036,7 @@
         "model": "qwen-model",
         "stream": false,
         "temperature": 0.2,
+        "thinking_budget_tokens": 0,
         "max_tokens": 1024,
         "messages": [
           {
@@ -3054,6 +3085,54 @@
         "model": "qwen-model",
         "stream": false,
         "temperature": 0.2,
+        "thinking_budget_tokens": 0,
+        "max_tokens": 1024,
+        "messages": [
+          {
+            "role": "system",
+            "content": "You compress a conversation so it can be carried forward in a smaller space. You are not talking to anyone: you are writing notes that another assistant will rely on as its only record of what came before.\n\nWrite facts, not narration. That something was discussed or asked is worthless.\n\nKeep, in this order of priority: decisions reached and the reasons for them; names, numbers, dates, versions, paths, identifiers and exact quotes that matter; what the user is trying to achieve; anything the user asked for that has not been delivered yet; corrections the user made.\n\nDrop: pleasantries, restatements, your own reasoning, anything already superseded by a later message.\n\nWrite plain prose or short dashed lines. No headings, no preamble, no closing remark. Do not address the user. Do not say \"the conversation\" or \"in summary\". Start with the first fact."
+          },
+          {
+            "role": "user",
+            "content": "Write the notes for this conversation.\n\nUser: one\n\nAssistant: two"
+          }
+        ],
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "think": false
+      }
+    },
+    {
+      "name": "a provider's model is asked without a temperature or a thinking budget",
+      "input": {
+        "op": "requestBody",
+        "model": "@ollama/gpt-x",
+        "messages": [
+          {
+            "id": "m0",
+            "role": "user",
+            "content": "one"
+          },
+          {
+            "id": "m1",
+            "role": "assistant",
+            "content": "two"
+          },
+          {
+            "id": "m2",
+            "role": "user",
+            "content": "three"
+          }
+        ],
+        "plan": {
+          "foldFrom": 0,
+          "foldThrough": 2
+        }
+      },
+      "expected": {
+        "model": "@ollama/gpt-x",
+        "stream": false,
         "max_tokens": 1024,
         "messages": [
           {

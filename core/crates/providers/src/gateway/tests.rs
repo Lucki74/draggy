@@ -1015,8 +1015,22 @@ fn a_server_draggy_does_not_know_gets_no_thinking_switch() {
 
 #[test]
 fn a_refusal_that_is_not_about_a_field_is_not_asked_again() {
-    let too_long = "{\"message\":\"This model's maximum context length is 4096 tokens.\"}";
-    for (status, body) in [(400, too_long), (401, "{}"), (404, "{}")] {
+    for (status, body) in [
+        (
+            400,
+            "{\"message\":\"This model's maximum context length is 4096 tokens.\"}",
+        ),
+        (
+            400,
+            "{\"message\":\"API key not valid. Please pass a valid API key.\"}",
+        ),
+        (
+            400,
+            "{\"message\":\"Your prompt was flagged as potentially violating our usage policy.\"}",
+        ),
+        (401, "{}"),
+        (404, "{}"),
+    ] {
         let (registry, id) = enabled("vllm");
         let net = Replies::default();
         net.queue.borrow_mut().push_back((status, body.to_owned()));
@@ -1035,6 +1049,390 @@ fn a_request_refused_for_something_else_teaches_nothing() {
     let (reply, learned) = talk(&registry, &net, &format!("@{id}/m"), 0);
     assert!(reply.contains("error"), "{reply}");
     assert_eq!((net.sent.get(), learned.len()), (2, 0));
+}
+
+/// The replies in order, and the bodies they answered.
+struct Scripted {
+    queue: RefCell<VecDeque<(u16, String)>>,
+    sent: RefCell<Vec<Value>>,
+}
+
+impl Scripted {
+    fn new(replies: &[(u16, &str)]) -> Self {
+        Self {
+            queue: RefCell::new(replies.iter().map(|(s, b)| (*s, (*b).to_owned())).collect()),
+            sent: RefCell::default(),
+        }
+    }
+}
+
+impl HttpClient for Scripted {
+    fn send(&self, _request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+        Err(TransportError {
+            message: "not buffered".to_owned(),
+            cause_message: None,
+            code: None,
+        })
+    }
+
+    fn open(
+        &self,
+        request: &HttpRequest,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
+        let body = request.body.as_deref().unwrap_or("");
+        self.sent
+            .borrow_mut()
+            .push(serde_json::from_str(body).unwrap_or_default());
+        let (status, body) = self.queue.borrow_mut().pop_front().unwrap_or_default();
+        let body = Chunked {
+            chunks: VecDeque::from([body.into_bytes()]),
+            pulls: Rc::default(),
+            cancelled: Rc::default(),
+        };
+        let headers = BTreeMap::new();
+        Ok((HttpHead { status, headers }, Box::new(body)))
+    }
+}
+
+/// How the registry now describes the one model a custom server lists.
+fn described(registry: &mut Registry<Kv, Vault>, id: &str, now: u64) -> crate::models::ModelInfo {
+    struct Listing;
+    impl HttpClient for Listing {
+        fn send(&self, _request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            Ok(HttpResponse {
+                status: 200,
+                headers: BTreeMap::new(),
+                body: "{\"data\":[{\"id\":\"mistral-5-nano\"}]}".to_owned(),
+            })
+        }
+    }
+    crate::models::ModelLister::new(Listing)
+        .list(registry, id, false, now)
+        .expect("the server lists its model")
+        .remove(0)
+}
+
+const REASONED: &str = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"Capital\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+#[test]
+fn a_custom_servers_model_is_known_to_think_once_its_reasoning_arrives() {
+    let (mut registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    assert_eq!(
+        described(&mut registry, &id, 0).unknown,
+        ["vision", "thinking"]
+    );
+
+    let net = Scripted::new(&[(200, REASONED), (200, REASONED)]);
+    let model = format!("@{id}/mistral-5-nano");
+    let (reply, learned) = ask(&registry, &net, &model, 0, json!({}));
+    assert!(
+        reply.contains("\"reasoning_content\":\"Capital\""),
+        "{reply}"
+    );
+    assert_eq!(
+        net.sent.borrow()[0].as_object().map(|body| body.len()),
+        Some(5)
+    );
+    assert_eq!(learned.len(), 1);
+
+    registry.learn(learned, 0);
+    let model_info = described(&mut registry, &id, 0);
+    assert!(model_info.capabilities.contains(&"thinking".to_owned()));
+    let (_, learned) = ask(&registry, &net, &model, 0, json!({}));
+    assert_eq!(learned, [], "there is nothing new in the second answer");
+}
+
+#[test]
+fn a_level_the_server_refuses_teaches_which_ones_it_takes() {
+    let (mut registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let model = format!("@{id}/mistral-5-nano");
+    let refusal = r#"{"message":"reasoning_effort \"medium\" is not supported by the chat template, supported levels: low, high, max"}"#;
+    let net = Scripted::new(&[(400, refusal), (200, SPOKEN), (200, SPOKEN)]);
+
+    let medium = json!({ "think": true, "thinking_level": "medium" });
+    let (reply, learned) = ask(&registry, &net, &model, 0, medium);
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!(net.sent.borrow()[0]["reasoning_effort"], "medium");
+    assert_eq!(net.sent.borrow()[1].get("reasoning_effort"), None);
+
+    registry.learn(learned, 0);
+    let efforts = described(&mut registry, &id, 0).efforts;
+    assert_eq!(
+        efforts,
+        Some(["low", "high", "max"].map(str::to_owned).to_vec())
+    );
+    let high = json!({ "think": true, "thinking_level": "high" });
+    ask(&registry, &net, &model, 0, high);
+    assert_eq!(net.sent.borrow()[2]["reasoning_effort"], "high");
+}
+
+const PAIR_REFUSED: &str = r#"{"error":{"message":"Function tools with reasoning_effort are not supported for gpt-6.1-sol in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."}}"#;
+
+/// A request's extra fields: these, and one tool.
+fn with_tool(mut fields: Value) -> Value {
+    fields["tools"] = json!([{ "type": "function", "function": { "name": "read_file" } }]);
+    fields
+}
+
+#[test]
+fn a_server_that_refuses_tools_is_not_asked_again_without_them() {
+    let (registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let refusal = r#"{"message":"\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"}"#;
+    let net = Scripted::new(&[(400, refusal), (200, SPOKEN)]);
+
+    let fields = with_tool(json!({ "think": true, "thinking_level": "high" }));
+    let (reply, learned) = ask(&registry, &net, &format!("@{id}/m"), 0, fields);
+    assert!(reply.contains("provider-tools-unsupported"), "{reply}");
+    assert_eq!((net.sent.borrow().len(), learned.len()), (1, 0));
+}
+
+#[test]
+fn refusing_to_switch_thinking_off_does_not_teach_that_it_can_be() {
+    let (mut registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let model = format!("@{id}/mistral-5-nano");
+    let refusal = r#"{"message":"'none' is not supported, use low, high or max"}"#;
+    let net = Scripted::new(&[(400, refusal), (200, SPOKEN)]);
+
+    let off = json!({ "think": false, "thinking_level": "off" });
+    let (_, learned) = ask(&registry, &net, &model, 0, off);
+    assert_eq!(net.sent.borrow()[0]["reasoning_effort"], "none");
+    registry.learn(learned, 0);
+    let mut efforts = |now| described(&mut registry, &id, now).efforts;
+    let named = ["low", "high", "max"].map(str::to_owned).to_vec();
+    assert_eq!(efforts(1000), Some(named));
+    assert_eq!(efforts(25 * 60 * 60 * 1000), None, "for a day only");
+}
+
+#[test]
+fn an_openai_model_that_lacks_a_level_goes_on_thinking_with_tools() {
+    let list = "Supported values are: 'none', 'low', 'medium', and 'high'.";
+    for refusal in [
+        format!(
+            "Unsupported value: 'reasoning_effort' does not support 'xhigh' with this model. {list}"
+        ),
+        format!("With tools, 'reasoning_effort' does not support 'xhigh' on this model. {list}"),
+    ] {
+        let (mut registry, id) = enabled("openai");
+        let model = format!("@{id}/gpt-6.1-sol");
+        let refusal = json!({ "error": { "message": refusal } }).to_string();
+        let with_tools = |level: &str| with_tool(json!({ "think": true, "thinking_level": level }));
+        let net = Scripted::new(&[(400, refusal.as_str()), (200, SPOKEN), (200, SPOKEN)]);
+
+        let (reply, learned) = ask(&registry, &net, &model, 0, with_tools("xhigh"));
+        assert!(reply.contains("Paris."), "{reply}");
+        assert_eq!(net.sent.borrow()[0]["reasoning_effort"], "xhigh");
+        assert_eq!(net.sent.borrow()[1].get("reasoning_effort"), None);
+
+        registry.learn(learned, 0);
+        ask(&registry, &net, &model, 1000, with_tools("high"));
+        assert_eq!(net.sent.borrow()[2]["reasoning_effort"], "high");
+    }
+}
+
+#[test]
+fn an_openai_model_that_takes_tools_only_without_thinking_is_told_to_stop_from_then_on() {
+    let (mut registry, id) = enabled("openai");
+    let model = format!("@{id}/gpt-6.1-sol");
+    let tools = with_tool(json!({}));
+    let net = Scripted::new(&[
+        (400, PAIR_REFUSED),
+        (200, SPOKEN),
+        (200, SPOKEN),
+        (200, SPOKEN),
+    ]);
+
+    let (reply, learned) = ask(&registry, &net, &model, 0, tools.clone());
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!(net.sent.borrow()[0].get("reasoning_effort"), None);
+    assert_eq!(net.sent.borrow()[1]["reasoning_effort"], "none");
+    assert!(net.sent.borrow()[1].get("tools").is_some());
+
+    registry.learn(learned, 0);
+    ask(&registry, &net, &model, 1000, tools);
+    assert_eq!(net.sent.borrow()[2]["reasoning_effort"], "none");
+    ask(&registry, &net, &model, 1000, json!({}));
+    assert_eq!(net.sent.borrow()[3].get("reasoning_effort"), None);
+}
+
+#[test]
+fn a_model_documented_to_take_tools_only_without_thinking_is_told_to_stop_at_once() {
+    let (registry, id) = enabled("openai");
+    let model = format!("@{id}/gpt-5.5");
+    for asked in [
+        json!({}),
+        json!({ "think": true, "thinking_level": "high" }),
+    ] {
+        let net = Scripted::new(&[(200, SPOKEN), (200, SPOKEN)]);
+        let (reply, learned) = ask(&registry, &net, &model, 0, with_tool(asked.clone()));
+        assert!(reply.contains("Paris."), "{reply}");
+        assert_eq!(net.sent.borrow()[0]["reasoning_effort"], "none");
+        assert_eq!(learned, [], "nothing had to be found out");
+
+        ask(&registry, &net, &model, 0, asked.clone());
+        let level = asked.get("thinking_level");
+        assert_eq!(net.sent.borrow()[1].get("reasoning_effort"), level);
+    }
+}
+
+#[test]
+fn a_model_that_will_not_show_its_thoughts_is_asked_without_them() {
+    let (mut registry, id) = enabled("gemini");
+    let model = format!("@{id}/gemini-4-neon");
+    let refusal = r#"{"error":{"code":400,"message":"Thinking is not enabled for this model","status":"INVALID_ARGUMENT"}}"#;
+    let answer = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Paris.\"}]},\"finishReason\":\"STOP\"}]}\n\n";
+    let net = Scripted::new(&[(400, refusal), (200, answer), (200, answer)]);
+    let shows = |at: usize| {
+        net.sent.borrow()[at]
+            .pointer("/generationConfig/thinkingConfig/includeThoughts")
+            .is_some()
+    };
+
+    let (reply, learned) = ask(&registry, &net, &model, 0, json!({}));
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!((shows(0), shows(1)), (true, false));
+    registry.learn(learned, 0);
+    ask(&registry, &net, &model, 1000, json!({}));
+    assert!(!shows(2));
+}
+
+#[test]
+fn a_picked_level_is_never_given_up_for_the_tools() {
+    let (mut registry, id) = enabled("openai");
+    let model = format!("@{id}/gpt-6.1-sol");
+    let high = || with_tool(json!({ "think": true, "thinking_level": "high" }));
+    // The model may have been seen on Auto before, where thinking is switched off for the tools.
+    for seen_on_auto in [false, true] {
+        if seen_on_auto {
+            let net = Scripted::new(&[(400, PAIR_REFUSED), (200, SPOKEN)]);
+            let (_, learned) = ask(&registry, &net, &model, 0, with_tool(json!({})));
+            registry.learn(learned, 0);
+        }
+        let net = Scripted::new(&[(400, PAIR_REFUSED), (200, SPOKEN)]);
+        let (reply, learned) = ask(&registry, &net, &model, 1000, high());
+        assert!(reply.contains("provider-tools-or-thinking"), "{reply}");
+        assert!(reply.contains("Function tools with"), "{reply}");
+        assert_eq!(net.sent.borrow()[0]["reasoning_effort"], "high");
+        assert_eq!((net.sent.borrow().len(), learned.len()), (1, 0));
+    }
+
+    let no_xhigh = r#"{"error":{"message":"'reasoning_effort' does not support 'xhigh'. Supported values are: 'low' and 'high'."}}"#;
+    let net = Scripted::new(&[(400, no_xhigh), (400, PAIR_REFUSED), (200, SPOKEN)]);
+    let xhigh = with_tool(json!({ "think": true, "thinking_level": "xhigh" }));
+    let (reply, _) = ask(&registry, &net, &model, 1000, xhigh);
+    assert!(reply.contains("provider-tools-or-thinking"), "{reply}");
+    assert_eq!(net.sent.borrow().len(), 2, "nor once the level is left out");
+}
+
+#[test]
+fn switching_thinking_off_in_vain_does_not_teach_that_the_tools_needed_it() {
+    let (mut registry, id) = enabled("openai");
+    let model = format!("@{id}/gpt-6.1-sol");
+    let no_none = r#"{"error":{"message":"'reasoning_effort' does not support 'none'. Supported values are: 'low' and 'high'."}}"#;
+    let net = Scripted::new(&[(400, PAIR_REFUSED), (400, no_none), (200, SPOKEN)]);
+
+    let (reply, learned) = ask(
+        &registry,
+        &net,
+        &model,
+        0,
+        with_tool(json!({ "think": false })),
+    );
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!(net.sent.borrow()[1]["reasoning_effort"], "none");
+    registry.learn(learned, 0);
+    let facts = registry.facts_of("https://api.openai.com/v1", "gpt-6.1-sol");
+    assert!(!facts.tools_stop_thinking(0));
+}
+
+#[test]
+fn an_openai_model_gets_max_only_once_it_has_named_it() {
+    let (mut registry, id) = enabled("openai");
+    let model = format!("@{id}/gpt-6.1-sol");
+    let named = r#"{"error":{"message":"'reasoning_effort' does not support 'medium'. Supported values are: 'low', 'high' and 'max'."}}"#;
+    let net = Scripted::new(&[(200, SPOKEN), (400, named), (200, SPOKEN), (200, SPOKEN)]);
+    let at = |level: &str| json!({ "think": true, "thinking_level": level });
+
+    ask(&registry, &net, &model, 0, at("max"));
+    assert_eq!(net.sent.borrow()[0]["reasoning_effort"], "high");
+    let (_, learned) = ask(&registry, &net, &model, 0, at("medium"));
+    registry.learn(learned, 0);
+    ask(&registry, &net, &model, 0, at("max"));
+    assert_eq!(net.sent.borrow()[3]["reasoning_effort"], "max");
+}
+
+#[test]
+fn an_answer_that_does_not_stream_teaches_that_the_model_thinks_too() {
+    let (registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let answer = r#"{"choices":[{"message":{"content":"Paris.","reasoning_content":"Capital"},"finish_reason":"stop"}]}"#;
+    let net = Scripted::new(&[(200, answer)]);
+    let whole = json!({ "stream": false });
+    let (_, learned) = ask(&registry, &net, &format!("@{id}/m"), 0, whole);
+    let lessons: Vec<Lesson> = learned.into_iter().map(|learned| learned.lesson).collect();
+    assert_eq!(lessons, [Lesson::Thinks]);
+}
+
+#[test]
+fn thoughts_are_still_shown_once_a_level_is_refused() {
+    let (registry, id) = enabled("gemini");
+    let refusal = r#"{"error":{"code":400,"message":"Thinking level HIGH is not supported for this model."}}"#;
+    let net = Scripted::new(&[(400, refusal), (200, "")]);
+    let high = json!({ "think": true, "thinking_level": "high" });
+    ask(&registry, &net, &format!("@{id}/gemini-3-flash"), 0, high);
+    let sent = net.sent.borrow();
+    let config = |at: usize| {
+        sent[at]
+            .pointer("/generationConfig/thinkingConfig")
+            .cloned()
+    };
+    assert_eq!(
+        config(0),
+        Some(json!({ "thinkingLevel": "high", "includeThoughts": true }))
+    );
+    assert_eq!(config(1), Some(json!({ "includeThoughts": true })));
+}
+
+#[test]
+fn only_a_refusal_that_names_thinking_is_remembered_and_only_until_the_level_is_picked_again() {
+    let (mut registry, id) = enabled_at("custom", Some("https://models.example/v1"));
+    let url = "https://models.example/v1";
+    let model = format!("@{id}/m");
+    let high = || json!({ "think": true, "thinking_level": "high" });
+    let sent_level =
+        |net: &Scripted, at: usize| net.sent.borrow()[at].get("reasoning_effort").cloned();
+
+    let passing = r#"{"message":"unexpected error, please try again"}"#;
+    let net = Scripted::new(&[(400, passing), (200, SPOKEN)]);
+    let (reply, learned) = ask(&registry, &net, &model, 0, high());
+    assert!(reply.contains("Paris."), "{reply}");
+    assert_eq!(learned, [], "an error that passes says nothing about High");
+
+    for refusal in [
+        r#"{"message":"Unknown field: reasoning_effort"}"#,
+        r#"{"message":"'high' is not a valid value"}"#,
+        r#"{"detail":[{"loc":["body","reasoning_effort"],"msg":"Extra inputs are not permitted"}]}"#,
+    ] {
+        let net = Scripted::new(&[(400, refusal), (200, SPOKEN), (200, SPOKEN), (200, SPOKEN)]);
+        let (_, learned) = ask(&registry, &net, &model, 0, high());
+        registry.learn(learned, 0);
+        ask(&registry, &net, &model, 1000, high());
+        assert_eq!(sent_level(&net, 2), None, "{refusal}");
+
+        registry.level_picked(url, "m", "high");
+        ask(&registry, &net, &model, 2000, high());
+        assert_eq!(sent_level(&net, 3), Some(json!("high")), "{refusal}");
+    }
+}
+
+#[test]
+fn only_words_that_are_levels_are_read_as_levels() {
+    // "high" is a level of its own here, so "max" read out of either name would make a list of two.
+    assert!(levels_named("max_tokens is too high: 99999", "low").is_empty());
+    assert!(levels_named("too high for max-model-len", "low").is_empty());
+    assert!(levels_named("Use max. Only max works.", "low").is_empty());
+    assert_eq!(
+        levels_named("use 'low', 'high' or 'max'; 'high' is best", "medium"),
+        ["low", "high", "max"]
+    );
 }
 
 /// The engine without an ffmpeg. It refuses a chat with a picture it cannot read, and one with a broken PNG.

@@ -17,7 +17,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -100,7 +100,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "tools": [
           {
@@ -306,7 +306,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -386,7 +386,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -467,7 +467,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -566,7 +566,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -645,7 +645,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -729,7 +729,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -812,7 +812,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -992,7 +992,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -1073,7 +1073,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -1164,7 +1164,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": null
         },
         "passes": [
           {
@@ -1220,6 +1220,619 @@
             "type": "patch",
             "textContent": "Yes.",
             "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "a picked level goes to a model nobody listed as thinking",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "model": "@c1/cloud-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": null
+        },
+        "passes": [
+          {
+            "thinking": [
+              "The user asks ",
+              "about France."
+            ],
+            "content": [
+              "Paris."
+            ]
+          }
+        ],
+        "settings": {
+          "effort": "high"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": true,
+            "thinkingLevel": "high",
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "The user asks about France.",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": [
+              "thinking"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "Off goes out only because it was picked",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "model": "@c1/cloud-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": null
+        },
+        "passes": [
+          {
+            "content": [
+              "Paris."
+            ]
+          }
+        ],
+        "settings": {
+          "effort": "off"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": false,
+            "thinkingLevel": "off",
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": []
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "Max goes out as the most the model lists",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "model": "@c1/cloud-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": true,
+          "efforts": [
+            "low",
+            "high",
+            "xhigh"
+          ]
+        },
+        "passes": [
+          {
+            "thinking": [
+              "The user asks ",
+              "about France."
+            ],
+            "content": [
+              "Paris."
+            ]
+          }
+        ],
+        "settings": {
+          "effort": "max"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": true,
+            "thinkingLevel": "xhigh",
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "The user asks about France.",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": [
+              "thinking"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "Auto says nothing to the built-in engine either",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "model": "test-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": true
+        },
+        "passes": [
+          {
+            "thinking": [
+              "The user asks ",
+              "about France."
+            ],
+            "content": [
+              "Paris."
+            ]
+          }
+        ],
+        "settings": {
+          "effort": "auto"
+        }
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "The user asks about France.",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": [
+              "thinking"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 40
+          }
+        ]
+      }
+    },
+    {
+      "name": "thinking a provider only counts is on the step of its own pass",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "model": "@c1/cloud-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": null
+        },
+        "passes": [
+          {
+            "toolCalls": [
+              {
+                "id": "c1",
+                "name": "search_web",
+                "arguments": {
+                  "query": "capital of France"
+                }
+              }
+            ],
+            "counts": {
+              "reasoning": 31
+            }
+          },
+          {
+            "content": [
+              "Paris."
+            ],
+            "counts": {
+              "reasoning": 12
+            }
+          }
+        ],
+        "tools": [
+          {
+            "name": "search_web",
+            "description": "Search the web.",
+            "usage": "{\"query\": \"...\"} -> results",
+            "parameters": {
+              "query": {
+                "type": "string",
+                "description": "What to search for."
+              }
+            },
+            "required": [
+              "query"
+            ],
+            "annotations": {
+              "readOnly": true,
+              "openWorld": true
+            },
+            "outputs": [
+              "TOOL RESULT (search_web): Paris is the capital of France."
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          },
+          {
+            "hasSystem": true,
+            "tools": [
+              "search_web"
+            ],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              },
+              {
+                "role": "assistant",
+                "content": "",
+                "toolCalls": [
+                  {
+                    "id": "c1",
+                    "name": "search_web",
+                    "arguments": {
+                      "query": "capital of France"
+                    }
+                  }
+                ]
+              },
+              {
+                "role": "tool",
+                "content": "TOOL RESULT (search_web): Paris is the capital of France.",
+                "toolCallId": "c1",
+                "toolName": "search_web"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "\nParis.",
+          "textContent": "Paris.",
+          "loops": 2,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {
+            "search_web": 1
+          },
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": true,
+              "hiddenTokens": 31
+            },
+            {
+              "type": "thinking",
+              "content": "",
+              "isComplete": true,
+              "hiddenTokens": 12
+            }
+          ],
+          "toolRuns": [
+            {
+              "name": "search_web",
+              "args": {
+                "query": "capital of France"
+              }
+            }
+          ],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "",
+            "stepTypes": [
+              "thinking"
+            ]
+          },
+          {
+            "type": "tool",
+            "name": "search_web",
+            "args": {
+              "query": "capital of France"
+            }
+          },
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": [
+              "thinking",
+              "thinking"
+            ]
+          },
+          {
+            "type": "metrics",
+            "promptTokens": 120,
+            "responseTokens": 80
+          }
+        ]
+      }
+    },
+    {
+      "name": "thinking that arrives is not also called hidden",
+      "input": {
+        "date": "2026-04-12",
+        "now": "12:00",
+        "model": "@c1/cloud-model",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "What is the capital of France?"
+          }
+        ],
+        "profile": {
+          "toolAccess": "native",
+          "canThink": null
+        },
+        "passes": [
+          {
+            "thinking": [
+              "About France."
+            ],
+            "content": [
+              "Paris."
+            ],
+            "counts": {
+              "reasoning": 9
+            }
+          }
+        ]
+      },
+      "expected": {
+        "outcome": "ok",
+        "requests": [
+          {
+            "hasSystem": true,
+            "tools": [],
+            "think": null,
+            "messages": [
+              {
+                "role": "user",
+                "content": "What is the capital of France?\n\n[Current time: 12:00]"
+              }
+            ]
+          }
+        ],
+        "result": {
+          "content": "Paris.",
+          "textContent": "Paris.",
+          "loops": 1,
+          "exhausted": false,
+          "aborted": false,
+          "outOfContext": false,
+          "toolCalls": {},
+          "steps": [
+            {
+              "type": "thinking",
+              "content": "About France.",
+              "isComplete": true
+            }
+          ],
+          "toolRuns": [],
+          "approvals": [],
+          "grants": []
+        },
+        "events": [
+          {
+            "type": "outOfContext",
+            "value": false
+          },
+          {
+            "type": "patch",
+            "textContent": "Paris.",
+            "stepTypes": [
+              "thinking"
+            ]
           },
           {
             "type": "metrics",

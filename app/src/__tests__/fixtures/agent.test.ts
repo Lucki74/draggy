@@ -72,8 +72,11 @@ import {
   clampEffort,
   effectiveEffort,
   effortFromLegacy,
+  effortOnWire,
   localBudget,
   nextEffort,
+  supportedEfforts,
+  type PickedEffort,
 } from "../../ai/effort";
 import type { AppMode } from "../../app/modes";
 import { registerTools, resetRegistry } from "../../tools/registry";
@@ -357,13 +360,17 @@ function runEffort(input: Fixture): unknown {
         mode: text(input, "mode") as AppMode,
         allowMaxInChat,
         canThink: input.canThink as boolean | null,
-        supported: (input.supported ?? null) as EffortLevel[] | null,
+        supported: (input.supported ?? null) as PickedEffort[] | null,
         slowBlocksThinking: input.slowBlocksThinking as boolean,
       });
     case "next":
       return nextEffort(text(input, "level") as EffortLevel, { mode: text(input, "mode") as AppMode, allowMaxInChat });
     case "clamp":
-      return clampEffort(text(input, "level") as EffortLevel, input.supported as EffortLevel[]);
+      return clampEffort(text(input, "level") as PickedEffort, input.supported as PickedEffort[]);
+    case "supported":
+      return supportedEfforts(input.listed as string[] | null);
+    case "wire":
+      return effortOnWire(text(input, "level") as PickedEffort, input.listed as string[] | null);
     case "allowed":
       return allowedEfforts(text(input, "mode") as AppMode, allowMaxInChat);
     case "budget":

@@ -5,7 +5,7 @@ export type ModelRef =
   | { kind: "builtin"; file: string }
   | { kind: "remote"; instanceId: string; modelId: string; valid: boolean };
 
-import type { Message, ProviderInstance, ProviderModel } from "../types";
+import type { EffortLevel, Message, ProviderCapability, ProviderInstance, ProviderModel } from "../types";
 import type { PromptProfile } from "../prompts";
 import { logSwallow, swallowed } from "../logger";
 import { callAsPage } from "../platform/page";
@@ -54,6 +54,13 @@ export function chatEndpoint(_model: string): string {
   return CHAT_ENDPOINT;
 }
 
+const PROVIDER_CAPABILITIES: ProviderCapability[] = ["tools", "vision", "thinking"];
+
+/** What nobody has settled about a model. A list saved before Draggy asked that question settles only its yeses. */
+export function unsettledCapabilities(model: Pick<ProviderModel, "capabilities" | "unknown">): string[] {
+  return model.unknown ?? PROVIDER_CAPABILITIES.filter((flag) => !model.capabilities.includes(flag));
+}
+
 /** A provider's model as its provider lists it; null when the provider is gone, off or unreachable. */
 export async function remoteModelInfo(model: string): Promise<(ProviderModel & { promptProfile: PromptProfile }) | null> {
   const ref = parseRef(model);
@@ -69,6 +76,12 @@ export async function remoteModelInfo(model: string): Promise<(ProviderModel & {
     logSwallow("ai", error, "prompt profile lookup failed, default profile used");
     return null;
   }
+}
+
+/** The user picked a level: it is sent again even if the model refused it lately. */
+export function levelPicked(model: string, level: EffortLevel): void {
+  if (!isRemote(model)) return;
+  void window.draggy?.providers?.levelPicked?.(model, level).catch(swallowed("ai", "a refused level stays left out for a day"));
 }
 
 const LARGE_CONTEXT = 65536;

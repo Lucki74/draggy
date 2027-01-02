@@ -345,7 +345,7 @@ fn models_case(input: &Value) -> Value {
         lister = lister.with_account(&protocol, Box::new(FixedAccount(outcome)));
     }
     let now = input.get("now").and_then(Value::as_u64).unwrap_or(0);
-    match lister.list(&registry, &id, false, now) {
+    match lister.list(&mut registry, &id, false, now) {
         Ok(models) => json!({ "listed": models.iter().map(view_json).collect::<Vec<_>>() }),
         Err(ListError::Failure(failure)) => json!({ "error": { "failure": failure } }),
         Err(ListError::Other(message)) => json!({ "error": { "message": message } }),
@@ -653,7 +653,7 @@ fn listings_case(input: &Value) -> Value {
         }
         "parse_show" => {
             let show = ollama::parse_show(&input["json"]);
-            json!({ "capabilities": show.capabilities, "contextLength": show.context_length })
+            json!({ "capabilities": show.capabilities, "efforts": show.efforts, "defaultEffort": show.default_effort, "contextLength": show.context_length })
         }
         "sanitize" => gemini::sanitize_schema(&input["schema"]),
         "thinking_style" => json!(anthropic::thinking_style(

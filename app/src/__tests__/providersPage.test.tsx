@@ -262,10 +262,33 @@ describe("the Providers page", () => {
     });
     page();
     await expand("ollama");
-    fireEvent.click(await screen.findByRole("button", { name: en("capabilityTools") }));
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: en("capabilityTools") }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Tools/ }));
+    fireEvent.click((await screen.findAllByRole("menuitemradio", { name: en("answerNo") }))[0]);
     await waitFor(async () => expect(await recalledCapabilities("@ollama/m-1")).toEqual([]));
     expect(api.update).toHaveBeenLastCalledWith("ollama", { modelOverrides: { "m-1": { tools: false } } });
+  });
+
+  it("says when thinking is not known yet, takes the user's word for it, and goes back to finding out", async () => {
+    const api = stubMain({ instances: [instance("custom", { needsKey: false, enabled: true })] });
+    const model = { id: "m-1", ref: "@custom/m-1", capabilities: ["completion", "tools"], unknown: ["thinking"], cloud: true, noise: false, pinned: false, override: null };
+    api.models.mockResolvedValue({ success: true, models: [model] } as never);
+    page();
+    await expand("custom");
+    const thinking = async (choice: string) => (await screen.findAllByRole("menuitemradio", { name: new RegExp(`^${en(choice)}`) }))[2];
+    const openMenu = async (shown: string) => fireEvent.click(await screen.findByRole("button", { name: shown }));
+
+    await openMenu("Tools · Thinking?");
+    expect((await thinking("automatic")).textContent).toContain(en("capabilityUnknown"));
+    fireEvent.click(await thinking("answerNo"));
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("custom", { modelOverrides: { "m-1": { thinking: false } } }));
+
+    await openMenu("Tools");
+    expect((await thinking("answerNo")).getAttribute("aria-checked")).toBe("true");
+    // By now an answer has shown that it thinks.
+    api.models.mockResolvedValue({ success: true, models: [{ ...model, capabilities: ["completion", "tools", "thinking"], unknown: [] }] } as never);
+    fireEvent.click(await thinking("automatic"));
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith("custom", { modelOverrides: { "m-1": {} } }));
+    expect(await screen.findByRole("button", { name: "Tools · Thinking" })).toBeTruthy();
   });
 
   it("names a local server's cloud model tick box with its Cloud badge", async () => {

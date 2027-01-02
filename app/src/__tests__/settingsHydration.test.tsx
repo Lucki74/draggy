@@ -41,6 +41,22 @@ describe("settings with an empty localStorage", () => {
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).modelName).toBe("kept.gguf");
   });
 
+  it("moves the old default Max to Auto in the copy from sqlite too", async () => {
+    stubDb(JSON.stringify({ ...defaultSettings, knowsAuto: undefined, effort: "max", defaultEffort: "max", codeEffort: "low", codeDefaultEffort: "max", newChatStart: "defaults" }));
+    const useSettings = await freshUseSettings();
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current[0].codeEffort).toBe("low"));
+    expect(result.current[0]).toMatchObject({ effort: "auto", defaultEffort: "auto", codeDefaultEffort: "low", newChatStart: "last" });
+  });
+
+  it("leaves a Max picked since then alone", async () => {
+    stubDb(JSON.stringify({ ...defaultSettings, modelName: "kept.gguf", effort: "max", defaultEffort: "max", newChatStart: "defaults" }));
+    const useSettings = await freshUseSettings();
+    const { result } = renderHook(() => useSettings(false));
+    await waitFor(() => expect(result.current[0].modelName).toBe("kept.gguf"));
+    expect(result.current[0]).toMatchObject({ effort: "max", defaultEffort: "max", newChatStart: "defaults" });
+  });
+
   it("saves the defaults on a real first run", async () => {
     const { set } = stubDb(null);
     const useSettings = await freshUseSettings();

@@ -331,6 +331,9 @@ fn to_listed(models: &[Value], windows: &BTreeMap<String, u64>) -> Vec<ListedMod
                 supported: None,
                 input_modalities: modalities,
                 capabilities: None,
+                thinks: None,
+                efforts: None,
+                default_effort: None,
                 cloud: true,
             })
         })

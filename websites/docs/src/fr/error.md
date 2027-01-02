@@ -461,6 +461,7 @@ Draggy a envoyé ses outils au modèle, comme la recherche web et l'exécution d
 - Si le serveur sait appeler des outils, activez cette option et renvoyez le message.
 - Sinon, ouvrez `Paramètres → Fournisseurs`, ouvrez le fournisseur et désactivez **Outils** à côté du modèle. Code fonctionne alors en **Plan seulement** avec ce modèle.
 - Ou choisissez un modèle qui sait utiliser des outils.
+- Si le message dit que le modèle n'accepte pas les outils avec un niveau de réflexion, réglez la réflexion sur **Désactivé** ou **Auto**.
 
 ### La conversation est trop longue pour ce modèle {#provider-context-too-long}
 

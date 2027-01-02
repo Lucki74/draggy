@@ -1,4 +1,5 @@
 import { DEPTH_IDS, DEPTHS } from "../research/run";
+import { supportedEfforts } from "../ai/effort";
 import type { IconName } from "../ui/icons/Icon";
 
 /** Every settings page, by what it is about. The Chat page changes nothing in Code, and the reverse;
@@ -101,9 +102,9 @@ export const SETTINGS_GROUPS: SettingsGroupEntry[] = [
 
 type Translate = (key: string) => string;
 
-/** The thinking choices, shared by Chat's and Code's preferences. */
 /** Translation keys for each effort level's name. */
 export const EFFORT_LABELS = {
+  auto: "effortAuto",
   off: "effortOff",
   low: "effortLow",
   medium: "effortMedium",
@@ -111,10 +112,17 @@ export const EFFORT_LABELS = {
   max: "effortMax",
 } as const;
 
+/** A level's name. Auto adds the level the endpoint says it runs at, where it names one. */
+export function effortName(t: Translate, level: keyof typeof EFFORT_LABELS, endpointDefault?: string | null): string {
+  if (level !== "auto" || !endpointDefault) return t(EFFORT_LABELS[level]);
+  const known = supportedEfforts([endpointDefault])?.[0];
+  return `${t("effortAuto")} (${known ? t(EFFORT_LABELS[known]).toLowerCase() : endpointDefault})`;
+}
+
 /** The effort levels as segmented options, in the order given. Chat passes its allowed levels. */
 export const effortOptions = (
   t: Translate,
-  levels: readonly (keyof typeof EFFORT_LABELS)[] = ["off", "low", "medium", "high", "max"],
+  levels: readonly (keyof typeof EFFORT_LABELS)[] = ["auto", "off", "low", "medium", "high", "max"],
 ) => levels.map((id) => ({ id, label: t(EFFORT_LABELS[id]) }));
 
 /** The web search engines a user can choose, "auto" first. Every one is keyless. */

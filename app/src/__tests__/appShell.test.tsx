@@ -276,11 +276,22 @@ describe("the chat and code switch", () => {
     const api = installFakeDraggyApi();
     await openProject(api);
 
-    await act(async () => fireEvent.keyDown(screen.getByRole("slider", { name: "Thinking effort" }), { key: "ArrowDown" }));
+    await act(async () => fireEvent.keyDown(screen.getByRole("slider", { name: "Thinking effort" }), { key: "ArrowUp" }));
 
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
-    expect(saved.codeEffort).toBe("high");
-    expect(saved.effort ?? "max").toBe("max");
+    expect(saved.codeEffort).toBe("off");
+    expect(saved.effort ?? "auto").toBe("auto");
+  });
+
+  it("has a level the model refused tried again once it is picked", async () => {
+    const api = installFakeDraggyApi();
+    const picked = vi.fn(async () => ({ success: true }));
+    Object.assign(window.draggy!.providers!, { levelPicked: picked });
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "", codeModel: "@openai/gpt-5.5", language: "en" }));
+    await openProject(api);
+
+    await act(async () => fireEvent.keyDown(screen.getByRole("slider", { name: "Thinking effort" }), { key: "End" }));
+    expect(picked.mock.calls).toEqual([["@openai/gpt-5.5", "max"]]);
   });
 
   it("comes back in the mode it was left in", async () => {

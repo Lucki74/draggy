@@ -425,6 +425,77 @@
           }
         }
       }
+    },
+    {
+      "name": "OpenAI: Mistral's content as a list of thinking and text",
+      "input": {
+        "protocol": "openai",
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": [
+                  {
+                    "type": "thinking",
+                    "thinking": [
+                      {
+                        "type": "text",
+                        "text": "Capital of France."
+                      }
+                    ]
+                  },
+                  {
+                    "type": "text",
+                    "text": "Paris."
+                  }
+                ]
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "completion": {
+          "content": "Paris.",
+          "reasoning": "Capital of France.",
+          "tool_calls": [],
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "OpenAI: a limit reached while reasoning leaves the reasoning and no answer",
+      "input": {
+        "protocol": "openai",
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": null,
+                "reasoning": "Capital of"
+              },
+              "finish_reason": "length"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "completion": {
+          "content": "",
+          "reasoning": "Capital of",
+          "tool_calls": [],
+          "finish": "length",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      }
     }
   ]
 }

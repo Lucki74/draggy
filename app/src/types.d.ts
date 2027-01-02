@@ -1715,8 +1715,9 @@ export interface ChatSession {
   /** What the model is working through, if it wrote a plan. */
   plan?: PlanItem[] | null;
   /** What the chat was last left on, restored when it is opened again. `noLimits` leaves Draggy's own content rules
-   * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy. */
-  generation?: { model?: string; effort?: EffortLevel; noLimits?: boolean; limitedModel?: string; personaId?: string; preset?: string } | null;
+   * out of its prompt; `limitedModel` is the local model it ran before No limits swapped in an unrestricted copy.
+   * `knowsAuto` marks a level saved since Auto exists. */
+  generation?: { model?: string; effort?: EffortLevel; knowsAuto?: boolean; noLimits?: boolean; limitedModel?: string; personaId?: string; preset?: string } | null;
   isGenerating: boolean;
   isOutOfContext?: boolean;
   /** The window numbers when the reply was cut. Not stored: a restart keeps only the flag. */
@@ -1903,6 +1904,14 @@ export interface ProviderModel {
   contextLength: number | null;
   maxOutputTokens: number | null;
   capabilities: string[];
+  /** The flags nobody has settled: neither the provider, nor the model's own answers, nor the user. */
+  unknown?: string[];
+  /** The thinking levels it takes, in the provider's names (`none` is off), or null where nobody named them. */
+  efforts?: string[] | null;
+  /** The level it runs at when none is asked for, where the provider names it. Shown, never sent. */
+  defaultEffort?: string | null;
+  /** With tools it answers without thinking on Auto, since its provider was seen to refuse the two together. */
+  toolsStopAuto?: boolean;
   /** Whether what it reads leaves this computer. */
   cloud: boolean;
   pinned: boolean;
@@ -1975,7 +1984,7 @@ type ProviderResult<T> = ({ success: true } & T) | { success: false; error: Prov
 export type Language = "en" | "fr" | "es" | "ru";
 
 /** How hard a model reasons. Off sends no reasoning; each level above it asks for more. */
-export type EffortLevel = "off" | "low" | "medium" | "high" | "max";
+export type EffortLevel = "auto" | "off" | "low" | "medium" | "high" | "max";
 
 /** A daily and a monthly cap in micro-dollars; null leaves that period unlimited. */
 export interface BudgetLimits {
@@ -2319,6 +2328,8 @@ export interface AppSettings {
   effort: EffortLevel;
   /** The level new chats start at. */
   defaultEffort: EffortLevel;
+  /** Saved since Auto exists. Without it, Max was the old default and not a pick. */
+  knowsAuto?: boolean;
   /** Where a new chat's thinking level starts: the default level, or where the last chat was left. */
   newChatStart: "defaults" | "last";
   /** Lets Chat use Max, the slowest level. Code always may. */
@@ -3537,6 +3548,8 @@ declare global {
         models: (id: string, options?: { refresh?: boolean }) => Promise<ProviderResult<{ models: ProviderModel[] }>>;
         /** OpenRouter only: the hosts its routing rules can name. */
         hosts: (id: string) => Promise<ProviderResult<{ hosts: RoutingHost[] }>>;
+        /** Forgets that the model, named `@instance/model`, refused this thinking level. */
+        levelPicked: (model: string, level: EffortLevel) => Promise<ProviderResult<object>>;
         /** Loopback only; run when the Providers page opens or on Scan, never in the background. */
         /** `checked` counts the ports that were open; `silent` lists the usual ones that never answered. */
         scan: () => Promise<ProviderResult<{ servers: DiscoveredServer[]; checked: number; silent: number[] }>>;

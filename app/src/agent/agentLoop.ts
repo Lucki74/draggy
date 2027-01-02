@@ -17,6 +17,7 @@ import {
   REPLY_HEADROOM_TOKENS,
   gpuShareFor,
   hasCapability,
+  knownCapability,
   isLoadedAt,
   mergeMetrics,
   tokenRate,
@@ -54,7 +55,7 @@ import { renderCompactionBlock } from "./compaction";
 import type { LiveTurn } from "./liveTurn";
 import { measureBreakdown } from "./contextBreakdown";
 import { colibriEngine, toolLoopLimit } from "../slowMode";
-import { effectiveEffort, isThinking, localBudget, type EffectiveEffort } from "../ai/effort";
+import { effectiveEffort, effortOnWire, isThinking, localBudget, supportedEfforts, type EffectiveEffort } from "../ai/effort";
 import type { PromptParts } from "./contextBreakdown";
 import {
   FileStreamingArgsReader,
@@ -575,7 +576,8 @@ export interface PreparedTurn {
   info: Awaited<ReturnType<typeof getModelInfo>>;
   nativeTools: boolean;
   nativeVision: boolean;
-  hasThinkingCapability: boolean;
+  /** Null while nobody knows whether the model thinks: it is then treated as one that may. */
+  canThink: boolean | null;
   nativeThinking: boolean;
   /** The level asked for, and the one the turn actually sends after the model and mode limits. */
   effort: EffectiveEffort;
@@ -631,23 +633,22 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     : await recalledCapabilities(model);
 
   const nativeTools = info
-    ? hasCapability(info, "tools")
+    ? !cannotUseTools
     : chooseChannel(capabilities) === "native";
   const nativeVision = hasCapability(info, "vision");
-  const hasThinkingCapability = hasCapability(info, "thinking");
+  const canThink = knownCapability(info, "thinking");
   const { colibri, slow } = await colibriEngine(model);
-  // The level the turn runs at. A model whose capabilities are not known yet keeps the level asked for,
-  // but nothing thinks until the probe says it can.
+  // The level the turn runs at. Only a model known not to think loses the level asked for.
   const effort = effectiveEffort({
     asked: settings.effort,
     mode: environment.hasFolder ? "code" : "chat",
     allowMaxInChat: settings.allowMaxInChat,
-    canThink: info ? hasThinkingCapability : null,
-    supported: null,
+    canThink,
+    supported: supportedEfforts(info?.efforts),
     slowBlocksThinking: slow && !settings.slowModelThinking,
   });
-  const nativeThinking = hasThinkingCapability && isThinking(effort.sent);
-  const cleanStream = nativeTools && nativeThinking;
+  const nativeThinking = isThinking(effort.sent);
+  const cleanStream = nativeTools && nativeThinking && canThink === true;
 
   // Read every turn rather than once: a project whose rules changed halfway
   // through a conversation should be followed from the next message.
@@ -866,7 +867,7 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     info,
     nativeTools,
     nativeVision,
-    hasThinkingCapability,
+    canThink,
     nativeThinking,
     effort,
     slow,
@@ -1653,7 +1654,10 @@ async function runTurn(
             ...scopeToTarget(wire, model),
             { role: "user", content: repairPrompt(broken) },
           ],
-          ...(!isRemote(model) ? { cache_prompt: true } : {}),
+          cache_prompt: true,
+          // The limit above has no room for a model that reasons first.
+          chat_template_kwargs: { enable_thinking: false },
+          thinking_budget_tokens: 0,
         }),
         signal: abort,
       });
@@ -1677,7 +1681,7 @@ async function runTurn(
     info,
     nativeTools,
     nativeVision,
-    hasThinkingCapability,
+    canThink,
     nativeThinking,
     effort,
     slow,
@@ -2056,10 +2060,11 @@ async function runTurn(
       }
 
       const thinkingBudget = localBudget(effort.sent, numCtx);
+      const level = effort.sent !== "auto" && canThink !== false ? effort.sent : null;
       const llamaMessages = toLlamaMessages(wire, model);
       if (
         effort.sent === "off" &&
-        hasThinkingCapability &&
+        canThink === true &&
         !isRemote(model) &&
         !request.isContinuation &&
         llamaMessages[llamaMessages.length - 1]?.role !== "assistant"
@@ -2080,14 +2085,14 @@ async function runTurn(
         ...request.sampling,
         ...(!isRemote(model) ? { cache_prompt: true, return_progress: true } : {}),
 
-        // llama-server ignores `think`; the template option is what switches the reasoning on or off.
-        ...(hasThinkingCapability
+        // Auto says nothing about thinking. llama-server ignores `think` and takes the template option.
+        ...(level
           ? { think: nativeThinking, chat_template_kwargs: { enable_thinking: nativeThinking } }
           : {}),
         // llama-server cuts reasoning off at this many tokens and moves on to the answer.
-        ...(thinkingBudget !== null && nativeThinking && !isRemote(model) ? { thinking_budget_tokens: thinkingBudget } : {}),
+        ...(level && thinkingBudget !== null && !isRemote(model) ? { thinking_budget_tokens: thinkingBudget } : {}),
         // The pill's level, for a provider that takes one; the engine's body stays as it always was.
-        ...(hasThinkingCapability && isRemote(model) ? { thinking_level: effort.sent } : {}),
+        ...(level && isRemote(model) ? { thinking_level: effortOnWire(level, info?.efforts) } : {}),
         ...(nativeTools ? { tools: definitions } : {}),
         // llama-server answers with one call per reply unless told otherwise; a provider's models already do several.
         ...(nativeTools && !isRemote(model) ? { parallel_tool_calls: true } : {}),
@@ -2398,9 +2403,11 @@ async function runTurn(
       }
 
 
+      // Reasoning that came goes back with its reply, asked for or not: a server that takes none drops it.
       // Signatures belong to the tool cycle under way, so the state rides on this pass's reply.
       const carried = passState ? { provider_state: passState } : {};
       if (passState) turnState = passState;
+      const keptWithReply = () => ({ ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried });
 
       let turnMetrics: GenerationMetrics | null = null;
       if (finalChunk) {
@@ -2551,7 +2558,10 @@ async function runTurn(
 
       const thinkIndex = steps.findIndex((entry) => entry.id === thinkStepId);
       if (thinkIndex !== -1) {
-        if (!currentThought.trim()) {
+        const hiddenTokens = turnMetrics?.passUsage?.[0]?.reasoning ?? 0;
+        if (!currentThought.trim() && hiddenTokens > 0) {
+          steps[thinkIndex] = { ...steps[thinkIndex], content: "", hiddenTokens, isComplete: true };
+        } else if (!currentThought.trim()) {
           steps.splice(thinkIndex, 1);
         } else {
           steps[thinkIndex] = {
@@ -2599,7 +2609,7 @@ async function runTurn(
             fullFinalContent += rawChunk + "\n";
             host.onPatch(combine("", ""));
           }
-          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({ role: "user", content: nudge });
           continue;
@@ -2614,7 +2624,7 @@ async function runTurn(
           (thinkingText.trim() || toolsRan || wire.some((m) => m.role === "tool"))
         ) {
           answerAsked = true;
-          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({
             role: "user",
@@ -2637,7 +2647,7 @@ async function runTurn(
           fullFinalContent += rawChunk + "\n";
           host.onPatch(combine("", ""));
 
-          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk, ...kept });
           wire.push({ role: "user", content: ACT_ON_ANNOUNCEMENT });
           continue;
@@ -2649,7 +2659,7 @@ async function runTurn(
         const stop = host.runLifecycleHook ? await host.runLifecycleHook("Stop", stopContinues > 0) : null;
         if (stop?.action === "deny" && canContinueStop(stopContinues)) {
           stopContinues += 1;
-          const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+          const kept = keptWithReply();
           wire.push({ role: "assistant", content: rawChunk || " ", ...kept });
           wire.push({ role: "user", content: stop.message });
           continue;
@@ -2677,7 +2687,7 @@ async function runTurn(
 
       // The reasoning goes back with the call, since a model that cannot see
       // it reasoned before one stops reasoning before the next.
-      const kept = { ...(thinkingText.trim() ? { thinking: thinkingText } : {}), ...carried };
+      const kept = keptWithReply();
 
       if (nativeTools) {
         const unreadable = (call: LlamaToolCall) => typeof call.function?.arguments === "string";

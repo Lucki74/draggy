@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "passes": [
@@ -124,7 +124,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "streamMs": 10,
@@ -237,7 +237,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "streamMs": 60,
@@ -302,7 +302,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "streamMs": 0,
@@ -397,7 +397,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "tools": [
@@ -543,7 +543,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "tools": [
@@ -697,7 +697,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "quietRetry": true,
         "passes": [

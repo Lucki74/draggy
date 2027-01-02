@@ -583,6 +583,7 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
     // Off means no reasoning, not an unspecified amount: omitting the instruction is not the same as asking.
     match settings.effort {
         Effort::Off => parts.push(FAST_PROMPT.to_string()),
+        Effort::Auto => parts.push(REASONING_INTERNAL.to_string()),
         level if !mode.native_thinking => {
             parts.push(THINK_TAG_PROMPT.to_string());
             parts.push(thinking_prompt(level).to_string());
@@ -633,8 +634,8 @@ fn thinking_prompt(level: Effort) -> &'static str {
         Effort::Low => THINKING_LOW,
         Effort::High => THINKING_HIGH,
         Effort::Max => THINKING_MAX,
-        // Off never reaches here: the caller handles fast mode first.
-        Effort::Medium | Effort::Off => THINKING_MEDIUM,
+        // Auto and Off never reach here: the caller handles both first.
+        Effort::Medium | Effort::Auto | Effort::Off => THINKING_MEDIUM,
     }
 }
 
