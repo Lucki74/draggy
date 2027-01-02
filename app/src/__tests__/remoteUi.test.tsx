@@ -223,23 +223,23 @@ describe("RemoteApp", () => {
 describe("RemoteApproval", () => {
   const step = (approval: object) => ({ approval: { id: "a1", tool: "run_command", target: "npm test", ...approval } }) as unknown as SearchStep;
 
-  it("offers once, this session and deny, and never a lasting approval", () => {
+  it("offers once, for this task and no, and never a lasting approval", () => {
     const onAnswer = vi.fn();
     render(<RemoteApproval step={step({ kind: "command", allows: ["npm test"] })} t={t} onAnswer={onAnswer} />);
     const buttons = screen.getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["allowOnce", "remoteThisSession", "remoteDeny"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["allowOnce", "allowForTask", "approvalNo"]);
     buttons.forEach((button) => fireEvent.click(button));
     expect(onAnswer.mock.calls).toEqual([["a1", "once"], ["a1", "task"], ["a1", "no"]]);
   });
 
-  it("offers no session approval for a post to somebody else's repository", () => {
+  it("offers no approval for the whole task for a post to somebody else's repository", () => {
     render(<RemoteApproval step={step({ tool: "pr_create", target: "github.com/up/lib", allows: [] })} t={t} onAnswer={vi.fn()} />);
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["allowOnce", "remoteDeny"]);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["allowOnce", "approvalNo"]);
   });
 
-  it("offers no session approval for a command that leaves the sandbox", () => {
+  it("offers no approval for the whole task for a command that leaves the sandbox", () => {
     render(<RemoteApproval step={step({ kind: "command", allows: ["npm test"], sandbox: true })} t={t} onAnswer={vi.fn()} />);
-    expect(screen.queryByText("remoteThisSession")).toBeNull();
+    expect(screen.queryByText("allowForTask")).toBeNull();
     expect(screen.getByText("remoteOutsideSandbox")).toBeTruthy();
   });
 
@@ -256,6 +256,18 @@ describe("RemoteApproval", () => {
     const empty = render(<RemoteApproval step={step({ kind: "command", tool: "task_input", target: null })} t={t} onAnswer={vi.fn()} />);
     expect(empty.container.textContent).toContain("approvalTaskInput");
     expect(empty.container.textContent).toContain("approvalTaskInputEmpty");
+  });
+
+  it("asks in the same words as the computer", () => {
+    render(<RemoteApproval step={step({ kind: "command", tool: "run_as_admin" })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("askAdmin");
+    cleanup();
+    const commit = render(<RemoteApproval step={step({ kind: "command", tool: "git_commit", target: null, given: "message: Open every day" })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("askCommit");
+    expect(commit.container.querySelector("pre")!.textContent).toBe("message: Open every day");
+    cleanup();
+    render(<RemoteApproval step={step({ tool: "notes__delete", target: null })} t={(key) => translations.en[key]} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("Use notes__delete?");
   });
 
   it("says what would happen to a file and shows the lines", () => {

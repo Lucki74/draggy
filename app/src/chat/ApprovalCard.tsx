@@ -6,7 +6,7 @@ import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 import { sandboxFailureText } from "../settings/sandboxFailure";
 import { CONCERN_KEY } from "./concerns";
-import { MANY_LINES, plainly } from "./approvalDisplay";
+import { callInFull, MANY_LINES, plainly, questionFor } from "./approvalDisplay";
 import { CoveredCommand } from "./CoveredCommand";
 import { fileName, useShownChange } from "./askedChange";
 import DiffBlock from "./DiffBlock";
@@ -24,28 +24,6 @@ const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = 
   { answer: "task", label: "allowForTask" },
   { answer: "workspace", label: "allowAlways" },
 ];
-
-/** What each tool would do, asked in plain words. Any other tool is asked about by its name. */
-const QUESTIONS: Record<string, string> = {
-  run_command: "askCommand",
-  request_outside_sandbox: "askCommand",
-  run_as_admin: "askAdmin",
-  task_input: "askType",
-  write_file: "askWrite",
-  create_file: "askWrite",
-  edit_file: "askChange",
-  read_file: "askRead",
-  view_image: "askRead",
-  read_url: "askPage",
-  browser_navigate: "askPage",
-  run_subagent: "askSubagent",
-  git_commit: "askCommit",
-  git_stage: "askStage",
-  git_unstage: "askUnstage",
-  git_checkout: "askCheckout",
-  pr_create: "askPullRequest",
-  pr_comment: "askComment",
-};
 
 /** For this long after a card appears, grows or is answered, a click may have been meant for what stood there before. */
 const STILL_MS = 400;
@@ -154,7 +132,6 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
     else onAnswer?.(approval.id, answer);
   };
   const target = approval.target ? plainly(approval.target) : null;
-  const given = approval.given ? plainly(approval.given) : null;
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
 
@@ -184,16 +161,10 @@ export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCar
   // The answers that allow more than this one call wait under More, and so do their keys.
   const wider = fallback ? [] : offered.slice(1);
   const direct = fallback ? offered : offered.slice(0, 1);
-  const about = QUESTIONS[approval.tool];
-  const question =
-    change && target
-      ? t(change.title).replace("{name}", () => fileName(target))
-      : about && (command || target || given)
-        ? t(about)
-        : t("askTool").replace("{tool}", () => approval.tool);
+  const question = change && target ? t(change.title).replace("{name}", () => fileName(target)) : questionFor(approval, t);
   // An edit is one either way. Whether a write creates or replaces waits a moment, so the words do not flicker.
   const unsaid = change?.waiting && change.title !== "askChangeFile";
-  const shown = [target, given].filter(Boolean).join("\n") || (command ? approval.tool : null);
+  const shown = callInFull(approval);
   const careful = Boolean(outside || approval.concern || approval.sandbox || approval.tool === "run_as_admin");
 
   const digit = (n: number) => (
