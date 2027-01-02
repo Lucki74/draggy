@@ -626,6 +626,7 @@ fn listed_reasoning(model: &Value) -> (Option<bool>, Option<Vec<String>>) {
     let Some(reasoning) = model.get("reasoning").filter(|value| value.is_object()) else {
         let said = model
             .pointer("/capabilities/reasoning")
+            .or_else(|| model.get("supports_reasoning"))
             .and_then(Value::as_bool);
         return (said, None);
     };
@@ -688,9 +689,9 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             ]
             .iter()
             .find_map(|path| model.pointer(path).and_then(effort_named));
-            // Mistral states each capability as yes or no.
-            let says = |flag: &str, name: &str| {
-                let said = model.get("capabilities")?.get(flag)?.as_bool()?;
+            // Mistral and Moonshot state each capability as yes or no.
+            let says = |path: &str, name: &str| {
+                let said = model.pointer(path)?.as_bool()?;
                 Some(
                     said.then(|| name.to_owned())
                         .into_iter()
@@ -707,12 +708,13 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
                     .get("supported_parameters")
                     .and_then(Value::as_array)
                     .map(|items| items.iter().map(to_string).collect())
-                    .or_else(|| says("function_calling", "tools")),
+                    .or_else(|| says("/capabilities/function_calling", "tools")),
                 input_modalities: model
                     .pointer("/architecture/input_modalities")
                     .and_then(Value::as_array)
                     .map(|items| items.iter().map(to_string).collect())
-                    .or_else(|| says("vision", "image")),
+                    .or_else(|| says("/capabilities/vision", "image"))
+                    .or_else(|| says("/supports_image_in", "image")),
                 ..ListedModel::default()
             })
         })

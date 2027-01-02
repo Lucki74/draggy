@@ -104,6 +104,11 @@ pub trait ByteStream {
 pub trait HttpClient {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError>;
 
+    /// Sends several requests and returns their answers in the same order. A client that can sends them side by side.
+    fn send_all(&self, requests: Vec<HttpRequest>) -> Vec<Result<HttpResponse, TransportError>> {
+        requests.iter().map(|request| self.send(request)).collect()
+    }
+
     /// Sends a request and returns its head, leaving the body to be read chunk by chunk. A client that cannot stream
     /// answers the whole body at once, which is what this default does.
     fn open(

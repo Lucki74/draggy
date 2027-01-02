@@ -8,13 +8,13 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::{debug, info, warn};
 
-use crate::adapters::common::{ListedModel, effort_named};
+use crate::adapters::common::{Connection, ListedModel, effort_named};
 use crate::adapters::{anthropic, gemini, ollama, openai};
 use crate::autopin::{PinPlan, is_noise, plan_pins};
 use crate::catalog::{CatalogEntry, capabilities_for, tools_stop_thinking};
 use crate::errors::{from_network, from_response_text};
 use crate::facts::{FactBook, ModelFacts};
-use crate::http::{HttpClient, HttpRequest, Method};
+use crate::http::{HttpClient, HttpRequest, HttpResponse, Method, TransportError};
 use crate::js::{count_or_none, truthy};
 use crate::registry::{InstanceConnection, Keystore, KvStore, ModelOverride, Patch, Registry};
 use crate::routing::{self, Host};
@@ -273,17 +273,7 @@ impl<H: HttpClient> ModelLister<H> {
             Some("ollama") => {
                 let mut listed =
                     ollama::parse_models(&self.request(ollama::models_request(&adapter), now)?);
-                for model in listed.iter_mut().take(MAX_SHOWN) {
-                    // `/api/show` is the only place Ollama says what a model takes; a model it cannot show stays unknown.
-                    if let Ok(shown) = self.request(ollama::show_request(&adapter, &model.id), now)
-                    {
-                        let show = ollama::parse_show(&shown);
-                        model.capabilities = show.capabilities;
-                        model.efforts = show.efforts;
-                        model.default_effort = show.default_effort;
-                        model.context_length = show.context_length;
-                    }
-                }
+                self.show_each(&mut listed, &adapter, now);
                 return Ok(listed);
             }
             Some("anthropic") => {
@@ -331,7 +321,37 @@ impl<H: HttpClient> ModelLister<H> {
         {
             openai::read_props(&props, model);
         }
+        if conn.instance.provider_type == "ollama-cloud" {
+            // Its list only names the models. The rest is one level up, at the same address as on a local Ollama.
+            let origin = conn.base_url.strip_suffix("/v1").unwrap_or(&conn.base_url);
+            let api = Connection {
+                base_url: origin.to_owned(),
+                ..adapter
+            };
+            self.show_each(&mut listed, &api, now);
+        }
         Ok(listed)
+    }
+
+    /// Asks an Ollama what each model can do, which only `/api/show` says. A model it cannot show stays as it was.
+    fn show_each(&self, listed: &mut [ListedModel], api: &Connection, now: u64) {
+        let requests = listed
+            .iter()
+            .take(MAX_SHOWN)
+            .map(|model| HttpRequest {
+                timeout_ms: Some(TIMEOUT_MS),
+                ..ollama::show_request(api, &model.id)
+            })
+            .collect();
+        for (model, answer) in listed.iter_mut().zip(self.http.send_all(requests)) {
+            if let Ok(shown) = read_answer(answer, now) {
+                let show = ollama::parse_show(&shown);
+                model.capabilities = show.capabilities;
+                model.efforts = show.efforts;
+                model.default_effort = show.default_effort;
+                model.context_length = show.context_length;
+            }
+        }
     }
 
     /// The hosts an OpenRouter account can name in its routing rules, by name. Asked only when the user opens the list.
@@ -349,23 +369,25 @@ impl<H: HttpClient> ModelLister<H> {
         Ok(routing::parse_hosts(&answer))
     }
 
-    /// One request, its answer parsed as JSON. Anything but a 2xx answer is a provider failure.
+    /// One request and its answer.
     fn request(&self, mut request: HttpRequest, now: u64) -> Result<Value, ListError> {
         request.timeout_ms = Some(TIMEOUT_MS);
-        let response = self
-            .http
-            .send(&request)
-            .map_err(|error| ListError::Failure(from_network(&error)))?;
-        if !response.ok() {
-            return Err(ListError::Failure(from_response_text(
-                response.status,
-                &response.body,
-                &response.headers,
-                now,
-            )));
-        }
-        serde_json::from_str(&response.body).map_err(|error| ListError::Other(error.to_string()))
+        read_answer(self.http.send(&request), now)
     }
+}
+
+/// An answer parsed as JSON. Anything but a 2xx answer is a provider failure.
+fn read_answer(answer: Result<HttpResponse, TransportError>, now: u64) -> Result<Value, ListError> {
+    let response = answer.map_err(|error| ListError::Failure(from_network(&error)))?;
+    if !response.ok() {
+        return Err(ListError::Failure(from_response_text(
+            response.status,
+            &response.body,
+            &response.headers,
+            now,
+        )));
+    }
+    serde_json::from_str(&response.body).map_err(|error| ListError::Other(error.to_string()))
 }
 
 /// A short stand-in for a listing entry. Another build may hash it differently, which only costs learning again.
