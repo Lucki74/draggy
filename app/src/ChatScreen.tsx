@@ -452,7 +452,7 @@ export default function ChatScreen({
           <div className={asked ? "px-4 pt-2 pb-4 bg-surface-canvas z-10" : ""}>
             <div data-ask-place data-digits-write={digitsWrite || undefined} className="mx-auto max-w-[var(--chat-column)]">
               {asked && (
-                <AtMessageBox key={asked.step.id}>
+                <AtMessageBox key={asked.step.id} id={asked.step.id}>
                   {asked.step.type === "question" ? <QuestionCard step={asked.step} t={t} /> : <ApprovalCard step={asked.step} t={t} onAnswer={onApproval} askedBy={asked.by} />}
                 </AtMessageBox>
               )}

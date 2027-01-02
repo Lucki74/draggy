@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { Button } from "../ui";
+import { useEffect, useId, useRef, useState } from "react";
+import { Button, Icon } from "../ui";
 import { underLayer } from "../ui/overlays";
+import { useSettled } from "./useSettled";
 import type { BrowserConsentAsk, BrowserConsentReason } from "../types";
 
 type Choice = "once" | "session" | "deny";
@@ -26,13 +27,15 @@ interface CardProps {
 
 function BrowserConsentCard({ ask, from, alone, onSettled, t }: CardProps) {
   const [sending, setSending] = useState(false);
-  const firstChoice = useRef<HTMLButtonElement>(null);
-  // Beside another question it leaves the focus alone, or an Enter meant for that one would allow this one.
+  const settled = useSettled(ask.id);
+  const card = useRef<HTMLDivElement>(null);
+  const askedId = useId();
+  // Beside another question it leaves the focus alone.
   const takesFocus = useRef(alone);
 
+  // The card takes the focus and not its first button, where an Enter meant for something else would allow a payment.
   useEffect(() => {
-    // Only when nothing has the focus: taken from a permission card, the Enter meant for that would allow this too.
-    if (takesFocus.current && document.activeElement === document.body && !underLayer(firstChoice.current)) firstChoice.current?.focus({ preventScroll: false });
+    if (takesFocus.current && document.activeElement === document.body && !underLayer(card.current)) card.current?.focus({ preventScroll: false });
   }, []);
 
   const answer = async (choice: Choice, clicks: number) => {
@@ -46,33 +49,39 @@ function BrowserConsentCard({ ask, from, alone, onSettled, t }: CardProps) {
     }
   };
 
-  const question = t("browserConsentAction");
   const { reason } = ask;
   const sentence = t(REASONS[reason.kind]).replace("{name}", () => (reason.kind === "risky" ? reason.name : ""));
 
   return (
     <div
+      ref={card}
+      tabIndex={-1}
       role="alertdialog"
       aria-live="polite"
-      aria-label={question}
+      aria-label={t("approvalNeeded")}
+      aria-describedby={askedId}
       data-consent={ask.id}
-      className="shrink-0 rounded-md border border-rule-strong bg-surface-base p-4"
+      className="shrink-0 rounded-lg border border-rule bg-surface-base p-4 shadow-elev-1 outline-none"
     >
-      {from && <p className="mb-1 truncate text-[0.8125rem] text-text-secondary">{from}</p>}
-      <p className="text-[0.8125rem] text-warn">{question}</p>
-      <p className="mt-2 text-[0.9375rem] font-medium text-text-primary break-all">{ask.host}</p>
-      <p className="mt-1 text-[0.8125rem] text-text-secondary break-words">{sentence}</p>
+      <div id={askedId}>
+        <p className="flex items-start gap-2 text-[0.9375rem] leading-6 font-medium text-text-primary">
+          <Icon name="shield-warning" size={18} className="mt-[3px] flex-shrink-0 text-warn" />
+          <span className="min-w-0 wrap-anywhere">{t("browserConsentAction").replace("{site}", () => ask.host)}</span>
+        </p>
+        {from && <p className="truncate ps-[26px] text-[0.8125rem] leading-5 text-text-secondary">{from}</p>}
+        <p className="mt-1 ps-[26px] text-[0.8125rem] leading-5 wrap-anywhere text-text-primary">{sentence}</p>
+      </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        {/* The bright button, which also takes the focus, covers this one press and no later payment on the site. */}
-        <Button ref={firstChoice} variant="primary" size="dense" disabled={sending} onClick={(event) => answer("once", event.detail)}>
-          {t("browserConsentOnce")}
+      <div inert={!settled} className="mt-4 flex flex-wrap items-center gap-2">
+        {/* The bright button covers this one press and no later payment on the site. */}
+        <Button variant="primary" disabled={sending} onClick={(event) => answer("once", event.detail)}>
+          {t("allowOnce")}
         </Button>
-        <Button variant="secondary" size="dense" disabled={sending} onClick={(event) => answer("session", event.detail)}>
+        <Button variant="secondary" disabled={sending} onClick={(event) => answer("deny", event.detail)}>
+          {t("approvalNo")}
+        </Button>
+        <Button variant="ghost" className="ms-auto !h-auto min-h-8 py-1" disabled={sending} onClick={(event) => answer("session", event.detail)}>
           {t("browserConsentSession")}
-        </Button>
-        <Button variant="ghost" size="dense" className="!text-danger" disabled={sending} onClick={(event) => answer("deny", event.detail)}>
-          {t("browserConsentDeny")}
         </Button>
       </div>
     </div>
