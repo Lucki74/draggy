@@ -12,4 +12,4 @@ Model:
 Tool:
 
 ## Anything else
-<!-- Risks, screenshots. Delete if there's nothing. -->
+<!-- Risks. Screenshots from before and after when the PR changes what the user sees. Delete if there's nothing. -->
