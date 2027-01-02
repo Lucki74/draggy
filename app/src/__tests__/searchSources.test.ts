@@ -4,6 +4,7 @@ import { resetRegistry, runTool } from "../tools/registry";
 import type { ToolContext, ToolEnvironment } from "../tools/registry";
 import { resumeRunSession } from "../research/session";
 import { gatheringRun, installResearch } from "./helpers/researchSession";
+import repeatedSearch from "../../../shared/fixtures/tools/repeated-search.json";
 
 const WEB: ToolEnvironment = { webMode: "on", codeExecution: false, libraryReady: false, hasFolder: false, hasSkills: false, projectRoot: "" };
 
@@ -72,5 +73,19 @@ describe("search_web source parameter", () => {
     const again = await runTool("search_web", { query: "alphafold", source: "papers" }, ctx, WEB);
     expect(again).toMatch(/already/);
     expect(searchSource).toHaveBeenCalledTimes(1);
+  });
+});
+
+// core/crates/agent-tools/tests/groups.rs runs the same cases through the Rust tool.
+describe("a second search in the same reply", () => {
+  it.each(repeatedSearch.cases)("$name", async ({ input, expected }) => {
+    for (const source of ["web", "papers"]) {
+      const channel = source === "web" ? searchWebDetailed : searchSource;
+      channel.mockResolvedValue({ results: [paper], status: "ok", tried: ["bing"], provider: "bing" });
+      const ctx = context();
+      await runTool("search_web", { query: input.first, source }, ctx, WEB);
+      await runTool("search_web", { query: input.second, source }, ctx, WEB);
+      expect({ repeat: channel.mock.calls.length === 1 }, source).toEqual(expected);
+    }
   });
 });

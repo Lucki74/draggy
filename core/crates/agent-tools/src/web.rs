@@ -22,6 +22,7 @@ use draggy_web::search::{Clock, Search, SearchConfig, Status, domain_of};
 use draggy_web::sources::{SourceKeys, SourceResult, search_source};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::research::ResearchWebHook;
@@ -506,22 +507,22 @@ impl<S: PageSource> WebGroup<S> {
 
 pub use draggy_web::page::parse_page_arg;
 
-/// Lowercase letters, digits and single spaces, so "Rust's borrow-checker?" and "rust s borrow checker" are one query.
+/// One key for a search in any script, so case and punctuation make no new search. `+` and `#` stay, as C++ and C# are
+/// not C. A query of signs alone keeps them, or every such query would share the empty key.
 fn normalise_query(query: &str) -> String {
-    query
+    let words = query
         .to_lowercase()
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
-                ch
-            } else {
-                ' '
-            }
+        .split(|ch: char| {
+            !(ch.is_alphanumeric() || is_combining_mark(ch) || matches!(ch, '+' | '#'))
         })
-        .collect::<String>()
-        .split_whitespace()
+        .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    if words.is_empty() {
+        draggy_js::trim(query).to_owned()
+    } else {
+        words
+    }
 }
 
 /// The first eight results as the model reads them, with the source, year, authors and DOI a paper, wiki or code
