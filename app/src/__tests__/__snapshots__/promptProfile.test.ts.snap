@@ -452,7 +452,7 @@ AVAILABLE TOOLS
 12. browser_network: {"onlyFailed": true} → requests that failed
 13. browser_get_text: {} → the text of the current browser page, or {"ref": "e5"} → the text of that element
 14. browser_close: {} → closes the browser session
-15. read_file: {"path": "src/App.tsx"} → the text of the file
+15. read_file: {"path": "src/App.tsx"} → the text of the file; add "start" and "count" for only some lines
 16. edit_file: {"path": "src/App.tsx", "find": "const x = 1;", "replace": "const x = 2;"} → edits the file in place
 17. write_file: {"path": "src/new.ts", "content": "export const x = 1;\\n"} → writes the file
 18. repo_map: {"query": "useSession"} → src/app/useSession.ts:12 function useSession

@@ -9,7 +9,7 @@ use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::project_memory::{find_memory, render_folder_rules};
 use draggy_agent::resume::SearchStep;
 use draggy_tools::files::{ContentKind, FileOps, apply_edit};
-use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES};
+use draggy_tools::fs_guard::{Guard, MAX_READ_BYTES, lines_from};
 use serde_json::{Value, json};
 
 use crate::diagnostics::{self, Diagnostics};
@@ -36,6 +36,8 @@ pub trait FileChannels: Send + Sync {
     /// The workspace these channels write to, which the window needs to read a file from the same place.
     fn workspace(&self) -> &str;
     fn read(&self, target: &str) -> Value;
+    /// `fs:readLines`: `{success, path, text, first, last, more}`.
+    fn read_lines(&self, target: &str, start: u64, count: Option<u64>) -> Value;
     fn write(&self, target: &str, contents: &str) -> Value;
     /// `expected` is the count as the window sends it, `Number(expected) || 1`; the channel reads it as `fs:edit` does.
     fn edit(&self, target: &str, find: &str, replace: &str, expected: f64) -> Value;
@@ -186,18 +188,27 @@ impl FilesGroup {
             ..SearchStep::default()
         });
         ctx.show_steps();
-        match self.read_text(&target) {
-            Ok((path, contents)) => {
+        match self.read_part(&target, args) {
+            Ok((path, contents, part)) => {
+                let (lines, shown) = match part {
+                    Some(Part { first, last, more }) => (
+                        last + 1 - first,
+                        format!(
+                            ", lines {first} to {last}{}",
+                            if more { ", more follow" } else { "" }
+                        ),
+                    ),
+                    None => (contents.split('\n').count() as u64, String::new()),
+                };
                 patch_step(ctx.steps, &id, |step| {
                     step.is_complete = Some(true);
                     step.filepath = Some(path.display().to_string());
                     step.content = Some(format!("{} **{name}**", lookup.text("readFile")));
-                    step.extra
-                        .insert("lines".to_owned(), json!(contents.split('\n').count()));
+                    step.extra.insert("lines".to_owned(), json!(lines));
                 });
                 ctx.show_steps();
                 Ok(format!(
-                    "TOOL RESULT (read_file) {}:\n{contents}{}",
+                    "TOOL RESULT (read_file) {}{shown}:\n{contents}{}",
                     path.display(),
                     self.folder_rules(&path)
                 ))
@@ -208,6 +219,46 @@ impl FilesGroup {
                 Err(format!("TOOL RESULT (read_file): {error}"))
             }
         }
+    }
+
+    /// The whole file, or the lines `start` and `count` ask for.
+    fn read_part(
+        &self,
+        target: &str,
+        args: &Value,
+    ) -> Result<(PathBuf, String, Option<Part>), String> {
+        let (start, count) = (line_count(args.get("start")), line_count(args.get("count")));
+        if start.is_none() && count.is_none() {
+            let (path, text) = self.read_text(target)?;
+            return Ok((path, text, None));
+        }
+        let start = start.unwrap_or(1);
+        if let Some(channels) = &self.channels {
+            let read = answered(channels.read_lines(target, start, count))?;
+            let part = Part {
+                first: read["first"].as_u64().unwrap_or(start),
+                last: read["last"].as_u64().unwrap_or(start),
+                more: read["more"] == true,
+            };
+            return Ok((path_of(&read), string_of(&read, "text"), Some(part)));
+        }
+        let (path, lines) = if let Some(editor) = self.editor(|editor| editor.can_read()) {
+            let path = self.workspace.resolve(target, true, "read")?;
+            let text = editor.read(&path)?;
+            let lines = lines_from(text.as_bytes(), start, count, MAX_READ_BYTES, "read")
+                .map_err(|error| error.to_string())?;
+            (path, lines)
+        } else {
+            self.files
+                .read_lines(WORKSPACE, target, start, count)
+                .map_err(|error| error.to_string())?
+        };
+        let part = Part {
+            first: lines.first,
+            last: lines.last,
+            more: lines.more,
+        };
+        Ok((path, lines.text, Some(part)))
     }
 
     fn read_text(&self, target: &str) -> Result<(PathBuf, String), String> {
@@ -468,6 +519,19 @@ fn failed_step(steps: &mut [SearchStep], id: &str, reason: &str, content: Option
             step.content = Some(content);
         }
     });
+}
+
+/// Which lines of a file a read gave.
+struct Part {
+    first: u64,
+    last: u64,
+    more: bool,
+}
+
+/// A line number or a number of lines, or None for anything that is not one.
+fn line_count(value: Option<&Value>) -> Option<u64> {
+    let number = js::number(value).floor();
+    (number >= 1.0 && number.is_finite()).then_some(number as u64)
 }
 
 /// An editor's copy of a file, held to the size and text checks a read from disk gets.

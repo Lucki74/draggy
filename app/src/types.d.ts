@@ -2794,6 +2794,21 @@ declare global {
           dataUrl?: string;
           error?: string;
         }>;
+        /** Some lines of a text file, counted from one; all the rest without a count. `more`: other lines follow. */
+        readLines: (
+          workspaceId: string,
+          path: string,
+          start: number,
+          count?: number,
+        ) => Promise<{
+          success: boolean;
+          path?: string;
+          text?: string;
+          first?: number;
+          last?: number;
+          more?: boolean;
+          error?: string;
+        }>;
         write: (
           workspaceId: string,
           path: string,

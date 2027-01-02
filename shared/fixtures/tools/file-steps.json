@@ -1,6 +1,6 @@
 {
   "area": "tools",
-  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). diagnostics, when set, is the report the language servers give for the changed file. The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Expected: the request the tool sends (path as given, contents, find, replace, expected, without the workspace and chat), the step and the text. fromApp: false marks a reply the main process never gives, which only the runtimes check. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
+  "description": "The step and result each file tool gives for the main process's answer, as files.ts reads it. Input: tool, args, file (what is at args.path before the call: text, {base64}, {folder: true}, {repeat, times} or null), reply (what fs:read, fs:readLines, fs:write or fs:edit answers for it, paths under {root}) and disk (the text at args.path after a write or edit). diagnostics, when set, is the report the language servers give for the changed file. The app checks file to reply and disk; both runtimes check reply to the step and the text the model reads. Expected: the request the tool sends (path as given, start, count, contents, find, replace, expected, without the workspace and chat), the step and the text. fromApp: false marks a reply the main process never gives, which only the runtimes check. Steps keep type, content, isComplete, filename, filepath, lines, fileContent, change, checkpointId, before, after and reason.",
   "cases": [
     {
       "name": "a read names the file and counts its lines",
@@ -1306,6 +1306,307 @@
           }
         ],
         "text": "TOOL RESULT (write_file): Created {root}/app.ts.\n\nLanguage server diagnostics for the files just changed:\napp.ts:1:7 error TS2322: Type 'string' is not assignable to type 'number'. (typescript)"
+      }
+    },
+    {
+      "name": "an edit deletes text",
+      "input": {
+        "tool": "edit_file",
+        "args": {
+          "path": "a.ts",
+          "find": "debugger;\n",
+          "replace": ""
+        },
+        "file": "one\ndebugger;\ntwo\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/a.ts",
+          "checkpointId": 1,
+          "replaced": 1,
+          "before": "one\ndebugger;\ntwo\n",
+          "after": "one\ntwo\n",
+          "bytes": 8
+        },
+        "disk": "one\ntwo\n"
+      },
+      "expected": {
+        "request": {
+          "path": "a.ts",
+          "find": "debugger;\n",
+          "replace": "",
+          "expected": 1
+        },
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **a.ts**",
+            "isComplete": true,
+            "filename": "a.ts",
+            "filepath": "{root}/a.ts",
+            "checkpointId": 1,
+            "before": "one\ndebugger;\ntwo\n",
+            "after": "one\ntwo\n"
+          }
+        ],
+        "text": "TOOL RESULT (edit_file): Replaced 1 occurrence(s) in {root}/a.ts."
+      }
+    },
+    {
+      "name": "a new file may be empty",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": ".gitkeep",
+          "content": ""
+        },
+        "file": null,
+        "reply": {
+          "success": true,
+          "path": "{root}/.gitkeep",
+          "checkpointId": 1,
+          "created": true,
+          "bytes": 0
+        },
+        "disk": ""
+      },
+      "expected": {
+        "request": {
+          "path": ".gitkeep",
+          "contents": ""
+        },
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "createdFile **.gitkeep**",
+            "isComplete": true,
+            "filename": ".gitkeep",
+            "filepath": "{root}/.gitkeep",
+            "fileContent": "",
+            "change": "created",
+            "checkpointId": 1
+          }
+        ],
+        "text": "TOOL RESULT (write_file): Created {root}/.gitkeep."
+      }
+    },
+    {
+      "name": "some lines from the middle",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt",
+          "start": 2,
+          "count": 2
+        },
+        "file": "one\r\ntwo\r\nthree\r\nfour",
+        "reply": {
+          "success": true,
+          "path": "{root}/a.txt",
+          "text": "two\r\nthree\r\n",
+          "first": 2,
+          "last": 3,
+          "more": true
+        },
+        "disk": null
+      },
+      "expected": {
+        "request": {
+          "path": "a.txt",
+          "start": 2,
+          "count": 2
+        },
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **a.txt**",
+            "isComplete": true,
+            "filename": "a.txt",
+            "filepath": "{root}/a.txt",
+            "lines": 2
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/a.txt, lines 2 to 3, more follow:\ntwo\r\nthree\r\n"
+      }
+    },
+    {
+      "name": "the lines from a start to the end",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt",
+          "start": 3
+        },
+        "file": "one\r\ntwo\r\nthree\r\nfour",
+        "reply": {
+          "success": true,
+          "path": "{root}/a.txt",
+          "text": "three\r\nfour",
+          "first": 3,
+          "last": 4,
+          "more": false
+        },
+        "disk": null
+      },
+      "expected": {
+        "request": {
+          "path": "a.txt",
+          "start": 3
+        },
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **a.txt**",
+            "isComplete": true,
+            "filename": "a.txt",
+            "filepath": "{root}/a.txt",
+            "lines": 2
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/a.txt, lines 3 to 4:\nthree\r\nfour"
+      }
+    },
+    {
+      "name": "the first lines, with the count as text",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt",
+          "count": "2"
+        },
+        "file": "one\r\ntwo\r\nthree\r\nfour",
+        "reply": {
+          "success": true,
+          "path": "{root}/a.txt",
+          "text": "one\r\ntwo\r\n",
+          "first": 1,
+          "last": 2,
+          "more": true
+        },
+        "disk": null
+      },
+      "expected": {
+        "request": {
+          "path": "a.txt",
+          "start": 1,
+          "count": 2
+        },
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **a.txt**",
+            "isComplete": true,
+            "filename": "a.txt",
+            "filepath": "{root}/a.txt",
+            "lines": 2
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/a.txt, lines 1 to 2, more follow:\none\r\ntwo\r\n"
+      }
+    },
+    {
+      "name": "a count past the end stops there",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt",
+          "start": 4,
+          "count": 99
+        },
+        "file": "one\r\ntwo\r\nthree\r\nfour",
+        "reply": {
+          "success": true,
+          "path": "{root}/a.txt",
+          "text": "four",
+          "first": 4,
+          "last": 4,
+          "more": false
+        },
+        "disk": null
+      },
+      "expected": {
+        "request": {
+          "path": "a.txt",
+          "start": 4,
+          "count": 99
+        },
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **a.txt**",
+            "isComplete": true,
+            "filename": "a.txt",
+            "filepath": "{root}/a.txt",
+            "lines": 1
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/a.txt, lines 4 to 4:\nfour"
+      }
+    },
+    {
+      "name": "lines past the end are refused",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt",
+          "start": 9
+        },
+        "file": "one\r\ntwo\r\nthree\r\nfour",
+        "reply": {
+          "success": false,
+          "error": "There is no line 9. The file ends after line 4."
+        },
+        "disk": null
+      },
+      "expected": {
+        "request": {
+          "path": "a.txt",
+          "start": 9
+        },
+        "steps": [
+          {
+            "type": "error",
+            "content": "readingFile **a.txt**",
+            "isComplete": true,
+            "filename": "a.txt",
+            "reason": "There is no line 9. The file ends after line 4."
+          }
+        ],
+        "text": "TOOL RESULT (read_file): There is no line 9. The file ends after line 4."
+      }
+    },
+    {
+      "name": "a start or count that is no line number reads the whole file",
+      "input": {
+        "tool": "read_file",
+        "args": {
+          "path": "a.txt",
+          "start": 0,
+          "count": "all"
+        },
+        "file": "one\n",
+        "reply": {
+          "success": true,
+          "path": "{root}/a.txt",
+          "text": "one\n",
+          "bytes": 4
+        },
+        "disk": null
+      },
+      "expected": {
+        "request": {
+          "path": "a.txt"
+        },
+        "steps": [
+          {
+            "type": "reading",
+            "content": "readFile **a.txt**",
+            "isComplete": true,
+            "filename": "a.txt",
+            "filepath": "{root}/a.txt",
+            "lines": 2
+          }
+        ],
+        "text": "TOOL RESULT (read_file) {root}/a.txt:\none\n"
       }
     }
   ]

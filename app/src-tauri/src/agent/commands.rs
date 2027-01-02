@@ -704,13 +704,14 @@ fn describe(
             },
         },
         annotations: to_annotations(tool.annotations.as_ref()),
+        may_be_empty: Vec::new(),
     };
     let call = McpTool {
         server: server.to_owned(),
         raw: raw.to_owned(),
         json_args,
     };
-    Some((spec, call))
+    Some((spec.with_any_empty(), call))
 }
 
 /// `providerToolName` in mcp.ts: a leading digit gets `_`, and a long name keeps its start and a hash.

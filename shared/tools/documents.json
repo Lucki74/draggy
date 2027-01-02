@@ -29,6 +29,9 @@
       "openWorld": false,
       "sandboxed": true,
       "executes": false
-    }
+    },
+    "mayBeEmpty": [
+      "content"
+    ]
   }
 ]

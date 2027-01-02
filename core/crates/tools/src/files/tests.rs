@@ -708,6 +708,16 @@ fn edits_refuse_missing_and_repeated_text() {
 }
 
 #[test]
+fn an_edit_that_fits_very_many_lines_is_found_at_once() {
+    const LINES: i64 = 700_000;
+    let text = "a \n".repeat(LINES as usize);
+    let edited = apply_edit(&text, "a\n", "b\n", LINES).expect("every line");
+    assert!(edited.next == "b\n".repeat(LINES as usize));
+    let error = apply_edit(&text, "a\n", "b\n", 0).expect_err("too many");
+    assert!(error.to_string().contains("appears 700000 times"));
+}
+
+#[test]
 fn a_name_is_the_last_piece_of_the_path() {
     assert_eq!(name_of("/work/project/src/App.tsx"), "App.tsx");
     assert_eq!(name_of("C:\\work\\notes.md"), "notes.md");
@@ -964,5 +974,30 @@ mod on_unix {
         assert!(ops.write("w1", "app.sock", "new", None).is_err());
         assert!(ops.remove("w1", "app.sock", None).is_err());
         assert!(fx.root.join("app.sock").exists());
+    }
+
+    #[test]
+    fn a_pipe_is_refused_and_not_waited_for() {
+        let fx = fixture();
+        let names = ["pipe", "pipe.png"];
+        for name in names {
+            nix::unistd::mkfifo(&fx.root.join(name), nix::sys::stat::Mode::S_IRWXU)
+                .expect("a pipe");
+        }
+        let root = fx.root.clone();
+        let (done, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ops = ops(&root);
+            for name in names {
+                let _ = done.send(ops.read("w1", name).map(drop));
+                let _ = done.send(ops.read_lines("w1", name, 1, None).map(drop));
+                let _ = done.send(ops.edit("w1", name, "a", "b", 0, None).map(drop));
+            }
+        });
+        for _ in 0..names.len() * 3 {
+            let answer = answers.recv_timeout(std::time::Duration::from_secs(20));
+            let error = answer.expect("no wait").expect_err("refused");
+            assert_eq!(error.to_string(), "That is not a regular file.");
+        }
     }
 }

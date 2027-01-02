@@ -2,7 +2,7 @@
 //! conversation was given. Refusal messages are the ones the model reads back.
 
 use std::fs;
-use std::io;
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 
 use draggy_js::paths::elsewhere;
@@ -505,13 +505,23 @@ fn has_nul(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(TEXT_PROBE_BYTES)].contains(&0)
 }
 
-fn read_checked(file: &Path, limit: u64, op: &'static str) -> Result<(Vec<u8>, u64), ReadError> {
+/// What is known of a file before it is opened. Opening a pipe or a device could block the thread for ever.
+pub(crate) fn readable(file: &Path, op: &'static str) -> Result<fs::Metadata, ReadError> {
     let op = op_or_default(op);
     // TS quirk: a missing file throws from statSync in the reference. Here it is the Io arm, the same failure by value.
     let meta = fs::metadata(file)?;
     if meta.is_dir() {
         return Err(refuse(op, "is-folder", "That is a folder, not a file.").into());
     }
+    if !meta.is_file() {
+        return Err(refuse(op, "not-regular", "That is not a regular file.").into());
+    }
+    Ok(meta)
+}
+
+fn read_checked(file: &Path, limit: u64, op: &'static str) -> Result<(Vec<u8>, u64), ReadError> {
+    let meta = readable(file, op)?;
+    let op = op_or_default(op);
     if meta.len() > limit {
         let kb = |bytes: u64| ((bytes as f64) / 1024.0).round() as u64;
         return Err(refuse(
@@ -533,9 +543,174 @@ fn read_checked(file: &Path, limit: u64, op: &'static str) -> Result<(Vec<u8>, u
     Ok((bytes, meta.len()))
 }
 
+/// Some whole lines of a text, as they stand there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lines {
+    pub text: String,
+    /// The first and the last line, counted from one.
+    pub first: u64,
+    pub last: u64,
+    /// More lines follow.
+    pub more: bool,
+}
+
+/// `count` lines of a file from line `start` on, or all the rest without a count. The file may be over `limit`; the
+/// lines end before they are.
+pub fn read_lines(
+    file: &Path,
+    start: u64,
+    count: Option<u64>,
+    limit: u64,
+    op: &'static str,
+) -> Result<Lines, ReadError> {
+    readable(file, op)?;
+    let reader = BufReader::with_capacity(TEXT_PROBE_BYTES, fs::File::open(file)?);
+    lines_from(reader, start, count, limit, op)
+}
+
+/// `read_lines` for a text that is open already.
+pub fn lines_from(
+    mut reader: impl BufRead,
+    start: u64,
+    count: Option<u64>,
+    limit: u64,
+    op: &'static str,
+) -> Result<Lines, ReadError> {
+    let op = op_or_default(op);
+    let probe = reader.fill_buf()?;
+    if probe[..probe.len().min(TEXT_PROBE_BYTES)].contains(&0) {
+        return Err(refuse(op, "binary", "That file is not text.").into());
+    }
+
+    let first = start.max(1);
+    let mut line = 1;
+    while line < first && skip_line(&mut reader)? {
+        line += 1;
+    }
+    if reader.fill_buf()?.is_empty() {
+        let last = line - 1;
+        let why = format!("There is no line {first}. The file ends after line {last}.");
+        return Err(refuse(op, "past-the-end", &why).into());
+    }
+
+    let mut bytes = Vec::new();
+    let mut next = first;
+    while count.is_none_or(|count| next - first < count) {
+        let held = bytes.len() as u64;
+        let read = reader
+            .by_ref()
+            .take(limit - held + 1)
+            .read_until(b'\n', &mut bytes)?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len() as u64 > limit {
+            if held == 0 {
+                let kb = limit / 1024;
+                let why = format!("Line {first} alone is over the {kb} KB a single read allows.");
+                return Err(refuse(op, "too-large", &why).into());
+            }
+            bytes.truncate(held as usize);
+            return Ok(lines(&bytes, first, next - 1, true));
+        }
+        next += 1;
+    }
+    let more = !reader.fill_buf()?.is_empty();
+    Ok(lines(&bytes, first, next - 1, more))
+}
+
+fn lines(bytes: &[u8], first: u64, last: u64, more: bool) -> Lines {
+    Lines {
+        text: String::from_utf8_lossy(bytes).into_owned(),
+        first,
+        last,
+        more,
+    }
+}
+
+/// Goes past one line without holding it. False when there is none.
+fn skip_line(reader: &mut impl BufRead) -> io::Result<bool> {
+    let mut any = false;
+    loop {
+        let held = reader.fill_buf()?;
+        if held.is_empty() {
+            return Ok(any);
+        }
+        any = true;
+        let end = held.iter().position(|byte| *byte == b'\n');
+        let used = end.map_or(held.len(), |at| at + 1);
+        reader.consume(used);
+        if end.is_some() {
+            return Ok(true);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_file_over_the_limit_is_read_whole_lines_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.log");
+        let line = |n: usize| format!("line {n} {}\r\n", "x".repeat(90));
+        let all: Vec<String> = (1..=300).map(line).collect();
+        fs::write(&path, all.concat()).unwrap();
+        const LIMIT: u64 = 10_000;
+        assert!(read_text(&path, LIMIT, "read").is_err());
+
+        let read = |start, count| read_lines(&path, start, count, LIMIT, "read").unwrap();
+        let part = read(120, Some(3));
+        assert_eq!(part.text, all[119..122].concat());
+        assert_eq!((part.first, part.last, part.more), (120, 122, true));
+        let end = read(299, Some(50));
+        assert_eq!(end.text, all[298..].concat());
+        assert_eq!((end.last, end.more), (300, false));
+
+        // Without a count it goes on for as long as whole lines fit.
+        let rest = read(100, None);
+        assert!(rest.more && rest.text.len() as u64 <= LIMIT);
+        assert_eq!(rest.text, all[99..rest.last as usize].concat());
+        assert!(rest.text.len() + all[rest.last as usize].len() > LIMIT as usize);
+    }
+
+    #[test]
+    fn a_part_that_cannot_be_read_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            path
+        };
+        let why = |path: &Path, start| {
+            read_lines(path, start, Some(2), 100, "read")
+                .unwrap_err()
+                .to_string()
+        };
+        let two = held("two.txt", b"one\ntwo\n");
+        assert_eq!(
+            why(&two, 3),
+            "There is no line 3. The file ends after line 2."
+        );
+        assert_eq!(
+            why(&two, 90),
+            "There is no line 90. The file ends after line 2."
+        );
+        assert!(why(&held("long.txt", &[b'x'; 101]), 1).starts_with("Line 1 alone is over"));
+        assert_eq!(
+            why(&held("a.bin", b"a\0b\nc\n"), 2),
+            "That file is not text."
+        );
+        assert_eq!(why(dir.path(), 1), "That is a folder, not a file.");
+        // A file that ends without a line end has a last line all the same.
+        let open = held("open.txt", b"one\ntwo");
+        let last = read_lines(&open, 2, None, 100, "read").unwrap();
+        assert_eq!(
+            (last.text.as_str(), last.last, last.more),
+            ("two", 2, false)
+        );
+    }
 
     #[test]
     fn an_editable_read_refuses_text_that_is_not_utf8() {

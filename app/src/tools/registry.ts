@@ -142,6 +142,8 @@ export interface ToolSpec {
   description: string;
   parameters: Record<string, ToolParameter>;
   required: string[];
+  /** Required arguments that may be an empty string, such as the new text of an edit. Any other counts as missing then. */
+  mayBeEmpty?: string[];
   usage: string;
   /** What this tool can do to the world, for the permission engine. A missing declaration reads as
    * the most cautious one, costing a prompt, not a mistake. */
@@ -387,6 +389,13 @@ To use a tool, output EXACTLY this JSON format inside <tool> tags and nothing el
 Call one tool at a time and wait for its result before deciding what to do next. Stop calling tools and answer as soon as you have what you need.`;
 }
 
+/** The required arguments a call does not carry. */
+export function missingArguments(spec: ToolSpec, args: Record<string, unknown>): string[] {
+  return spec.required.filter(
+    (key) => args[key] === undefined || args[key] === null || (args[key] === "" && !spec.mayBeEmpty?.includes(key)),
+  );
+}
+
 export async function runTool(
   name: string,
   args: Record<string, unknown>,
@@ -419,9 +428,7 @@ export async function runTool(
     return `TOOL RESULT (${name}): This tool is not enabled right now.`;
   }
 
-  const missing = spec.required.filter(
-    (key) => args[key] === undefined || args[key] === null || args[key] === "",
-  );
+  const missing = missingArguments(spec, args);
   if (missing.length > 0) {
     return `TOOL ERROR (${name}): missing required argument(s): ${missing.join(", ")}.`;
   }

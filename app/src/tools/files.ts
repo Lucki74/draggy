@@ -19,6 +19,12 @@ function nameOf(filePath: string): string {
   return parts[parts.length - 1] || filePath;
 }
 
+/** A line number or a number of lines, or undefined for anything that is not one. */
+function lineCount(value: unknown): number | undefined {
+  const number = Math.floor(Number(value ?? 0));
+  return number >= 1 && Number.isFinite(number) ? number : undefined;
+}
+
 /** Why a file tool came back without success: the bridge is missing, or the main process refused. */
 function reasonOf(result: { success?: boolean } | undefined): string {
   return result ? "refused" : "no_bridge";
@@ -94,9 +100,11 @@ const readFile: ToolSpec = {
       description:
         "Path to the file, relative to the project folder, for example src/App.tsx.",
     },
+    start: { type: "integer", description: "First line to read, counted from 1." },
+    count: { type: "integer", description: "How many lines to read." },
   },
   required: ["path"],
-  usage: '{"path": "src/App.tsx"} → the text of the file',
+  usage: '{"path": "src/App.tsx"} → the text of the file; add "start" and "count" for only some lines',
   annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),
   run: async (args, ctx) => {
@@ -111,7 +119,10 @@ const readFile: ToolSpec = {
       filename: nameOf(target),
     });
 
-    const result = await api()?.read(workspaceOf(ctx), target);
+    const start = lineCount(args.start);
+    const count = lineCount(args.count);
+    const part = start || count ? await api()?.readLines(workspaceOf(ctx), target, start ?? 1, count) : null;
+    const result = part === null ? await api()?.read(workspaceOf(ctx), target) : part;
 
     if (!result?.success) {
       ctx.patchStep(stepId, { isComplete: true, type: "error", reason: result?.error });
@@ -120,22 +131,25 @@ const readFile: ToolSpec = {
       return `TOOL RESULT (read_file): ${result?.error || NO_BRIDGE}`;
     }
 
+    const { first = 1, last = 0, more } = part ?? {};
+    const lines = part ? last - first + 1 : result.text?.split("\n").length;
     ctx.patchStep(stepId, {
       isComplete: true,
       filepath: result.path,
       content: `${ctx.t("readFile")} **${nameOf(target)}**`,
-      ...(typeof result.text === "string" ? { lines: result.text.split("\n").length } : {}),
+      ...(lines === undefined ? {} : { lines }),
     });
     ctx.syncSteps();
     logRendererEvent("tools.files", "DEBUG", "file tool ok", {
       tool: "read_file",
       bytes: typeof result.text === "string" ? bytesOf(result.text) : 0,
-      lines: typeof result.text === "string" ? result.text.split("\n").length : 0,
+      lines: lines ?? 0,
     });
 
     const rules = await folderRules(ctx, result.path || target);
+    const shown = part ? `, lines ${first} to ${last}${more ? ", more follow" : ""}` : "";
 
-    return `TOOL RESULT (read_file) ${result.path}:\n${result.text}${rules}`;
+    return `TOOL RESULT (read_file) ${result.path}${shown}:\n${result.text}${rules}`;
   },
 };
 
@@ -151,7 +165,7 @@ const editFile: ToolSpec = {
       description:
         "The text to replace, copied exactly from the file, with enough of the surrounding lines to appear only once.",
     },
-    replace: { type: "string", description: "What to put in its place." },
+    replace: { type: "string", description: "What to put in its place. Empty deletes it." },
     expected: {
       type: "integer",
       description:
@@ -159,6 +173,7 @@ const editFile: ToolSpec = {
     },
   },
   required: ["path", "find", "replace"],
+  mayBeEmpty: ["replace"],
   usage:
     '{"path": "src/App.tsx", "find": "const x = 1;", "replace": "const x = 2;"} → edits the file in place',
   annotations: toolFlags({}),
@@ -230,6 +245,7 @@ const writeFile: ToolSpec = {
     content: { type: "string", description: "The whole contents of the file." },
   },
   required: ["path", "content"],
+  mayBeEmpty: ["content"],
   usage: '{"path": "src/new.ts", "content": "export const x = 1;\\n"} → writes the file',
   annotations: toolFlags({ idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder || environment.chatFolder),

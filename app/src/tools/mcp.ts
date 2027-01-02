@@ -168,6 +168,8 @@ export function describeMcpTool(
     description: summary,
     parameters,
     required,
+    // The server knows which of its arguments may be empty.
+    mayBeEmpty: required,
     annotations: toAnnotations(tool.annotations),
     usage: `${JSON.stringify(
       Object.fromEntries(required.map((key) => [key, "..."])),

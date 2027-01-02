@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 use std::fs;
 use std::io::{self, Read, Seek, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -16,7 +17,7 @@ use icu_collator::options::CollatorOptions;
 use icu_collator::{CollatorBorrowed, CollatorPreferences};
 use sha2::{Digest, Sha256};
 
-use crate::fs_guard::{self, Guard, MAX_READ_BYTES, ReadError, Refusal, ResolveOptions};
+use crate::fs_guard::{self, Guard, Lines, MAX_READ_BYTES, ReadError, Refusal, ResolveOptions};
 
 pub const MAX_LIST_ENTRIES: usize = 500;
 pub const MAX_SEARCH_FILES: usize = 4_000;
@@ -308,7 +309,7 @@ pub struct Applied {
 
 /// Replaces `find` with `replace`. `expected` is how many occurrences the caller accepts; zero means one.
 /// Exact text first; then a CRLF file matches LF text; then whole lines match ignoring whitespace at their ends, and at
-/// last at both ends. A file with CRLF endings keeps them.
+/// last at both ends. New lines end as most lines of the file do.
 pub fn apply_edit(
     text: &str,
     find: &str,
@@ -334,29 +335,60 @@ pub fn apply_edit(
     }
 }
 
-/// The new text when exactly `wanted` places matched, and how many matched.
+/// The new text when exactly `wanted` places matched, and how many matched. Only those places change: new lines end as
+/// most lines of the file do, and a file with both kinds of line ends keeps the rest as they are.
 fn match_edit(text: &str, find: &str, replace: &str, wanted: i64) -> (Option<String>, usize) {
-    let exact = text.matches(find).count();
-    if exact as i64 == wanted {
-        return (Some(text.replace(find, replace)), exact);
+    let mut places: Vec<Range<usize>> = text
+        .match_indices(find)
+        .map(|(at, hit)| at..at + hit.len())
+        .collect();
+    let mut new = replace.to_owned();
+    if places.is_empty() {
+        (places, new) = loose_places(text, find, &replace.replace("\r\n", "\n"));
     }
-    if exact != 0 {
-        return (None, exact);
+    if places.len() as i64 != wanted {
+        return (None, places.len());
     }
 
-    let crlf = text.contains("\r\n");
+    let ends = text.matches('\n').count();
+    let crlf = text.matches("\r\n").count() * 2 > ends;
+    if crlf {
+        new = new.replace("\r\n", "\n").replace('\n', "\r\n");
+    }
+    let mut next = String::with_capacity(text.len() + new.len() * places.len());
+    let mut done = 0;
+    for place in &places {
+        let mut before = &text[done..place.start];
+        // Found from the middle of a CRLF on, whose first half goes with it.
+        if crlf && text[place.start..].starts_with('\n') {
+            before = before.strip_suffix('\r').unwrap_or(before);
+        }
+        next.push_str(before);
+        next.push_str(&new);
+        done = place.end;
+    }
+    next.push_str(&text[done..]);
+    (Some(next), places.len())
+}
+
+/// Where `find` is when the kind of line end does not count, or else the space around whole lines, and what goes there.
+fn loose_places(text: &str, find: &str, replace: &str) -> (Vec<Range<usize>>, String) {
     let lf_text = text.replace("\r\n", "\n");
     let lf_find = find.replace("\r\n", "\n");
-    let lf_replace = replace.replace("\r\n", "\n");
-    let loose = lf_text.matches(lf_find.as_str()).count();
-    if loose as i64 == wanted {
-        return (
-            Some(restore_crlf(lf_text.replace(&lf_find, &lf_replace), crlf)),
-            loose,
-        );
-    }
-    if loose != 0 {
-        return (None, loose);
+    // Each CRLF before a place moved it one byte forward.
+    let crlfs: Vec<usize> = text
+        .match_indices("\r\n")
+        .enumerate()
+        .map(|(nth, (at, _))| at - nth)
+        .collect();
+    let in_text = |at: usize| at + crlfs.partition_point(|crlf| *crlf < at);
+
+    let places: Vec<_> = lf_text
+        .match_indices(&lf_find)
+        .map(|(at, hit)| in_text(at)..in_text(at + hit.len()))
+        .collect();
+    if !places.is_empty() {
+        return (places, replace.to_owned());
     }
 
     let file_lines: Vec<&str> = lf_text.split('\n').collect();
@@ -365,20 +397,22 @@ fn match_edit(text: &str, find: &str, replace: &str, wanted: i64) -> (Option<Str
     if hits.is_empty() && needle_lines.iter().any(|line| !line.trim().is_empty()) {
         hits = line_hits(&file_lines, &needle_lines, str::trim);
     }
-    if hits.len() as i64 != wanted {
-        return (None, hits.len());
-    }
-
-    let replacement = lines_of(&lf_replace);
-    let mut out: Vec<&str> = Vec::with_capacity(file_lines.len());
-    let mut i = 0;
-    for &start in &hits {
-        out.extend_from_slice(&file_lines[i..start]);
-        out.extend_from_slice(&replacement);
-        i = start + needle_lines.len();
-    }
-    out.extend_from_slice(&file_lines[i..]);
-    (Some(restore_crlf(out.join("\n"), crlf)), hits.len())
+    // Lines that are only taken out take their last line end with them.
+    let whole = replace.is_empty() && lf_find.ends_with('\n');
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(lf_text.match_indices('\n').map(|(at, _)| at + 1))
+        .chain([lf_text.len() + 1])
+        .collect();
+    let places = hits
+        .into_iter()
+        .map(|hit| {
+            let after = starts[hit + needle_lines.len()];
+            let end = if whole { after } else { after - 1 };
+            in_text(starts[hit])..in_text(end.min(lf_text.len()))
+        })
+        .collect();
+    let new = replace.strip_suffix('\n').unwrap_or(replace);
+    (places, new.to_owned())
 }
 
 /// A trailing newline ends the last line rather than starting an empty one.
@@ -406,14 +440,6 @@ fn line_hits(file: &[&str], needle: &[&str], norm: fn(&str) -> &str) -> Vec<usiz
         }
     }
     hits
-}
-
-fn restore_crlf(text: String, crlf: bool) -> String {
-    if crlf {
-        text.replace('\n', "\r\n")
-    } else {
-        text
-    }
 }
 
 /// One entry of a folder listing.
@@ -631,6 +657,31 @@ where
             |opened| Shown {
                 path: Some(opened.path.clone()),
                 bytes: Some(opened.bytes),
+                ..Shown::default()
+            },
+        )
+    }
+
+    /// Reads some lines of a text file, which may be over the limit for a whole read.
+    pub fn read_lines(
+        &self,
+        workspace: &str,
+        requested: &str,
+        start: u64,
+        count: Option<u64>,
+    ) -> Result<(PathBuf, Lines), FileError> {
+        self.observe(
+            "read",
+            Some(workspace),
+            Some(requested),
+            || {
+                let path = self.resolve(workspace, requested, with_op(MUST_EXIST, "read"))?;
+                let lines = fs_guard::read_lines(&path, start, count, MAX_READ_BYTES, "read")?;
+                Ok((path, lines))
+            },
+            |(path, lines)| Shown {
+                path: Some(path.clone()),
+                bytes: Some(lines.text.len() as u64),
                 ..Shown::default()
             },
         )
@@ -933,10 +984,7 @@ where
         };
 
         let is_media = lookup(&MEDIA_MIME, &ext).is_some();
-        let meta = fs::metadata(&resolved)?;
-        if meta.is_dir() {
-            return Err(refused("That is a folder, not a file."));
-        }
+        let meta = fs_guard::readable(&resolved, "read")?;
         if meta.len() > MAX_IMAGE_BYTES {
             let mb = ((meta.len() as f64) / 1_048_576.0).round() as u64;
             let what = if is_media { "file" } else { "image" };
