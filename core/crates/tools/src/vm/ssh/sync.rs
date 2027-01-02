@@ -55,6 +55,8 @@ pub(super) struct Fetched<'a> {
     /// Whether tar unpacked everything, or only what came before an error.
     pub(super) clean: bool,
     pub(super) listing: &'a Listing,
+    /// What `Listing::twins` found.
+    pub(super) twins: BTreeMap<Name, Name>,
 }
 
 /// What became of the fetched files that were not simply taken over.
@@ -482,6 +484,7 @@ impl Home {
 }
 
 const NO_SUCH_NAME: &str = "this computer cannot hold a file of that name";
+const ONE_PLACE: &str = "another file there has the same name in other upper and lower case, and this computer keeps only one of them";
 
 fn length(copies: &Copies, name: &Name) -> Option<u64> {
     copies.files.get(name)?.here.map(|here| here.len)
@@ -498,8 +501,60 @@ fn staged(fetched: &Fetched<'_>, name: &[u8]) -> Result<(PathBuf, There), String
         .file(name)
         .ok_or("it is not in the listing")?;
     let path = path_in(fetched.staging, name).ok_or(NO_SUCH_NAME)?;
+    // On a disk that ignores case both were unpacked into one file, and nobody can tell whose content it holds.
+    let twin = fetched.twins.get(name);
+    if twin
+        .and_then(|twin| path_in(fetched.staging, twin))
+        .is_some_and(|twin| same_file(&path, &twin))
+    {
+        return Err(ONE_PLACE.into());
+    }
     match spot(fetched.staging, name) {
         Spot::File(stamp) if fetched.clean || stamp.len == there.len => Ok((path, there)),
         _ => Err("the host did not send it whole".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::listing::parse;
+    use super::*;
+
+    #[test]
+    fn two_names_in_one_place_are_refused_and_never_mixed_up() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (staging, project) = (dir.path().join("staging"), dir.path().join("project"));
+        fs::create_dir_all(&staging).expect("staging");
+        fs::create_dir_all(&project).expect("project");
+        fs::write(staging.join("Foo.rs"), "one").expect("write");
+        fs::write(staging.join("foo.rs"), "two").expect("write");
+        let one_place = fs::read_dir(&staging).expect("folder").count() == 1;
+        let output = b"//x81a4 0 9 9 ../k.clock\n//x81a4 3 1 1 ./Foo.rs\n//x81a4 3 1 1 ./foo.rs\n//end 0 0\n";
+        let listing = parse(output, ".mark").expect("reads");
+        let fetched = Fetched {
+            staging: &staging,
+            clean: true,
+            listing: &listing,
+            twins: listing.twins(),
+        };
+        let home = Home {
+            project: project.clone(),
+            conflicts: dir.path().join("conflicts"),
+            hook: None,
+        };
+        let names = [b"Foo.rs".to_vec(), b"foo.rs".to_vec()];
+        let (mut copies, mut brought) = (Copies::default(), Brought::default());
+        home.bring(&mut copies, &fetched, &names, &mut brought);
+        if one_place {
+            assert_eq!(brought.failed.len(), 2);
+            assert_eq!(fs::read_dir(&project).expect("folder").count(), 0);
+        } else {
+            assert!(brought.failed.is_empty());
+            let read = |name: &str| fs::read_to_string(project.join(name)).expect("read");
+            assert_eq!(
+                (read("Foo.rs"), read("foo.rs")),
+                ("one".into(), "two".into())
+            );
+        }
     }
 }

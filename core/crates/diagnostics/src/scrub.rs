@@ -174,7 +174,9 @@ pub fn scrub_home_folders(text: &str) -> String {
         return HIDDEN.to_owned();
     };
     let replaced = regex.replace_all(text, |found: &Captures<'_>| {
-        if SHARED_FOLDERS.contains(&&found[2]) {
+        // Windows writes them in any case.
+        let shared = |folder: &&str| folder.eq_ignore_ascii_case(&found[2]);
+        if SHARED_FOLDERS.iter().any(shared) {
             found[0].to_owned()
         } else {
             format!("{}~", &found[1])
