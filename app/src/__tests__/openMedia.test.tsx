@@ -23,27 +23,34 @@ const t = (key: string) => translations.en[key] ?? key;
 const VIDEO: Attachment = { name: "clip.mp4", type: "video/mp4", content: formatVideoRef({ kind: "video", hash: HASH, name: "clip.mp4", meta: null }) };
 const PHOTO: Attachment = { name: "photo.png", type: "image/png", content: "data:image/png;base64,AA" };
 
-let read = vi.fn();
+/** The app's answer to `media.open`, for a project's folder or, without one, for the created files. */
+let find = vi.fn();
 let notify = vi.fn();
 const openFile = vi.fn(async () => ({ success: true }));
+const readText = vi.fn(async () => ({ success: true, text: "", truncated: false, binary: false }));
 
-/** The files on disk, by the path the page asks for. */
-function onDisk(files: Record<string, string>) {
-  read.mockImplementation(async (_workspace: string, path: string) =>
-    files[path] ? { success: true, path: `/project/${path}`, dataUrl: files[path] } : { success: false, error: `There is no ${path}.` },
-  );
+/** The files on disk, by the path the page asks for and with the address the app gives each. */
+function onDisk(project: Record<string, string>, created: Record<string, string> = {}) {
+  find.mockImplementation(async (workspace: string | null, path: string) => {
+    const address = (workspace === null ? created : project)[path];
+    const folder = workspace === null ? "/created" : "/project";
+    return address
+      ? { success: true, address: `media/${address}`, path: path.startsWith("/") ? path : `${folder}/${path}`, bytes: 1 }
+      : { success: false, error: `There is no ${path}.` };
+  });
 }
 
 beforeEach(() => {
-  read = vi.fn();
+  find = vi.fn();
   notify = vi.fn();
   openFile.mockClear();
+  readText.mockClear();
   onDisk({});
   (window as { draggy?: unknown }).draggy = {
     openFile,
-    files: { read },
+    media: { open: find },
     listCreatedFiles: async () => ({ success: true, files: [{ name: "made.png", path: "/created/made.png", size: 1, modified: 1, extension: "png" }] }),
-    readCreatedFile: async () => ({ success: true, text: "<svg/>", truncated: false, binary: false }),
+    readCreatedFile: readText,
     video: { poster: async () => ({ success: false }), frames: async () => ({ success: false }) },
   };
 });
@@ -65,19 +72,19 @@ const dialog = (name: string) => screen.findByRole("dialog", { name });
 
 describe("a link in an answer", () => {
   it("to a picture opens the viewer, and has no address the window could follow", async () => {
-    onDisk({ "plane.svg": "data:image/svg+xml,<svg/>" });
+    onDisk({ "plane.svg": "plane" });
     const { container } = answer("[See the plane](plane.svg)");
     expect(container.querySelector("a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "See the plane" }));
     const viewer = await dialog("plane.svg");
     // Drawn as a picture and never as a document, so nothing in the file can run.
-    expect(viewer.querySelector("img[alt='plane.svg']")?.getAttribute("src")).toBe("data:image/svg+xml,<svg/>");
+    expect(viewer.querySelector("img[alt='plane.svg']")?.getAttribute("src")).toBe("draggy://media/plane");
     expect(viewer.querySelector("svg[xmlns], iframe, object, embed")).toBeNull();
-    expect(read).toHaveBeenCalledWith("w1", "plane.svg");
+    expect(find).toHaveBeenCalledWith("w1", "plane.svg");
   });
 
   it("to a sound or a video opens the player", async () => {
-    onDisk({ "out/my song.mp3": "data:audio/mpeg;base64,AA", "clip.webm": "data:video/webm;base64,AA" });
+    onDisk({ "out/my song.mp3": "song", "clip.webm": "clip" });
     answer("[song](./out/my%20song.mp3) and [clip](clip.webm)");
     fireEvent.click(screen.getByRole("button", { name: "song" }));
     expect((await dialog("my song.mp3")).querySelector("audio")).not.toBeNull();
@@ -87,15 +94,16 @@ describe("a link in an answer", () => {
   });
 
   it("takes the chat's own file first, then the folder's, then a created one", async () => {
-    onDisk({ "photo.png": "data:image/png;base64,folder", "made.png": "data:image/png;base64,folder" });
+    const created = { "made.png": "made" };
+    onDisk({ "photo.png": "photo", "made.png": "own" }, created);
     answer("[a](photo.png) [b](made.png)", chatMedia([{ id: "m", role: "user", content: "", attachments: [PHOTO] } as Message]));
     fireEvent.click(screen.getByRole("button", { name: "a" }));
     expect((await dialog("photo.png")).querySelector("img[alt='photo.png']")?.getAttribute("src")).toBe(PHOTO.content);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "b" }));
-    expect((await dialog("made.png")).querySelector("img[alt='made.png']")?.getAttribute("src")).toBe("data:image/png;base64,folder");
+    expect((await dialog("made.png")).querySelector("img[alt='made.png']")?.getAttribute("src")).toBe("draggy://media/own");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    onDisk({});
+    onDisk({}, created);
     fireEvent.click(screen.getByRole("button", { name: "b" }));
     expect((await dialog("made.png")).querySelector("img[alt='made.png']")?.getAttribute("src")).toBe("draggy://images/made.png");
   });
@@ -107,14 +115,12 @@ describe("a link in an answer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("to a file over the size the app reads still offers its own program", async () => {
-    read.mockResolvedValue({ success: false, error: "That file is 30 MB, over the 20 MB limit." });
-    answer("[long](long.mp4)");
-    fireEvent.click(screen.getByRole("button", { name: "long" }));
-    await dialog("long.mp4");
-    expect(await screen.findByText(t("mediaUnavailable"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(openFile).toHaveBeenCalledWith("long.mp4", "w1");
+  it("to a file outside the folder says that, and does not say it is gone", async () => {
+    find.mockResolvedValue({ success: false, error: "That path is outside the folder this conversation can reach." });
+    answer("[a](../a.png)");
+    fireEvent.click(screen.getByRole("button", { name: "a" }));
+    await waitFor(() => expect(notify).toHaveBeenCalledOnce());
+    expect(notify).not.toHaveBeenCalledWith(expect.stringContaining("no longer there"));
   });
 
   it("to the web, to a heading or to another kind of file stays a link", () => {
@@ -125,15 +131,15 @@ describe("a link in an answer", () => {
 
 describe("a file an answer places", () => {
   it("is drawn when it is a picture, and is a button with its name when it plays", async () => {
-    onDisk({ "chart.png": "data:image/png;base64,AA", "song.mp3": "data:audio/mpeg;base64,AA" });
+    onDisk({ "chart.png": "chart", "song.mp3": "song" });
     answer("![Sales](chart.png)\n\n![](song.mp3)");
-    expect((await screen.findByAltText("chart.png")).getAttribute("src")).toBe("data:image/png;base64,AA");
+    expect((await screen.findByAltText("chart.png")).getAttribute("src")).toBe("draggy://media/chart");
     fireEvent.click(await screen.findByRole("button", { name: "Play song.mp3" }));
     expect((await dialog("song.mp3")).querySelector("audio")).not.toBeNull();
   });
 
   it("gets a width when it is a drawing, which may name none of its own", async () => {
-    onDisk({ "plane.svg": "data:image/svg+xml,<svg/>", "chart.png": "data:image/png;base64,AA" });
+    onDisk({ "plane.svg": "plane", "chart.png": "chart" });
     answer("![](plane.svg)\n\n![](chart.png)");
     expect((await screen.findByAltText("plane.svg")).parentElement?.classList).toContain("drawing");
     expect((await screen.findByAltText("chart.png")).parentElement?.classList).not.toContain("drawing");
@@ -151,7 +157,7 @@ describe("a file an answer places", () => {
       await screen.findByRole("note");
       cleanup();
     }
-    expect(read).not.toHaveBeenCalled();
+    expect(find).not.toHaveBeenCalled();
   });
 });
 
@@ -185,7 +191,7 @@ describe("what a chat shows", () => {
   });
 
   it("opens the media file of a step, and leaves any other file to its program", async () => {
-    onDisk({ "/project/plane.png": "data:image/png;base64,AA" });
+    onDisk({ "/project/plane.png": "plane" });
     const step = (filepath: string): SearchStep =>
       ({ id: filepath, type: "create_file", content: "", filename: filepath.split("/").pop(), filepath, fileContent: "x", isComplete: true }) as SearchStep;
     app(<WorkBlock step={step("/project/plane.png")} t={t} />);
@@ -205,15 +211,32 @@ describe("what a chat shows", () => {
 });
 
 describe("the created files", () => {
+  const made = (...names: string[]) => {
+    const files = names.map((name) => ({ name, path: `/created/${name}`, size: 1, modified: Date.now(), extension: name.split(".")[1] }));
+    (window.draggy as unknown as { listCreatedFiles: unknown }).listCreatedFiles = async () => ({ success: true, files });
+    onDisk({}, Object.fromEntries(names.map((name) => [`/created/${name}`, name])));
+  };
+
+  it("play a video and a sound, which nobody reads as text", async () => {
+    made("clip.mp4", "song.mp3");
+    app(<CreatedFiles settings={defaultSettings} />);
+    fireEvent.click(await screen.findByText("song.mp3"));
+    fireEvent.click(await screen.findByRole("button", { name: "Play song.mp3" }));
+    const player = (await dialog("song.mp3")).querySelector("audio");
+    await waitFor(() => expect(player?.getAttribute("src")).toBe("draggy://media/song.mp3"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect((await dialog("clip.mp4")).querySelector("video")).not.toBeNull();
+    expect(readText).not.toHaveBeenCalled();
+  });
+
   it("open a picture large and step through the others, an SVG among them", async () => {
-    const file = (name: string) => ({ name, path: `/created/${name}`, size: 1, modified: Date.now(), extension: name.split(".")[1] });
-    (window.draggy as unknown as { listCreatedFiles: unknown }).listCreatedFiles = async () => ({ success: true, files: [file("cat.png"), file("notes.txt"), file("plane.svg")] });
+    made("cat.png", "notes.txt", "plane.svg");
     app(<CreatedFiles settings={defaultSettings} />);
     fireEvent.click(await screen.findByText("cat.png"));
     fireEvent.click(await screen.findByRole("button", { name: "Show full size: cat.png" }));
     await dialog("cat.png");
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     const viewer = await dialog("plane.svg");
-    await waitFor(() => expect(viewer.querySelector("img[alt='plane.svg']")?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/));
+    await waitFor(() => expect(viewer.querySelector("img[alt='plane.svg']")?.getAttribute("src")).toBe("draggy://media/plane.svg"));
   });
 });

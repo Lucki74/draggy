@@ -1001,3 +1001,31 @@ mod on_unix {
         }
     }
 }
+
+#[test]
+fn a_player_gets_any_size_of_media_under_the_rules_of_read() {
+    let fx = fixture();
+    let ops = ops(&fx.root);
+    let film = fs::File::create(fx.root.join("film.mp4")).expect("film");
+    film.set_len(MAX_IMAGE_BYTES + 1).expect("size");
+    fs::create_dir(fx.root.join("folder.png")).expect("folder");
+    fs::create_dir(fx.root.join(".ssh")).expect("keys");
+    fs::write(fx.root.join(".ssh").join("a.png"), "key").expect("key");
+
+    let found = ops.media("w1", "film.mp4").expect("media");
+    assert_eq!(
+        (found.mime, found.bytes),
+        ("video/mp4", MAX_IMAGE_BYTES + 1)
+    );
+    assert!(ops.read("w1", "film.mp4").is_err());
+
+    for path in [
+        "notes.md",
+        "folder.png",
+        "gone.mp4",
+        "../film.mp4",
+        ".ssh/a.png",
+    ] {
+        assert!(ops.media("w1", path).is_err(), "{path}");
+    }
+}

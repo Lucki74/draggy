@@ -2780,6 +2780,20 @@ declare global {
         data: Uint8Array,
         /** `truncated` means only the start was read; the text ends by saying so. */
       ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
+      media: {
+        /** Finds a picture, a video or a sound under the rules of `files.read`; without a workspace among the created
+         * files. `address` goes through draggyUrl, and is looked up again for every piece that is read. */
+        open: (
+          workspaceId: string | null,
+          path: string,
+        ) => Promise<{ success: true; address: string; path: string; bytes: number } | { success: false; error: string }>;
+        /** Asks where to and writes a copy there. `data` is base64, for a picture that lies in a message. */
+        save: (
+          name: string,
+          source: { workspaceId: string | null; path: string } | { hash: string } | { data: string },
+        ) => Promise<{ success: true; saved: boolean } | { success: false; error: string }>;
+      };
+
       video: {
         /** The Add files dialog, with every file on offer; `data` is base64, absent for files over 25MB. */
         pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;

@@ -33,7 +33,7 @@ function isNamed(item: MediaItem, asked: string): boolean {
 }
 
 /** Finds the media file a link in an answer names. The nearest place wins: this chat, then its folder, then the
- * created files, which every chat shares. The folder is read by the file tools, so their path rules hold. */
+ * created files, which every chat shares. The app looks a file up under the rules of its file tools. */
 async function findMedia(link: string, chat: MediaItem[], workspaceId: string): Promise<Found> {
   const asked = slashes(decoded(link).trim()).replace(/^(\.\/)+/, "");
   const problem = (reason: "missing" | "refused") => ({ problem: openFileProblem(uiText, asked, { success: false, reason }) ?? "" });
@@ -47,15 +47,13 @@ async function findMedia(link: string, chat: MediaItem[], workspaceId: string): 
   const name = fileNameOf(asked);
   // A phone has no way to the computer's files: the viewer opens and says that it can't show this one.
   if (!window.draggy) return { item: { kind, name, source: { from: "project", workspaceId, path: asked } } };
-  const file = await window.draggy.files?.read(workspaceId, asked).catch(swallowed("media", "the main process already logged this call"));
-  // A file over the size the app reads is there all the same, and the viewer offers its own program.
-  if (file?.success || /over the \d+ MB limit/.test(file?.error ?? "")) {
-    return { item: { kind, name, source: { from: "project", workspaceId, path: file?.path ?? asked, dataUrl: file?.dataUrl } } };
-  }
-  const made = await window.draggy.listCreatedFiles?.().catch(swallowed("media", "the main process already logged this call"));
-  const created = made?.files.find((one) => slashes(one.path) === asked || one.name === asked);
-  if (created) return { item: { kind, name, source: { from: "created", file: created.name, path: created.path } } };
-  return problem(!file?.error || /^There is no |has no folder/.test(file.error) ? "missing" : "refused");
+  const ask = (workspace: string | null) =>
+    window.draggy?.media?.open(workspace, asked).catch(swallowed("media", "the main process already logged this call"));
+  const file = await ask(workspaceId);
+  if (file?.success) return { item: { kind, name, source: { from: "project", workspaceId, path: file.path, address: file.address } } };
+  const made = await ask(null);
+  if (made?.success) return { item: { kind, name, source: { from: "created", file: fileNameOf(slashes(made.path)), path: made.path, address: made.address } } };
+  return problem(!file || /^There is no |has no folder/.test(file.error) ? "missing" : "refused");
 }
 
 /** A link's text as a path. A stray % that is no escape leaves it as written. */

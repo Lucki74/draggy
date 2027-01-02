@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useContext, type ReactNode } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MediaProvider } from "../media/MediaProvider";
 import type { MediaItem } from "../media/mediaItem";
@@ -15,7 +15,7 @@ const stage = { width: 800, height: 600, left: 0, top: 0, right: 800, bottom: 60
 const HASH = "a".repeat(64);
 const picture = (name: string): MediaItem => ({ kind: "image", name, source: { from: "inline", dataUrl: `data:image/png;base64,${name}` } });
 const CLIP: MediaItem = { kind: "video", name: "clip.mp4", source: { from: "stored", hash: HASH } };
-const SONG: MediaItem = { kind: "audio", name: "song.mp3", source: { from: "project", workspaceId: "w", path: "/p/song.mp3", dataUrl: "data:audio/mpeg;base64,AA" } };
+const SONG: MediaItem = { kind: "audio", name: "song.mp3", source: { from: "project", workspaceId: "w", path: "/p/song.mp3", address: "media/song" } };
 
 function Opener({ item, among }: { item: MediaItem; among: MediaItem[] }) {
   const viewer = useContext(MediaViewerContext);
@@ -175,11 +175,57 @@ describe("video and sound in the viewer", () => {
     openPicture([SONG]);
     const player = document.querySelector("audio")!;
     expect(player.controls).toBe(true);
-    expect(player.getAttribute("src")).toBe("data:audio/mpeg;base64,AA");
+    expect(player.getAttribute("src")).toBe("draggy://media/song");
     press(" ");
     expect(play).toHaveBeenCalledTimes(1);
     press(" ");
     expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  // WebKitGTK's player reads no app address, so it gets a copy, put together from the pieces the app serves.
+  const servedAs = (size: number, piece: number) => {
+    const asked = vi.fn(async (_url: string, init: RequestInit) => {
+      const start = Number(/^bytes=(\d+)-$/.exec((init.headers as Record<string, string>).Range)?.[1]);
+      const bytes = Uint8Array.from({ length: Math.min(piece, size - start) }, (_, at) => start + at);
+      return new Response(bytes, { status: 206, headers: { "content-range": `bytes ${start}-${start + bytes.length - 1}/${size}`, "content-type": "audio/mpeg" } });
+    });
+    vi.stubGlobal("fetch", asked);
+    return asked;
+  };
+  const COPY = "data:audio/mpeg;base64,AAECAwQFBgcICQ==";
+
+  it("play from a copy where the player cannot read the app's address", async () => {
+    const asked = servedAs(10, 4);
+    openPicture([SONG]);
+    await act(async () => void fireEvent.error(document.querySelector("audio")!));
+    await waitFor(() => expect(document.querySelector("audio")?.getAttribute("src")).toBe(COPY));
+    expect(asked.mock.calls.map(([url]) => url)).toEqual(Array(3).fill("draggy://media/song"));
+  });
+
+  it("show a video's still until it can play", () => {
+    openPicture([CLIP]);
+    const video = document.querySelector("video")!;
+    expect(video.style.visibility).toBe("hidden");
+    fireEvent.loadedMetadata(video);
+    expect(video.style.visibility).toBe("");
+  });
+
+  it("say that they cannot be shown when the copy does not play either", async () => {
+    servedAs(10, 10);
+    openPicture([SONG]);
+    const audio = document.querySelector("audio")!;
+    await act(async () => void fireEvent.error(audio));
+    await waitFor(() => expect(audio.getAttribute("src")).toBe(COPY));
+    fireEvent.error(audio);
+    expect(screen.getByRole("note").textContent).toContain("Draggy cannot show this file here.");
+  });
+
+  it("are not copied when the player would refuse the copy", async () => {
+    const asked = servedAs(48_000_001, 4);
+    openPicture([SONG]);
+    await act(async () => void fireEvent.error(document.querySelector("audio")!));
+    expect(await screen.findByText("Draggy cannot show this file here.")).toBeTruthy();
+    expect(asked).toHaveBeenCalledOnce();
   });
 
   it("leave Space on a button to the button, and the arrows on the player to the player", () => {
@@ -205,6 +251,52 @@ describe("video and sound in the viewer", () => {
   });
 });
 
+describe("saving a copy", () => {
+  const save = vi.fn();
+  const press = async (item: MediaItem) => {
+    page(<Opener item={item} among={[item]} />);
+    fireEvent.click(screen.getByRole("button", { name: `Open ${item.name}` }));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save" })));
+  };
+  beforeEach(() => {
+    save.mockReset().mockResolvedValue({ success: true, saved: true });
+    (window as { draggy?: unknown }).draggy = { media: { save, open: async () => ({ success: false, error: "" }) } };
+  });
+
+  it("asks for each kind of file by where it is, under a name with an ending", async () => {
+    const drawing = '<svg title="é"/>';
+    const cases: [MediaItem["source"], string, string, object][] = [
+      [{ from: "stored", hash: HASH }, "clip.mp4", "clip.mp4", { hash: HASH }],
+      [{ from: "project", workspaceId: "w", path: "C:\\p\\out\\song.mp3" }, "The song", "song.mp3", { workspaceId: "w", path: "C:\\p\\out\\song.mp3" }],
+      [{ from: "created", file: "a cat.png", path: "/created/a cat.png" }, "A cat", "a cat.png", { workspaceId: null, path: "/created/a cat.png" }],
+      [{ from: "created", file: "cat.png" }, "A cat", "cat.png", { workspaceId: null, path: "cat.png" }],
+      [{ from: "inline", dataUrl: "data:image/jpeg;base64,QUJD" }, "Screenshot", "Screenshot.jpg", { data: "QUJD" }],
+      [{ from: "inline", dataUrl: `data:image/svg+xml,${encodeURIComponent(drawing)}` }, "plane.svg", "plane.svg", { data: Buffer.from(drawing).toString("base64") }],
+    ];
+    for (const [source, name, saved, asked] of cases) {
+      await press({ kind: "image", name, source });
+      expect(save).toHaveBeenLastCalledWith(saved, asked);
+      cleanup();
+    }
+  });
+
+  it("says why when it did not work, and nothing when it was called off", async () => {
+    save.mockResolvedValueOnce({ success: false, error: "The disk is full." });
+    await press(picture("first"));
+    expect(screen.getByRole("alert").textContent).toBe("The file was not saved: The disk is full.");
+    save.mockResolvedValueOnce({ success: true, saved: false });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is not offered for a web picture, whose bytes the app does not have", () => {
+    const web: MediaItem = { kind: "image", name: "web", source: { from: "web", url: "https://a.org/x.png" } };
+    page(<Opener item={web} among={[web]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open web" }));
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+});
+
 describe("a file that cannot be shown", () => {
   it("says so by its name and offers its own program and its folder", async () => {
     const reveal = vi.fn(async () => ({ success: true }));
@@ -219,7 +311,7 @@ describe("a file that cannot be shown", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Open song.mp3" }));
     fireEvent.error(document.querySelector("audio")!);
-    expect(document.querySelector("audio")).toBeNull();
+    await waitFor(() => expect(document.querySelector("audio")).toBeNull());
     expect(screen.getByRole("note").textContent).toContain("song.mp3");
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(outside).toHaveBeenCalledWith("/p/song.mp3", "w");

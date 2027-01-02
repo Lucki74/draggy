@@ -36,6 +36,7 @@ const HOST_ALIASES: &[(&str, &str)] = &[("spotify.com", "open.spotify.com")];
 enum Route {
     Favicon(String),
     Images(String),
+    Media(String),
     Models(String),
     Video(String),
     Unknown,
@@ -51,7 +52,8 @@ pub fn handle(
 ) {
     tauri::async_runtime::spawn(async move {
         let response = match route(&uri) {
-            Route::Video(hash) => video(&app, &hash, range.as_deref()).await,
+            Route::Video(hash) => video(&app, &hash, range).await,
+            Route::Media(name) => media(name, range).await,
             _ => serve(&app, &uri).await,
         };
         responder.respond(with_cors_origin(response, origin.as_deref()));
@@ -67,7 +69,7 @@ async fn serve(app: &AppHandle, uri: &str) -> Response<Vec<u8>> {
             stored(&data.join("model-cache"), &relative)
         }
         Route::Models(relative) => model(app, &data.join("model-cache"), &relative).await,
-        Route::Video(_) | Route::Unknown => text(404, "Not found"),
+        Route::Media(_) | Route::Video(_) | Route::Unknown => text(404, "Not found"),
     }
 }
 
@@ -92,6 +94,7 @@ fn route(uri: &str) -> Route {
     match kind {
         "favicon" => Route::Favicon(name),
         "images" => Route::Images(name),
+        "media" => Route::Media(name),
         "models" => Route::Models(name),
         "video" => Route::Video(name),
         _ => Route::Unknown,
@@ -548,35 +551,74 @@ fn byte_range(header: Option<&str>, size: u64) -> Option<(u64, u64)> {
 }
 
 /// A stored video, served in ranges so the player can seek. Only a hash the store knows is ever opened.
-async fn video(app: &AppHandle, hash: &str, range: Option<&str>) -> Response<Vec<u8>> {
-    use std::io::{Read, Seek, SeekFrom};
+async fn video(app: &AppHandle, hash: &str, range: Option<String>) -> Response<Vec<u8>> {
     let Some(storage) = app.state::<AppState>().storage.handle() else {
         return text(404, "Not found");
     };
     let key = hash.to_owned();
-    let range = range.map(str::to_owned);
-    let answer = tauri::async_runtime::spawn_blocking(move || {
+    answer_with(move || {
         let path = storage.video_path(&key).ok().flatten()?;
-        let mut file = fs::File::open(path).ok()?;
-        let size = file.metadata().ok()?.len();
-        let Some((start, end)) = byte_range(range.as_deref(), size) else {
-            return Some((416, size, 0, Vec::new()));
-        };
-        file.seek(SeekFrom::Start(start)).ok()?;
-        let mut bytes = Vec::new();
-        file.take(end - start + 1).read_to_end(&mut bytes).ok()?;
-        Some((206, size, start, bytes))
+        piece(&path, "video/mp4", range.as_deref())
     })
     .await
-    .ok()
-    .flatten();
-    let Some((status, size, start, bytes)) = answer else {
-        return text(404, "Not found");
-    };
-    video_response(status, size, start, bytes)
 }
 
-fn video_response(status: u16, size: u64, start: u64, bytes: Vec<u8>) -> Response<Vec<u8>> {
+/// The largest picture served, since an `<img>` takes the whole of it at once.
+const MAX_PICTURE_BYTES: u64 = 100 * 1024 * 1024;
+
+/// A file the page opened. Its place is checked again for every piece, so one that is moved or blocked stops there.
+async fn media(name: String, range: Option<String>) -> Response<Vec<u8>> {
+    answer_with(move || {
+        let file = crate::ipc::media::opened(&name)?;
+        if !file.mime.starts_with("image/") {
+            return piece(&file.path, file.mime, range.as_deref());
+        }
+        let bytes = (file.bytes <= MAX_PICTURE_BYTES).then(|| fs::read(&file.path).ok())??;
+        let mut response = respond(200, file.mime, bytes);
+        // An SVG may hold scripts and addresses. In an <img> neither works, and with this nowhere else either.
+        // Pictures and fonts it carries inside itself are allowed.
+        response.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            tauri::http::HeaderValue::from_static(
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:",
+            ),
+        );
+        Some(response)
+    })
+    .await
+}
+
+async fn answer_with(
+    work: impl FnOnce() -> Option<Response<Vec<u8>>> + Send + 'static,
+) -> Response<Vec<u8>> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| text(404, "Not found"))
+}
+
+/// The part of a file a player asked for.
+fn piece(path: &Path, mime: &str, range: Option<&str>) -> Option<Response<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let Some((start, end)) = byte_range(range, size) else {
+        return Some(piece_response(mime, 416, size, 0, Vec::new()));
+    };
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(end - start + 1).read_to_end(&mut bytes).ok()?;
+    Some(piece_response(mime, 206, size, start, bytes))
+}
+
+fn piece_response(
+    mime: &str,
+    status: u16,
+    size: u64,
+    start: u64,
+    bytes: Vec<u8>,
+) -> Response<Vec<u8>> {
     let content_range = if status == 416 {
         format!("bytes */{size}")
     } else {
@@ -584,10 +626,10 @@ fn video_response(status: u16, size: u64, start: u64, bytes: Vec<u8>) -> Respons
     };
     let builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, "video/mp4")
+        .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_RANGE, content_range)
-        // The page reads the size from Content-Range when it copies a video WebKitGTK's player cannot open.
+        // The page reads the size from Content-Range when it copies a file WebKitGTK's player cannot open.
         .header("Access-Control-Expose-Headers", "Content-Range");
     with_common(builder, bytes)
 }
@@ -639,6 +681,36 @@ mod tests {
             route("draggy://models/onnx/model.onnx?x=1"),
             Route::Models("onnx/model.onnx".into())
         );
+    }
+
+    #[test]
+    fn an_opened_file_is_named_by_its_address_alone() {
+        assert_eq!(route("draggy://media/0af1"), Route::Media("0af1".into()));
+        assert_eq!(
+            route("http://draggy.localhost/media/0af1"),
+            Route::Media("0af1".into())
+        );
+    }
+
+    #[test]
+    fn a_sound_is_served_in_the_part_asked_for_and_under_its_own_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.mp3");
+        fs::write(&path, "0123456789").unwrap();
+        let part = piece(&path, "audio/mpeg", Some("bytes=2-4")).unwrap();
+        assert_eq!(
+            (part.status().as_u16(), part.body().as_slice()),
+            (206, &b"234"[..])
+        );
+        assert_eq!(part.headers()[header::CONTENT_TYPE], "audio/mpeg");
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(
+            piece(&path, "audio/mpeg", Some("bytes=10-"))
+                .unwrap()
+                .status(),
+            416
+        );
+        assert!(piece(&dir.path().join("gone.mp3"), "audio/mpeg", None).is_none());
     }
 
     #[test]
@@ -736,7 +808,7 @@ mod tests {
         let header = |response: &Response<Vec<u8>>, name: &str| {
             response.headers()[name].to_str().unwrap().to_owned()
         };
-        let part = video_response(206, 100, 10, vec![0; 5]);
+        let part = piece_response("video/mp4", 206, 100, 10, vec![0; 5]);
         assert_eq!(part.status(), 206);
         assert_eq!(header(&part, "content-range"), "bytes 10-14/100");
         assert_eq!(header(&part, "content-length"), "5");
@@ -746,7 +818,7 @@ mod tests {
             header(&part, "access-control-expose-headers"),
             "Content-Range"
         );
-        let past_end = video_response(416, 100, 0, Vec::new());
+        let past_end = piece_response("video/mp4", 416, 100, 0, Vec::new());
         assert_eq!(header(&past_end, "content-range"), "bytes */100");
     }
 

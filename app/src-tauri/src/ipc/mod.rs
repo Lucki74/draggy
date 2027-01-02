@@ -52,6 +52,7 @@ pub(crate) mod library;
 mod logs;
 pub(crate) mod lsp;
 pub(crate) mod mcp;
+pub(crate) mod media;
 mod memory;
 mod models;
 pub mod page_key;
@@ -124,6 +125,7 @@ impl Registry {
         api_server::register_all(&mut registry);
         mcp::register_all(&mut registry);
         files::register_all(&mut registry);
+        media::register_all(&mut registry);
         git::register_all(&mut registry);
         github::register_all(&mut registry);
         worktree::register_all(&mut registry);

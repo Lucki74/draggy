@@ -13,9 +13,9 @@ export type MediaKind = "image" | "video" | "audio";
 export type MediaSource =
   | { from: "inline"; dataUrl: string }
   | { from: "stored"; hash: string }
-  | { from: "created"; file: string; path?: string }
-  /** `dataUrl` is there when finding the file already read it. */
-  | { from: "project"; workspaceId: string; path: string; dataUrl?: string }
+  /** `address` is there when the app was already asked for the file, as `window.draggy.media.open` gives it. */
+  | { from: "created"; file: string; path?: string; address?: string }
+  | { from: "project"; workspaceId: string; path: string; address?: string }
   /** Only for an address the user asked to load. */
   | { from: "web"; url: string };
 
@@ -89,7 +89,7 @@ export function isVector({ source }: MediaItem): boolean {
   }
 }
 
-/** The address an item loads from, or null when its bytes have to be read first. */
+/** The address an item loads from, or null when the app has to be asked for one first. */
 export function mediaAddress({ source }: MediaItem): string | null {
   switch (source.from) {
     case "inline":
@@ -97,9 +97,10 @@ export function mediaAddress({ source }: MediaItem): string | null {
     case "stored":
       return draggyUrl(`video/${source.hash}`);
     case "created":
-      return SERVED_CREATED.test(source.file) ? draggyUrl(`images/${encodeURIComponent(source.file)}`) : null;
+      if (SERVED_CREATED.test(source.file)) return draggyUrl(`images/${encodeURIComponent(source.file)}`);
+      return source.address ? draggyUrl(source.address) : null;
     case "project":
-      return source.dataUrl ?? null;
+      return source.address ? draggyUrl(source.address) : null;
     case "web":
       return source.url;
   }

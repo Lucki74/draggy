@@ -1578,6 +1578,10 @@ main h2:focus {
     color: #a6abb2;
     font-variant-numeric: tabular-nums;
 }
+.media-viewer .bar [role="alert"] {
+    flex: 0 1 auto;
+    min-width: 0;
+}
 .media-viewer button {
     flex: none;
     display: inline-flex;

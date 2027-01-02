@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { OpenOutsideContext } from "../chat/openFileContext";
-import { uiText } from "../i18n";
+import { uiFill, uiText } from "../i18n";
 import { logSwallow, swallowed } from "../logger";
 import { Icon, type IconName } from "../ui";
 import type { ImageRecipe } from "../chat/ImageBatchDialog";
@@ -11,6 +11,7 @@ import { hostnameOf } from "../utils";
 import { copyPicture } from "./copyPicture";
 import { isVector, mediaKey, type MediaItem, type MediaKind } from "./mediaItem";
 import { useMediaSource } from "./mediaSource";
+import { savedAs } from "./saveMedia";
 import { useGrowth } from "./useGrowth";
 import { usePictureView } from "./usePictureView";
 
@@ -38,6 +39,32 @@ function CopyButton({ item, src }: { item: MediaItem; src: string }) {
       <Icon name={copied ? "check" : "copy"} size={16} />
       {uiText(copied ? "imageCopied" : source.from === "web" ? "copyLink" : "copy")}
     </button>
+  );
+}
+
+/** Saves a copy where the user picks. A file that could not be written says why beside the button. */
+function SaveButton({ item }: { item: MediaItem }) {
+  const [problem, setProblem] = useState("");
+  const copy = savedAs(item);
+  const media = window.draggy?.media;
+  if (!copy || !media) return null;
+  const save = async () => {
+    setProblem("");
+    const answer = await media.save(copy.name, copy.source).catch((error: unknown) => ({ success: false as const, error: String(error) }));
+    if (!answer.success) setProblem(uiFill("mediaNotSaved", { reason: answer.error }));
+  };
+  return (
+    <>
+      {problem && (
+        <span role="alert" className="note truncate" title={problem}>
+          {problem}
+        </span>
+      )}
+      <button type="button" onClick={() => void save()}>
+        <Icon name="download-simple" size={16} />
+        {uiText("save")}
+      </button>
+    </>
   );
 }
 
@@ -112,6 +139,8 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
   const { setStage, view, fit } = picture;
   const sized = natural.width > 0 && natural.height > 0;
   const ready = sized && fit > 0;
+  // Until a video can play its still stands there. WebKitGTK draws a crossed-out player while it fails over to a copy.
+  const waits = kind === "video" && loaded.key !== key;
 
   useModal(!leaving, rootRef, onClose);
   useGrowth(boxRef, opener, ready && !failed, leaving);
@@ -204,6 +233,7 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
             <b>{name}</b>
             <span>{uiText("mediaUnavailable")}</span>
             <span className="actions">
+              <SaveButton key={key} item={item} />
               <FileButtons item={item} onClose={onClose} />
             </span>
           </div>
@@ -216,13 +246,19 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
           <div
             ref={boxRef}
             className={`box${thumbnail ? "" : ` ${layer}`}`}
-            style={{ width: natural.width * fit, height: natural.height * fit, visibility: ready ? undefined : "hidden" }}
+            style={{
+              width: natural.width * fit,
+              height: natural.height * fit,
+              visibility: ready ? undefined : "hidden",
+              background: waits && thumbnail ? `center / cover url("${thumbnail.src}")` : undefined,
+            }}
           >
             {kind === "video" ? (
               <video
                 key={key}
                 {...player}
                 playsInline
+                style={waits ? { visibility: "hidden" } : undefined}
                 poster={thumbnail?.src}
                 onLoadedMetadata={(event) => {
                   const video = event.currentTarget;
@@ -249,7 +285,7 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
             )}
           </div>
         )}
-        {!failed && (kind === "audio" ? !src : !ready) && <Icon name="circle-notch" size={24} className="loading animate-spin" />}
+        {!failed && (kind === "audio" ? !src : !ready || waits) && <Icon name="circle-notch" size={24} className="loading animate-spin" />}
       </div>
 
       {at > 0 && (
@@ -294,7 +330,12 @@ export function MediaViewer({ items, at, opener, leaving, onStep, onClose, onCom
             )}
           </>
         )}
-        {!failed && <FileButtons item={item} onClose={onClose} />}
+        {!failed && (
+          <>
+            <SaveButton key={`save ${key}`} item={item} />
+            <FileButtons item={item} onClose={onClose} />
+          </>
+        )}
         <button type="button" onClick={onClose} aria-label={uiText("closeDialog")} title={`${uiText("closeDialog")} (Esc)`}>
           <Icon name="x" size={16} />
         </button>
