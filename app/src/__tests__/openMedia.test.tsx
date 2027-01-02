@@ -145,6 +145,25 @@ describe("a file an answer places", () => {
     expect((await dialog("clip.mp4")).querySelector("video")).not.toBeNull();
   });
 
+  it("is stepped through with what else the chat shows", async () => {
+    onDisk({ "a.png": "a", "b.png": "b", "song.mp3": "song" });
+    const sent = chatMedia([{ id: "m", role: "user", content: "", attachments: [PHOTO] } as Message]);
+    app(
+      <div data-region="transcript">
+        <ReactMarkdown remarkPlugins={REPLY_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={REPLY_COMPONENTS}>
+          {"![](a.png)\n\n![](b.png)\n\n![](song.mp3)"}
+        </ReactMarkdown>
+      </div>,
+      sent,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: `${t("imageEnlarge")}: b.png` }));
+    expect((await dialog("b.png")).textContent).toContain("3 / 4");
+    fireEvent.click(screen.getByRole("button", { name: t("mediaPrevious") }));
+    await dialog("a.png");
+    fireEvent.click(screen.getByRole("button", { name: t("mediaPrevious") }));
+    await dialog("photo.png");
+  });
+
   it.each([
     ['<video controls style="width: 100%"><source src="clip.mp4"></video>', "clip.mp4"],
     ['<div style="text-align: center">\n<video controls src="clip.mp4"></video>\n</div>', "clip.mp4"],
