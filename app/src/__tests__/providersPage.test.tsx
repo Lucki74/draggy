@@ -163,6 +163,18 @@ describe("the Providers page", () => {
     ]);
   });
 
+  it("gives each found server the tile it keeps once it is switched on", async () => {
+    stubMain({ servers: [8001, 9000].map((port) => ({ type: "openai-compatible", name: "OpenAI-compatible server", port, baseUrl: `http://127.0.0.1:${port}/v1`, guessed: true, needsKey: false })) });
+    page();
+    const tile = async (name: string) => (await screen.findByRole("button", { name })).querySelector<HTMLElement>("[style*=background-color]");
+    const before = await tile("Port 8001");
+    expect(before?.textContent).toBe("P");
+    expect(before?.style.backgroundColor).not.toBe((await tile("Port 9000"))?.style.backgroundColor);
+    await expand("Port 8001");
+    fireEvent.click(await screen.findByRole("button", { name: "Use OpenAI-compatible server" }));
+    await waitFor(async () => expect((await tile("Port 8001"))?.style.backgroundColor).toBe(before?.style.backgroundColor));
+  });
+
   it("lists a server saved under the long name of earlier versions by its port", async () => {
     stubMain({ instances: [8001, 9000].map((port) => instance(`s-${port}`, { kind: "local", needsKey: false, label: `OpenAI-compatible server (:${port})` })) });
     page();
