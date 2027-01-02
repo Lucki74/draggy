@@ -283,6 +283,8 @@ pub struct PromptMode {
     pub native_thinking: bool,
     /// `None` is the compact prompt, as before profiles existed.
     pub profile: Option<PromptProfile>,
+    /// The full prompt shows a whole 3D scene too. The compact one always does.
+    pub scene_example: bool,
     /// The chat has No limits on: Draggy's own content rules are left out.
     pub no_limits: bool,
 }
@@ -506,7 +508,7 @@ pub fn build_system_prompt(input: &SystemPromptInput<'_>) -> String {
     if environment.drawing_scripts {
         capable = capable.replace(DRAWING_PARTS, DRAWING_PARTS_WITH_SCRIPTS);
     }
-    if mode.profile != Some(PromptProfile::Full) {
+    if mode.profile != Some(PromptProfile::Full) || mode.scene_example {
         capable = capable.replacen(DRAWING_END, &format!("{DRAWING_END}\n\n{SCENE_EXAMPLE}"), 1);
     }
     let mut parts: Vec<String> = vec![capable, format!("Today's date: {}", input.date)];

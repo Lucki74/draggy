@@ -927,6 +927,7 @@ fn turn_request(
             // Known text-only catalog models degrade cleanly; unknown/local models let images through.
             native_vision,
             prompt_profile: PromptProfile::Full,
+            scene_example: false,
             loop_limit: options.max_turns,
             max_context: None,
             fixed_context: None,

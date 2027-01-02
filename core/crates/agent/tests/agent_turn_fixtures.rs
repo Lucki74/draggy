@@ -1497,6 +1497,7 @@ fn turn_request(input: &Value) -> TurnRequest {
             thinking_allowed: !slow || flag(settings, "slowModelThinking"),
             native_vision: flag(profile, "nativeVision"),
             prompt_profile: PromptProfile::Compact,
+            scene_example: false,
             loop_limit: slow.then_some(6),
             // A null fixed window leaves it on automatic.
             fixed_context: match profile.get("fixedContext") {

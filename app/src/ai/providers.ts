@@ -62,7 +62,7 @@ export function unsettledCapabilities(model: Pick<ProviderModel, "capabilities" 
 }
 
 /** A provider's model as its provider lists it; null when the provider is gone, off or unreachable. */
-export async function remoteModelInfo(model: string): Promise<(ProviderModel & { promptProfile: PromptProfile }) | null> {
+export async function remoteModelInfo(model: string): Promise<(ProviderModel & { promptProfile: PromptProfile; sceneExample: boolean }) | null> {
   const ref = parseRef(model);
   if (ref.kind !== "remote" || !ref.valid || typeof window === "undefined") return null;
   try {
@@ -71,7 +71,7 @@ export async function remoteModelInfo(model: string): Promise<(ProviderModel & {
     const [answer, instances] = await Promise.all([api?.models(ref.instanceId), api?.list?.().catch(swallowed("ai", "the prompt is built without instance info", []))]);
     const found = answer?.success ? answer.models.find((m) => m.id === ref.modelId) : undefined;
     const instance = instances?.find((item) => item.id === ref.instanceId);
-    return found ? { ...found, promptProfile: promptProfileFor(model, instance, found) } : null;
+    return found ? { ...found, promptProfile: promptProfileFor(model, instance, found), sceneExample: needsSceneExample(found.id, instance) } : null;
   } catch (error) {
     logSwallow("ai", error, "prompt profile lookup failed, default profile used");
     return null;
@@ -97,8 +97,20 @@ export function promptProfileFor(
   if (!isRemote(model) || !instance) return "compact";
   if (instance.promptProfile && instance.promptProfile !== "auto") return instance.promptProfile;
   if (instance.kind !== "local") return "full";
-  const billions = Number(/(\d+(?:\.\d+)?)b(?![a-z])/i.exec(listed?.id ?? model)?.[1] ?? 0);
-  return (listed?.contextLength ?? 0) >= LARGE_CONTEXT || billions >= LARGE_PARAMETERS_B ? "full" : "compact";
+  return (listed?.contextLength ?? 0) >= LARGE_CONTEXT || billionsIn(listed?.id ?? model) >= LARGE_PARAMETERS_B ? "full" : "compact";
+}
+
+/** The size a model's name tells, as in `qwen3:32b`, or 0. */
+function billionsIn(name: string): number {
+  return Number(/(\d+(?:\.\d+)?)b(?![a-z])/i.exec(name)?.[1] ?? 0);
+}
+
+/** Whether a model is shown a whole 3D scene to draw from, however large its window is. Only a cloud's own models
+ * know A-Frame well enough without, and of those not the ones whose name says they are small. */
+export function needsSceneExample(modelId: string, instance: Pick<ProviderInstance, "kind" | "type"> | null | undefined): boolean {
+  if (!instance || instance.kind === "local" || instance.type === "custom") return true;
+  const billions = billionsIn(modelId);
+  return billions > 0 && billions < LARGE_PARAMETERS_B;
 }
 
 export interface ModelGroup {

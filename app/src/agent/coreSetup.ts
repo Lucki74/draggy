@@ -24,6 +24,7 @@ export interface CoreModelProfile {
   thinkingAllowed: boolean;
   nativeVision: boolean;
   promptProfile: "compact" | "full";
+  sceneExample: boolean;
   loopLimit: number | null;
   maxContext: number | null;
   fixedContext: number | "max" | null;
@@ -185,6 +186,7 @@ async function modelProfile(model: string, settings: AppSettings): Promise<CoreM
     thinkingAllowed: thinkingAllowed(slow, settings),
     nativeVision: hasCapability(info, "vision"),
     promptProfile: info?.promptProfile ?? "compact",
+    sceneExample: info?.sceneExample === true,
     loopLimit: Number.isFinite(loopLimit) ? loopLimit : null,
     maxContext: info?.contextLength ?? null,
     fixedContext: settings.fixedContextSize ?? null,
