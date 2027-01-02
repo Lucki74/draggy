@@ -21,7 +21,8 @@
       "binaries/ffprobe-x86_64-unknown-linux-gnu": "bin/ffprobe",
       "../sandbox/target/release/draggy-sandbox": "sandbox/draggy-sandbox",
       "binaries/npm/": "npm/",
-      "binaries/krun/": "sandbox/krun/"
+      "binaries/krun/": "sandbox/krun/",
+      "../licenses/": "licenses/"
     },
     "windows": null,
     "linux": {
