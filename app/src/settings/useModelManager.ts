@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteModel, describeLoadedModels, listIncompleteModels, listInstalledModels, pullModel, unloadModel } from "../llama";
+import { deleteModel, describeLoadedModels, listInstalledModels, pullModel, unloadModel } from "../llama";
 import type { InstalledModel, PullPhase } from "../llama";
+import { listUnfinishedDownloads, removeUnfinishedDownload, type UnfinishedDownload } from "../unfinishedDownloads";
 import { pullImageModel } from "../images/pullImageModel";
 import { createSpeedMeter } from "../downloadSpeed";
 import { logSwallow, swallowed } from "../logger";
@@ -32,8 +33,8 @@ export const isActivePull = (pull: PullState) => pull.phase !== "failed";
 
 export interface ModelManager {
   installed: InstalledModel[];
-  /** Split models with some of their files missing: they cannot run, only be removed. */
-  incomplete: InstalledModel[];
+  /** Downloads that stopped partway, without those running or waiting again. */
+  unfinished: UnfinishedDownload[];
   /** Names of models currently resident in VRAM. */
   loaded: string[];
   refresh: () => void;
@@ -46,6 +47,8 @@ export interface ModelManager {
   /** Stops a download or takes it out of the queue, and removes what it had written. Also clears a
    * failed one from the list. */
   cancelPull: (name: string) => void;
+  /** Deletes what an unfinished download has on disk, and clears it from the failed ones. */
+  removeUnfinished: (entry: UnfinishedDownload) => Promise<void>;
   /** Deletes a model; false when it could not be deleted. */
   remove: (name: string) => Promise<boolean>;
   /** Evicts a model from VRAM without deleting it. */
@@ -71,7 +74,7 @@ interface PullJob {
  * keeps going while the user moves between pages. The list is read again whenever `page` changes. */
 export function useModelManager(page?: string): ModelManager {
   const [installed, setInstalled] = useState<InstalledModel[]>([]);
-  const [incomplete, setIncomplete] = useState<InstalledModel[]>([]);
+  const [stopped, setStopped] = useState<UnfinishedDownload[]>([]);
   const [loaded, setLoaded] = useState<string[]>([]);
   const [version, setVersion] = useState(0);
   const [pulls, setPulls] = useState<PullState[]>([]);
@@ -93,8 +96,8 @@ export function useModelManager(page?: string): ModelManager {
         logSwallow("settings", error, "installed models list failed: shows empty");
         if (!cancelled) setInstalled([]);
       });
-    void listIncompleteModels().then((models) => {
-      if (!cancelled) setIncomplete(models);
+    void listUnfinishedDownloads().then((downloads) => {
+      if (!cancelled) setStopped(downloads);
     });
     return () => {
       cancelled = true;
@@ -187,6 +190,7 @@ export function useModelManager(page?: string): ModelManager {
                 // A failed download stays listed so it can be tried again from where it is shown.
                 patchPull(job.name, { phase: "failed", error: message });
               }
+              refresh();
               job.settle(false);
             },
           )
@@ -254,6 +258,20 @@ export function useModelManager(page?: string): ModelManager {
     [refresh],
   );
 
+  const removeUnfinished = useCallback(
+    async (entry: UnfinishedDownload) => {
+      setError("");
+      try {
+        await removeUnfinishedDownload(entry.filename);
+        setPulls((current) => current.filter((pull) => pull.name !== entry.reference || isActivePull(pull)));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+      refresh();
+    },
+    [refresh],
+  );
+
   const remove = useCallback(
     async (name: string) => {
       setError("");
@@ -282,5 +300,7 @@ export function useModelManager(page?: string): ModelManager {
     [refresh],
   );
 
-  return { installed, incomplete, loaded, refresh, pulls, startPull, cancelPull, remove, unload, error, vram, ram, unifiedMemory };
+  const unfinished = stopped.filter((entry) => !pulls.some((pull) => pull.name === entry.reference && isActivePull(pull)));
+
+  return { installed, unfinished, loaded, refresh, pulls, startPull, cancelPull, removeUnfinished, remove, unload, error, vram, ram, unifiedMemory };
 }

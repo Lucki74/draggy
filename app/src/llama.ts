@@ -6,6 +6,7 @@ import { logSwallow, newCorrelationId, swallowed } from "./logger";
 import { readTokenUsage, type TokenUsage } from "./stats/tokenUsage";
 import { uiFill } from "./i18n";
 import { ratioFor } from "./agent/contextFit";
+import { forgetDownload, rememberDownload } from "./unfinishedDownloads";
 
 /** How long the GGUF engine is asked to keep a model resident. The engine itself has no such
  * setting; kept only so callers built around the idea need no changes. */
@@ -612,16 +613,6 @@ export async function listInstalledModels(): Promise<InstalledModel[]> {
   }
 }
 
-/** Split models with some of their files missing. They cannot run, so no other list has them. */
-export async function listIncompleteModels(): Promise<InstalledModel[]> {
-  try {
-    return describeInstalled(await window.draggy?.gguf?.listIncompleteModels?.());
-  } catch (error) {
-    logSwallow("app", error, "listing incomplete models failed: none are shown");
-    return [];
-  }
-}
-
 /** The model the GGUF engine currently has loaded, if any. Only ever one at a time, so the list
  * is at most a single entry. */
 export async function describeLoadedModels(): Promise<LoadedModel[]> {
@@ -906,6 +897,7 @@ export async function pullModel(
     });
   });
 
+  rememberDownload(parts[0].filename, reference);
   try {
     for (const [index, part] of parts.entries()) {
       current = part;
@@ -931,12 +923,17 @@ export async function pullModel(
     }
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (combined) await window.draggy.gguf.installModel(parts.map((part) => part.filename));
+    forgetDownload(parts[0].filename);
   } catch (error) {
     // Clears what was downloaded, also by an earlier try; an installed copy stays.
     if (signal?.aborted) {
-      for (const part of parts) {
-        window.draggy?.gguf?.cancelDownload?.(part.filename)?.catch(swallowed("app", "the main process already logged this call"));
-      }
+      forgetDownload(parts[0].filename);
+      // Waited for, so a list read after the cancel no longer finds the files.
+      await Promise.all(
+        parts.map((part) =>
+          window.draggy?.gguf?.cancelDownload?.(part.filename)?.catch(swallowed("app", "the main process already logged this call")),
+        ),
+      );
     }
     throw error;
   } finally {

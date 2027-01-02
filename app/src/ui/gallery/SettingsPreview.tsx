@@ -43,7 +43,10 @@ const fakeManager: ModelManager = {
     { name: "gemma-3-27b-it-Q5_K_M.gguf", size: 19.3 * GB, parameterSize: "62L", family: "gemma3", capabilities: ["completion", "vision"] },
     { name: "nomic-embed-text-v1.5-F16.gguf", size: 0.27 * GB, parameterSize: "12L", family: "nomic-bert", capabilities: ["embedding"] },
   ],
-  incomplete: [],
+  unfinished: [
+    { filename: "Qwen3-235B-A22B-Q4_K_M-00001-of-00003.gguf", size: 91.4 * GB, reference: "hf.co/unsloth/Qwen3-235B-A22B-GGUF:Q4_K_M" },
+    { filename: "Llama-3.3-70B-Instruct-Q4_K_M-00001-of-00002.gguf", size: 39.9 * GB },
+  ],
   loaded: ["Qwen3-8B-Q4_K_M.gguf"],
   refresh: noop,
   pulls: [
@@ -61,6 +64,7 @@ const fakeManager: ModelManager = {
   ],
   startPull: async () => true,
   cancelPull: noop,
+  removeUnfinished: async () => {},
   remove: async () => true,
   unload: async () => {},
   error: "",

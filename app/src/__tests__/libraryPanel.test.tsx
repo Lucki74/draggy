@@ -11,12 +11,13 @@ const t = (key: string) => translations.en[key] || key;
 function managerPulling(pull: PullState | null): ModelManager {
   return {
     installed: [],
-    incomplete: [],
+    unfinished: [],
     loaded: [],
     refresh: vi.fn(),
     pulls: pull ? [pull] : [],
     startPull: vi.fn(async () => true),
     cancelPull: vi.fn(),
+    removeUnfinished: vi.fn(async () => undefined),
     remove: vi.fn(async () => true),
     unload: vi.fn(async () => undefined),
     error: "",

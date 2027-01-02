@@ -20,7 +20,10 @@ use draggy_models::mmproj::Projectors;
 use draggy_models::model_cache::{
     CacheError, Served, cached_path, model_file_headers, serve_model_file,
 };
-use draggy_models::model_storage::{CapabilityCache, delete_gguf_model, list_gguf_models};
+use draggy_models::model_storage::{
+    CapabilityCache, delete_gguf_model, delete_unfinished_model, list_gguf_models,
+    list_unfinished_models,
+};
 use draggy_testkit::{cases, files, posix_path};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1496,6 +1499,114 @@ fn a_split_model_without_all_its_parts_is_marked() {
     let models = list(dir.path());
     assert_eq!(models.len(), 2);
     assert!(models.iter().all(|model| model.parts_missing));
+}
+
+fn unfinished(dir: &Path) -> Vec<(String, u64)> {
+    list_unfinished_models(dir, |_| false)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|model| (model.filename, model.size))
+        .collect()
+}
+
+/// A folder with one of each: a stopped split download with its projector, one that replaces an installed model, a split
+/// model that lost a part, a draft left alone, and files that are none of these.
+fn folder_with_unfinished() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    for (name, size) in [
+        ("big-00001-of-00003.gguf.download", 10),
+        ("big-00001-of-00003.gguf.download.etag", 4),
+        ("big-00002-of-00003.gguf.download", 5),
+        ("big-mmproj.gguf.download", 2),
+        ("one.gguf", 100),
+        ("one.gguf.download", 7),
+        ("lost-00002-of-00002.gguf", 30),
+        ("whole-00001-of-00002.gguf", 1),
+        ("whole-00002-of-00002.gguf", 1),
+        ("other-draft.gguf.download", 3),
+        ("notes.txt.download", 9),
+    ] {
+        fs::write(dir.path().join(name), vec![0u8; size]).unwrap_or_default();
+    }
+    dir
+}
+
+#[test]
+fn unfinished_downloads_are_listed_once_with_all_they_take() {
+    let dir = folder_with_unfinished();
+    let expected = [
+        ("big-00001-of-00003.gguf", 17),
+        ("lost-00001-of-00002.gguf", 30),
+        ("one.gguf", 7),
+        ("other-draft.gguf", 3),
+    ]
+    .map(|(name, size)| (name.to_owned(), size));
+    assert_eq!(unfinished(dir.path()), expected);
+    assert!(unfinished(&dir.path().join("absent")).is_empty());
+}
+
+#[test]
+fn a_model_being_downloaded_is_not_unfinished_and_stays() {
+    let dir = folder_with_unfinished();
+    // The third part is being asked for and has nothing on disk yet.
+    let running = |file: &Path| file.ends_with("big-00003-of-00003.gguf");
+    let names: Vec<String> = list_unfinished_models(dir.path(), running)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|model| model.filename)
+        .collect();
+    assert!(!names.contains(&PARTS[0].to_owned()), "{names:?}");
+    assert_eq!(names.len(), 3);
+
+    let before = names_of(dir.path());
+    assert_eq!(
+        delete_unfinished_model(dir.path(), PARTS[0], running).ok(),
+        Some(false)
+    );
+    assert_eq!(names_of(dir.path()), before);
+}
+
+#[test]
+fn removing_an_unfinished_download_keeps_the_installed_copy() {
+    let dir = folder_with_unfinished();
+    for name in [PARTS[0], "one.gguf", "lost-00001-of-00002.gguf"] {
+        assert_eq!(
+            delete_unfinished_model(dir.path(), name, |_| false).ok(),
+            Some(true),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        names_of(dir.path()),
+        [
+            "notes.txt.download",
+            "one.gguf",
+            "other-draft.gguf.download",
+            "whole-00001-of-00002.gguf",
+            "whole-00002-of-00002.gguf",
+        ]
+    );
+    assert_eq!(
+        delete_unfinished_model(dir.path(), "whole-00001-of-00002.gguf", |_| false).ok(),
+        Some(false),
+        "an installed model is not deleted this way"
+    );
+}
+
+#[test]
+fn a_running_download_is_known_by_its_file() {
+    let setup = setup(vec![Scripted::hang()]);
+    let downloader = Downloader::new(setup.hub.clone(), setup.env.clone());
+    let dir = setup.dir.path();
+    let file = dir.join("model.gguf");
+    let (_, during) = block_on_both(downloader.download(request(dir, DATA), no_events), async {
+        yield_once().await;
+        let during = downloader.is_running(&file);
+        downloader.cancel(dir, "model.gguf", false);
+        during
+    });
+    assert!(during);
+    assert!(!downloader.is_running(&file));
 }
 
 #[test]
