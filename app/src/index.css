@@ -390,7 +390,18 @@ body.browser-bar {
 .markdown-body th,
 .markdown-body td {
     border-bottom: 1px solid var(--rule);
+    /* The text around may break a word anywhere, which would also make each column as narrow as one letter. */
+    overflow-wrap: break-word;
     @apply px-3 py-2.5 text-start;
+}
+.markdown-body :is(th, td) a {
+    overflow-wrap: inherit;
+}
+.markdown-body .long-word {
+    display: inline-block;
+    min-width: 16ch;
+    overflow-wrap: anywhere;
+    text-decoration: inherit;
 }
 .markdown-body th:first-child,
 .markdown-body td:first-child {
