@@ -2,14 +2,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { defaultSettings } from "../app/settings";
+import { AsksForCodeContext } from "../chat/asksForCode";
 import AssistantTurn from "../chat/AssistantTurn";
 import { copyAsMarkdown } from "../chat/copyMarkdown";
 import { sanitizeHtml } from "../chat/htmlPreview";
 import { MARKDOWN_COMPONENTS, REPLY_COMPONENTS } from "../chat/markdown";
 import { SettledMarkdown } from "../chat/SettledMarkdown";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
+import { Transcript } from "../chat/Transcript";
 import { translations } from "../translations";
-import type { Message, SearchStep } from "../types";
+import type { ChatSession, Message, SearchStep } from "../types";
 
 // A busy computer needs longer for a drawing than the second that a test waits.
 configure({ asyncUtilTimeout: 10_000 });
@@ -70,8 +72,16 @@ describe("an HTML block in a finished reply", () => {
     expect(page().querySelector("text")?.textContent).toBe("Q1");
   });
 
-  it("starts as code when it has no look of its own or nothing to see, with Preview beside it", () => {
-    for (const source of ["<label>Name</label>\n<input>", "<style>p{color:red}</style>", '<canvas style="width:9px"></canvas><script>draw()</script>']) {
+  it("is drawn in the look of the app when it has none of its own", () => {
+    for (const source of ["<table><tr><td>Monday</td></tr></table>\n<button>Done</button>", '<div class="calculator"><input class="display"><button class="key">7</button></div>']) {
+      show(fenced(source));
+      expect(page().querySelector("button"), source).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("starts as code when there is nothing to see, with Preview beside it", () => {
+    for (const source of ['<meta name="viewport" content="width=device-width">', "<style>p{color:red}</style>", '<canvas style="width:9px"></canvas><script>draw()</script>']) {
       show(fenced(source));
       expect(frames(), source).toHaveLength(0);
       expect(screen.getByRole("button", { name: en.preview })).toBeTruthy();
@@ -281,6 +291,19 @@ describe("a whole reply with HTML", () => {
   });
 });
 
+describe("plain HTML in a chat", () => {
+  it.each([
+    ["is drawn", "Show my week as a table", 1],
+    ["is code for someone who asked how to write it", "How do I make a table in HTML?", 0],
+  ])("%s", (_, question, drawn) => {
+    const ignore = async () => undefined;
+    const messages = [{ id: "u1", role: "user", content: question }, { id: "a1", role: "assistant", content: fenced("<table><tr><td>Monday</td></tr></table>") }];
+    const chat = { id: "c1", title: "Week", isGenerating: false, messages } as unknown as ChatSession;
+    render(<Transcript chat={chat} copiedIndex={null} settings={defaultSettings} onRegenerate={ignore} onSwitchVersion={ignore} onEditMessage={ignore} copyToClipboard={ignore} t={(key) => key} />);
+    expect(frames()).toHaveLength(drawn);
+  });
+});
+
 describe("the frame of an HTML block", () => {
   it("may run no script, whatever the page holds", () => {
     show(fenced(`${CARD}<script>x()</script>`));
@@ -456,6 +479,14 @@ describe("HTML in a reply without a fence", () => {
     }
   });
 
+  it("is drawn for its buttons and fields, which a text cannot show, but not when it only names them", () => {
+    show(`<h2>Training week</h2>\n<label>Goal pace <input type="range"></label>\n<button>Done</button>${after}`);
+    expect(page().querySelectorAll("input, button")).toHaveLength(2);
+    cleanup();
+    for (const source of ["A `<button>` sends the form.", "<button> is the tag for it."]) show(source + after);
+    expect(frames()).toHaveLength(0);
+  });
+
   it("stays in the text when it is a small tag or has no look", () => {
     const root = show('Press <kbd>Ctrl</kbd>, H<sub>2</sub>O and <span style="color: red">red</span>.\n\n<details><summary>More</summary>\n\nHidden **text**\n\n</details>');
     expect(frames()).toHaveLength(0);
@@ -486,6 +517,7 @@ describe("HTML in a reply without a fence", () => {
 
 describe("while the reply is written", () => {
   const stream = (source: string, streaming = true) => <StreamingMarkdown source={source} streaming={streaming} animateOnMount={false} components={REPLY_COMPONENTS} drawsPages />;
+  const asCode = (source: string) => <AsksForCodeContext.Provider value>{stream(source)}</AsksForCodeContext.Provider>;
   /** The carets that show. A drawing that says itself what is being made hides the one behind it. */
   const carets = () => [...document.querySelectorAll(".ember-caret")].filter((caret) => !caret.matches("pre:has([data-arriving]) + .ember-caret"));
 
@@ -520,7 +552,7 @@ describe("while the reply is written", () => {
     ["in a list", "1. One\n\n   ```html\n   <button>Save</button>\n   <p"],
     ["not decided yet", "```html\n<butt"],
   ])("a page %s has the caret, like any other code", (_, source) => {
-    render(stream(source));
+    render(asCode(source));
     expect(frames()).toEqual([]);
     expect(carets()).toHaveLength(1);
   });
