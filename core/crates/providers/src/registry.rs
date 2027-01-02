@@ -2,6 +2,7 @@
 //! never reaches the renderer, which sees whether one is set and its last four characters.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -224,6 +225,14 @@ pub struct Registry<K: KvStore, S: Keystore> {
     bundled: Catalog,
 }
 
+/// Held from reading a saved value until it is saved again. Each change has a registry of its own, so without it two
+/// at the same moment would both start from the same list and the later save would drop the other's change.
+static CHANGES: Mutex<()> = Mutex::new(());
+
+fn in_turn() -> MutexGuard<'static, ()> {
+    CHANGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// The records in the saved list. `None` when it is damaged.
 fn saved_records(text: Option<&str>) -> Option<Vec<Value>> {
     let Some(text) = text else {
@@ -292,6 +301,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
 
     /// Adds an instance, switched off, with the catalog's curated models ticked.
     pub fn add(&mut self, args: AddArgs) -> Result<ProviderView, RegistryError> {
+        let _turn = in_turn();
         let entry = self
             .catalog
             .find(&args.provider_type)
@@ -358,6 +368,26 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
 
     /// Changes an instance. A switch on needs a key, and a keyless provider needs a keystore to hold one.
     pub fn update(&mut self, id: &str, patch: Patch) -> Result<ProviderView, RegistryError> {
+        let _turn = in_turn();
+        self.change(id, patch)
+    }
+
+    /// Changes an instance by what `plan` makes of it as it is saved now. Nothing is changed when that is `None`.
+    pub fn update_with(
+        &mut self,
+        id: &str,
+        plan: impl FnOnce(&Instance) -> Option<Patch>,
+    ) -> Result<(), RegistryError> {
+        let _turn = in_turn();
+        let instances = self.load()?;
+        let instance = instances.iter().find(|instance| instance.id == id);
+        match instance.and_then(plan) {
+            Some(patch) => self.change(id, patch).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    fn change(&mut self, id: &str, patch: Patch) -> Result<ProviderView, RegistryError> {
         let mut instances = self.load()?;
         let index = instances
             .iter()
@@ -463,6 +493,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
     /// Removes an instance and its keys. The keys go first, so an instance whose key is still stored stays listed and
     /// can be removed again, unless `leave` agrees to go without removing the key of that owner.
     pub fn remove(&mut self, id: &str, leave: impl Fn(&str) -> bool) -> Result<(), RegistryError> {
+        let _turn = in_turn();
         let may_have_key = self.may_have_key(id);
         let (gone, kept): (Vec<Instance>, Vec<Instance>) = self
             .load()?
@@ -492,6 +523,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
 
     /// Stores a key, or clears it. A cleared key switches its provider off. The result never carries the key.
     pub fn set_key(&mut self, id: &str, key: &str) -> Result<ProviderView, RegistryError> {
+        let _turn = in_turn();
         let instances = self.load()?;
         let instance = instances
             .iter()
@@ -508,7 +540,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             return Err(err("The key could not be stored.".to_owned()));
         }
         if key.is_empty() {
-            self.update(
+            self.change(
                 id,
                 Patch {
                     enabled: Some(false),
@@ -530,6 +562,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         label: &str,
         key: &str,
     ) -> Result<ProviderView, RegistryError> {
+        let _turn = in_turn();
         let mut instances = self.load()?;
         let index = instances
             .iter()
@@ -590,6 +623,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
     /// Deletes one stored key. When it was the one in use the next one takes over, and the last one gone switches
     /// the provider off.
     pub fn remove_key(&mut self, id: &str, slot: &str) -> Result<ProviderView, RegistryError> {
+        let _turn = in_turn();
         let mut instances = self.load()?;
         let index = instances
             .iter()
@@ -643,6 +677,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
     }
 
     pub fn learn(&mut self, learned: Vec<Learned>, now: u64) {
+        let _turn = in_turn();
         let Ok(mut book) = self.known_facts() else {
             return;
         };
@@ -656,6 +691,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
     pub fn level_picked(&mut self, base_url: &str, model: &str, level: &str) {
         // Auto wishes for nothing but to see the thoughts.
         let wish = if level == "auto" { "see" } else { level };
+        let _turn = in_turn();
         let Ok(mut book) = self.known_facts() else {
             return;
         };
@@ -874,6 +910,7 @@ impl<K: KvStore, S: Keystore> ConnectionSource for Registry<K, S> {
     }
 
     fn note_listing(&mut self, base_url: &str, prints: BTreeMap<String, String>) {
+        let _turn = in_turn();
         // What could not be read now is compared at the next listing.
         let (Ok(seen), Ok(mut book)) = (self.storage.get(LISTINGS_KEY), self.known_facts()) else {
             return;
