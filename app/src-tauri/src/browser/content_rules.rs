@@ -6,7 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use adblock::Engine;
 use adblock::content_blocking::{CbTrigger, CbType};
@@ -207,13 +210,29 @@ pub fn start(app: &AppHandle, dir: PathBuf, diag_failed: impl Fn(String) + Clone
     });
 }
 
-/// Names a compiled list after its rules, so an unchanged one is not compiled again.
+/// How the names of Draggy's compiled lists begin in WebKit's store.
 #[cfg(not(windows))]
-fn identifier(json: &str) -> String {
+const NAME_START: &str = "draggy-";
+
+/// Names a compiled list after its rules and the system that compiled it, so an unchanged one is only compiled again
+/// after an update of the system.
+#[cfg(not(windows))]
+fn identifier(system: &str, json: &str) -> String {
     use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(json.as_bytes());
+    let hash = Sha256::new()
+        .chain_update(system)
+        .chain_update([0])
+        .chain_update(json)
+        .finalize();
     let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("draggy-{hex}")
+    format!("{NAME_START}{hex}")
+}
+
+/// The names in WebKit's store that Draggy gave to lists it no longer uses.
+#[cfg(not(windows))]
+fn left_over(stored: impl IntoIterator<Item = String>, used: &[String]) -> Vec<String> {
+    let ours = |name: &String| name.starts_with(NAME_START) && !used.contains(name);
+    stored.into_iter().filter(ours).collect()
 }
 
 #[cfg(windows)]
@@ -233,68 +252,75 @@ fn compile_all(
     failed: impl Fn(String) + Clone + Send + 'static,
 ) {
     super::adblock::use_engine(rules.sites);
-    let lists = rules.lists;
+    let system = webkit::system();
+    let named: Vec<(String, String)> = rules
+        .lists
+        .into_iter()
+        .map(|json| (identifier(&system, &json), json))
+        .collect();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         for_pages(&handle, site_hides::ask_again);
         let store = dir.join("content-filters");
-        let names: Rc<Vec<String>> = Rc::new(lists.iter().map(|json| identifier(json)).collect());
-        COMPILED.with_borrow_mut(|compiled| compiled.newest = names.clone());
-        for (json, name) in lists.iter().zip(names.iter()) {
+        let names: Rc<Vec<String>> = Rc::new(named.iter().map(|(name, _)| name.clone()).collect());
+        let round = NEWEST.get() + 1;
+        NEWEST.set(round);
+        let coming = Rc::new(RefCell::new(Coming::new(names.len())));
+        for (at, (name, json)) in named.into_iter().enumerate() {
             let (app, failed, store) = (handle.clone(), failed.clone(), store.clone());
-            let (name, names) = (name.clone(), names.clone());
-            webkit::compile(&store.clone(), &name.clone(), json, move |result| {
-                match result {
-                    Ok(filter) => {
-                        let old = COMPILED.with_borrow_mut(|compiled| {
-                            // Newer lists may have come while WebKit was at work on these.
-                            Rc::ptr_eq(&compiled.newest, &names).then(|| compiled.add(name, filter))
-                        });
-                        let Some(old) = old else { return };
-                        for_pages(&app, attach);
-                        for name in old {
-                            webkit::remove(&store, &name);
-                        }
-                    }
-                    Err(reason) => failed(reason),
+            let (names, coming) = (names.clone(), coming.clone());
+            webkit::compile(&store.clone(), &name, json, move |result| {
+                let list = result.map_err(failed).ok();
+                let Some(lists) = coming.borrow_mut().answered(at, list) else {
+                    return;
+                };
+                // Newer lists may have come while WebKit was at work on these.
+                if NEWEST.get() != round {
+                    return;
                 }
+                COMPILED.set(lists);
+                for_pages(&app, attach);
+                webkit::clean(&store, move |stored| left_over(stored, &names));
             });
         }
     });
 }
 
-/// The compiled lists the webviews use, by name.
+/// A set of lists that WebKit is at work on. The pages get them in one step, never a part of a set.
 #[cfg(not(windows))]
-struct InUse<T> {
-    lists: Vec<(String, T)>,
-    newest: Rc<Vec<String>>,
+struct Coming<T> {
+    lists: Vec<Option<T>>,
+    missing: usize,
 }
 
 #[cfg(not(windows))]
-impl<T> InUse<T> {
-    /// Adds a list of the newest set. The older ones stay until that set is complete, and their names are returned.
-    fn add(&mut self, name: String, list: T) -> Vec<String> {
-        self.lists.retain(|(known, _)| *known != name);
-        self.lists.push((name, list));
-        let there = |name: &String| self.lists.iter().any(|(known, _)| known == name);
-        if !self.newest.iter().all(there) {
-            return Vec::new();
+impl<T> Coming<T> {
+    fn new(count: usize) -> Self {
+        Self {
+            lists: (0..count).map(|_| None).collect(),
+            missing: count,
         }
-        let newest = self.newest.clone();
-        self.lists
-            .extract_if(.., |(name, _)| !newest.contains(name))
-            .map(|(name, _)| name)
-            .collect()
+    }
+
+    /// Notes what became of list `at`, which is None if WebKit refused it. The last answer gives the lists there are,
+    /// unless there is none at all.
+    fn answered(&mut self, at: usize, list: Option<T>) -> Option<Vec<T>> {
+        self.lists[at] = list;
+        self.missing -= 1;
+        if self.missing > 0 {
+            return None;
+        }
+        let lists: Vec<T> = self.lists.drain(..).flatten().collect();
+        (!lists.is_empty()).then_some(lists)
     }
 }
 
 #[cfg(not(windows))]
 thread_local! {
-    /// Main thread only, as WebKit's objects are.
-    static COMPILED: RefCell<InUse<webkit::Compiled>> = RefCell::new(InUse {
-        lists: Vec::new(),
-        newest: Rc::default(),
-    });
+    /// The lists the webviews use. Main thread only, as WebKit's objects are.
+    static COMPILED: RefCell<Vec<webkit::Compiled>> = const { RefCell::new(Vec::new()) };
+    /// Counts the sets that were handed to WebKit.
+    static NEWEST: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Readies one new page webview.
@@ -337,17 +363,23 @@ mod webkit {
     use block2::RcBlock;
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2_foundation::{NSError, NSString};
+    use objc2_foundation::{NSArray, NSError, NSProcessInfo, NSString};
     use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore, WKUserContentController};
     use tauri::webview::PlatformWebview;
 
     pub type Compiled = Retained<WKContentRuleList>;
 
+    /// macOS with its build, and WebKit, which Safari can update alone.
+    pub fn system() -> String {
+        let macos = NSProcessInfo::processInfo().operatingSystemVersionString();
+        format!("{macos} {}", tauri::webview_version().unwrap_or_default())
+    }
+
     /// Looks the list up in WebKit's store and compiles it when it is not there. Main thread only.
     pub fn compile(
         _store: &Path,
         identifier: &str,
-        json: &str,
+        json: String,
         done: impl FnOnce(Result<Compiled, String>) + 'static,
     ) {
         let Some(mtm) = MainThreadMarker::new() else {
@@ -358,12 +390,11 @@ mod webkit {
             return done(Err("no content rule store".to_owned()));
         };
         let name = NSString::from_str(identifier);
-        let json = NSString::from_str(json);
-        let done = RefCell::new(Some(done));
+        let job = RefCell::new(Some((json, done)));
         let again = store.clone();
         let key = name.clone();
         let found = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
-            let Some(done) = done.borrow_mut().take() else {
+            let Some((json, done)) = job.borrow_mut().take() else {
                 return;
             };
             // SAFETY: WebKit hands over a live list or null.
@@ -389,7 +420,7 @@ mod webkit {
             unsafe {
                 again.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
                     Some(&key),
-                    Some(&json),
+                    Some(&NSString::from_str(&json)),
                     Some(&compiled),
                 );
             }
@@ -400,8 +431,8 @@ mod webkit {
         }
     }
 
-    /// Deletes a compiled list from WebKit's store. Main thread only.
-    pub fn remove(_store: &Path, identifier: &str) {
+    /// Deletes those compiled lists from WebKit's store that `unused` picks from all their names. Main thread only.
+    pub fn clean(_store: &Path, unused: impl Fn(Vec<String>) -> Vec<String> + 'static) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
@@ -409,13 +440,26 @@ mod webkit {
         let Some(store) = (unsafe { WKContentRuleListStore::defaultStore(mtm) }) else {
             return;
         };
-        let name = NSString::from_str(identifier);
-        // WebKit calls the block without asking whether there is one.
-        let done = RcBlock::new(|_: *mut NSError| {});
-        // SAFETY: owned arguments; WebKit copies the block.
-        unsafe {
-            store.removeContentRuleListForIdentifier_completionHandler(Some(&name), Some(&done));
-        }
+        let again = store.clone();
+        let stored = RcBlock::new(move |names: *mut NSArray<NSString>| {
+            // SAFETY: WebKit hands over a live array or null.
+            let Some(names) = (unsafe { names.as_ref() }) else {
+                return;
+            };
+            for name in unused(names.iter().map(|name| name.to_string()).collect()) {
+                // WebKit calls the block without asking whether there is one.
+                let done = RcBlock::new(|_: *mut NSError| {});
+                // SAFETY: owned arguments; WebKit copies the block.
+                unsafe {
+                    again.removeContentRuleListForIdentifier_completionHandler(
+                        Some(&NSString::from_str(&name)),
+                        Some(&done),
+                    );
+                }
+            }
+        });
+        // SAFETY: an owned argument; WebKit copies the block.
+        unsafe { store.getAvailableContentRuleListIdentifiers(Some(&stored)) };
     }
 
     pub fn attach(platform: &PlatformWebview, on: bool) {
@@ -425,7 +469,7 @@ mod webkit {
         unsafe { controller.removeAllContentRuleLists() };
         if on {
             super::COMPILED.with_borrow(|compiled| {
-                for (_, list) in &compiled.lists {
+                for list in compiled {
                     // SAFETY: a compiled list.
                     unsafe { controller.addContentRuleList(list) };
                 }
@@ -447,6 +491,10 @@ mod webkit {
 
     type Done = Box<dyn FnOnce(Result<Compiled, String>)>;
 
+    pub fn system() -> String {
+        tauri::webview_version().unwrap_or_default()
+    }
+
     /// One reference to a compiled filter.
     pub struct Compiled(*mut ffi::WebKitUserContentFilter);
 
@@ -467,7 +515,7 @@ mod webkit {
     pub fn compile(
         store: &Path,
         identifier: &str,
-        json: &str,
+        json: String,
         done: impl FnOnce(Result<Compiled, String>) + 'static,
     ) {
         let (Ok(path), Ok(identifier)) = (
@@ -478,7 +526,7 @@ mod webkit {
         };
         let job = Box::into_raw(Box::new(Job {
             identifier,
-            json: json.to_owned(),
+            json,
             done: Box::new(done),
         }));
         // SAFETY: the pending operation holds its own reference to the store, and `job` lives
@@ -497,25 +545,68 @@ mod webkit {
         }
     }
 
-    /// Deletes a compiled filter from the store.
-    pub fn remove(store: &Path, identifier: &str) {
-        let (Ok(path), Ok(identifier)) = (
-            CString::new(store.as_os_str().as_bytes()),
-            CString::new(identifier),
-        ) else {
+    type Unused = Box<dyn Fn(Vec<String>) -> Vec<String>>;
+
+    /// Deletes those compiled filters from the store that `unused` picks from all their names.
+    pub fn clean(store: &Path, unused: impl Fn(Vec<String>) -> Vec<String> + 'static) {
+        let Ok(path) = CString::new(store.as_os_str().as_bytes()) else {
             return;
         };
-        // SAFETY: the pending operation holds its own reference to the store and copies the name.
+        let unused: Box<Unused> = Box::new(Box::new(unused));
+        // SAFETY: the pending operation holds its own reference to the store, and the callback takes `unused` back.
         unsafe {
             let store = ffi::webkit_user_content_filter_store_new(path.as_ptr());
-            ffi::webkit_user_content_filter_store_remove(
+            ffi::webkit_user_content_filter_store_fetch_identifiers(
                 store,
-                identifier.as_ptr(),
                 ptr::null_mut(),
-                None,
-                ptr::null_mut(),
+                Some(listed),
+                Box::into_raw(unused).cast(),
             );
             glib::gobject_ffi::g_object_unref(store.cast());
+        }
+    }
+
+    unsafe extern "C" fn listed(
+        source: *mut glib::gobject_ffi::GObject,
+        result: *mut gio::ffi::GAsyncResult,
+        data: glib::ffi::gpointer,
+    ) {
+        // SAFETY: `source` is the store and `data` the box handed to the call, taken back exactly once here. The names
+        // are an array of strings that ends with a null and is this function's to free.
+        unsafe {
+            let store = source.cast();
+            let unused = Box::from_raw(data.cast::<Unused>());
+            let names = glib::StrV::from_glib_full(
+                ffi::webkit_user_content_filter_store_fetch_identifiers_finish(store, result),
+            );
+            for name in unused(names.iter().map(|name| name.to_string()).collect()) {
+                let Ok(name) = CString::new(name) else {
+                    continue;
+                };
+                // Without a callback WebKit removes nothing.
+                ffi::webkit_user_content_filter_store_remove(
+                    store,
+                    name.as_ptr(),
+                    ptr::null_mut(),
+                    Some(removed),
+                    ptr::null_mut(),
+                );
+            }
+        }
+    }
+
+    unsafe extern "C" fn removed(
+        source: *mut glib::gobject_ffi::GObject,
+        result: *mut gio::ffi::GAsyncResult,
+        _: glib::ffi::gpointer,
+    ) {
+        // SAFETY: `source` is the store. A list that could not be removed is tried again after the next set.
+        unsafe {
+            ffi::webkit_user_content_filter_store_remove_finish(
+                source.cast(),
+                result,
+                ptr::null_mut(),
+            );
         }
     }
 
@@ -589,7 +680,7 @@ mod webkit {
             ffi::webkit_user_content_manager_remove_all_filters(manager);
             if on {
                 super::COMPILED.with_borrow(|compiled| {
-                    for (_, filter) in &compiled.lists {
+                    for filter in compiled {
                         ffi::webkit_user_content_manager_add_filter(manager, filter.0);
                     }
                 });
@@ -686,25 +777,38 @@ mod tests {
 
     #[cfg(not(windows))]
     #[test]
-    fn old_lists_go_once_every_new_one_is_there() {
-        let names = |names: &[&str]| Rc::new(names.iter().map(|n| n.to_string()).collect());
-        let mut used = InUse {
-            lists: Vec::new(),
-            newest: names(&["blocks", "hides"]),
-        };
-        assert!(used.add("blocks".to_owned(), 1).is_empty());
-        assert!(used.add("hides".to_owned(), 1).is_empty());
+    fn a_set_of_lists_comes_in_one_step_and_without_the_refused_ones() {
+        let mut coming = Coming::new(3);
+        assert_eq!(coming.answered(2, Some("hides")), None);
+        assert_eq!(coming.answered(1, None), None);
+        assert_eq!(
+            coming.answered(0, Some("blocks")),
+            Some(vec!["blocks", "hides"])
+        );
 
-        used.newest = names(&["new blocks", "hides"]);
-        assert_eq!(used.add("new blocks".to_owned(), 2), ["blocks"]);
-        assert!(used.add("hides".to_owned(), 2).is_empty());
-        let left = [("new blocks".to_owned(), 2), ("hides".to_owned(), 2)];
-        assert_eq!(used.lists, left);
+        let mut refused = Coming::<()>::new(1);
+        assert_eq!(refused.answered(0, None), None, "the lists in use stay");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_name_stands_for_the_rules_and_the_system() {
+        let name = identifier("27.3", "[1]");
+        assert!(name.starts_with(NAME_START));
+        assert_eq!(name, identifier("27.3", "[1]"));
+        assert_ne!(name, identifier("27.3", "[2]"));
+        assert_ne!(name, identifier("27.3.1", "[1]"));
+
+        let stored = ["draggy-old", "draggy-new", "other"].map(str::to_owned);
+        assert_eq!(
+            left_over(stored, &["draggy-new".to_owned()]),
+            ["draggy-old"]
+        );
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn webkit_accepts_the_converted_rules() {
+    fn webkit_accepts_the_converted_rules_and_forgets_them_again() {
         use std::cell::RefCell;
         use std::rc::Rc;
         use webkit2gtk::glib::MainContext;
@@ -715,16 +819,18 @@ mod tests {
             "##.banner\nsite.test##div[id^=\"promo\"]\n"
         )
         .to_owned()]);
-        assert!(lists.len() >= 2);
+        let count = lists.len();
+        assert!(count >= 2);
 
         let store = tempfile::tempdir().expect("a temporary directory");
         let context = MainContext::new();
         context
             .with_thread_default(|| {
-                for json in &lists {
+                for json in lists {
                     let outcome = Rc::new(RefCell::new(None));
                     let seen = outcome.clone();
-                    webkit::compile(store.path(), &identifier(json), json, move |result| {
+                    let name = identifier(&webkit::system(), &json);
+                    webkit::compile(store.path(), &name, json, move |result| {
                         *seen.borrow_mut() = Some(result.map(|_| ()));
                     });
                     while outcome.borrow().is_none() {
@@ -732,6 +838,17 @@ mod tests {
                     }
                     assert_eq!(outcome.borrow_mut().take(), Some(Ok(())));
                 }
+
+                let names = Rc::new(RefCell::new(Vec::new()));
+                let seen = names.clone();
+                webkit::clean(store.path(), move |stored| {
+                    *seen.borrow_mut() = stored.clone();
+                    left_over(stored, &[])
+                });
+                while fs::read_dir(store.path()).is_ok_and(|left| left.count() > 0) {
+                    context.iteration(true);
+                }
+                assert_eq!(names.borrow().len(), count);
             })
             .expect("a main context for this thread");
     }
