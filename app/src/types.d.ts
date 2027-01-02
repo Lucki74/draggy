@@ -2806,8 +2806,10 @@ declare global {
       };
 
       video: {
-        /** The Add files dialog, with every file on offer; `data` is base64, absent for files over 25MB. */
-        pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
+        /** The Add files dialog, with every file on offer. */
+        pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number }[] }>>;
+        /** The bytes of a picked file of at most 25MB, as base64. */
+        readPicked: (path: string) => Promise<VideoReply<{ data: string }>>;
         import: (
           path: string,
           name?: string,

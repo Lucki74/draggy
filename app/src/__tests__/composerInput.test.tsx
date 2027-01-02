@@ -146,10 +146,14 @@ describe("the microphone", () => {
 });
 
 describe("adding files", () => {
-  const video = { pick: vi.fn(), import: vi.fn(), index: vi.fn(async () => ({ success: false })) };
+  const video = { pick: vi.fn(), readPicked: vi.fn(), import: vi.fn(), index: vi.fn(async () => ({ success: false })) };
   beforeEach(() => {
     (window as { draggy?: unknown }).draggy = { video };
   });
+  const picks = (files: { path: string; name: string; size: number; data?: string }[]) => {
+    video.pick.mockResolvedValue({ success: true, files });
+    video.readPicked.mockImplementation(async (path: string) => ({ success: true, data: files.find((file) => file.path === path)?.data }));
+  };
 
   it.each([
     ["fails", () => Promise.reject(new Error("no portal"))],
@@ -169,13 +173,10 @@ describe("adding files", () => {
   });
 
   it("keeps the other files when a video cannot be imported", async () => {
-    video.pick.mockResolvedValue({
-      success: true,
-      files: [
-        { path: "/a.mp4", name: "a.mp4", size: 5, data: null },
-        { path: "/b.csv", name: "b.csv", size: 3, data: btoa("1,2") },
-      ],
-    });
+    picks([
+      { path: "/a.mp4", name: "a.mp4", size: 5 },
+      { path: "/b.csv", name: "b.csv", size: 3, data: btoa("1,2") },
+    ]);
     video.import.mockRejectedValue(new Error("disk full"));
     const { session } = open();
     await act(() => session().pickFiles());
@@ -187,17 +188,14 @@ describe("adding files", () => {
     const zip = "PK\x03\x04\x00\x00";
     const big = (start: string) => btoa(start + "\xc3\xa9".repeat(600_000));
     const entry = (name: string, data: string) => ({ path: `/${name}`, name, size: atob(data).length, data });
-    video.pick.mockResolvedValue({
-      success: true,
-      files: [
-        entry("Dockerfile", btoa("FROM alpine")),
-        entry("LICENSE", btoa("MIT")),
-        entry("main.tf", btoa("terraform {}")),
-        entry("small.zip", btoa(zip)),
-        entry("big.zip", big(zip)),
-        entry("big.proto", big("x")),
-      ],
-    });
+    picks([
+      entry("Dockerfile", btoa("FROM alpine")),
+      entry("LICENSE", btoa("MIT")),
+      entry("main.tf", btoa("terraform {}")),
+      entry("small.zip", btoa(zip)),
+      entry("big.zip", big(zip)),
+      entry("big.proto", big("x")),
+    ]);
     const { session } = open((key) => translations.en[key]);
     await act(() => session().pickFiles());
     expect(video.pick).toHaveBeenLastCalledWith();
@@ -213,15 +211,12 @@ describe("adding files", () => {
     ]);
   });
 
-  it("names the limit of a picked file whose bytes the picker left out, and takes the next one", async () => {
-    video.pick.mockResolvedValue({
-      success: true,
-      files: [
-        { path: "/scan.pdf", name: "scan.pdf", size: 31_000_000, data: null },
-        { path: "/film.mp4", name: "film.mp4", size: 5_000_000_000, data: null },
-        { path: "/b.csv", name: "b.csv", size: 3, data: btoa("1,2") },
-      ],
-    });
+  it("names the limit of a picked file that is too large, without reading it, and takes the next one", async () => {
+    picks([
+      { path: "/scan.pdf", name: "scan.pdf", size: 31_000_000 },
+      { path: "/film.mp4", name: "film.mp4", size: 5_000_000_000 },
+      { path: "/b.csv", name: "b.csv", size: 3, data: btoa("1,2") },
+    ]);
     const { session } = open((key) => translations.en[key]);
     await act(() => session().pickFiles());
     expect(session().fileErrors).toEqual([

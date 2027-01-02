@@ -139,6 +139,17 @@ describe("attaching a recording", () => {
     expect(importSound).not.toHaveBeenCalled();
   });
 
+  it("takes a picked one that only looks like a video as well", async () => {
+    const { result } = session({
+      pick: async () => ({ success: true, files: [{ path: "/home/me/call.3gp", name: "call.3gp", size: 5 }] }),
+      import: async () => ({ success: false, code: "E_NO_VIDEO_STREAM", error: "" }),
+      importBytes: async () => ({ success: false, code: "E_NO_VIDEO_STREAM", error: "" }),
+      readPicked: async () => ({ success: true, data: btoa("sound") }),
+    });
+    await act(() => result.current.pickFiles());
+    await waitFor(() => expect(words(result.current.attachedFiles)).toEqual(["buy milk"]));
+  });
+
   it("keeps recordings out of a temporary chat, which leaves nothing on the disk", async () => {
     const { result, importSound } = session({}, { temporary: true });
     await act(() => result.current.processFiles([memo()]));

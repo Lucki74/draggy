@@ -78,6 +78,10 @@ import { logRendererError, swallowed } from "../logger";
 import { useUnfinished } from "../reload/unfinished";
 
 const MEASURE_DELAY_MS = 400;
+const SHOW_READING_AFTER_MS = 150;
+
+type VideoApi = NonNullable<Window["draggy"]>["video"];
+type PickedFile = Extract<Awaited<ReturnType<VideoApi["pick"]>>, { success: true }>["files"][number];
 
 export type MicState = "idle" | "starting" | "recording" | "loading" | "transcribing";
 
@@ -159,6 +163,7 @@ export function useChatSession({
     }, [setInput]);
 
     const [fileErrors, setFileErrors] = useState<string[]>([]);
+    const [reading, setReading] = useState<{ chatId: string; names: string[] }[]>([]);
     const [notice, setNotice] = useState<string | null>(null);
     const [micState, setMicState] = useState<MicState>("idle");
     useUnfinished("dictation", micState !== "idle");
@@ -565,19 +570,31 @@ export function useChatSession({
         if (accepted.length > 0) deliver(chatId, ({ files }) => ({ files: [...files, ...accepted] }));
         // Only now, so the words find their recording in the draft.
         if (!draftForgotten(chatId)) recordings.forEach((file, hash) => followWords(chatId, hash, file));
-        setFileErrors(withVisionNote(accepted, rejected));
+        // Another batch may have ended meanwhile, and its refusals are still to be read.
+        setFileErrors((shown) => [...new Set([...shown, ...withVisionNote(accepted, rejected)])]);
     };
 
-    const processFiles = async (files: File[]) => {
-        const { accepted, rejected, recordings } = await readFiles(files);
-        attach(chat.id, accepted, rejected, recordings);
+    /** Shows the names of files until `read` has brought them in. What is there in an instant shows no wait. */
+    const whileReading = async (names: string[], read: () => Promise<void>) => {
+        setFileErrors([]);
+        const batch = { chatId: chat.id, names };
+        const timer = setTimeout(() => setReading((all) => [...all, batch]), SHOW_READING_AFTER_MS);
+        try {
+            await read();
+        } finally {
+            clearTimeout(timer);
+            setReading((all) => all.filter((one) => one !== batch));
+        }
     };
 
-    const fileOf = (name: string, base64: string, type = "") =>
-        new File([Uint8Array.from(atob(base64), (char) => char.charCodeAt(0))], name, { type });
+    const processFiles = (files: File[]) =>
+        whileReading(files.map((file) => file.name), async () => {
+            const { accepted, rejected, recordings } = await readFiles(files);
+            attach(chat.id, accepted, rejected, recordings);
+        });
 
     /** The native picker hands over paths, so a video of any size is copied by the backend, never read here.
-     * Every other file comes with its bytes and takes the same path as a dropped one. */
+     * Every other file is read and takes the same path as a dropped one. */
     const pickFiles = async () => {
         const api = window.draggy?.video;
         if (!api) return;
@@ -589,12 +606,20 @@ export function useChatSession({
             if (!picked.cancelled) setFileErrors([t("filePickerFailed")]);
             return;
         }
+        await whileReading(picked.files.map((file) => file.name), () => takePicked(api, picked.files));
+    };
+
+    const takePicked = async (api: VideoApi, entries: PickedFile[]) => {
         const videos: Attachment[] = [];
         const rejected: string[] = [];
         const files: File[] = [];
-        for (const entry of picked.files) {
+        const take = async ({ path, name }: PickedFile, type = "") => {
+            const read = await api.readPicked(path).catch(swallowed("chat", "the main process already logged this call"));
+            if (read?.success) files.push(new File([Uint8Array.from(atob(read.data), (char) => char.charCodeAt(0))], name, { type }));
+            else rejected.push(`${name} - ${t("unsupportedFile")}`);
+        };
+        for (const entry of entries) {
             const facts = { name: entry.name, size: entry.size, type: "" };
-            // The picker reads no file over the largest limit, so its size is judged before its bytes are missed.
             const plan = planAttachment(facts, { visionSupported });
             if (plan.kind === "reject") {
                 rejected.push(refusalText(facts, plan.reason, { visionSupported }, t));
@@ -606,12 +631,10 @@ export function useChatSession({
                     return { success: false as const, error: "" };
                 });
                 if (imported.success) videos.push(videoAttachment("", imported));
-                else if ("code" in imported && imported.code === "E_NO_VIDEO_STREAM" && entry.data !== null) files.push(fileOf(entry.name, entry.data));
+                else if ("code" in imported && imported.code === "E_NO_VIDEO_STREAM") await take(entry);
                 else rejected.push(videoRefusal(facts, imported));
-            } else if (entry.data === null) {
-                rejected.push(`${entry.name} - ${t("unsupportedFile")}`);
             } else {
-                files.push(fileOf(entry.name, entry.data, looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : ""));
+                await take(entry, looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : "");
             }
         }
         const read = await readFiles(files);
@@ -785,6 +808,7 @@ export function useChatSession({
         runSlashCommand,
         addFile,
         removeFile,
+        readingFiles: reading.flatMap((batch) => (batch.chatId === chat.id ? batch.names : [])),
         processFiles,
         pickFiles,
     };

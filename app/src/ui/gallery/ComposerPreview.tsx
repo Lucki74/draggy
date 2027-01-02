@@ -43,6 +43,7 @@ export function ComposerPreview({
     clearAttachments = noop,
     attachedFiles = [{ name: "screenshot.png", type: "image/png" }] as unknown as ComposerProps["attachedFiles"],
     pickFiles,
+    readingFiles,
     noLimits,
     onNoLimits,
     effort = "medium",
@@ -70,6 +71,7 @@ export function ComposerPreview({
     noLimits?: boolean;
     onNoLimits?: (on: boolean) => void;
     pickFiles?: ComposerProps["pickFiles"];
+    readingFiles?: string[];
     /** The level the gauge starts at; Max shows the steady lit edge. */
     effort?: EffortLevel;
     /** A model without tools, which turns the Code tab to its warning. */
@@ -130,6 +132,7 @@ export function ComposerPreview({
         onDrop: noop,
         processFiles: async () => {},
         pickFiles,
+        readingFiles,
         setCompactLimit: () => false,
         workContext: surface === "code" ? workContext : undefined,
         noLimits,
