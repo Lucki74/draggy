@@ -16,6 +16,7 @@ import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
 import { UnfinishedDownloadRow } from "./UnfinishedDownloadRow";
 import { imageFailure } from "../ai/engineErrors";
+import UnusedImageFiles from "./UnusedImageFiles";
 import { useImageEngine } from "../images/useImageEngine";
 import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { isEmbeddingModel, isImageModel, selectableModels } from "../modelKinds";
@@ -197,6 +198,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
           })}
         </Group>
       )}
+
+      <UnusedImageFiles models={imageEngine.models} pulls={manager.pulls.length} t={t} />
 
       <Group title={t("downloadModel")}>
         <Block>

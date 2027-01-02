@@ -12,6 +12,7 @@ use draggy_engine::sd_runner;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
+use super::files::TrashBin;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::engines::image_models::families::{self, Family, ModelFile};
@@ -26,11 +27,14 @@ use draggy_models::download::{
     Cancel, DownloadError, DownloadRequest, Downloaded, Downloader, ReqwestClient, SystemEnv,
 };
 use draggy_models::huggingface::Download as Resolved;
+use draggy_tools::files::Recycler;
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "sd:download-repo" => download_repo);
     register!(registry, "sd:cancel-download" => cancel_download);
     register!(registry, "sd:delete-model" => delete_model);
+    register!(registry, "sd:unused-parts" => list_unused_parts);
+    register!(registry, "sd:remove-unused-parts" => remove_unused_parts);
     register!(registry, "sd:status" => sd_status);
     register!(registry, "sd:configure" => sd_configure);
     register!(registry, "sd:setup-engine" => sd_setup_engine);
@@ -50,7 +54,15 @@ struct Running {
 /// The downloads in flight by number, as the same reference can be asked for twice.
 type Downloads = HashMap<u64, Running>;
 
-static RUNNING: LazyLock<Mutex<Downloads>> = LazyLock::new(Mutex::default);
+/// Held while a model or unused parts are removed, so no download starts to count on one of them meanwhile.
+static RUNNING: LazyLock<tokio::sync::Mutex<Downloads>> = LazyLock::new(Default::default);
+
+fn in_flight(running: &Downloads) -> Vec<String> {
+    running
+        .values()
+        .flat_map(|download| download.staged.clone())
+        .collect()
+}
 
 /// Cancels the downloads of a reference or model id. False when there are none.
 fn cancel_running(running: &Downloads, id: &str) -> bool {
@@ -217,12 +229,12 @@ async fn download_repo(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
         staged: staged.clone(),
         cancel: cancel.clone(),
     };
-    locked(&RUNNING).insert(number, running);
+    RUNNING.lock().await.insert(number, running);
     let outcome = run_download(
         &app, &engines, &dir, &reference, &model_id, known, family, &resolved, &parts, &cancel,
     )
     .await;
-    let mut running = locked(&RUNNING);
+    let mut running = RUNNING.lock().await;
     running.remove(&number);
     if cancel.is_cancelled() {
         clear_partials(&engines, &staged, &running);
@@ -382,7 +394,7 @@ fn install_failure(error: InstallError) -> Value {
 async fn cancel_download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let engines = app.state::<AppState>().engines.clone();
-    let running = locked(&RUNNING);
+    let running = RUNNING.lock().await;
     if !cancel_running(&running, &id) {
         let names: Vec<String> = match image_models::catalogue_entry(&id) {
             Some(entry) => entry
@@ -409,15 +421,57 @@ async fn delete_model(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
     if engines.sd.loaded_model().as_deref() == Some(id.as_str()) {
         engines.sd.stop().await;
     }
-    let in_flight: Vec<String> = locked(&RUNNING)
-        .values()
-        .flat_map(|running| running.staged.clone())
-        .collect();
-    match image_models::delete_image_model(&dir, &id, &in_flight) {
+    let running = RUNNING.lock().await;
+    let deleted = tokio::task::spawn_blocking(move || {
+        image_models::delete_image_model(&dir, &id, &in_flight(&running))
+    })
+    .await
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
+    match deleted {
         Ok(true) => Ok(json!({ "success": true })),
         Ok(false) => Ok(json!({ "success": false, "error": "Unknown image model" })),
         Err(error) => Ok(io_failure(error)),
     }
+}
+
+/// The shared parts that no picture model needs, with the models they are for.
+async fn list_unused_parts(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let dir = image_dir(&app.state::<AppState>().engines);
+    let in_flight = in_flight(&*RUNNING.lock().await);
+    let parts =
+        tokio::task::spawn_blocking(move || image_models::unused_parts(&dir, &in_flight)).await;
+    let parts = parts
+        .map_err(|error| IpcError::Failed(error.to_string()))?
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    let files: Vec<Value> = parts
+        .iter()
+        .map(|part| {
+            json!({
+                "filename": part.filename,
+                "size": part.size,
+                "models": families::families_with(part.filename),
+            })
+        })
+        .collect();
+    Ok(json!(files))
+}
+
+/// Moves the listed parts to the trash, except one that a model needs by now. Answers with the names that stayed.
+async fn remove_unused_parts(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let offered: Vec<String> = args
+        .first()
+        .and_then(|names| serde_json::from_value(names.clone()).ok())
+        .unwrap_or_default();
+    let dir = image_dir(&app.state::<AppState>().engines);
+    let running = RUNNING.lock().await;
+    let failed = tokio::task::spawn_blocking(move || {
+        let recycle = |path: &Path| TrashBin.recycle(path);
+        image_models::remove_unused_parts(&dir, &in_flight(&running), &offered, recycle)
+    })
+    .await
+    .map_err(|error| IpcError::Failed(error.to_string()))?
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!(failed))
 }
 
 /// A failed result in the renderer's shape.
