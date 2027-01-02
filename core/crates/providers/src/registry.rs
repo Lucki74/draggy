@@ -85,7 +85,7 @@ pub struct Instance {
     pub pinned_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_models: Option<Vec<String>>,
-    /// Ids the background refresh has seen, so an unticked one is not pinned again.
+    /// Ids seen before, by the background refresh or by a user who unticked them all, so none is pinned again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_models: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,7 +184,7 @@ pub struct Patch {
     pub headers: Option<BTreeMap<String, Value>>,
     pub prompt_profile: Option<String>,
     pub pinned_models: Option<Vec<String>>,
-    /// Written by the background refresh only.
+    /// Written by the background refresh, and by the page when the last tick is taken away.
     pub seen_models: Option<Vec<String>>,
     pub model_overrides: Option<BTreeMap<String, Value>>,
     pub enabled: Option<bool>,
