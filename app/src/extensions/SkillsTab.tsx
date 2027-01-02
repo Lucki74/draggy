@@ -14,6 +14,7 @@ import type { InstalledSkill, LoadedSkill, OwnSkillText } from "../types";
 import { swallowed } from "../logger";
 import { SkillEditor } from "./SkillEditor";
 import { SkillDoctor } from "./SkillDoctor";
+import { MAX_LISTED_SKILLS, skillsFor } from "../skills/skills";
 
 interface SkillsTabProps {
   /** A project whose own skills folder is listed too. Left out, the library and the user's show. */
@@ -106,6 +107,10 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
 
   const wanted = filter.trim().toLowerCase();
   const isOn = (skill: InstalledSkill) => skill.enabled !== false;
+
+  const overCap = (["chat", "code"] as const).some(
+    (side) => skillsFor(skills, side).filter((skill) => skill.modelInvocable !== false).length > MAX_LISTED_SKILLS,
+  );
 
   const visible = skills.filter((skill) => {
     if (shown !== "all" && isOn(skill) !== (shown === "on")) return false;
@@ -201,6 +206,9 @@ export default function SkillsTab({ workspaceId, onImport, t }: SkillsTabProps) 
               .replace("{on}", String(skills.filter(isOn).length))
               .replace("{count}", String(skills.length))}
           </p>
+          {overCap && (
+            <p className="px-1 text-[0.75rem] text-text-secondary">{t("skillsOverCap").replace("{cap}", String(MAX_LISTED_SKILLS))}</p>
+          )}
 
           {sorted.length === 0 ? (
             <p className="px-1 text-[0.8125rem] text-text-secondary">{t("mcpNoMatches")}</p>
