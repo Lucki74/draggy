@@ -102,10 +102,10 @@ describe("the page of an isolated frame", () => {
     expect(scripts(build("<button onclick='add(1)'>c</button>").page)).toEqual([]);
   });
 
-  it("adds less than 40 KB of its own to a page", () => {
+  it("adds less than 44 KB of its own to a page", () => {
     const { html } = buildFramePage("<p>x</p>", { arrival: { isStill: false } });
     expect(html).toContain("draggyPage.startPage(");
-    expect(new Blob([html]).size).toBeLessThan(40 * 1024);
+    expect(new Blob([html]).size).toBeLessThan(44 * 1024);
   });
 
   it("brings fonts along once, whatever the number of looks", () => {

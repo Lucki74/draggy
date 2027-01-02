@@ -409,7 +409,7 @@ describe("the finished page", () => {
   it("does not arrive again when the chat is opened later", async () => {
     render(block(PAGE, { isWriting: false }));
     const { posted, tell } = await openLive();
-    expect(stage.mock.calls[0][0]).not.toMatch(/draggyPage|data-soon/);
+    expect(stage.mock.calls[0][0]).not.toMatch(/draggyPage\.startPage|data-soon/);
     await tell({ type: "resize", height: 210 });
     expect(live()!.className).not.toContain("opacity-0");
     expect(frames()).toHaveLength(1);

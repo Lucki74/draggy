@@ -9,8 +9,6 @@ import type { PageSetup } from "./pageScript";
 import { mendPage } from "./mending";
 import { hasScene } from "./sceneFrame";
 
-/** What a page as tall as its window gets. */
-const FIRST_HEIGHT = 320;
 /** A page that draws itself late is shown as it is by then. */
 const LONGEST_WAIT = 1500;
 /** A page that has said nothing by then never will. */
@@ -27,6 +25,8 @@ interface LiveFrameProps extends FrameProps {
   source: string;
   /** How the page takes the place of its draft, if there was one. Read once. */
   arrival?: PageSetup;
+  /** How tall the frame is until the page has told its height. */
+  firstWindow: number;
   /** The user wants no motion. */
   isStill: boolean;
   onTouched: () => void;
@@ -36,7 +36,7 @@ interface LiveFrameProps extends FrameProps {
 }
 
 /** A page of a reply with its scripts, in a frame of its own: no network, no storage, no way into the app. */
-export function LiveFrame({ source, arrival, isStill, height, isHidden, isClear, onHeight, holdScenes, onShown, onTouched, onTrouble, onFail, t }: LiveFrameProps) {
+export function LiveFrame({ source, arrival, isStill, height, firstWindow, isHidden, isClear, onHeight, holdScenes, onShown, onTouched, onTrouble, onFail, t }: LiveFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const theme = useThemeKey();
   const textSize = useTextSize();
@@ -158,7 +158,7 @@ export function LiveFrame({ source, arrival, isStill, height, isHidden, isClear,
       // Nobody may press what they cannot see yet.
       inert={!isSeen}
       className={`${FRAME} ${isSeen ? "" : "opacity-0"} ${setup ? "" : "transition-opacity duration-200 motion-reduce:transition-none"}`}
-      style={{ height: height || FIRST_HEIGHT }}
+      style={{ height: isLaidOut ? height : firstWindow }}
     />
   );
 }
