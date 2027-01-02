@@ -10,11 +10,11 @@ mod session;
 
 pub use self::codex::Codex;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use draggy_providers::account::env::{account_env, private_home};
@@ -61,8 +61,52 @@ const UTILITY_MS: u64 = 60_000;
 /// How long the plan usage read may take.
 const USAGE_MS: u64 = 20_000;
 
-/// Logins in progress, by instance. A cancel fires the sender, which ends the login and kills its process.
-static LOGINS: OnceLock<Mutex<HashMap<String, oneshot::Sender<()>>>> = OnceLock::new();
+/// Logins in progress. An account can have several, when a sign-in is started again while the first still waits.
+static LOGINS: Mutex<Vec<Login>> = Mutex::new(Vec::new());
+
+/// A cancel fires the sender, which ends the login and kills its process.
+struct Login {
+    number: u64,
+    instance: String,
+    cancel: oneshot::Sender<()>,
+}
+
+/// Keeps one login within reach of a cancel for as long as it runs.
+struct Cancellable {
+    number: u64,
+}
+
+impl Cancellable {
+    fn new(instance: &str) -> (Self, oneshot::Receiver<()>) {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let (cancel, cancelled) = oneshot::channel();
+        logins().push(Login {
+            number,
+            instance: instance.to_owned(),
+            cancel,
+        });
+        (Self { number }, cancelled)
+    }
+}
+
+impl Drop for Cancellable {
+    fn drop(&mut self) {
+        logins().retain(|login| login.number != self.number);
+    }
+}
+
+fn logins() -> MutexGuard<'static, Vec<Login>> {
+    LOGINS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ends every login of the account, so none is left waiting behind the page that was cancelled.
+fn cancel_login(instance: &str) {
+    for login in logins().extract_if(.., |login| login.instance == instance) {
+        let _ = login.cancel.send(());
+    }
+}
+
 /// One install for the run, so a listing and a sign-in never empty each other's staging folder.
 static INSTALL: OnceLock<SingleFlight<Result<Option<String>, RuntimeUnavailable>>> =
     OnceLock::new();
@@ -460,24 +504,12 @@ async fn login(
     setup: &Setup,
     hosts: &[String],
 ) -> Result<(), SignInError> {
-    let (cancel, cancelled) = oneshot::channel();
-    logins()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id.to_owned(), cancel);
+    let (_login, cancelled) = Cancellable::new(id);
     diag(app).info("providers.claude", "sign-in started", None);
     let outcome = tokio::select! {
         result = run_login(app, id, binary, setup, hosts) => result,
-        fired = cancelled => match fired {
-            Ok(()) => Err(SignInError::Cancelled),
-            // A dropped sender means another sign-in took its place; this one keeps running.
-            Err(_) => std::future::pending().await,
-        },
+        _ = cancelled => Err(SignInError::Cancelled),
     };
-    logins()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(id);
     match &outcome {
         Err(SignInError::Cancelled) => {
             diag(app).info("providers.claude", "sign-in cancelled", None)
@@ -558,20 +590,6 @@ fn https_host(url: &str) -> Option<String> {
     }
     let host = authority.split(':').next()?.to_ascii_lowercase();
     (!host.is_empty()).then_some(host)
-}
-
-fn cancel_login(id: &str) {
-    let sender = logins()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(id);
-    if let Some(sender) = sender {
-        let _ = sender.send(());
-    }
-}
-
-fn logins() -> &'static Mutex<HashMap<String, oneshot::Sender<()>>> {
-    LOGINS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// What a Claude process runs with: its folder and its environment.
@@ -772,6 +790,21 @@ fn refused_as(kind: &str, message: &str, app: &AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancel_reaches_every_sign_in_of_the_account_that_still_waits() {
+        let (first, mut first_cancelled) = Cancellable::new("twice");
+        let (_second, mut second_cancelled) = Cancellable::new("twice");
+        let (_other, mut other_cancelled) = Cancellable::new("another account");
+        drop(first);
+        assert!(first_cancelled.try_recv().is_err());
+        let (_third, mut third_cancelled) = Cancellable::new("twice");
+
+        cancel_login("twice");
+        assert_eq!(second_cancelled.try_recv(), Ok(()));
+        assert_eq!(third_cancelled.try_recv(), Ok(()));
+        assert!(other_cancelled.try_recv().is_err());
+    }
 
     #[test]
     fn the_limits_answer_carries_the_windows_none_or_a_failure() {
