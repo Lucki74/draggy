@@ -12,6 +12,7 @@ import { dataUrlOf, trackImages } from "../images/imageTracker";
 import { replaceInProse, withPicturesNamed } from "./AnswerImage";
 import { withSourceLinks } from "./citationContext";
 import { rehypeLongWords } from "./longWords";
+import { RAIL, rehypePaperTables } from "./paperTables";
 import { exportFilename } from "./export";
 
 /** The whole conversation as a file: every message, thinking, each tool step with its inputs and
@@ -494,9 +495,17 @@ const MARKDOWN_ELEMENTS = {
 
 /** Renders Markdown to static HTML. Raw HTML in the text is shown as text and unsafe links are
  * emptied, so a reply cannot put a script or a remote file into the page. */
-function markdownHtml(text: string): string {
+function markdownHtml(text: string, isInBubble = false): string {
   return renderToStaticMarkup(
-    createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeLongWords], components: MARKDOWN_ELEMENTS }, closeFences(text)),
+    createElement(
+      ReactMarkdown,
+      {
+        remarkPlugins: [remarkGfm],
+        rehypePlugins: [rehypeLongWords, [rehypePaperTables, { isInBubble }]],
+        components: MARKDOWN_ELEMENTS,
+      },
+      closeFences(text),
+    ),
   );
 }
 
@@ -577,6 +586,7 @@ details.fold[open] > summary::before, details.step[open] > summary .tn::before {
 .prose .long-word { display: inline-block; min-width: 16ch; overflow-wrap: anywhere; text-decoration: inherit; }
 .prose code:has(> .long-word) { display: inline-block; }
 .prose th { font-weight: 600; color: var(--fg2); }
+@media screen { .prose wbr { display: none; } }
 .prose blockquote { padding-inline-start: 12px; border-inline-start: 3px solid var(--rule); color: var(--fg2); }
 .prose hr { border: 0; border-top: 1px solid var(--rule); }
 pre { margin: 0; padding: 10px 12px; background: var(--code); border-radius: 6px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; }
@@ -599,20 +609,21 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
 }
 @media print {
   body { background: #fff; } main { margin: 0; max-width: none; border-radius: 0; overflow: visible; }
+  /* The sheet has margins of its own. */
+  header, .timeline, footer { padding-inline: 0; }
   details > :not(summary) { display: block; }
   .ev { break-inside: avoid-page; } pre { max-height: none; }
   pre, .prose table { overflow: visible; }
   /* The PDF export's own styles color the headings and draw lines around the cells. */
   h1, h2, h3, h4 { font-family: inherit; color: inherit; }
-  .prose :is(th, td) { padding: 5px 6px; }
   /* Room below the last line could take one more, empty page. */
   footer { padding-bottom: 0; }
-  /* With more than seven columns, letters of the usual size would run off the page. */
-  .prose table:has(th:nth-child(8)) { font-size: 0.76em; }
-  .prose :is(th, td) { overflow-wrap: anywhere; }
-  .prose .long-word { min-width: 0; }
-  /* More columns than ten would run off the page. */
-  .prose table:not(:has(th:nth-child(11))) :is(th, td) { min-width: 4.5em; }
+  /* Every table as paperTables.ts laid it out. With fixed columns none can run off the page, whatever its size. */
+  .prose table { display: table; table-layout: fixed; width: min(100%, var(--width)); font-size: var(--letters); }
+  .prose :is(th, td) { padding: 5px var(--padding); }
+  .prose col { width: var(--share); }
+  .prose .long-word { display: inline; }
+  .ct > .prose > table.wide { position: relative; width: min(100% + ${RAIL}px, var(--width)); margin-left: -${RAIL}px; background: var(--base); }
 }
 `;
 
@@ -681,7 +692,7 @@ function htmlMessage(message: MessageView, turn: number): string {
   if (message.role === "assistant") {
     html = htmlReply(message.heading, message);
   } else {
-    const text = message.text ? `<div class="bubble prose">${markdownHtml(message.text)}</div>` : "";
+    const text = message.text ? `<div class="bubble prose">${markdownHtml(message.text, true)}</div>` : "";
     const kind = message.role === "user" ? "user" : "system";
     html = event(kind, message.role === "user" ? `#${turn}` : "", `<div class="who">${escapeHtml(message.heading)}</div>${htmlNotes(message)}${text}`);
   }

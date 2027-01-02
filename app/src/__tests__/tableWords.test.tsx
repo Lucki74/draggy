@@ -46,7 +46,7 @@ describe.each([
     const cells = [...draw().querySelectorAll("th, td")];
     expect(cells).toHaveLength(6 + 2 * WORDS.length);
     expect(new Set(cells.map(wrap))).toEqual(new Set(["break-word"]));
-    for (const word of WORDS) expect(cells.find((cell) => cell.textContent === word)!.children).toHaveLength(0);
+    for (const word of WORDS) expect(cells.find((cell) => cell.textContent === word)!.querySelector(".long-word")).toBeNull();
   });
 
   it("may break a path and an address, and nothing beside them", () => {
