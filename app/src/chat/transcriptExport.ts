@@ -612,7 +612,18 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   /* The sheet has margins of its own. */
   header, .timeline, footer { padding-inline: 0; }
   details > :not(summary) { display: block; }
-  .ev { break-inside: avoid-page; } pre { max-height: none; }
+  /* WebKit moves a grid to the next page whole, so the time and the dot are placed beside plain text here. */
+  .ev { display: block; padding-left: ${RAIL}px; } .ev::before { left: 70px; }
+  .ts { position: absolute; left: 0; width: 52px; visibility: visible; }
+  .nd { position: absolute; left: 65.5px; } .ev.tool .nd { left: 67.5px; }
+  .brief, .ev.tool:not(:has([open])), .photo, thead, tr { break-inside: avoid; }
+  p, li, pre { orphans: 2; widows: 2; } pre { max-height: none; break-inside: auto; }
+  thead, .who, .prose :is(h1, h2, h3, h4) { break-after: avoid; }
+  /* WebKit does not heed that, so a name or a heading also holds the place of the first lines below it. */
+  .prose :is(h1, h2, h3, h4) { --held: 75px; break-inside: avoid; padding-bottom: var(--held); margin-bottom: calc(0.4em - var(--held)); }
+  .prose :is(h1, h2, h3, h4):has(+ :is(h1, h2, h3, h4)) { --held: 125px; }
+  .prose :is(h1, h2, h3, h4):has(+ table) { --held: 150px; }
+  .ev:not(.brief) .who { break-inside: avoid; padding-bottom: 110px; margin-bottom: -106px; }
   pre, .prose table { overflow: visible; }
   /* The PDF export's own styles color the headings and draw lines around the cells. */
   h1, h2, h3, h4 { font-family: inherit; color: inherit; }
@@ -624,6 +635,15 @@ footer { padding: 14px 26px; border-top: 1px solid var(--rule); font-size: 12px;
   .prose col { width: var(--share); }
   .prose .long-word { display: inline; }
   .ct > .prose > table.wide { position: relative; width: min(100% + ${RAIL}px, var(--width)); margin-left: -${RAIL}px; background: var(--base); }
+  /* WebKit tears rows at the page edge, so there each is a grid in a line of its own. No other engine knows this property. */
+  @supports (hanging-punctuation: first) {
+    .prose table:not(.tall) { display: block; orphans: 2; widows: 2; }
+    .prose table:not(.tall) :is(thead, tbody) { display: contents; }
+    .prose table:not(.tall) colgroup { display: none; }
+    .prose table:not(.tall) tr { display: inline-grid; grid-template-columns: var(--columns); width: 100%; margin-bottom: -1px; vertical-align: top; }
+    .prose table:not(.tall) :is(th, td) { min-width: 0; }
+    .prose table:not(.tall) :is(th, td):not(:first-child) { border-left: 0; }
+  }
 }
 `;
 
@@ -672,6 +692,11 @@ function htmlMetrics(body: Body): string {
   return `<details class="fold"><summary>Metrics</summary><div class="inner"><dl class="fields">${rows}</dl></div></details>`;
 }
 
+/** Short enough to stay on one sheet of paper, with a picture or two. */
+function isBrief({ text, pictures }: Body): boolean {
+  return text.length <= 600 && text.split("\n").length <= 12 && pictures.length <= 2;
+}
+
 /** A reply's events: thinking and each tool call on the rail, then the answer itself. */
 function htmlReply(heading: string, body: Body): string {
   const parts: string[] = [];
@@ -683,7 +708,7 @@ function htmlReply(heading: string, body: Body): string {
   const facts = replyFacts(body);
   const who = `<div class="who">${escapeHtml(heading)}${facts.length > 0 ? `<span>${escapeHtml(facts.join(" · "))}</span>` : ""}</div>`;
   const text = body.text ? `<div class="prose">${markdownHtml(body.text)}</div>` : "";
-  parts.push(event("assistant", body.totalMs ? seconds(body.totalMs) : "", `${who}${htmlNotes(body)}${text}${htmlMetrics(body)}`));
+  parts.push(event(isBrief(body) ? "assistant brief" : "assistant", body.totalMs ? seconds(body.totalMs) : "", `${who}${htmlNotes(body)}${text}${htmlMetrics(body)}`));
   return parts.join("");
 }
 
@@ -693,7 +718,7 @@ function htmlMessage(message: MessageView, turn: number): string {
     html = htmlReply(message.heading, message);
   } else {
     const text = message.text ? `<div class="bubble prose">${markdownHtml(message.text, true)}</div>` : "";
-    const kind = message.role === "user" ? "user" : "system";
+    const kind = `${message.role === "user" ? "user" : "system"}${isBrief(message) ? " brief" : ""}`;
     html = event(kind, message.role === "user" ? `#${turn}` : "", `<div class="who">${escapeHtml(message.heading)}</div>${htmlNotes(message)}${text}`);
   }
   const extras: string[] = message.alternates.map(

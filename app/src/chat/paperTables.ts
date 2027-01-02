@@ -18,6 +18,8 @@ const SIZES = [
   { letters: 10.2, padding: 4 },
   { letters: 9.4, padding: 3 },
 ];
+/** In lines. Half a page, which is the most that a row may leave empty. */
+const TALL_ROW = 24;
 /** With this many, a table takes the whole width of the page before its lines get short. */
 const MANY_COLUMNS = 5;
 
@@ -150,7 +152,7 @@ export interface TableLayout {
 /** The largest letters at which every word stays whole in `room`, or across the rail, in `reach`. */
 export function layOut(columns: Column[], room: number, reach: number): TableLayout {
   const widthsAt = ({ letters, padding }: (typeof SIZES)[number], width: keyof Column) =>
-    columns.map((column) => column[width] * letters + 2 * padding + 1);
+    columns.map((column) => column[width] * letters + 2 * padding + 2);
   const needs = (size: (typeof SIZES)[number], width: keyof Column) => sumOf(widthsAt(size, width));
   const isWide = reach > room && needs(SIZES[0], columns.length < MANY_COLUMNS ? "least" : "whole") > room;
   const space = isWide ? reach : room;
@@ -179,12 +181,15 @@ function prepare(table: Element, room: number, reach: number): void {
   visit(table);
   const { letters, padding, isWide, widths, isFull } = layOut(columns, room, reach);
   const total = sumOf(widths);
-  table.properties.style = `--letters:${letters}px;--padding:${padding}px;--width:${isFull ? PAGE * 2 : Math.ceil(total)}px`;
-  if (isWide) table.properties.className = ["wide"];
-  const children = widths.map((width): Element => ({
+  const shares = widths.map((width) => ((width / total) * 100).toFixed(2));
+  table.properties.style = `--letters:${letters}px;--padding:${padding}px;--width:${isFull ? PAGE * 2 : Math.ceil(total)}px;--columns:${shares.map((share) => `${share}fr`).join(" ")}`;
+  const isTall = columns.some(({ whole }, position) => (whole * letters) / (widths[position] - 2 * padding) > TALL_ROW);
+  const kinds = [isWide && "wide", isTall && "tall"].filter((kind) => kind !== false);
+  if (kinds.length > 0) table.properties.className = kinds;
+  const children = shares.map((share): Element => ({
     type: "element",
     tagName: "col",
-    properties: { style: `--share:${((width / total) * 100).toFixed(2)}%` },
+    properties: { style: `--share:${share}%` },
     children: [],
   }));
   table.children.unshift({ type: "element", tagName: "colgroup", properties: {}, children });
