@@ -656,6 +656,17 @@ describe("copying the file or saving it elsewhere", () => {
     expect(saveCopy).toHaveBeenCalledTimes(1);
   });
 
+  it("says that the copy was saved, and shows it in its folder", async () => {
+    const reveal = vi.fn();
+    Object.assign(window.draggy!, { revealCreatedFile: reveal });
+    saveCopy.mockResolvedValue({ success: true, saved: true, file: "/home/me/Documents/mine.md" });
+    await open();
+    await choose("canvasSaveAs");
+    expect(screen.getByRole("status").textContent).toContain("Saved as mine.md.");
+    fireEvent.click(screen.getByRole("button", { name: t("showInFolder") }));
+    expect(reveal).toHaveBeenCalledWith("/home/me/Documents/mine.md");
+  });
+
   it("says why a copy could not be saved, and nothing when the user cancels", async () => {
     await open();
     saveCopy.mockResolvedValueOnce({ success: false, error: "disk $& full" });
@@ -665,6 +676,7 @@ describe("copying the file or saving it elsewhere", () => {
     saveCopy.mockResolvedValueOnce({ success: true, saved: false });
     await choose("canvasSaveAs");
     expect(screen.queryByText(/The copy was not saved/)).toBeNull();
+    expect(screen.queryByText(/Saved as/)).toBeNull();
   });
 
   it("says when the clipboard refused the text", async () => {
