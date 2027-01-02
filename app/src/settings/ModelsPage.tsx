@@ -14,7 +14,7 @@ import AuxModelRow from "./AuxModelRow";
 import SamplingPresets from "./SamplingPresets";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
-import { IncompleteModelRow } from "./IncompleteModelRow";
+import { UnfinishedDownloadRow } from "./UnfinishedDownloadRow";
 import { imageFailure } from "../ai/engineErrors";
 import { useImageEngine } from "../images/useImageEngine";
 import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
@@ -179,11 +179,24 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             t={t}
           />
         ))}
-
-        {manager.incomplete.map((entry) => (
-          <IncompleteModelRow key={entry.name} entry={entry} onRemove={() => void manager.remove(entry.name)} t={t} />
-        ))}
       </Group>
+
+      {manager.unfinished.length > 0 && (
+        <Group title={t("unfinishedDownloads")}>
+          {manager.unfinished.map((entry) => {
+            const { reference } = entry;
+            return (
+              <UnfinishedDownloadRow
+                key={entry.filename}
+                entry={entry}
+                onContinue={reference ? () => pull(reference, false) : undefined}
+                onRemove={() => void manager.removeUnfinished(entry)}
+                t={t}
+              />
+            );
+          })}
+        </Group>
+      )}
 
       <Group title={t("downloadModel")}>
         <Block>

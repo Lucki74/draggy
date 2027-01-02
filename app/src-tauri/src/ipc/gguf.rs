@@ -15,13 +15,16 @@ use draggy_engine::llama_process::{StartFailure, StartRequest, Started};
 use draggy_engine::load_stage::LoadStages;
 use draggy_models::download::{DownloadError, DownloadRequest, Phase, Progress};
 use draggy_models::draft_pairing::plan_draft;
-use draggy_models::model_storage::{ModelEntry, delete_gguf_model, list_gguf_models};
+use draggy_models::model_storage::{
+    ModelEntry, delete_gguf_model, delete_unfinished_model, list_gguf_models,
+    list_unfinished_models,
+};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
 use super::{IpcError, Registry, emit};
 use crate::AppState;
-use crate::engines::{host_platform, locked, now_ms};
+use crate::engines::{Engines, host_platform, locked, now_ms};
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "gguf:status" => status);
@@ -29,6 +32,8 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "gguf:start" => start);
     register!(registry, "gguf:stop" => stop);
     register!(registry, "gguf:models" => models);
+    register!(registry, "gguf:unfinished" => unfinished);
+    register!(registry, "gguf:remove-unfinished" => remove_unfinished);
     register!(registry, "gguf:delete" => delete);
     register!(registry, "gguf:download" => download);
     register!(registry, "gguf:install" => install);
@@ -463,13 +468,8 @@ async fn stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": true }))
 }
 
-/// The installed models. A split model with missing parts is only in the list asked for with `{ partsMissing: true }`.
-async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let parts_missing = args
-        .first()
-        .and_then(|options| options.get("partsMissing"))
-        .and_then(Value::as_bool)
-        == Some(true);
+/// The installed models. A split model with missing parts is an unfinished download instead.
+async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     state
         .diag
@@ -485,10 +485,37 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     .map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(Value::Array(
         list.iter()
-            .filter(|entry| entry.parts_missing == parts_missing)
+            .filter(|entry| !entry.parts_missing)
             .map(model_value)
             .collect(),
     ))
+}
+
+fn is_running(engines: &Engines, file: &Path) -> bool {
+    engines
+        .models_dl
+        .as_ref()
+        .is_some_and(|downloader| downloader.is_running(file))
+}
+
+/// Downloads that stopped partway, with what they take on the disk. One that is running is not among them.
+async fn unfinished(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let engines = Arc::clone(&app.state::<AppState>().engines);
+    let list = list_unfinished_models(&engines.models_dir(), |file| is_running(&engines, file))
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(list
+        .iter()
+        .map(|model| json!({ "filename": model.filename, "size": model.size }))
+        .collect())
+}
+
+async fn remove_unfinished(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let engines = Arc::clone(&app.state::<AppState>().engines);
+    let removed = delete_unfinished_model(&engines.models_dir(), &text_arg(&args, 0), |file| {
+        is_running(&engines, file)
+    })
+    .map_err(|error| IpcError::Failed(error.to_string()))?;
+    Ok(json!({ "success": removed }))
 }
 
 async fn delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
