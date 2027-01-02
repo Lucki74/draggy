@@ -38,6 +38,7 @@ impl Storage {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(BUSY)?;
+        crate::scrub::overwrite_deleted(&conn, true)?;
         if !table_exists(&conn, "research_runs")? {
             return Ok(0);
         }
@@ -256,6 +257,13 @@ mod tests {
             .query_row(documents, [], |row| row.get(0))
             .expect("count");
         assert_eq!(documents, 2, "the document index stays");
+        library
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .expect("folds the journal in");
+        let bytes = std::fs::read(dir.path().join("library.db")).expect("reads");
+        let holds = |text: &[u8]| bytes.windows(text.len()).any(|at| at == text);
+        assert!(holds(b"page-run-b"));
+        assert!(!holds(b"page-run-a"), "its text is overwritten");
         let again = storage.drop_deleted_library_research(dir.path());
         assert_eq!(again.expect("runs again"), 0);
     }

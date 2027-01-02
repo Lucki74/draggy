@@ -16,6 +16,8 @@ pub const MAX_INDEXED_CHUNKS: i64 = 60000;
 const SCHEMA: &str = "
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
+  -- Overwrites what a delete frees. Without it the text of removed files stays readable in the file.
+  PRAGMA secure_delete = ON;
 
   CREATE TABLE IF NOT EXISTS library_sources (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -562,6 +564,45 @@ mod tests {
         store.remove_source(source).expect("remove");
         assert_eq!(store.total_chunks().expect("count"), 0);
         assert!(store.list_sources(None).expect("list").is_empty());
+    }
+
+    #[test]
+    fn a_changed_or_removed_file_leaves_none_of_its_old_text_in_the_database() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("library.db");
+        let mut store = Store::open(&path).expect("open");
+        let source = store
+            .ensure_source("/docs", DEFAULT_WORKSPACE)
+            .expect("source");
+        let write = |store: &mut Store, name: &str, said: &str, old| {
+            let chunk = Chunk {
+                heading: String::new(),
+                text: format!("{said} ").repeat(500),
+            };
+            let written = store.write_file(source, name, 1, 1, &[chunk], &[vec![1.0]], "m", old);
+            written.expect("write").0
+        };
+        // How often a text stands in the file, once the journal is folded in.
+        let found = |store: &Store, said: &str| {
+            store
+                .conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+                .expect("folds in");
+            let bytes = std::fs::read(&path).expect("reads");
+            let said = said.as_bytes();
+            bytes.windows(said.len()).filter(|at| *at == said).count()
+        };
+        let changed = write(&mut store, "/docs/a.md", "Zebra Quilt Harbour", None);
+        let removed = write(&mut store, "/docs/b.md", "Amber Violin Glacier", None);
+        write(&mut store, "/docs/c.md", "Copper Meadow Lantern", None);
+        assert!(found(&store, "Zebra Quilt Harbour") > 0);
+
+        write(&mut store, "/docs/a.md", "New", Some(changed));
+        assert_eq!(found(&store, "Zebra Quilt Harbour"), 0);
+        store.drop_file(removed).expect("drop");
+        assert_eq!(found(&store, "Amber Violin Glacier"), 0);
+        store.remove_source(source).expect("remove");
+        assert_eq!(found(&store, "Copper Meadow Lantern"), 0);
     }
 
     #[test]

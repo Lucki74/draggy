@@ -36,6 +36,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:save-messages" => db_save_messages);
     register!(registry, "db:search-chats" => db_search_chats);
     register!(registry, "db:delete-chat" => db_delete_chat);
+    register!(registry, "db:delete-chats" => db_delete_chats);
     register!(registry, "db:clear-chats" => db_clear_chats);
     register!(registry, "chats:folder" => chats_folder);
     register!(registry, "checkpoint:list" => checkpoint_list);
@@ -405,16 +406,32 @@ pub(super) fn sweep_research(app: &AppHandle) {
 }
 
 async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let id = js_string(args.first());
-    let dir = app.state::<AppState>().storage.chat_dir(&id);
+    delete_chats(app, vec![js_string(args.first())]).await
+}
+
+/// Deletes the chats of one side in one step: all of them, or none.
+async fn db_delete_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    match args.into_iter().next().map(serde_json::from_value) {
+        Some(Ok(ids)) => delete_chats(app, ids).await,
+        _ => Ok(refused("The chats to delete are not a list of ids.")),
+    }
+}
+
+async fn delete_chats(app: AppHandle, ids: Vec<String>) -> Result<Value, IpcError> {
+    let dirs: Vec<_> = {
+        let state = app.state::<AppState>();
+        ids.iter()
+            .filter_map(|id| state.storage.chat_dir(id))
+            .collect()
+    };
     let owner = chat_owner(&app);
     let answer = with_storage(&app, "db", closed(), move |storage| {
         deleting(
             owner.as_deref(),
-            |session| session.id == id,
-            || storage.delete_chat(&id),
+            |session| ids.contains(&session.id),
+            || storage.delete_chats(&ids),
         )?;
-        if let Some(dir) = dir {
+        for dir in dirs {
             // A folder that will not go costs disk space, not the deletion the user asked for.
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -423,6 +440,18 @@ async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     .await;
     sweep_research(&app);
     answer
+}
+
+/// Clears the database file of chats that were cleared just before the app closed, or while the disk was full.
+pub(crate) fn finish_clearing(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = with_storage(&app, "db", closed(), |storage| {
+            storage.finish_clearing()?;
+            Ok(Value::Null)
+        })
+        .await;
+    });
 }
 
 async fn db_clear_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

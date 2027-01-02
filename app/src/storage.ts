@@ -30,6 +30,8 @@ export interface StorageBackend {
   /** `previous` is the version on disk, which lets a backend write only what changed since. */
   saveSession(session: ChatSession, previous?: ChatSession): Promise<SaveOutcome>;
   deleteSession(id: string): Promise<void>;
+  /** Deletes all of them, or none when it fails. */
+  deleteSessions(ids: string[]): Promise<void>;
   clearSessions(): Promise<void>;
   searchSessions(query: string): Promise<ChatSearchHit[]>;
   loadSettings(): Promise<Partial<AppSettings> | null>;
@@ -240,6 +242,10 @@ const sqliteBackend: StorageBackend = {
     requireSuccess(await window.draggy!.db.deleteChat(id));
   },
 
+  async deleteSessions(ids) {
+    requireSuccess(await window.draggy!.db.deleteChats(ids));
+  },
+
   async clearSessions() {
     requireSuccess(await window.draggy!.db.clearChats());
   },
@@ -310,6 +316,10 @@ const localStorageBackend: StorageBackend = {
 
   async deleteSession(id) {
     requireLocalWrite(writeLocalSessions(readLocalSessions().filter((entry) => entry.id !== id)));
+  },
+
+  async deleteSessions(ids) {
+    requireLocalWrite(writeLocalSessions(readLocalSessions().filter((entry) => !ids.includes(entry.id))));
   },
 
   async clearSessions() {
@@ -558,6 +568,15 @@ export function cancelSessionSave(id: string): Promise<unknown> {
 export function deleteStoredSession(id: string): Promise<void> {
   void cancelSessionSave(id);
   return afterLast(id, () => storageBackend().deleteSession(id));
+}
+
+/** Deletes these conversations in one step once their writes already sent have landed. */
+export function deleteStoredSessions(ids: string[]): Promise<void> {
+  const landed = ids.map(cancelSessionSave);
+  const run = Promise.all([clearing, ...landed]).then(() => storageBackend().deleteSessions(ids));
+  // Later writes of each wait for the delete.
+  for (const id of ids) void afterLast(id, () => run);
+  return run;
 }
 
 /** Deletes every conversation once the writes already sent have landed. */

@@ -601,6 +601,30 @@ describe("useSessions on core", () => {
     await until(() => expect(order).toEqual(["create", "delete"]));
   });
 
+  it("deletes one side in one step, after the commands sent for any chat of it", async () => {
+    const order: string[] = [];
+    const { hook } = storeWith([session("old"), session("kept")]);
+    await until(() => expect(hook.result.current.hydrated).toBe(true));
+    let created: () => void = () => {};
+    const api = window.draggy as unknown as { agent: { task: unknown }; db: Record<string, unknown> };
+    api.agent.task = () => {
+      order.push("create");
+      return new Promise((resolve) => (created = () => resolve({ success: true })));
+    };
+    api.db.deleteChats = async (ids: string[]) => {
+      order.push(`delete ${[...ids].sort().join(" and ")}`);
+      return { success: true };
+    };
+    act(() => hook.result.current.addSession(session("new")));
+    act(() => hook.result.current.deleteSessionsWhere((chat) => chat.id !== "kept"));
+    // A write Rust sent before it heard of the delete does not bring a chat back.
+    act(() => hook.result.current.applyStored({ chatId: "old", revision: 7, session: session("old") }));
+    expect(hook.result.current.sessions.map((chat) => chat.id)).toEqual(["kept"]);
+    await until(() => expect(order).toEqual(["create"]));
+    created();
+    await until(() => expect(order).toEqual(["create", "delete new and old"]));
+  });
+
   it("takes back a fork Rust could not read and says so, so no chat shows that would vanish at relaunch", async () => {
     const { hook } = storeWith([]);
     await until(() => expect(hook.result.current.hydrated).toBe(true));
