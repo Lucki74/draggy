@@ -115,6 +115,33 @@ pub(super) async fn add_to_mcp_config(
     }
 }
 
+/// Gives servers back what an older version lost of them. A running one is started again, as it runs without it.
+pub(super) async fn restore_in_mcp_config(
+    app: &AppHandle,
+    found: Vec<(String, Value)>,
+) -> Result<(), &'static str> {
+    let restored = change_object(app, &MCP_SERVERS, |stored| {
+        let mut restored = Vec::new();
+        for (id, found) in found {
+            if let Some(server) = stored.get_mut(&id)
+                && config::restore(server, &found)
+            {
+                restored.push((id, server.clone()));
+            }
+        }
+        restored
+    });
+    let restored = restored.await?;
+    let live = host(app).list().await;
+    for (id, entry) in &restored {
+        if live.iter().any(|server| server.id == *id) {
+            host(app).restart(id, &server_config(app, id, entry)).await;
+        }
+    }
+    broadcast(app).await;
+    Ok(())
+}
+
 async fn enabled_ids(app: &AppHandle) -> Result<Vec<String>, &'static str> {
     let record = Value::Object(read_object(app, &MCP_ENABLED).await?);
     let config = read_object(app, &MCP_SERVERS).await?;

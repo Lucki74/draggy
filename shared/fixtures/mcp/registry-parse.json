@@ -45,7 +45,7 @@
       },
       "expected": [
         {
-          "id": "weather",
+          "id": "io-github-someone-weather",
           "name": "io.github.someone/weather",
           "description": "Weather for anywhere.",
           "source": "registry",
@@ -55,7 +55,7 @@
           "env": []
         },
         {
-          "id": "tickets",
+          "id": "com-example-tickets",
           "name": "com.example/tickets",
           "description": "Our ticket system.",
           "source": "registry",
@@ -86,7 +86,7 @@
       },
       "expected": [
         {
-          "id": "tickets",
+          "id": "com-example-tickets",
           "name": "com.example/tickets",
           "description": "Our ticket system.",
           "source": "registry",
@@ -176,7 +176,7 @@
       },
       "expected": [
         {
-          "id": "weather",
+          "id": "io-github-someone-weather",
           "name": "io.github.someone/weather",
           "description": "Weather for anywhere.",
           "source": "registry",
@@ -212,7 +212,7 @@
       },
       "expected": [
         {
-          "id": "weather",
+          "id": "io-github-someone-weather",
           "name": "io.github.someone/weather",
           "description": "Weather for anywhere.",
           "source": "registry",
@@ -243,7 +243,7 @@
       },
       "expected": [
         {
-          "id": "nice-tool",
+          "id": "io-github-a-nice-tool",
           "name": "Nice Tool",
           "description": "",
           "source": "registry",
@@ -285,7 +285,7 @@
       },
       "expected": [
         {
-          "id": "envy",
+          "id": "io-github-a-envy",
           "name": "io.github.a/envy",
           "description": "",
           "source": "registry",
@@ -334,7 +334,7 @@
       },
       "expected": [
         {
-          "id": "camel",
+          "id": "io-github-a-camel",
           "name": "io.github.a/camel",
           "description": "",
           "source": "registry",
@@ -377,7 +377,7 @@
       },
       "expected": [
         {
-          "id": "shared",
+          "id": "io-github-a-shared",
           "name": "io.github.a/shared",
           "description": "",
           "source": "registry",
@@ -414,7 +414,7 @@
       },
       "expected": [
         {
-          "id": "ident",
+          "id": "io-github-a-ident",
           "name": "io.github.a/ident",
           "description": "",
           "source": "registry",
@@ -450,7 +450,7 @@
       },
       "expected": [
         {
-          "id": "both",
+          "id": "io-github-a-both",
           "name": "io.github.a/both",
           "description": "",
           "source": "registry",
@@ -480,7 +480,7 @@
       },
       "expected": [
         {
-          "id": "sse",
+          "id": "com-example-sse",
           "name": "com.example/sse",
           "description": "",
           "source": "registry",
@@ -510,7 +510,7 @@
       },
       "expected": [
         {
-          "id": "other",
+          "id": "com-example-other",
           "name": "com.example/other",
           "description": "",
           "source": "registry",
@@ -560,7 +560,7 @@
       },
       "expected": [
         {
-          "id": "site",
+          "id": "com-example-site",
           "name": "com.example/site",
           "description": "",
           "source": "registry",
@@ -590,7 +590,7 @@
       },
       "expected": [
         {
-          "id": "bare",
+          "id": "com-example-bare",
           "name": "com.example/bare",
           "description": "",
           "source": "registry",
@@ -621,7 +621,7 @@
       },
       "expected": [
         {
-          "id": "spaces",
+          "id": "com-example-spaces",
           "name": "com.example/spaces",
           "description": "Padded.",
           "source": "registry",
@@ -651,12 +651,132 @@
       },
       "expected": [
         {
-          "id": "tickets",
+          "id": "com-example-tickets",
           "name": "com.example/tickets",
           "description": "",
           "source": "registry",
           "docs": "",
           "url": "https://tickets.example/sse",
+          "transport": "http",
+          "remote": true
+        }
+      ]
+    },
+    {
+      "name": "reads required and secret as the registry spells them",
+      "input": {
+        "payload": {
+          "servers": [
+            {
+              "server": {
+                "name": "com.githubcard/mcp",
+                "description": "Cards.",
+                "packages": [
+                  {
+                    "registryType": "npm",
+                    "identifier": "githubcard-mcp",
+                    "transport": {
+                      "type": "stdio"
+                    },
+                    "environmentVariables": [
+                      {
+                        "name": "GHCARD_API_KEY",
+                        "description": "API key",
+                        "isRequired": true,
+                        "isSecret": true
+                      },
+                      {
+                        "name": "GHCARD_THEME",
+                        "isRequired": false
+                      }
+                    ]
+                  }
+                ]
+              },
+              "_meta": {
+                "io.modelcontextprotocol.registry/official": {
+                  "status": "active",
+                  "isLatest": true
+                }
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "id": "com-githubcard-mcp",
+          "name": "com.githubcard/mcp",
+          "description": "Cards.",
+          "source": "registry",
+          "docs": "",
+          "package": "githubcard-mcp",
+          "args": [],
+          "env": [
+            {
+              "key": "GHCARD_API_KEY",
+              "label": "API key",
+              "required": true,
+              "secret": true
+            },
+            {
+              "key": "GHCARD_THEME",
+              "label": "GHCARD_THEME",
+              "required": false,
+              "secret": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "keeps the servers of two makers apart",
+      "input": {
+        "payload": {
+          "servers": [
+            {
+              "server": {
+                "name": "com.notion/mcp",
+                "remotes": [
+                  {
+                    "type": "streamable-http",
+                    "url": "https://notion.example/mcp"
+                  }
+                ]
+              }
+            },
+            {
+              "server": {
+                "name": "ad.pantheon/mcp",
+                "remotes": [
+                  {
+                    "type": "streamable-http",
+                    "url": "https://pantheon.example/mcp"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "expected": [
+        {
+          "id": "com-notion-mcp",
+          "name": "com.notion/mcp",
+          "description": "",
+          "source": "registry",
+          "docs": "",
+          "url": "https://notion.example/mcp",
+          "transport": "http",
+          "remote": true
+        },
+        {
+          "id": "ad-pantheon-mcp",
+          "name": "ad.pantheon/mcp",
+          "description": "",
+          "source": "registry",
+          "docs": "",
+          "url": "https://pantheon.example/mcp",
           "transport": "http",
           "remote": true
         }

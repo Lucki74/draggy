@@ -9,11 +9,11 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::mcp::{add_to_mcp_config, read_mcp_config};
+use super::mcp::{add_to_mcp_config, read_mcp_config, restore_in_mcp_config};
 use super::storage::blocking;
 use super::{IpcError, Registry};
 use crate::AppState;
-use crate::mcp::config::{is_safe_remote, valid_package};
+use crate::mcp::config::{is_safe_remote, restore, valid_package};
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "import:scan" => scan_command);
@@ -59,6 +59,8 @@ struct Item {
     supported: bool,
     note: Option<&'static str>,
     needs_key: bool,
+    /// The server it was imported as, when an older version has lost its arguments or its key field since.
+    restores: Option<String>,
     payload: Payload,
 }
 
@@ -80,6 +82,7 @@ impl Item {
             "supported": self.supported,
             "note": self.note,
             "needsKey": self.needs_key,
+            "restores": self.restores.is_some(),
             "suggested": suggest(&self.id),
         })
     }
@@ -154,6 +157,7 @@ fn valid_slug(slug: &str) -> bool {
 struct Taken {
     skills_root: PathBuf,
     mcp_ids: HashSet<String>,
+    servers: Map<String, Value>,
 }
 
 fn read_text(path: &Path, cap: u64) -> Option<String> {
@@ -217,6 +221,7 @@ fn scan_skills(
             supported,
             note: (!supported).then_some("invalid"),
             needs_key: false,
+            restores: None,
             payload: Payload::Skill(dir),
         });
     }
@@ -251,6 +256,7 @@ fn scan_memory(path: &Path, source: Source, out: &mut Vec<Item>) {
         supported: true,
         note: None,
         needs_key: false,
+        restores: None,
         payload: Payload::Memory(text.trim().to_owned()),
     });
 }
@@ -281,6 +287,7 @@ fn scan_markdown_folder(root: &Path, kind: &'static str, source: Source, out: &m
             supported: false,
             note: Some("noCommandFolder"),
             needs_key: false,
+            restores: None,
             payload: Payload::None,
         });
     }
@@ -439,7 +446,12 @@ fn mcp_item(
         entry.insert("needsKey".into(), json!(true));
     }
 
-    let clash = taken.mcp_ids.contains(&id) || !seen.insert(format!("mcp:{id}"));
+    let entry = Value::Object(entry);
+    let lost = |stored: &Value| restore(&mut stored.clone(), &entry);
+    let restores = taken.servers.iter().find(|(_, stored)| lost(stored));
+    let restores = restores.map(|(id, _)| id.clone());
+    let is_first = seen.insert(format!("mcp:{id}"));
+    let clash = !is_first || (restores.is_none() && taken.mcp_ids.contains(&id));
     let description = if !url.is_empty() {
         url.chars().take(120).collect()
     } else {
@@ -455,7 +467,8 @@ fn mcp_item(
         supported: note.is_none(),
         note: note.or(needs_key.then_some("needsKey")),
         needs_key,
-        payload: Payload::Mcp(Value::Object(entry)),
+        restores,
+        payload: Payload::Mcp(entry),
     })
 }
 
@@ -565,6 +578,8 @@ struct Outcome {
 #[derive(Default)]
 struct Applied {
     outcomes: Vec<Outcome>,
+    /// The servers that got back what they had lost, each with what the import found.
+    restored: Vec<(String, Value)>,
     memory: Vec<String>,
 }
 
@@ -653,7 +668,12 @@ fn apply(
                     Ok(())
                 }
                 Payload::Mcp(entry) => {
-                    if !valid_slug(&id) {
+                    if let Some(id) = &item.restores
+                        && request.rename.is_none()
+                    {
+                        done.restored.push((id.clone(), entry.clone()));
+                        Ok(())
+                    } else if !valid_slug(&id) {
                         Err("badName")
                     } else if mcp.contains_key(&id)
                         || draggy_mcp::catalogue::find_entry(&id).is_some()
@@ -692,7 +712,8 @@ fn home_dir() -> Option<PathBuf> {
 /// What is there already. An error when the servers are not known, as one of them could be taken for a new one.
 async fn taken(app: &AppHandle) -> Result<Taken, &'static str> {
     let skills_root = app.state::<AppState>().storage.data_dir().join("skills");
-    let mut mcp_ids: HashSet<String> = read_mcp_config(app).await?.keys().cloned().collect();
+    let servers = read_mcp_config(app).await?;
+    let mut mcp_ids: HashSet<String> = servers.keys().cloned().collect();
     mcp_ids.extend(
         draggy_mcp::catalogue::catalogue()
             .iter()
@@ -701,6 +722,7 @@ async fn taken(app: &AppHandle) -> Result<Taken, &'static str> {
     Ok(Taken {
         skills_root,
         mcp_ids,
+        servers,
     })
 }
 
@@ -763,6 +785,11 @@ async fn apply_command(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
     added.retain(|id, _| !before.contains(id));
     if !added.is_empty()
         && let Err(error) = add_to_mcp_config(&app, added).await
+    {
+        return Ok(json!({ "success": false, "error": error }));
+    }
+    if !done.restored.is_empty()
+        && let Err(error) = restore_in_mcp_config(&app, done.restored).await
     {
         return Ok(json!({ "success": false, "error": error }));
     }

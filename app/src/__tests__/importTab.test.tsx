@@ -68,4 +68,11 @@ describe("the import tab", () => {
     await vi.waitFor(() => expect(onUpdate).toHaveBeenCalledWith({ customInstructions: ["Be brief.", "old"] }));
     expect(await screen.findByText(t("importKeysHint"))).toBeTruthy();
   });
+
+  it("offers a server that lost its arguments again, ready to import", async () => {
+    stub([item({ key: "claude:mcp:files", kind: "mcp", id: "files", name: "Files", restores: true }), item({ name: "Whole" })]);
+    render(<ImportTab t={t} />);
+    expect((await screen.findByLabelText<HTMLInputElement>("Files")).checked).toBe(true);
+    expect(screen.getAllByText(t("importRestores"))).toHaveLength(1);
+  });
 });
