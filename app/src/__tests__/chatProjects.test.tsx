@@ -253,6 +253,16 @@ describe("projects in Chat's sidebar", () => {
     expect(screen.getByRole("dialog").textContent).toContain("2 chats");
   });
 
+  it("finds a project's chats in the search by the project's name", async () => {
+    await openApp();
+    await act(async () => void fireEvent.keyDown(document.body, { key: "k", ctrlKey: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "thesis" } });
+    const found = () => screen.getAllByRole("option").map((option) => option.textContent);
+    expect(found()).toEqual(["Thesis", "Outline of chapter twoThesis", "Sources on city treesThesis"]);
+    await press(screen.getAllByRole("option")[2]);
+    expect(await screen.findByText("Question in Sources on city trees")).toBeTruthy();
+  });
+
   it("leaves Code as it was", async () => {
     await openApp();
     await press(screen.getByRole("radio", { name: "Code" }));
