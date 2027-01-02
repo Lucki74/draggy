@@ -63,3 +63,82 @@ it("takes several values, one per line", async () => {
   const folders = ["/home/me/Notes", "/home/me/Work", "/srv/shared"];
   expect(api.save).toHaveBeenLastCalledWith("files", expect.objectContaining({ arguments: { folders } }));
 });
+
+it("saves a key once, when its field is left", async () => {
+  const { api } = await open();
+  for (const value of ["s", "sk", "sk-1"]) type("Key", value);
+  await act(async () => {});
+  expect(api.save).not.toHaveBeenCalled();
+
+  await leave("Key");
+  await leave("Key");
+
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(api.save).toHaveBeenCalledWith("files", expect.objectContaining({ env: { KEY: "sk-1" } }));
+});
+
+it("saves on Enter", async () => {
+  const { api } = await open();
+  type("Key", "sk-1");
+  await act(async () => void fireEvent.keyDown(field("Key"), { key: "Enter" }));
+  expect(api.save).toHaveBeenCalledTimes(1);
+});
+
+it("does not save half a key when only the window loses the focus", async () => {
+  const { api } = await open();
+  field("Key").focus();
+  type("Key", "sk-");
+  await leave("Key");
+  expect(api.save).not.toHaveBeenCalled();
+  expect(field("Key").value).toBe("sk-");
+});
+
+it("saves what was typed when the page closes, and only then", async () => {
+  const { api, page } = await open();
+  type("Key", "sk-1");
+  await act(async () => page.unmount());
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(api.save).toHaveBeenCalledWith("files", expect.objectContaining({ env: { KEY: "sk-1" } }));
+});
+
+it("holds a quit until what was typed is saved", async () => {
+  let done = () => {};
+  const save = vi.fn(() => new Promise((resolve) => (done = () => resolve({ success: true }))));
+  const { quit } = await open({}, { save });
+  type("Key", "sk-1");
+
+  const answered = vi.fn();
+  const waiting = Promise.resolve(quit()).then(answered);
+  await act(async () => {});
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(answered).not.toHaveBeenCalled();
+
+  done();
+  await waiting;
+});
+
+it("saves the field first and the switch after it", async () => {
+  const saves: [McpServerConfig, () => void][] = [];
+  const save = vi.fn((_id: string, entry: McpServerConfig) => new Promise((resolve) => saves.push([entry, () => resolve({ success: true })])));
+  await open({ arguments: { folders: ["/a"] } }, { save });
+
+  type("Key", "sk-1");
+  await leave("Key");
+  await act(async () => void fireEvent.click(screen.getByRole("switch", { name: "Files" })));
+
+  // The switch waits, as the two could otherwise be written the other way round.
+  expect(saves).toHaveLength(1);
+  await act(async () => saves[0][1]());
+  expect(saves.map(([entry]) => [entry.enabled, entry.env.KEY])).toEqual([[false, "sk-1"], [true, "sk-1"]]);
+});
+
+it("keeps what is being typed when the saved keys arrive", async () => {
+  const { api } = await open({ keysUnread: true });
+  type("Key", "sk-1");
+  let done = () => {};
+  api.save.mockImplementationOnce(() => new Promise((resolve) => (done = () => resolve({ success: true }))));
+  await leave("Key");
+  type("Second", "typed meanwhile");
+  await act(async () => done());
+  expect(field("Second").value).toBe("typed meanwhile");
+});

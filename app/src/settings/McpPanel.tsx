@@ -1,5 +1,5 @@
 import { draggyUrl } from "../appUrl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -141,6 +141,9 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
   const [notSaved, setNotSaved] = useState<Record<string, string>>({});
   /** The number of the last save of each server, as answers may come back out of order. */
   const saves = useRef<Record<string, number>>({});
+  /** What was typed in the fields and is not saved yet, by server. */
+  const typed = useRef<Record<string, McpServerConfig>>({});
+  const lastSave = useRef<Promise<unknown>>(Promise.resolve());
   const [words, setWords] = useState("");
   const { ask, dialog } = useConfirm(t);
   const [found, setFound] = useState<RegistryEntry[] | null>(null);
@@ -176,6 +179,31 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     };
   }, [api, loadSaved]);
 
+  /** Saves one after the other, so that a field that is left by pressing the switch cannot undo the switch. */
+  const send = useCallback(
+    (id: string, next: McpServerConfig) => {
+      delete typed.current[id];
+      const answer = lastSave.current
+        .then(() => api?.save(id, withoutEmptyLines(next)))
+        .catch((error: unknown) => ({ success: false, error: String(error) }));
+      lastSave.current = answer;
+      return answer;
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    const sendTyped = async () => {
+      for (const [id, next] of Object.entries(typed.current)) void send(id, next);
+      await lastSave.current;
+    };
+    const stopQuit = window.draggy?.onBeforeQuit?.(sendTyped);
+    return () => {
+      stopQuit?.();
+      void sendTyped();
+    };
+  }, [send]);
+
   const stateOf = (id: string) => running.find((server) => server.id === id) || null;
 
   const entryConfig = (id: string): McpServerConfig =>
@@ -193,15 +221,26 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     saves.current[id] = turn;
     const isLast = () => saves.current[id] === turn;
     setConfig((previous) => ({ ...previous, [id]: next }));
-    const answer = await api?.save(id, withoutEmptyLines(next)).catch((error: unknown) => ({ success: false, error: String(error) }));
+    const answer = await send(id, next);
     if (!isLast()) return answer?.success !== false;
     if (!settled(id, answer)) return false;
     if (next.keysUnread) {
       // The saved keys can be read again, so the form shows them now.
       const fresh = await api?.config();
-      if (fresh?.success && isLast()) setConfig(fresh.config);
+      if (fresh?.success && isLast()) setConfig({ ...fresh.config, ...typed.current });
     }
     return true;
+  };
+
+  /** Shows what is typed. It is saved when the field is left, so that half a key never reaches the keystore. */
+  const edit = (id: string, next: McpServerConfig) => {
+    typed.current[id] = next;
+    setConfig((previous) => ({ ...previous, [id]: next }));
+  };
+
+  const saveTyped = (id: string) => {
+    const next = typed.current[id];
+    if (next) void persist(id, next);
   };
 
   const reload = async () => {
@@ -449,8 +488,21 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
             };
 
             const setArgument = (key: string, value: string | string[]) => {
-              void persist(entry.id, { ...current, arguments: { ...current.arguments, [key]: value } });
+              edit(entry.id, { ...current, arguments: { ...current.arguments, [key]: value } });
               clearStale();
+            };
+
+            const leaving = {
+              // A field keeps the focus when only the window loses it, and it is not finished then.
+              onBlur: (event: FocusEvent<HTMLElement>) => {
+                if (document.activeElement !== event.target) saveTyped(entry.id);
+              },
+            };
+            const leavingLine = {
+              ...leaving,
+              onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+                if (event.key === "Enter") saveTyped(entry.id);
+              },
             };
 
             const menu: MenuEntry[] = [
@@ -519,6 +571,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                             value={((current.arguments[argument.key] as string[]) || []).join("\n")}
                             placeholder={argument.placeholder}
                             onChange={(event) => setArgument(argument.key, event.target.value.split("\n"))}
+                            {...leaving}
                             className={`py-1.5 ${SERVER_FIELD}`}
                           />
                         ) : (
@@ -526,6 +579,7 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                             value={String(current.arguments[argument.key] || "")}
                             placeholder={argument.placeholder}
                             onChange={(event) => setArgument(argument.key, event.target.value)}
+                            {...leavingLine}
                             className={`h-8 ${SERVER_FIELD}`}
                           />
                         )}
@@ -544,12 +598,13 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
                             type={variable.secret ? "password" : "text"}
                             value={String(current.env[variable.key] || "")}
                             onChange={(event) => {
-                              void persist(entry.id, {
+                              edit(entry.id, {
                                 ...current,
                                 env: { ...current.env, [variable.key]: event.target.value },
                               });
                               clearStale();
                             }}
+                            {...leavingLine}
                             className={`h-8 ${SERVER_FIELD}`}
                           />
                         </label>

@@ -68,7 +68,9 @@ const configure = async () => {
   await press(t("mcpConfigure"), "menuitem");
 };
 const type = async (label: string, value: string) => {
-  await act(async () => void fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), { target: { value } }));
+  const field = screen.getByLabelText(new RegExp(`^${label}`));
+  fireEvent.change(field, { target: { value } });
+  await act(async () => void fireEvent.blur(field));
 };
 
 it("shows a server's field that was not saved, until a later save works", async () => {
