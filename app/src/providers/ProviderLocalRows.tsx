@@ -8,7 +8,7 @@ import { installedModelDisplayNames, type InstalledModel } from "../llama";
 import { ModelIcon } from "./ModelIcon";
 import type { Providers, ScanState } from "./useProviders";
 import type { DiscoveredServer } from "../types";
-import { type Translate, GENERIC, hostOf } from "./providerFacts";
+import { type Translate, NAMEABLE, hostOf } from "./providerFacts";
 import { composing } from "../ui/shortcuts";
 import { RowHead, type Pane, ListItem, Detail, Alert, FieldRow } from "./providerParts";
 
@@ -107,26 +107,25 @@ export function ScanStatus({ state, t }: { state: ScanState; t: Translate }) {
   );
 }
 
-/** Generic servers share one name, so each is told apart by its port, in the list and in the model picker. */
-const UNNAMED = new Set([GENERIC, "custom"]);
-
 /** A server found on this computer and not added yet: only the user adds it, and one that needs a key asks for it. */
 export function DiscoveredRow({ server, providers, pane, t }: { server: DiscoveredServer; providers: Providers; pane?: Pane; t: Translate }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [key, setKey] = useState("");
   const host = hostOf(server.baseUrl);
+  // Generic servers share one name, so each goes by its port, in the lists and in the model picker.
+  const unnamed = NAMEABLE.has(server.type);
+  const name = unnamed ? fill(t("foundPort"), { port: String(server.port) }) : server.name;
   const blocked = busy || (server.needsKey && !key.trim());
   const turnOn = async () => {
     if (blocked) return;
     setBusy(true);
-    const label = UNNAMED.has(server.type) ? `${server.name} (:${server.port})` : undefined;
-    const added = await providers.addFound({ type: server.type, label, baseUrl: server.baseUrl }, server.needsKey ? key.trim() : undefined);
+    const added = await providers.addFound({ type: server.type, label: unnamed ? name : undefined, baseUrl: server.baseUrl }, server.needsKey ? key.trim() : undefined);
     setFailed(!added.ok);
     if (added.ok) setKey("");
     setBusy(false);
   };
-  const toggle = <Toggle checked={false} disabled={blocked} onChange={() => void turnOn()} label={server.name} />;
+  const toggle = <Toggle checked={false} disabled={blocked} onChange={() => void turnOn()} label={name} />;
   const advice = [
     fill(t(server.guessed ? "foundGuessHint" : "foundServerHint"), { name: server.name, host }),
     ...(server.needsKey ? [t("foundNeedsKey")] : []),
@@ -144,14 +143,13 @@ export function DiscoveredRow({ server, providers, pane, t }: { server: Discover
     />
   );
   if (pane) {
-    // The list is narrow: beside the badge a port number would be cut off.
-    const unnamed = UNNAMED.has(server.type);
     return (
       <>
         <ListItem
           pane={pane}
           icon={<ProviderIcon type={server.type} name={server.name} size="w-4 h-4" />}
-          name={unnamed ? fill(t("foundPort"), { port: String(server.port) }) : server.name}
+          name={name}
+          // The list is narrow: beside the badge a port number would be cut off.
           note={unnamed ? undefined : t("foundBadge")}
           tone="found"
         />
@@ -181,7 +179,7 @@ export function DiscoveredRow({ server, providers, pane, t }: { server: Discover
   }
   return (
     <div>
-      <RowHead on={false} icon={<ProviderIcon type={server.type} name={server.name} />} name={server.name} subtitle={server.needsKey ? `${host} · ${t("stateNeedsKey")}` : host}>
+      <RowHead on={false} icon={<ProviderIcon type={server.type} name={server.name} />} name={name} subtitle={server.needsKey ? `${host} · ${t("stateNeedsKey")}` : host}>
         {toggle}
       </RowHead>
       {(server.guessed || server.needsKey) && (

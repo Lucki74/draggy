@@ -2,6 +2,7 @@ import { Icon } from "../../ui/icons/Icon";
 import Logo from "../../Logo";
 import type { FirstDownloadPlan } from "../../boot/bootSequence";
 import type { DiscoveredServer, ProviderCatalogEntry } from "../../types";
+import { NAMEABLE } from "../../providers/providerFacts";
 import { VENDOR_NAMES } from "../../providers/vendors";
 import { smallModelsOnly, withoutOwnModel, type SetupPath } from "../flow";
 import { either, fill } from "../text";
@@ -81,7 +82,7 @@ export default function AiSource({
             servers.map((server) => (
               <span key={server.baseUrl} className={`${hint} flex items-center gap-1.5 text-text-secondary`}>
                 <Icon name="hard-drives" size={12} />
-                {fill(t("onbSourceFound"), { name: server.name })}
+                {NAMEABLE.has(server.type) ? fill(t("onbSourceFoundPort"), { port: String(server.port) }) : fill(t("onbSourceFound"), { name: server.name })}
               </span>
             ))
           ) : (

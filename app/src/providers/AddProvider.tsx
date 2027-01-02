@@ -7,7 +7,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import type { Providers } from "./useProviders";
 import type { ProviderCatalogEntry } from "../types";
 import { composing } from "../ui/shortcuts";
-import { type Translate, GENERIC } from "./providerFacts";
+import { type Translate, GENERIC, hostOf } from "./providerFacts";
 import { useUnfinished } from "../reload/unfinished";
 
 /** The catalog, searchable; picking one adds it. */
@@ -89,7 +89,9 @@ export function AddProvider({
   const add = async (entry: ProviderCatalogEntry, baseUrl?: string, label?: string) => {
     setBusy(true);
     setRefused(false);
-    const added = await providers.add({ type: entry.id, label, baseUrl });
+    // A second one without a name goes by its address, or the two would read the same.
+    const isTwin = providers.instances.some((instance) => instance.label === entry.name);
+    const added = await providers.add({ type: entry.id, label: label ?? (isTwin && baseUrl ? hostOf(baseUrl) || baseUrl : undefined), baseUrl });
     setBusy(false);
     setConfirming(null);
     if (added.ok && added.instance) {

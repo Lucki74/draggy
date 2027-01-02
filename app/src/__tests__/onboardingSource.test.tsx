@@ -97,6 +97,14 @@ describe("where the AI runs", () => {
     expect(screen.queryByText(en("onbSourceProviderData"))).toBeNull();
   });
 
+  it("tells two servers without a name apart by their ports", async () => {
+    machine({ servers: [8000, 9000].map((port) => ({ type: "openai-compatible", name: "OpenAI-compatible server", port, baseUrl: `http://127.0.0.1:${port}/v1`, guessed: true, needsKey: false })) });
+    render(<Harness />);
+    await toSource();
+    expect(await screen.findByText(/port 8000/)).toBeTruthy();
+    expect(screen.getByText(/port 9000/)).toBeTruthy();
+  });
+
   it("says who receives the data when no local server answers", async () => {
     machine();
     render(<Harness />);
