@@ -369,7 +369,7 @@ export function Sidebar({
 
   const viewMenu = (
     <span className="inline-flex items-center">
-      {onImportSession && <IconButton name="file-arrow-up" label={t("importSession")} size="sm" onClick={onImportSession} />}
+      {onImportSession && <IconButton name="tray-arrow-down" label={t("importSession")} size="sm" onClick={onImportSession} />}
       <SessionFilterMenu
         filter={view.filter}
         folders={view.folders}

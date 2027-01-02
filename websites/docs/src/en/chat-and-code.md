@@ -76,7 +76,7 @@ On Linux and macOS, buttons and moving parts in a drawing work. On Windows they 
 
 **Export…** in the session menu in the sidebar opens **Export chat**. Pick a **Format**, Markdown (`.md`), HTML (`.html`) or PDF (`.pdf`), and whether to **Include tool calls** and **Include thinking**. The file also holds the code diffs and the generation metrics.
 
-**Session file**, under **More**, saves one archive with everything the chat shows: every message and its earlier versions, the tool results, attachments, and the contents of files the agent read or changed. It leaves out API keys, settings, permissions you granted and the copies kept for Undo. Check the archive before you share it, because it holds what those files held. **Import session (.draggy-session)**, a button at the top of the sidebar, opens one.
+**Session file**, under **More**, saves one archive with everything the chat shows: every message and its earlier versions, the tool results, attachments, and the contents of files the agent read or changed. It leaves out API keys, settings, permissions you granted and the copies kept for Undo. Check the archive before you share it, because it holds what those files held. **Open a chat from a session file (.draggy-session)**, a button at the top of the sidebar, opens one.
 
 ## When a conversation gets long {#long-conversations}
 

@@ -146,7 +146,7 @@ import { settleSession } from "../storage";
 import { backendError } from "../backendErrors";
 import { ErrorBoundary } from "../ErrorBoundary";
 
-/** The toast for each reason an archive was refused. */
+/** What the person reads for each reason an archive was refused. */
 const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
   newer: "importSessionNewer",
   "too-large": "importSessionTooLarge",
@@ -2227,7 +2227,7 @@ export default function AppShell({
                 if (result.imported && result.chat) {
                   store.addSession(settleSession(result.chat));
                   selectChat(result.chat.id);
-                } else if (result.reason) setViewToast(t(IMPORT_REFUSAL[result.reason]));
+                } else if (result.reason) store.setStorageWarning(t(IMPORT_REFUSAL[result.reason]));
               })
               .catch((error: unknown) => {
                 logSwallow("chat", error, "the session archive was not imported");
