@@ -42,7 +42,7 @@ import { videoRefOf } from "./videoRef";
 import type { ModelInfo } from "../llama";
 import type { ContextWindowView } from "../agent/contextBreakdown";
 import type { CompactOutcome } from "../agent/taskManager";
-import type { SettingsTab } from "../settings/pages";
+import type { OpenSettings } from "../settings/pages";
 import { MicWave } from "./MicWave";
 import type {
     AppSettings,
@@ -131,8 +131,10 @@ export interface ComposerProps {
     onStopGeneration: () => void;
     onSelectModel: (name: string) => void;
     onPickPersona?: (personaId: string) => void;
+    /** Counts up each time something outside, such as a failed reply, asks for the model menu. */
+    modelMenuAsks?: number;
     onCompare?: () => void;
-    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
+    onOpenSettings: OpenSettings;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     /** This chat runs without the prompt's safety limits. */
     noLimits?: boolean;
@@ -240,6 +242,7 @@ export function Composer({
     onSendMessage,
     onStopGeneration,
     onSelectModel, onPickPersona,
+    modelMenuAsks = 0,
     onCompare,
     onOpenSettings,
     onPatchSettings,
@@ -269,6 +272,11 @@ export function Composer({
     useTypeAnywhere(inputRef);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+    const [menuAsksSeen, setMenuAsksSeen] = useState(modelMenuAsks);
+    if (modelMenuAsks !== menuAsksSeen) {
+        setMenuAsksSeen(modelMenuAsks);
+        setOpenMenu("model");
+    }
     const [forceRequest, setForceRequest] = useState<ForceRequest | null>(null);
     const askToForce = (capability: ForcedCapability, carryOn: () => void) => setForceRequest({ model, capability, carryOn });
     const showPermission = surface === "code" && Boolean(permissionMode && onPermissionMode);
@@ -1066,7 +1074,7 @@ export function Composer({
                                     unavailable={thinkingUnavailable ? `${displayModelName(model)} ${t("thinkingNotSupported")}` : undefined}
                                     onEnableThinking={askForThinking}
                                     onChange={(effort) => onPatchSettings({ effort })}
-                                    onAllowMax={() => onOpenSettings("chat", "allowMaxInChat")}
+                                    onAllowMax={() => onOpenSettings("chat", { setting: "allowMaxInChat" })}
                                     t={t}
                                 />
                             </div>

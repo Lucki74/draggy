@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { withImageTokens } from "./AnswerImage";
 import ReactMarkdown from "react-markdown";
 import { SettledMarkdown } from "./SettledMarkdown";
@@ -20,6 +20,8 @@ import { useTranscriptView } from "./transcriptView";
 import ResearchReadRow from "./ResearchReadRow";
 import MadeThings from "./MadeThings";
 import TurnActions from "./TurnActions";
+import ErrorHelpButton from "./ErrorHelpButton";
+import { ErrorHelpContext, mayPass } from "./errorHelp";
 import SkillDraftCard from "./SkillDraftCard";
 import { skillEdits, useOpenEdit } from "./openEdits";
 import { Button, Icon, Lightbox, Spark } from "../ui";
@@ -175,6 +177,8 @@ export function AssistantTurn({
     isFailed && displayMsg.errorKind && displayMsg.errorKind !== "unknown"
       ? t(ERROR_KIND_KEYS[displayMsg.errorKind])
       : null;
+  // A screen without the buttons keeps Retry as its one way out.
+  const retryFirst = !useContext(ErrorHelpContext) || mayPass(errorMessage);
   const view = useTranscriptView();
   // Changes put back, leaving message text as the historical record.
   const [reverted, setReverted] = useState<ReadonlySet<number>>(new Set());
@@ -490,14 +494,16 @@ export function AssistantTurn({
               </div>
               {isLast && !isGenerating && (
                 <>
+                  {!retryFirst && <ErrorHelpButton text={errorMessage} t={t} />}
                   <Button
-                    variant="secondary"
+                    variant={retryFirst ? "secondary" : "ghost"}
                     size="dense"
                     icon={<Icon name="arrow-clockwise" size={16} />}
                     onClick={() => onRegenerate(idx)}
                   >
                     {t(displayMsg.errorKind === "budget" ? "budgetContinue" : "regenerateResponse")}
                   </Button>
+                  {retryFirst && <ErrorHelpButton text={errorMessage} variant="ghost" t={t} />}
                   {hasGeneratedText && onResume && (
                     <Button variant="ghost" size="dense" onClick={onResume}>
                       {t("resumeReply")}

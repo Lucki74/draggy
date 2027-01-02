@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { logBreadcrumb } from "../logger";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Page } from "./Controls";
-import { SETTINGS_GROUPS, type SettingsPageEntry, type SettingsTab } from "./pages";
+import { SETTINGS_GROUPS, type SettingsPageEntry, type SettingsTab, type SettingsTarget } from "./pages";
 import { SoughtSetting, useReveal } from "./reveal";
 import SettingsSearch from "./SettingsSearch";
 import { useModelManager } from "./useModelManager";
@@ -30,8 +30,7 @@ import type { AppSettings, ChatSession, PermissionMode, Workspace, WorkspaceGran
 
 export interface SettingsRequest {
   tab: SettingsTab;
-  /** Translation key of the section or row to land on. Without it the page opens at its top. */
-  setting?: string;
+  target?: SettingsTarget;
   /** Bumped on every request, so asking for the page already open still lands on it. */
   id: number;
 }
@@ -73,7 +72,8 @@ interface SettingsPageProps {
   active?: boolean;
 }
 
-const landing = (key: string, t: (key: string) => string) => ({ name: t(key), isPage: false });
+const landing = ({ target }: SettingsRequest, t: (key: string) => string) =>
+  target && "setting" in target ? { name: t(target.setting), isPage: false } : null;
 
 /** The settings menu and the page it opens. It stays mounted for the app's life, since a
  * model download lives here and must not stop when the user looks away. */
@@ -86,13 +86,14 @@ export default function SettingsPage(props: SettingsPageProps) {
 
   const [seenRequest, setSeenRequest] = useState(request.id);
   const mainRef = useRef<HTMLElement>(null);
-  const { sought, missing, reveal, forget } = useReveal(mainRef, request.setting ? landing(request.setting, t) : null);
+  const { sought, missing, reveal, forget } = useReveal(mainRef, landing(request, t));
 
   // A new request from outside, like "Manage models" in the composer, moves to its page.
   if (request.id !== seenRequest) {
     setSeenRequest(request.id);
     setTab(request.tab);
-    if (request.setting) reveal(landing(request.setting, t));
+    const place = landing(request, t);
+    if (place) reveal(place);
     else forget();
   }
 
@@ -211,7 +212,7 @@ export default function SettingsPage(props: SettingsPageProps) {
               />
             )}
 
-            {tab === "providers" && <ProvidersPage engineModels={manager.installed} t={t} />}
+            {tab === "providers" && <ProvidersPage engineModels={manager.installed} request={request} t={t} />}
 
             {tab === "web" && <WebPage settings={settings} onUpdate={onUpdate} t={t} />}
 

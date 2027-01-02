@@ -43,7 +43,7 @@ import { isSpeechSupported, startRecording, transcribe } from "../speech";
 import type { Recorder } from "../speech";
 import type { ModelInfo } from "../llama";
 import type { CompactOutcome } from "../agent/taskManager";
-import type { SettingsTab } from "../settings/pages";
+import type { OpenSettings } from "../settings/pages";
 import {
     clampSlashIndex,
     matchSlashCommands,
@@ -82,7 +82,7 @@ export interface UseChatSessionOptions {
     seedDraft?: string;
     onSeedUsed?: () => void;
     onNewChat: () => void;
-    onOpenSettings: (tab: SettingsTab, setting?: string) => void;
+    onOpenSettings: OpenSettings;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     onMeasureContext?: (
         draft: string,

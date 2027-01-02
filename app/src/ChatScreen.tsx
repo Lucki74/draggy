@@ -7,13 +7,14 @@ import PromptFillDialog from "./chat/PromptFillDialog";
 import { useChatSession } from "./chat/useChatSession";
 import { usePastedText } from "./chat/usePastedText";
 import { useToollessPlan } from "./chat/useToollessPlan";
+import { ErrorHelpContext, type ErrorHelpActions } from "./chat/errorHelp";
 import { pickGreeting } from "./greetings";
 import TypedGreeting from "./TypedGreeting";
 import { copyText } from "./utils";
 import { copyReply } from "./chat/replyHtml";
 import { translations } from "./translations";
 import { Icon } from "./ui";
-import type { SettingsTab } from "./settings/pages";
+import type { OpenSettings } from "./settings/pages";
 import type { ContextMeasurement } from "./agent/agentLoop";
 import type { CompactOutcome } from "./agent/taskManager";
 import { escapeIsFree } from "./ui/overlays";
@@ -50,7 +51,7 @@ interface ChatScreenProps {
   onCompare?: () => void;
   /** Starts or leaves a temporary chat. Not given where one can't be had. */
   onToggleTemporary?: () => void;
-  onOpenSettings: (tab: SettingsTab, setting?: string) => void;
+  onOpenSettings: OpenSettings;
   onNewChat: () => void;
   surface: "chat" | "code";
   skills?: InstalledSkill[];
@@ -287,8 +288,15 @@ export default function ChatScreen({
   const shownChat = useMemo(() => (chat.unloaded && preview ? { ...chat, messages: preview } : chat), [chat, preview]);
   const isHome = chat.messages.length === 0 && !chat.unloaded;
 
+  const [modelMenuAsks, setModelMenuAsks] = useState(0);
+  const errorHelp = useMemo<ErrorHelpActions>(
+    () => ({ model, openSettings: onOpenSettings, pickModel: () => setModelMenuAsks((asks) => asks + 1) }),
+    [model, onOpenSettings],
+  );
+
   const composer = (
     <Composer
+      modelMenuAsks={modelMenuAsks}
       variant={isHome ? "home" : "dock"}
       model={model}
       chat={chat}
@@ -395,23 +403,25 @@ export default function ChatScreen({
             <TypedGreeting key={greeting} text={greeting} />
           </h1>
         ) : (
-          <Transcript
-            // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
-            key={chat.unloaded && !preview ? "unloaded" : "loaded"}
-            chat={shownChat}
-            copiedIndex={copiedIndex}
-            settings={settings}
-            onRegenerate={onRegenerate}
-            onResume={onContinueGeneration}
-            onSwitchVersion={onSwitchVersion}
-            onEditMessage={onEditMessage}
-            onFork={onFork}
-            onRewind={onRewind}
-            onApproval={onApproval}
-            onRevert={onRevert}
-            copyToClipboard={copyToClipboard}
-            t={t}
-          />
+          <ErrorHelpContext.Provider value={errorHelp}>
+            <Transcript
+              // Mounted again once the messages are read, so it opens at the end like a chat already in memory.
+              key={chat.unloaded && !preview ? "unloaded" : "loaded"}
+              chat={shownChat}
+              copiedIndex={copiedIndex}
+              settings={settings}
+              onRegenerate={onRegenerate}
+              onResume={onContinueGeneration}
+              onSwitchVersion={onSwitchVersion}
+              onEditMessage={onEditMessage}
+              onFork={onFork}
+              onRewind={onRewind}
+              onApproval={onApproval}
+              onRevert={onRevert}
+              copyToClipboard={copyToClipboard}
+              t={t}
+            />
+          </ErrorHelpContext.Provider>
         )}
         {!isHome && notice && <div className="px-4">{notice}</div>}
         {siteQuestions}
