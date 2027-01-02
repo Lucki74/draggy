@@ -315,6 +315,14 @@ export function Composer({
         setMenuAsksSeen(modelMenuAsks);
         setOpenMenu("model");
     }
+    // Enter opened the model menu: once it closes, the box has the focus again, so the next Enter sends.
+    const returnsToBox = useRef(false);
+    useEffect(() => {
+        if (openMenu || !returnsToBox.current) return;
+        returnsToBox.current = false;
+        const focused = document.activeElement;
+        if (!focused || focused === document.body || focused.matches("[data-model-button]")) inputRef.current?.focus();
+    }, [openMenu]);
     const [forceRequest, setForceRequest] = useState<ForceRequest | null>(null);
     const askToForce = (capability: ForcedCapability, carryOn: () => void) => setForceRequest({ model, capability, carryOn });
     const showPermission = surface === "code" && Boolean(permissionMode && onPermissionMode);
@@ -624,6 +632,11 @@ export function Composer({
         const line = withoutControlChars(input).trim();
         // Before the model check: with none loaded, /model is how to pick one.
         if (ranCommand(line)) return;
+        if (noModel && !remote && (line || fileCount > 0)) {
+            returnsToBox.current = true;
+            setOpenMenu("model");
+            return;
+        }
         if (unavailable || heldBack()) return;
         if (!line && attachedFiles.length === 0) return;
 
@@ -636,7 +649,11 @@ export function Composer({
     };
 
     const sendClicked = useRef(false);
-    const sendHeld = useEffectEvent((mode: SendMode) => (chat.isGenerating ? sendWhileGenerating(mode) : handleSubmit()));
+    const sendHeld = useEffectEvent((mode: SendMode) => {
+        if (chat.isGenerating) sendWhileGenerating(mode);
+        // With the model gone meanwhile it stays in the box, and only a pressed Enter opens the menu.
+        else if (!noModel) handleSubmit();
+    });
     const goesNow = holding && !isUnready ? held.mode : null;
     useEffect(() => {
         // eslint-disable-next-line react-hooks/set-state-in-effect -- sending empties the draft, as pressing Enter does

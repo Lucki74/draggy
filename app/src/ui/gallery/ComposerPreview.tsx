@@ -38,6 +38,8 @@ export function ComposerPreview({
     language = "en",
     narrow = false,
     model = "qwen3:8b",
+    unavailable,
+    onSelectModel = noop,
     onSendMessage = noop,
     onStopGeneration = noop,
     clearAttachments = noop,
@@ -68,6 +70,9 @@ export function ComposerPreview({
     narrow?: boolean;
     /** Empty for a first run with no model loaded. */
     model?: string;
+    /** Why sending is held back, such as a model still downloading. */
+    unavailable?: string;
+    onSelectModel?: (name: string) => void;
     onSendMessage?: ComposerProps["onSendMessage"];
     onStopGeneration?: () => void;
     clearAttachments?: () => void;
@@ -98,6 +103,7 @@ export function ComposerPreview({
 
     const props = {
         model,
+        unavailable,
         chat: { id: "preview", title: "", messages: [], updatedAt: 0, isGenerating: generating } as ChatSession,
         surface,
         settings,
@@ -127,7 +133,7 @@ export function ComposerPreview({
         t,
         onSendMessage,
         onStopGeneration,
-        onSelectModel: noop,
+        onSelectModel,
         onOpenSettings,
         onPatchSettings: (patch: Partial<AppSettings>) => setSettings((s) => ({ ...s, ...patch })),
         onPermissionMode: setMode,
