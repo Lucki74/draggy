@@ -13,6 +13,8 @@ export interface Draft {
   reading: FileBeingRead[];
   /** Counts the files that brought up a line for the user, such as why one was refused. */
   remarks: number;
+  /** Why files were not taken, one line each. They stay until the message goes, so nobody sends it believing the file is in. */
+  refused: string[];
 }
 
 /** A file on its way into the draft. Its signal ends when the user takes it out. */
@@ -97,7 +99,7 @@ export const draftFiles = (): Attachment[] => [...drafts.values()].flatMap((draf
 export function readDraft(key: string): Draft {
   let draft = drafts.get(key);
   if (!draft) {
-    draft = { text: storedText(key), files: storedPastes(key), reading: [], remarks: 0 };
+    draft = { text: storedText(key), files: storedPastes(key), reading: [], remarks: 0, refused: [] };
     drafts.set(key, draft);
   }
   return draft;
@@ -140,7 +142,7 @@ export const draftKeyOfChat = (chatId: string): string => keyOfChat.get(chatId) 
 export function forgetDraft(chatId: string): void {
   for (const key of [`draft_${chatId}`, `${TEMPORARY_PREFIX}${chatId}`]) {
     for (const file of readDraft(key).reading) file.takenOut.abort();
-    updateDraft(key, () => ({ text: "", files: [], reading: [] }));
+    updateDraft(key, () => ({ text: "", files: [], reading: [], refused: [] }));
     drafts.delete(key);
   }
   keyOfChat.delete(chatId);
@@ -158,10 +160,10 @@ export function returnToDraft(chatId: string, text: string, files: Attachment[] 
   }));
 }
 
-/** Text that is safely stored need not stay in memory. Attachments have no other place. */
+/** Text that is safely stored need not stay in memory. Attachments and refusals have no other place. */
 function releaseDraft(key: string): void {
   const draft = drafts.get(key);
-  if (saveText(key) && draft?.files.length === 0 && draft.reading.length === 0) drafts.delete(key);
+  if (saveText(key) && draft?.files.length === 0 && draft.reading.length === 0 && draft.refused.length === 0) drafts.delete(key);
 }
 
 /** Writes text typed in the last moment, which the pause in typing had not saved yet. */
@@ -223,7 +225,7 @@ const next = <T,>(action: SetStateAction<T>, current: T): T =>
   typeof action === "function" ? (action as (current: T) => T)(current) : action;
 
 export function useDraft(chatId: string, key: string) {
-  const { text, files, reading, remarks } = useSyncExternalStore(subscribe, () => readDraft(key));
+  const { text, files, reading, remarks, refused } = useSyncExternalStore(subscribe, () => readDraft(key));
 
   // A new chat gets its own key once its first message is in. What was typed since the send moves along.
   const shown = useRef({ chatId, key });
@@ -232,9 +234,9 @@ export function useDraft(chatId: string, key: string) {
     shown.current = { chatId, key };
     if (before.chatId !== chatId || before.key === key || key !== `draft_${chatId}`) return;
     const typed = readDraft(before.key);
-    if (!typed.text && typed.files.length === 0 && typed.reading.length === 0) return;
+    if (!typed.text && typed.files.length === 0 && typed.reading.length === 0 && typed.refused.length === 0) return;
     updateDraft(key, () => typed);
-    updateDraft(before.key, () => ({ text: "", files: [], reading: [] }));
+    updateDraft(before.key, () => ({ text: "", files: [], reading: [], refused: [] }));
   }, [chatId, key]);
 
   useEffect(() => {
@@ -251,5 +253,9 @@ export function useDraft(chatId: string, key: string) {
     (action: SetStateAction<Attachment[]>) => updateDraft(key, (draft) => ({ files: next(action, draft.files) })),
     [key],
   );
-  return { text, files, reading, remarks, setText, setFiles };
+  const setRefused = useCallback(
+    (action: SetStateAction<string[]>) => updateDraft(key, (draft) => ({ refused: next(action, draft.refused) })),
+    [key],
+  );
+  return { text, files, reading, remarks, refused, setText, setFiles, setRefused };
 }
