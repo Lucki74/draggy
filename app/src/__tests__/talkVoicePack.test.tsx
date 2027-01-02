@@ -368,3 +368,35 @@ describe("Talk in Settings", () => {
     expect(screen.getAllByRole("option")).toHaveLength(10);
   });
 });
+
+describe("the consent for a cloud voice", () => {
+  it("stays as it was, with a message, when a change could not be saved", async () => {
+    let saves = false;
+    let consent: Record<string, string[]> = { groq: ["text"] };
+    const model = { id: "canopylabs/orpheus-v1-english", voices: ["troy"] };
+    Object.assign(window.draggy!, {
+      tts: {
+        providers: async () => ({ providers: [{ id: "groq", name: "Groq", configured: true, models: [model] }], consent }),
+        revokeConsent: async () => {
+          if (saves) consent = {};
+          return { success: saves };
+        },
+      },
+    });
+    render(<TalkPage settings={{ ...settings, voiceEngine: "cloud" }} onUpdate={() => {}} manager={{ installed: [] } as unknown as ModelManager} t={t} />);
+    await act(async () => {});
+    const revoke = async () => {
+      fireEvent.click(screen.getByRole("button", { name: t("cloudConsentRevoke") }));
+      await act(async () => {});
+    };
+
+    await revoke();
+    expect(screen.getByRole("alert").textContent).toBe(t("cloudConsentNotSaved"));
+    expect(screen.queryByText(t("cloudConsentAllowed"))).not.toBeNull();
+
+    saves = true;
+    await revoke();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: t("cloudConsentGrant") })).not.toBeNull();
+  });
+});
