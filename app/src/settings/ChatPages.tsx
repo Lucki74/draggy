@@ -170,6 +170,7 @@ function CloudVoiceRows({
   state,
   t,
 }: Pick<ChatPageProps, "settings" | "onUpdate" | "t"> & { state: CloudState }) {
+  const [notSaved, setNotSaved] = useState(false);
   const providers = offeredProviders(state.providers, settings.cloudProvider);
   const choice = resolveChoice(providers, {
     provider: settings.cloudProvider,
@@ -201,7 +202,10 @@ function CloudVoiceRows({
     const call = grant
       ? window.draggy?.tts?.grantConsent(choice.provider)
       : window.draggy?.tts?.revokeConsent(choice.provider);
-    void call?.then(state.refresh);
+    void call?.then(({ success }) => {
+      setNotSaved(!success);
+      if (success) state.refresh();
+    });
   };
 
   return (
@@ -237,6 +241,7 @@ function CloudVoiceRows({
             <Button onClick={() => setConsent(true)}>{t("cloudConsentGrant")}</Button>
           )}
         </div>
+        {notSaved && <p role="alert" className="mt-2 text-[0.75rem] text-danger">{t("cloudConsentNotSaved")}</p>}
       </Block>
     </>
   );

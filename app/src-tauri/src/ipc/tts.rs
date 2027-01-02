@@ -48,15 +48,14 @@ fn read_consent(app: &AppHandle) -> Option<String> {
     storage.get_value(CONSENT_KEY).ok().flatten()
 }
 
-/// Rewrites the consent text with `change`. False when the store is closed or the write failed.
+/// Rewrites the consent text with `change`. False when the store is closed or could not be read or written.
 fn write_consent(app: &AppHandle, change: impl FnOnce(Option<&str>) -> String) -> bool {
     let Some(storage) = app.state::<AppState>().storage.handle() else {
         return false;
     };
-    let current = storage.get_value(CONSENT_KEY).ok().flatten();
-    storage
-        .set_value(CONSENT_KEY, &change(current.as_deref()))
-        .is_ok()
+    consent::rewrite(storage.get_value(CONSENT_KEY), change, |text| {
+        storage.set_value(CONSENT_KEY, text).is_ok()
+    })
 }
 
 fn stored_key(app: &AppHandle, provider: &str) -> String {
