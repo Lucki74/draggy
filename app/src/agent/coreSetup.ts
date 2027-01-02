@@ -175,7 +175,7 @@ async function hookSet(workspaceId: string, settings: AppSettings): Promise<Core
 async function modelProfile(model: string, settings: AppSettings): Promise<CoreModelProfile> {
   const info = await getModelInfo(model);
   // A probe that failed proves nothing, so what the model said last time stands in, as in `prepareTurn`.
-  const nativeTools = info ? !needsTextModeTools(info) : chooseChannel(await recalledCapabilities(model)) === "native";
+  const nativeTools = info ? !needsTextModeTools(info) : isRemote(model) || chooseChannel(await recalledCapabilities(model)) === "native";
   const { colibri, slow } = await colibriEngine(model);
   const loopLimit = toolLoopLimit(slow, Infinity);
   return {

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { AppMode } from "../app/modes";
-import { allowedEfforts, EFFORT_ORDER } from "../ai/effort";
+import { allowedEfforts, EFFORT_ORDER, supportedEfforts } from "../ai/effort";
 import { EFFORT_LABELS, effortName } from "../settings/pages";
 import type { EffortLevel } from "../types";
 import { Icon } from "../ui/icons/Icon";
@@ -36,6 +36,8 @@ export interface EffortGaugeProps {
     allowMaxInChat: boolean;
     /** The level the endpoint runs at when none is asked for, in its own word. */
     endpointDefault?: string | null;
+    /** The model was seen thinking without being asked to, so Auto is not off. */
+    thinksUnasked?: boolean;
     /** The provider takes tools from this model only with thinking off, so no level is sent. */
     toolsStopThinking?: boolean;
     /** The same, but found out from a refusal: only Auto gives thinking up. Undefined until the model is known. */
@@ -61,8 +63,15 @@ const indexOf = (level: EffortLevel) => (level === "auto" ? -1 : EFFORT_ORDER.in
 /** How many cells a level lights. */
 const cellsOf = (level: EffortLevel) => Math.max(0, indexOf(level));
 
+/** How many cells Auto lights faintly: up to the level the endpoint names, or all where a model thinks at its own. */
+function autoCells(endpointDefault?: string | null, thinksUnasked?: boolean): number {
+    const named = endpointDefault ? supportedEfforts([endpointDefault])?.[0] : undefined;
+    if (named) return cellsOf(named);
+    return thinksUnasked ? CELLS.length : 0;
+}
+
 /** The composer's effort control: cells that fill from the start, Off to Max, beside a button for Auto. */
-export function EffortGauge({ value, sent, mode, allowMaxInChat, endpointDefault, toolsStopThinking, toolsStopAuto, unavailable, onEnableThinking, onChange, onAllowMax, t }: EffortGaugeProps) {
+export function EffortGauge({ value, sent, mode, allowMaxInChat, endpointDefault, thinksUnasked, toolsStopThinking, toolsStopAuto, unavailable, onEnableThinking, onChange, onAllowMax, t }: EffortGaugeProps) {
     const allowed = allowedEfforts(mode, allowMaxInChat);
     const capped = !allowed.includes("max");
     const disabled = Boolean(unavailable);
@@ -225,6 +234,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, endpointDefault
     const shown = drag?.moved ? clampDown(drag.current) : value;
     const shownAt = disabled ? 0 : cellsOf(shown);
     const sentAt = cellsOf(sent);
+    const autoAt = !disabled && shown === "auto" && !toolsStopThinking && !toolsStopAuto ? autoCells(endpointDefault, thinksUnasked) : 0;
     const label = effortName(t, value, endpointDefault);
     const why = toolsStopThinking ? t("effortStopsWithTools") : t("effortSentAs").replace("{level}", t(EFFORT_LABELS[sent]));
     const sentNote = sent !== value ? ` · ${why}` : "";
@@ -295,6 +305,7 @@ export function EffortGauge({ value, sent, mode, allowMaxInChat, endpointDefault
                                 data-level={level}
                                 data-tone={TONES[i]}
                                 data-lit={lit || undefined}
+                                data-auto={(pickable && at <= autoAt) || undefined}
                                 data-skipped={skipped || undefined}
                                 data-locked={!pickable || undefined}
                                 data-fresh={(lit && burst && at > burst.from && at <= burst.to) || undefined}

@@ -66,6 +66,12 @@ pub struct ModelInfo {
     /// together.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub tools_stop_auto: bool,
+    /// It was seen thinking without being asked to, so on Auto it thinks.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thinks_unasked: bool,
+    /// When its server last refused tools and answered without them, in the last day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools_refused_at: Option<u64>,
     pub cloud: bool,
     pub pinned: bool,
     /// Left unticked by a first look: not a chat model, or a dated snapshot of another listed id.
@@ -492,6 +498,10 @@ fn describe(
     if facts.thinks {
         flags.insert("thinking", true);
     }
+    let tools_refused_at = facts.refused_tools_at(now);
+    if tools_refused_at.is_some() {
+        flags.insert("tools", false);
+    }
     let override_flags = instance.model_overrides.get(&model.id).cloned();
     if let Some(over) = &override_flags {
         for (flag, value) in [
@@ -534,6 +544,8 @@ fn describe(
         efforts: model.efforts.clone().or_else(|| facts.levels(now)),
         default_effort: model.default_effort.clone(),
         tools_stop_auto: facts.tools_stop_thinking(now),
+        thinks_unasked: facts.thinks_unasked,
+        tools_refused_at,
         // Data leaves the machine for a cloud provider, and for a local server's cloud-hosted models.
         cloud: entry.is_none_or(|entry| entry.kind != "local") || model.cloud,
         pinned: instance.pinned_models.contains(&model.id),

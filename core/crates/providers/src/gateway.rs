@@ -18,7 +18,7 @@ use crate::adapters::gemini;
 use crate::adapters::ollama;
 use crate::adapters::openai;
 use crate::errors::{from_network, from_response_text, is_retryable};
-use crate::facts::{Learned, Lesson, blames_thinking, levels_named};
+use crate::facts::{Learned, Lesson, ModelFacts, blames_thinking, levels_named};
 use crate::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, Whole, read_text,
 };
@@ -446,10 +446,12 @@ struct Upstream<'a> {
     build: &'a dyn Fn(&ChatRequest) -> HttpRequest,
     base_url: &'a str,
     model: &'a str,
-    /// The model has been seen reasoning before, so there is nothing to learn from it doing so again.
-    known_to_think: bool,
+    /// What is known of the model already, so the same is not learned again from every answer.
+    facts: ModelFacts,
     /// OpenAI's chat endpoint, where newer models take tools only with thinking off.
     may_need_off_for_tools: bool,
+    /// A server the user runs. A cloud can refuse tools over one bad schema, and a reply without them would hide that.
+    own_server: bool,
     /// The user picked a level to think at, so it is never switched off for them.
     picked: bool,
 }
@@ -472,6 +474,13 @@ fn without_wish(chat: &ChatRequest) -> ChatRequest {
         think: None,
         thinking_level: None,
         chat_template_kwargs: None,
+        ..chat.clone()
+    }
+}
+
+fn without_tools(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        tools: Vec::new(),
         ..chat.clone()
     }
 }
@@ -818,13 +827,17 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             build: &build,
             base_url: &connection.base_url,
             model: model_id,
-            known_to_think: facts.thinks,
             may_need_off_for_tools: connection
                 .entry
                 .as_ref()
                 .and_then(|entry| entry.quirks.as_ref()?.get("reasoningEffort"))
                 .is_some_and(|quirk| truthy(Some(quirk))),
+            own_server: connection
+                .entry
+                .as_ref()
+                .is_none_or(|entry| entry.kind == "local" || entry.id == "custom"),
             picked,
+            facts,
         };
         if truthy(body.get("stream")) {
             return self.stream_answer(adapter, &instance_id, &upstream, cid, cors, &label, sink);
@@ -832,8 +845,8 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         self.answer_once(adapter, &instance_id, &upstream, cid, cors, &label, sink);
     }
 
-    /// The answer to a request. A server that refuses a wish about thinking is asked once more without it, and only an
-    /// answer to that blames the wish. A picked level is not given up for the tools: the user hears of it instead.
+    /// The answer to a request. A server that refuses a wish about thinking, or tools, is asked once more without it,
+    /// and only an answer to that blames it. A picked level is not given up for the tools: the user hears of it instead.
     fn fetch(
         &self,
         upstream: &Upstream<'_>,
@@ -867,6 +880,11 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                     }));
                 }
                 Some((switched_off(&chat), vec![Lesson::ToolsStopThinking]))
+            } else if upstream.own_server
+                && refusal.kind == ErrorKind::ToolsUnsupported
+                && !chat.tools.is_empty()
+            {
+                Some((without_tools(&chat), vec![Lesson::RefusesTools]))
             } else {
                 without_refused_wish(&chat, &refusal, sent.as_deref())
             };
@@ -886,6 +904,15 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             lessons.extend(taught);
             chat = Cow::Owned(next);
             request = retry;
+        }
+    }
+
+    fn learn_from_thoughts(&self, upstream: &Upstream<'_>) {
+        let unasked = upstream.chat.thinking_level.is_none() && think_of(&upstream.chat).is_none();
+        if unasked && !upstream.facts.thinks_unasked {
+            self.learn(upstream, vec![Lesson::ThinksUnasked]);
+        } else if !upstream.facts.thinks {
+            self.learn(upstream, vec![Lesson::Thinks]);
         }
     }
 
@@ -981,8 +1008,8 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         };
         let mut stream = adapter_stream(adapter, instance_id, upstream.model);
         let failure = pump(&mut *body, &mut *stream, &mut out);
-        if out.reasoned && !upstream.known_to_think {
-            self.learn(upstream, vec![Lesson::Thinks]);
+        if out.reasoned {
+            self.learn_from_thoughts(upstream);
         }
         if let Some(failure) = failure {
             out.error(&failure, label);
@@ -1041,8 +1068,8 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         };
         match answer {
             Ok(answer) => {
-                if !answer.reasoning.is_empty() && !upstream.known_to_think {
-                    self.learn(upstream, vec![Lesson::Thinks]);
+                if !answer.reasoning.is_empty() {
+                    self.learn_from_thoughts(upstream);
                 }
                 let mut out = completion_value(&answer);
                 if let Some(state) = answer.provider_state {

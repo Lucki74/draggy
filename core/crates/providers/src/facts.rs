@@ -13,12 +13,16 @@ const REFUSAL_MS: u64 = 24 * 60 * 60 * 1000;
 pub enum Lesson {
     /// Reasoning came with its answer.
     Thinks,
+    /// Reasoning came though nothing was said about thinking, as on Auto.
+    ThinksUnasked,
     /// It answered a request with tools only once it was told not to think.
     ToolsStopThinking,
     /// The levels it named when it refused one.
     TakesLevels(Vec<String>),
     /// It answered only once this wish about thinking was left out. Another level may still be taken.
     RefusesThinking(String),
+    /// It answered only once the tools were left out.
+    RefusesTools,
 }
 
 /// A lesson and the model it is about.
@@ -34,6 +38,8 @@ pub struct Learned {
 pub struct ModelFacts {
     /// Whether it has been seen reasoning. This stays true, since a model does not lose it.
     pub thinks: bool,
+    /// Whether it has been seen reasoning without being asked to.
+    pub thinks_unasked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools_stop_thinking_at: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -43,6 +49,8 @@ pub struct ModelFacts {
     /// When each wish about thinking was refused.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     refused_thinking: BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused_tools_at: Option<u64>,
 }
 
 impl ModelFacts {
@@ -55,6 +63,11 @@ impl ModelFacts {
         is_recent(self.tools_stop_thinking_at, now)
     }
 
+    /// When it last refused tools, if that was lately.
+    pub fn refused_tools_at(&self, now: u64) -> Option<u64> {
+        self.refused_tools_at.filter(|at| is_recent(Some(*at), now))
+    }
+
     /// The levels it named, or none when it named none lately.
     pub fn levels(&self, now: u64) -> Option<Vec<String>> {
         is_recent(self.levels_at, now).then(|| self.levels.clone())
@@ -63,6 +76,11 @@ impl ModelFacts {
     fn learn(&mut self, lesson: Lesson, now: u64) {
         match lesson {
             Lesson::Thinks => self.thinks = true,
+            Lesson::ThinksUnasked => {
+                self.thinks = true;
+                self.thinks_unasked = true;
+            }
+            Lesson::RefusesTools => self.refused_tools_at = Some(now),
             Lesson::ToolsStopThinking => self.tools_stop_thinking_at = Some(now),
             Lesson::TakesLevels(levels) => {
                 self.levels = levels;

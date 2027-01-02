@@ -108,7 +108,11 @@ pub fn from_network(error: &TransportError) -> ProviderError {
 
 /// Worth trying again when overloaded or rate limited, never when the quota is spent.
 pub fn is_retryable(failure: &ProviderError) -> bool {
-    if failure.kind == ErrorKind::NoCredit {
+    // llama.cpp refuses tools with a 500, which the same request will always get.
+    if matches!(
+        failure.kind,
+        ErrorKind::NoCredit | ErrorKind::ToolsUnsupported
+    ) {
         return false;
     }
     matches!(failure.status, Some(429 | 529) | Some(500..=599))
