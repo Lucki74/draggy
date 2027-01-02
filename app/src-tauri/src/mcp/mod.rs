@@ -151,6 +151,11 @@ impl Host {
         self.servers.start(id, config).await
     }
 
+    /// Whether a server answers now. One that is not up is started.
+    pub async fn reach(&self, id: &str, config: &ServerConfig) -> ServerState {
+        self.servers.reach(id, config).await
+    }
+
     /// Starts several servers side by side. What is up is shown and offered after each one.
     pub async fn start_all(&self, servers: &[(String, ServerConfig)]) {
         let show = || {

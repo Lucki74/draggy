@@ -299,9 +299,30 @@ async fn body_of(
 fn map_error(error: reqwest::Error) -> NetError {
     if error.is_timeout() {
         NetError::Timeout
+    } else if error.is_connect() {
+        no_connection(&error)
     } else {
         NetError::Failed(error.without_url().to_string())
     }
+}
+
+/// Why there was no connection. Only the texts of the causes tell a wrong name and a bad certificate apart.
+fn no_connection(error: &reqwest::Error) -> NetError {
+    let causes = std::iter::successors(std::error::Error::source(error), |cause| cause.source());
+    for cause in causes {
+        let refused = cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
+        let text = cause.to_string();
+        if refused {
+            return NetError::Refused;
+        } else if text.starts_with("dns error") {
+            return NetError::NotFound;
+        } else if text.contains("invalid peer certificate") {
+            return NetError::Certificate;
+        }
+    }
+    NetError::Unreachable
 }
 
 #[cfg(test)]
@@ -364,6 +385,20 @@ mod tests {
         assert!(response.ok());
         assert_eq!(response.header("x-probe"), Some("yes"));
         assert_eq!(response.body, "ok");
+    }
+
+    #[tokio::test]
+    async fn says_why_there_was_no_connection() {
+        let free = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = free.local_addr().expect("addr").port();
+        drop(free);
+        let http = ReqwestHttp::new().expect("client");
+        for (url, expected) in [
+            (format!("http://127.0.0.1:{port}/x"), NetError::Refused),
+            ("http://tools.invalid/x".to_owned(), NetError::NotFound),
+        ] {
+            assert_eq!(http.send(get(url)).await, Err(expected));
+        }
     }
 
     /// Asks a server that sends `size` bytes, with or without saying how many beforehand.
@@ -524,15 +559,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refused_connection_is_a_failure_without_the_url() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        drop(listener);
+    async fn a_broken_connection_is_a_failure_without_the_url() {
+        let port = serve_once("").await;
         let http = ReqwestHttp::new().expect("client");
         let error = http
             .send(get(format!("http://127.0.0.1:{port}/secret-token")))
             .await
-            .expect_err("refused");
+            .expect_err("no answer");
         match error {
             NetError::Failed(text) => assert!(!text.contains("secret-token")),
             other => panic!("expected a failure, not {other}"),

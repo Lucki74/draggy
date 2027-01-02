@@ -228,7 +228,7 @@ it("keeps a remote server when the offer to remove it anyway is turned down", as
 });
 
 it("says that a remote sign-in is lost on closing, or could not be removed", async () => {
-  bridge({ mcp: { signOut: async () => ({ success: false, error: NOT_REMOVED }) } });
+  bridge({ mcp: { reach: async () => ({ success: true }), signOut: async () => ({ success: false, error: NOT_REMOVED }) } });
   const config = { docs: { enabled: true, env: {}, arguments: {}, url: "https://docs.example/mcp", name: "Docs", signInUnsaved: true } };
   render(<RemoteServers config={config} enabled={["docs"]} t={t} onChanged={() => {}} />);
   expect(screen.getByText(t("mcpSignInUnsaved"))).toBeTruthy();

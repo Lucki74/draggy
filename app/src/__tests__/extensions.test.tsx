@@ -45,6 +45,7 @@ function stubBridge(overrides: Record<string, unknown> = {}) {
         signOut: record("signOut", { success: true }),
         search: record("search", { success: true, entries: [] }),
         start: record("start", {}),
+        reach: record("reach", { success: true }),
         stop: record("stop", {}),
         ...overrides,
       },
@@ -367,6 +368,65 @@ describe("a server somewhere else", () => {
     await act(async () => screen.getByRole("switch", { name: "Tickets" }).click());
 
     expect(calls).toContainEqual({ method: "setEnabled", args: ["tickets", true] });
+  });
+
+  describe("that is switched on", () => {
+    const state = (status: string, error: string | null = null) => ({ id: "tickets", status, error, tools: [{ name: "find" }, { name: "close" }] });
+    const row = () => screen.getByText("https://tickets.example/mcp").closest("p")!.textContent;
+    const REFUSED = "Nothing answers at that address.";
+
+    it("says whether it was reached, why not, and asks again on a click", async () => {
+      const answers = [state("error", REFUSED), state("ready")];
+      const reach = vi.fn(async () => ({ success: true, state: answers.shift() }));
+      stubBridge({ reach });
+      render(<RemoteServers config={config} enabled={["tickets"]} t={t} onChanged={() => {}} />);
+      // The page is there before the server answers.
+      expect(row()).toContain("Connecting…");
+
+      expect(await screen.findByText(t("backendMcpRefused"))).toBeTruthy();
+      expect(row()).toContain("Not connected");
+      expect(screen.getByRole("switch", { name: "Tickets" }).getAttribute("aria-checked")).toBe("true");
+
+      await act(async () => screen.getByRole("button", { name: "Retry" }).click());
+      expect(row()).toContain("Connected · 2 tools");
+      expect(screen.queryByText(t("backendMcpRefused"))).toBeNull();
+      expect(reach).toHaveBeenCalledTimes(2);
+    });
+
+    it("offers the sign-in when the server asks for it", async () => {
+      const signIn = vi.fn(async () => ({ success: true, state: state("ready") }));
+      stubBridge({ signIn, reach: async () => ({ success: true, state: state("error", "That server wants you to sign in first.") }) });
+      render(<RemoteServers config={config} enabled={["tickets"]} t={t} onChanged={() => {}} />);
+
+      fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+      await vi.waitFor(() => expect(row()).toContain("Connected · 2 tools"));
+      expect(signIn).toHaveBeenCalledWith("tickets");
+    });
+
+    it("moves the switch at once, and it can go back while the server has not answered", async () => {
+      let answer = (_: object) => {};
+      const setEnabled = vi.fn((_: string, on: boolean) => (on ? new Promise<object>((resolve) => (answer = resolve)) : Promise.resolve({ success: true, ids: [] })));
+      stubBridge({ setEnabled });
+      render(<RemoteServers config={config} enabled={[]} t={t} onChanged={() => {}} />);
+      const toggle = screen.getByRole("switch", { name: "Tickets" });
+
+      await act(async () => toggle.click());
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      expect(row()).toContain("Connecting…");
+      await act(async () => toggle.click());
+      await act(async () => answer({ success: true, state: state("error", "The tickets server was stopped.") }));
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(row()).toContain("Off");
+      expect(screen.queryByText("The tickets server was stopped.")).toBeNull();
+    });
+  });
+
+  it("asks nothing of a server that is off", async () => {
+    const calls = stubBridge();
+    render(<RemoteServers config={config} enabled={[]} t={t} onChanged={() => {}} />);
+    await act(async () => {});
+    expect(calls).toEqual([]);
+    expect(screen.getByText("Off")).toBeTruthy();
   });
 
   it("signs in through the server it was given", async () => {
