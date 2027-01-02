@@ -390,7 +390,9 @@ fn is_change(event: &notify::Event) -> bool {
 
 #[cfg(test)]
 mod watcher_tests {
-    use super::{as_opened, ignored_change, is_change, watch, watched_folder};
+    #[cfg(unix)]
+    use super::{as_opened, watched_folder};
+    use super::{ignored_change, is_change, watch};
     use std::sync::mpsc;
     use std::time::Duration;
 
