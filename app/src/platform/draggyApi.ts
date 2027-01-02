@@ -341,6 +341,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       list: (workspaceId) => ipc.invoke("skills:list", workspaceId),
       read: (workspaceId, id, options) => ipc.invoke("skills:read", workspaceId, id, options),
       setEnabled: (id, enabled) => ipc.invoke("skills:set-enabled", id, enabled),
+      diagnose: (skills, bodies, usage) => ipc.invoke("skills:diagnose", skills, bodies, usage),
       save: (skill) => ipc.invoke("skills:save", skill),
       openFolder: () => ipc.invoke("skills:open"),
     },

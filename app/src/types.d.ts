@@ -2961,6 +2961,11 @@ declare global {
           error?: string;
         }>;
         setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean }>;
+        diagnose?: (
+          skills: InstalledSkill[],
+          bodies?: Record<string, string>,
+          usage?: Record<string, { count: number; lastUsedAt: number }>,
+        ) => Promise<{ success: boolean; summary?: import("./skills/skillDoctor").SkillDoctorSummary; error?: string }>;
         /** Writes a user skill. Refuses an existing one unless overwrite is set. */
         save: (skill: {
           name: string;

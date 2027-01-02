@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/icons/Icon";
 import {
   diagnoseSkills,
   readSkillUsage,
+  type SkillDoctorSummary,
   type SkillIssue,
 } from "../skills/skillDoctor";
 import { MAX_LISTED_SKILLS } from "../skills/skills";
@@ -40,7 +41,22 @@ export function SkillDoctor({ id, skills, workspaceId, t }: SkillDoctorProps) {
   const [readingBodies, setReadingBodies] = useState(false);
 
   const usage = useMemo(() => readSkillUsage(), []);
-  const summary = useMemo(() => diagnoseSkills(skills, bodies, usage), [skills, bodies, usage]);
+  const fallbackSummary = useMemo(() => diagnoseSkills(skills, bodies, usage), [skills, bodies, usage]);
+  const [coreSummary, setCoreSummary] = useState<SkillDoctorSummary | null>(null);
+  const diagnose = window.draggy?.skills?.diagnose;
+  useEffect(() => {
+    if (!diagnose) return;
+    let live = true;
+    void diagnose(skills, bodies, usage)
+      .then((result) => {
+        if (live && result?.success && result.summary) setCoreSummary(result.summary);
+      })
+      .catch(swallowed("extensions", "falls back to local skill diagnosis"));
+    return () => {
+      live = false;
+    };
+  }, [diagnose, skills, bodies, usage]);
+  const summary = diagnose ? (coreSummary ?? fallbackSummary) : fallbackSummary;
   const nameOf = (skillId: string) => skills.find((one) => one.id === skillId)?.name ?? skillId;
 
   const readAllBodies = async () => {
