@@ -462,6 +462,249 @@
         "message": "[{\"loc\":[\"body\",\"reasoning_effort\"],\"msg\":\"Extra inputs are not permitted\"}]",
         "providerMessage": "[{\"loc\":[\"body\",\"reasoning_effort\"],\"msg\":\"Extra inputs are not permitted\"}]"
       }
+    },
+    {
+      "name": "a refused tool called get_balance is not an empty account",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"Invalid schema for function 'get_balance': schema must be of type 'object'\", \"type\": \"invalid_request_error\", \"code\": \"invalid_function_parameters\"}}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 400,
+        "message": "Invalid schema for function 'get_balance': schema must be of type 'object'",
+        "providerMessage": "Invalid schema for function 'get_balance': schema must be of type 'object'"
+      }
+    },
+    {
+      "name": "a refused field called payment_id is not an empty account",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"tools.0.custom.input_schema.properties.payment_id: Input should be a valid dictionary\", \"type\": \"invalid_request_error\"}}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 400,
+        "message": "tools.0.custom.input_schema.properties.payment_id: Input should be a valid dictionary",
+        "providerMessage": "tools.0.custom.input_schema.properties.payment_id: Input should be a valid dictionary"
+      }
+    },
+    {
+      "name": "a refused field called country is not a region block",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"Unknown name \\\"country\\\" at 'tools[0].function_declarations[0].parameters': Cannot find field.\", \"code\": 400, \"status\": \"INVALID_ARGUMENT\"}}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 400,
+        "message": "Unknown name \"country\" at 'tools[0].function_declarations[0].parameters': Cannot find field.",
+        "providerMessage": "Unknown name \"country\" at 'tools[0].function_declarations[0].parameters': Cannot find field."
+      }
+    },
+    {
+      "name": "a refused field called region is not a region block",
+      "input": {
+        "op": "response",
+        "status": 422,
+        "body": "{\"error\": {\"message\": \"tools.0.function.parameters.properties.region: extra fields not permitted\"}}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 422,
+        "message": "tools.0.function.parameters.properties.region: extra fields not permitted",
+        "providerMessage": "tools.0.function.parameters.properties.region: extra fields not permitted"
+      }
+    },
+    {
+      "name": "a refused tool called check_authentication is not a bad key",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"Invalid schema for function 'check_authentication': schema must be of type 'object'\", \"type\": \"invalid_request_error\"}}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 400,
+        "message": "Invalid schema for function 'check_authentication': schema must be of type 'object'",
+        "providerMessage": "Invalid schema for function 'check_authentication': schema must be of type 'object'"
+      }
+    },
+    {
+      "name": "a refused tool called set_rate_limit is not a rate limit",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"Invalid schema for function 'set_rate_limit': schema must be of type 'object'\", \"type\": \"invalid_request_error\"}}"
+      },
+      "expected": {
+        "kind": "provider-unknown-error",
+        "status": 400,
+        "message": "Invalid schema for function 'set_rate_limit': schema must be of type 'object'",
+        "providerMessage": "Invalid schema for function 'set_rate_limit': schema must be of type 'object'"
+      }
+    },
+    {
+      "name": "Gemini's limit per minute names its wait, so it is a rate limit",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"code\": 429, \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.Help\"}, {\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"34.5s\"}]}}"
+      },
+      "expected": {
+        "kind": "provider-rate-limited",
+        "status": 429,
+        "message": "You exceeded your current quota, please check your plan and billing details.",
+        "providerMessage": "You exceeded your current quota, please check your plan and billing details.",
+        "retryAfter": 34.5
+      }
+    },
+    {
+      "name": "a wait in the headers wins over the one in the body",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"code\": 429, \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"34.5s\"}]}}",
+        "headers": {
+          "retry-after": "7"
+        }
+      },
+      "expected": {
+        "kind": "provider-rate-limited",
+        "status": 429,
+        "message": "You exceeded your current quota, please check your plan and billing details.",
+        "providerMessage": "You exceeded your current quota, please check your plan and billing details.",
+        "retryAfter": 7
+      }
+    },
+    {
+      "name": "a used up quota without a wait is no-credit",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"code\": 429, \"status\": \"RESOURCE_EXHAUSTED\"}}"
+      },
+      "expected": {
+        "kind": "provider-no-credit",
+        "status": 429,
+        "message": "You exceeded your current quota, please check your plan and billing details.",
+        "providerMessage": "You exceeded your current quota, please check your plan and billing details."
+      }
+    },
+    {
+      "name": "a rate limit that links to the billing page is still a rate limit",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"Rate limit reached for requests. Please add a payment method to raise it: https://example.test/account/billing\", \"type\": \"requests\", \"code\": \"rate_limit_exceeded\"}}"
+      },
+      "expected": {
+        "kind": "provider-rate-limited",
+        "status": 429,
+        "message": "Rate limit reached for requests. Please add a payment method to raise it: https://example.test/account/billing",
+        "providerMessage": "Rate limit reached for requests. Please add a payment method to raise it: https://example.test/account/billing"
+      }
+    },
+    {
+      "name": "too many tokens per minute is a rate limit, not a long conversation",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"Too many tokens, please wait before trying again.\", \"type\": \"rate_limit_error\"}}"
+      },
+      "expected": {
+        "kind": "provider-rate-limited",
+        "status": 429,
+        "message": "Too many tokens, please wait before trying again.",
+        "providerMessage": "Too many tokens, please wait before trying again."
+      }
+    },
+    {
+      "name": "a spent balance is known by its code",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"Your organization cannot make this request.\", \"type\": \"insufficient_quota\", \"code\": \"credit_balance_exhausted\"}}"
+      },
+      "expected": {
+        "kind": "provider-no-credit",
+        "status": 429,
+        "message": "Your organization cannot make this request.",
+        "providerMessage": "Your organization cannot make this request."
+      }
+    },
+    {
+      "name": "a reached spend limit is known by the code in its details",
+      "input": {
+        "op": "response",
+        "status": 429,
+        "body": "{\"error\": {\"message\": \"This request was refused.\", \"type\": \"rate_limit_error\", \"details\": {\"error_code\": \"enforced_spend_limit_reached\"}}}"
+      },
+      "expected": {
+        "kind": "provider-no-credit",
+        "status": 429,
+        "message": "This request was refused.",
+        "providerMessage": "This request was refused."
+      }
+    },
+    {
+      "name": "a failure in a stream keeps the status in its own code",
+      "input": {
+        "op": "response",
+        "status": 500,
+        "body": "{\"error\": {\"message\": \"Insufficient credits\", \"code\": 402}}"
+      },
+      "expected": {
+        "kind": "provider-no-credit",
+        "status": 500,
+        "message": "Insufficient credits",
+        "providerMessage": "Insufficient credits"
+      }
+    },
+    {
+      "name": "Anthropic says with a 400 that the balance is spent",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.\", \"type\": \"invalid_request_error\"}}"
+      },
+      "expected": {
+        "kind": "provider-no-credit",
+        "status": 400,
+        "message": "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+        "providerMessage": "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."
+      }
+    },
+    {
+      "name": "a 403 that asks for a payment is no-credit",
+      "input": {
+        "op": "response",
+        "status": 403,
+        "body": "{\"error\": {\"message\": \"Your team has no credits yet.\"}}"
+      },
+      "expected": {
+        "kind": "provider-no-credit",
+        "status": 403,
+        "message": "Your team has no credits yet.",
+        "providerMessage": "Your team has no credits yet."
+      }
+    },
+    {
+      "name": "Google words a region block its own way, with a 400",
+      "input": {
+        "op": "response",
+        "status": 400,
+        "body": "{\"error\": {\"message\": \"User location is not supported for the API use.\", \"code\": 400, \"status\": \"FAILED_PRECONDITION\"}}"
+      },
+      "expected": {
+        "kind": "provider-region-unavailable",
+        "status": 400,
+        "message": "User location is not supported for the API use.",
+        "providerMessage": "User location is not supported for the API use."
+      }
     }
   ]
 }

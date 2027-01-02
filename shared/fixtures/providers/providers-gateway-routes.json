@@ -1474,6 +1474,145 @@
       }
     },
     {
+      "name": "Gemini's limit per minute is waited out and asked again",
+      "input": {
+        "fn": "gatewayRoutes",
+        "allowedOrigin": "app://draggy",
+        "instances": [
+          {
+            "type": "gemini",
+            "key": "AIza-test"
+          }
+        ],
+        "upstream": [
+          {
+            "status": 429,
+            "body": "{\"error\": {\"message\": \"You exceeded your current quota, please check your plan and billing details.\", \"code\": 429, \"status\": \"RESOURCE_EXHAUSTED\", \"details\": [{\"@type\": \"type.googleapis.com/google.rpc.RetryInfo\", \"retryDelay\": \"2s\"}]}}"
+          },
+          {
+            "contentType": "text/event-stream",
+            "body": "data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"read_file\",\"args\":{}},\"thoughtSignature\":\"sig\"}]},\"finishReason\":\"STOP\"}]}\n\n"
+          }
+        ],
+        "request": {
+          "origin": "app://draggy",
+          "body": "{\"model\":\"@gemini/gemini-3-flash\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+        }
+      },
+      "expected": {
+        "status": 200,
+        "contentType": "text/event-stream",
+        "allowOrigin": "app://draggy",
+        "frames": [
+          {
+            "draggy_retry": {
+              "attempt": 1,
+              "of": 2,
+              "retryAfterMs": 2000
+            }
+          },
+          {
+            "choices": [
+              {
+                "index": 0,
+                "delta": {
+                  "tool_calls": [
+                    {
+                      "index": 0,
+                      "id": "call_0",
+                      "type": "function",
+                      "function": {
+                        "name": "read_file",
+                        "arguments": "{}"
+                      }
+                    }
+                  ]
+                },
+                "finish_reason": null
+              }
+            ]
+          },
+          {
+            "provider_state": {
+              "instanceId": "gemini",
+              "state": {
+                "calls": [
+                  "sig"
+                ],
+                "text": ""
+              }
+            }
+          },
+          {
+            "choices": [
+              {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "tool_calls"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0
+            }
+          },
+          "[DONE]"
+        ],
+        "upstream": [
+          {
+            "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "content-type": "application/json",
+              "x-goog-api-key": "AIza-test"
+            },
+            "body": {
+              "generationConfig": {
+                "thinkingConfig": {
+                  "includeThoughts": true
+                }
+              },
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse",
+            "headers": {
+              "content-type": "application/json",
+              "x-goog-api-key": "AIza-test"
+            },
+            "body": {
+              "generationConfig": {
+                "thinkingConfig": {
+                  "includeThoughts": true
+                }
+              },
+              "contents": [
+                {
+                  "role": "user",
+                  "parts": [
+                    {
+                      "text": "hi"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "accountCalls": []
+      }
+    },
+    {
       "name": "Gemini answers once with the signature on the completion",
       "input": {
         "fn": "gatewayRoutes",
