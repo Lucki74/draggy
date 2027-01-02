@@ -1890,30 +1890,6 @@ fn a_command_tool_the_turn_did_not_offer_is_not_enabled() {
     }
 }
 
-#[test]
-fn a_stop_while_the_place_is_read_starts_no_command() {
-    let mut input = command_case("a ready sandbox runs a command in Turbo without asking");
-    input["commandPlaces"] = json!([]);
-    input["stopAtPlace"] = json!(1);
-    let actual = drive(&input).0;
-    assert_eq!(actual["result"]["toolRuns"], json!([]));
-    assert_eq!(actual["result"]["aborted"], json!(true));
-
-    // The same after a yes, while the place is read again.
-    let mut input = command_case(
-        "a chat without a project and no sandbox set up asks to run once on this computer",
-    );
-    input["commandPlaces"] = json!([]);
-    input["stopAtPlace"] = json!(2);
-    let actual = drive(&input).0;
-    assert_eq!(
-        actual["result"]["approvals"].as_array().map(Vec::len),
-        Some(1)
-    );
-    assert_eq!(actual["result"]["toolRuns"], json!([]));
-    assert_eq!(actual["result"]["aborted"], json!(true));
-}
-
 /// A turn that cannot run commands gets no command tools from the app, so a request to leave the sandbox the model
 /// names anyway is a call to a tool the turn does not have: whatever is asked and answered, nothing runs.
 #[test]

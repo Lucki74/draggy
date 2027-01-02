@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
@@ -26,10 +27,12 @@ use draggy_agent::prompts::{
 use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{InstalledSkill, LoadedSkill, SkillReader};
+use draggy_agent::smart::SharedRater;
 use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_inbox::{TaskInboxItem, TaskStatus};
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
+use draggy_risk::{Band, Rater, RaterError, Rating, Shell};
 use serde_json::{Value, json};
 
 const MODEL: &str = "test-model";
@@ -2448,6 +2451,45 @@ fn a_command_is_judged_by_the_command_it_runs_and_not_by_a_path_beside_it() {
 
     assert_eq!(h.host.approvals.len(), 1);
     assert_eq!(h.host.approvals[0].target.as_deref(), Some("touch pwned"));
+    assert!(h.tools.calls.is_empty());
+}
+
+/// Presses Stop while it rates, and flags nothing.
+#[derive(Debug)]
+struct StoppingRater(CancelSignal);
+
+impl Rater for StoppingRater {
+    fn rate(&self, _command: &str, _shell: Shell) -> Result<Rating, RaterError> {
+        self.0.abort();
+        Ok(Rating {
+            band: Band::NotFlagged,
+            logit: 0.0,
+        })
+    }
+}
+
+#[test]
+fn a_stop_while_the_risk_model_rates_a_command_starts_nothing() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", json!({"command": "make test"})),
+        reply(&["Done."]),
+    ]));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    let rater = Arc::new(StoppingRater(h.cancel.clone()));
+    turn.permission.as_mut().expect("a permission").rater = Some(SharedRater(rater));
+    let result = run_ok(&mut h, &turn);
+
+    assert!(result.aborted);
+    assert!(h.host.approvals.is_empty());
     assert!(h.tools.calls.is_empty());
 }
 

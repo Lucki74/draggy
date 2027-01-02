@@ -4070,6 +4070,10 @@ impl<'a> Turn<'a> {
     }
 
     fn run_allowed(&mut self, name: &str, args: &Value) -> String {
+        // Stop pressed while the call was being checked: it has not started, so it never does.
+        if self.ports.cancel.is_aborted() {
+            return CANCELLED_RESULT.to_string();
+        }
         if name == RUN_SUBAGENT {
             return self.run_subagents(&[args]).remove(0);
         }
