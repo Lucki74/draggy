@@ -1615,17 +1615,11 @@ main h2:focus {
     flex-shrink: 0;
     pointer-events: none;
 }
-.effort-figure > canvas,
-.effort-figure > img,
-.effort-lineup > canvas {
-    image-rendering: pixelated;
-    max-width: none;
-}
-.effort-figure > canvas,
 .effort-figure > img {
     position: absolute;
     bottom: -4px;
-    left: 0;
+    max-width: none;
+    image-rendering: pixelated;
 }
 /* The grid counts from the left in a mirrored layout too; the scenes mirror themselves. */
 .effort-scene {
@@ -1671,7 +1665,12 @@ main h2:focus {
     height: 3px;
     background-color: var(--rule-strong);
 }
-.effort-pips > i[data-on] {
+/* On Auto, where nobody says which one the model takes. */
+.effort-pips[data-open] > i {
+    background-color: color-mix(in srgb, var(--ember-2) 55%, transparent);
+}
+.effort-pips > i[data-on],
+.effort-pips > i[data-known] {
     background-color: var(--ember-2);
 }
 .effort-pips > i[data-locked] {
@@ -1681,7 +1680,10 @@ main h2:focus {
     position: absolute;
     bottom: calc(100% + 6px);
     z-index: 50;
-    padding: 9px 10px 8px;
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    padding: 6px 6px 4px;
     border: 1px solid var(--rule-strong);
     border-radius: 8px;
     background-color: var(--surface-base);
@@ -1691,51 +1693,34 @@ main h2:focus {
     user-select: none;
     -webkit-user-select: none;
 }
-.effort-lineup > canvas,
-.effort-names {
-    pointer-events: none;
-}
-.effort-names {
+/* A name wider than its column, such as "Desactivado", goes over both sides alike, and the figure stays in the middle. */
+.effort-choice {
+    position: relative;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    margin-top: 7px;
-    font-family: var(--font-mono);
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
     font-size: min(0.6875rem, 12px);
     line-height: 1rem;
-    text-align: center;
     white-space: nowrap;
     color: var(--text-secondary);
 }
-.effort-names > span {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
+/* The longest names, in Russian, still stand apart where the message box is narrow. */
+@container (width < 336px) {
+    .effort-choice {
+        font-size: min(0.625rem, 11px);
+    }
 }
-.effort-names > span[data-on] {
-    font-weight: 700;
-    color: var(--accent-ink);
+.effort-choice > .effort-figure {
+    height: 42px;
 }
-/* Auto is no age of the animal, so it has a line of its own below the five. */
-.effort-auto {
-    display: block;
-    margin: 6px -4px -2px;
-    padding: 5px 4px 4px;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    text-align: center;
-    color: var(--text-secondary);
-    pointer-events: none;
+.effort-choice > .effort-figure > * {
+    bottom: 0;
 }
-.effort-auto > b {
-    font-family: var(--font-mono);
-    font-weight: 400;
+.effort-choice > svg {
+    position: absolute;
+    top: 0;
+    inset-inline-end: 2px;
 }
-.effort-auto[data-on] {
-    background-color: var(--surface-tint);
-}
-.effort-auto[data-on] > b {
-    font-weight: 700;
+.effort-choice[data-on] {
     color: var(--accent-ink);
 }
