@@ -48,6 +48,8 @@ export interface SidebarProps {
   onRenameProject?: (id: string, name: string) => void;
   runningSessionIds: string[];
   sessions: ChatSession[];
+  /** The chats are still being read, so an empty list says nothing yet. */
+  loading?: boolean;
   currentChatId?: string | null;
   t: (key: string) => string;
   onSwitchMode: (next: AppMode) => void;
@@ -147,6 +149,7 @@ export function Sidebar({
   onRenameProject,
   runningSessionIds,
   sessions,
+  loading = false,
   currentChatId,
   t,
   onSwitchMode,
@@ -178,6 +181,7 @@ export function Sidebar({
   });
 
   const view = useSessionView(mode);
+  const emptyText = t(loading ? "loading" : "noSessionsYet");
   const [newGroupFor, setNewGroupFor] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
@@ -779,7 +783,7 @@ export function Sidebar({
                 onToggle={(id) => setUnfolded((before) => ({ ...before, [foldKey(id)]: !isUnfolded(id) }))}
                 rowsOf={(id) => {
                   const chats = chatsShownIn(id);
-                  if (chats.length === 0) return <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>;
+                  if (chats.length === 0) return <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{emptyText}</div>;
                   return chats.map(renderSessionRow);
                 }}
                 markOf={(id) => {
@@ -849,7 +853,7 @@ export function Sidebar({
                       </div>
                     )}
                     {section.sessions.length === 0 ? (
-                      <div className="px-2 py-1 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>
+                      <div className="px-2 py-1 text-[0.6875rem] text-text-tertiary">{emptyText}</div>
                     ) : (
                       section.sessions.map(renderSessionRow)
                     )}
@@ -858,7 +862,7 @@ export function Sidebar({
                 {sessions.length === 0 &&
                   (mode === "chat" ? (
                     <div className="p-4 text-center text-xs text-text-secondary space-y-2">
-                      <p>{t("noSessionsYet")}</p>
+                      <p>{emptyText}</p>
                       <button
                         onClick={onNewChat}
                         className="inline-flex items-center gap-1 text-xs font-medium text-text-primary hover:underline cursor-pointer"
@@ -868,7 +872,7 @@ export function Sidebar({
                       </button>
                     </div>
                   ) : (
-                    <p className="p-4 text-center text-xs text-text-secondary">{t("noSessionsYet")}</p>
+                    <p className="p-4 text-center text-xs text-text-secondary">{emptyText}</p>
                   ))}
               </div>
             ) : (
@@ -977,7 +981,7 @@ export function Sidebar({
                       {!isCollapsed && (
                         <div className="ps-3 space-y-0.5 border-s border-rule ms-2">
                           {projectSessions.length === 0 ? (
-                            <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>
+                            <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{emptyText}</div>
                           ) : (
                             projectSessions.map(renderSessionRow)
                           )}

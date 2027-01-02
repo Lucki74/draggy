@@ -2127,6 +2127,7 @@ export default function AppShell({
           onRenameProject={(id, name) => void workspaces.rename(id, name)}
           runningSessionIds={runningHere}
           sessions={sidebarSessions}
+          loading={!store.hydrated}
           currentChatId={currentChatId}
           t={t}
           onSwitchMode={handleSwitchMode}
