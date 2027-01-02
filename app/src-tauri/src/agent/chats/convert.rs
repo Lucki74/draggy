@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use draggy_agent::agent_loop::{AgentResult, GenerationMetrics};
+use draggy_agent::agent_loop::{AgentResult, GenerationMetrics, PlanItem};
 use draggy_agent::task_manager::{
     Attachment, ChatSession, Outgoing, QueuedMessage, TurnMetrics, TurnResult,
 };
@@ -116,6 +116,11 @@ pub(super) fn apply_meta(session: &mut ChatSession, patch: &ChatMetaPatch) {
             None => {}
         }
     }
+}
+
+/// The chat's plan as the loop reads it.
+pub(super) fn plan_of(session: &ChatSession) -> Option<Vec<PlanItem>> {
+    serde_json::from_value(session.plan.clone()?).ok()
 }
 
 pub(super) fn session_of(chat: &Chat) -> Result<ChatSession, String> {

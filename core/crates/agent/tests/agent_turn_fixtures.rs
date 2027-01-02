@@ -12,7 +12,7 @@ use draggy_agent::agent_loop::{
     GenerationMetrics, IdSource, MessageRefs, ModelChunk, ModelClient, ModelProfile, Permission,
     PlanItem, Ports, RepairRequest, StreamingCall, TailNotes, ToolAccess, ToolCall, ToolCallDelta,
     ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    Unanswered, WireMessage, is_remote, run_turn,
+    Unanswered, WireMessage, is_remote, parse_plan, render_plan, run_turn,
 };
 use draggy_agent::effort::Effort;
 use draggy_agent::engine_errors::gateway_failure;
@@ -349,6 +349,9 @@ struct Mail {
 
 type SharedMail = Rc<RefCell<Mail>>;
 
+/// The plan as the chat holds it, for a case that starts with one.
+type SharedPlan = Rc<RefCell<Option<Vec<PlanItem>>>>;
+
 struct FakeModel {
     passes: VecDeque<Value>,
     repairs: VecDeque<String>,
@@ -356,6 +359,7 @@ struct FakeModel {
     cancel: CancelSignal,
     window_details: bool,
     mail: SharedMail,
+    plan: SharedPlan,
     chunk_clock: Option<(Rc<Cell<f64>>, f64)>,
 }
 
@@ -387,6 +391,10 @@ impl ModelClient for FakeModel {
             ));
         }
         self.passes.pop_front();
+        // The user changes the plan while the model writes this pass.
+        if let Some(edit) = pass["planEdit"].as_str() {
+            *self.plan.borrow_mut() = Some(parse_plan(edit));
+        }
         let mut mail = self.mail.borrow_mut();
         let Mail { inbox, child } = &mut *mail;
         for note in strings(&pass["sendToChild"]) {
@@ -621,6 +629,8 @@ struct FixtureTool {
     run_ms: Option<f64>,
     /// What a call would write to a file, as the file tools say it.
     file_change: Option<Value>,
+    /// The tool records its `steps` as the plan, as the app's own does.
+    writes_plan: bool,
 }
 
 struct FakeTools {
@@ -699,6 +709,9 @@ impl FakeTools {
         if tool.abort_on_call {
             ctx.cancel.abort();
         }
+        if tool.writes_plan {
+            ctx.plan = Some(parse_plan(&text(args, "steps")));
+        }
         if let Some(kind) = &tool.step {
             let id = format!("{name}-step");
             ctx.steps.push(SearchStep {
@@ -755,6 +768,7 @@ struct HostState {
 #[derive(Clone)]
 struct FakeHost {
     state: Rc<RefCell<HostState>>,
+    plan: SharedPlan,
     log: Log,
 }
 
@@ -823,10 +837,12 @@ impl TurnHost for FakeHost {
     }
 
     fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
-        None
+        self.plan.borrow().clone()
     }
 
-    fn on_plan(&mut self, _items: &[PlanItem]) {}
+    fn on_plan(&mut self, items: &[PlanItem]) {
+        *self.plan.borrow_mut() = Some(items.to_vec());
+    }
 
     fn run_tool_hook(
         &mut self,
@@ -1576,6 +1592,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     let log: Log = Rc::default();
     let cancel = CancelSignal::new();
     let mail = SharedMail::default();
+    let plan: SharedPlan = Rc::new(RefCell::new(input["plan"].as_str().map(parse_plan)));
     let model = Rc::new(RefCell::new(FakeModel {
         passes: input["passes"]
             .as_array()
@@ -1587,6 +1604,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
         cancel: cancel.clone(),
         window_details: flag(input, "windowDetails"),
         mail: mail.clone(),
+        plan: plan.clone(),
         chunk_clock: None,
     }));
     let chunk_time = Rc::new(Cell::new(1_000.0));
@@ -1613,6 +1631,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                         step: tool["step"].as_str().map(str::to_string),
                         run_ms: tool["runMs"].as_f64(),
                         file_change: tool.get("fileChange").cloned(),
+                        writes_plan: flag(tool, "writesPlan"),
                     },
                 )
             })
@@ -1656,6 +1675,7 @@ fn drive(input: &Value) -> (Value, Option<String>) {
                 .map(|read| (read, cancel.clone())),
             place_reads: 0,
         })),
+        plan: plan.clone(),
         log: log.clone(),
     };
     let mut subagents = FixtureSubagents {
@@ -1718,12 +1738,19 @@ fn drive(input: &Value) -> (Value, Option<String>) {
     };
     let log = log.borrow();
     let requests = std::mem::take(&mut model.borrow_mut().requests);
+    let shape_of = |result: &AgentResult| {
+        let mut shape = result_shape(result, &log, input);
+        if let Some(items) = plan.borrow().as_ref() {
+            shape["plan"] = json!(render_plan(items));
+        }
+        shape
+    };
     let (mut shape, error) = match outcome {
         Ok(result) => (
             json!({
                 "outcome": "ok",
                 "requests": requests,
-                "result": result_shape(&result, &log, input),
+                "result": shape_of(&result),
                 "events": timed_events(&log.events, flag(input, "timings")),
             }),
             None,

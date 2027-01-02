@@ -54,7 +54,7 @@ import { createTaskManager } from "../../agent/taskManager";
 import type { TaskHost } from "../../agent/taskManager";
 import type { AgentRequest, AgentHost, AgentResult, WireMessage } from "../../agent/agentLoop";
 import { estimateChars, toWireMessage } from "../../agent/agentLoop";
-import { describeEdit, describePlan, parsePlan, samePlan } from "../../plan/plan";
+import { describeEdit, describePlan, parsePlan, samePlan, settlePlan } from "../../plan/plan";
 import type { PlanItem } from "../../plan/plan";
 import { isRemote, providerOf, scopeToTarget } from "../../ai/providers";
 import {
@@ -147,7 +147,7 @@ afterEach(() => {
 // agentLoop: the pure helpers of the turn loop. A case is told apart by its input's shape.
 // ---------------------------------------------------------------------------------------------------------------
 
-const PLAN_OPS = ["parsePlan", "samePlan", "describePlan", "describeEdit"];
+const PLAN_OPS = ["parsePlan", "samePlan", "describePlan", "describeEdit", "settlePlan"];
 const ROUTE_OPS = ["isRemote", "providerOf", "scopeToTarget"];
 const SKILL_OPS = [
   "skillInvocation",
@@ -177,6 +177,10 @@ function loopCase(input: Json): unknown {
         return samePlan(items(input.left), items(input.right));
       case "describePlan":
         return describePlan(items(input.text));
+      case "settlePlan": {
+        const plan = (text: unknown) => (typeof text === "string" ? parsePlan(text) : null);
+        return settlePlan(String(input.steps), plan(input.seen), plan(input.live));
+      }
       default:
         return describeEdit(items(input.text) as PlanItem[]);
     }

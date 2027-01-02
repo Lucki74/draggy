@@ -193,6 +193,38 @@ ${renderPlan(items)}
 Work to this, not to the version you wrote. Mark a step done as you finish it.`;
 }
 
+/** What becomes of a plan the model wrote, given the one it knew and the one there is now. A step the user only ticked
+ * goes into the model's plan. After any other change it is not recorded, and the next request brings the user's. */
+export function settlePlan(steps: string, seen: PlanItem[] | null, live: PlanItem[] | null): { refusal: string } | { steps: string; note: string } {
+  const known = seen ?? [];
+  if (!live || samePlan(known, live)) return { steps, note: "" };
+  if (live.length === 0) {
+    return { refusal: "TOOL RESULT (update_plan): Not recorded. The user cleared the plan while you were writing this one." };
+  }
+  if (live.length !== known.length || live.some((item, index) => item.text !== known[index].text)) {
+    return {
+      refusal:
+        "TOOL RESULT (update_plan): Not recorded. The user changed the plan while you were writing this one. Their version follows. Send the whole plan again with their changes in it.",
+    };
+  }
+
+  const items = parsePlan(steps);
+  const unmatched = [...items];
+  const marked = live.filter((item, index) => {
+    const at = unmatched.findIndex((step) => step.text === item.text);
+    const step = at === -1 ? undefined : unmatched.splice(at, 1)[0];
+    if (item.status === known[index].status) return false;
+    if (step && (step.status === "done") === (item.status === "done")) return false;
+    if (step) step.status = item.status;
+    return true;
+  });
+  if (items.length === 0 || marked.length === 0) return { steps, note: "" };
+  return {
+    steps: renderPlan(items),
+    note: `\nWhile you were writing, the user marked these steps:\n${renderPlan(marked)}\nKeep that in your next plan.`,
+  };
+}
+
 /** What the model is told at the start of a turn that already has a plan. */
 export function describePlan(items: PlanItem[]): string {
   return `The plan for this task so far:

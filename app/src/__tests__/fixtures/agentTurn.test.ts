@@ -32,6 +32,8 @@ interface FixtureTool {
   runMs?: number;
   /** What a call would write to a file, as the file tools say it. */
   fileChange?: AskedChange;
+  /** The tool records its `steps` as the plan, as the app's own does. */
+  writesPlan?: boolean;
 }
 
 interface FixtureCall {
@@ -59,6 +61,8 @@ interface FixturePass {
   refuseGrammar?: boolean;
   /** The engine refuses the request as too long with this body, and the pass is used up. */
   overflow?: string;
+  /** The user changes the plan to this checklist while the model writes the pass. */
+  planEdit?: string;
 }
 
 /** The built-in engine's window as a case sets it up. */
@@ -220,6 +224,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const { runWithQuietRetry } = await import("../../agent/retry");
   const { allTools, registerTool, unregisterTool } = await import("../../tools/registry");
   const { defaultSettings } = await import("../../app/settings");
+  const { parsePlan, renderPlan } = await import("../../plan/plan");
 
   const profile = (input.profile ?? {}) as Json;
   const slow = Boolean(profile.slow);
@@ -247,6 +252,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const grants: Json[] = [];
   const requests: Json[] = [];
   let outOfContextInfo: unknown = null;
+  // The plan as the chat holds it, for a case that starts with one.
+  let plan = typeof input.plan === "string" ? parsePlan(input.plan) : null;
 
   vi.spyOn(Date.prototype, "toLocaleDateString").mockReturnValue(String(input.date));
   vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue(String(input.now));
@@ -306,6 +313,7 @@ export async function driveTurn(input: Json): Promise<Json> {
     if (!pass) throw new Error(`the fixture has no pass ${passIndex + 1}`);
     if (pass.refuseGrammar && typeof body.grammar === "string") return new Response("failed to parse grammar", { status: 400 });
     passIndex += 1;
+    if (pass.planEdit !== undefined) plan = parsePlan(pass.planEdit);
     if (pass.overflow !== undefined) return new Response(pass.overflow, { status: 400 });
     return new Response(passBody(pass, () => controller.abort(), served), { status: 200 });
   });
@@ -345,6 +353,7 @@ export async function driveTurn(input: Json): Promise<Json> {
           context.patchStep(stepId, { isComplete: true });
         }
         if (tool.abortOnCall) controller.abort();
+        if (tool.writesPlan) context.onPlan?.(parsePlan(String(args.steps)));
         const output = outputs.shift();
         if (output === undefined) throw new Error(`the fixture tool ${tool.name} has no output left`);
         return output;
@@ -416,6 +425,7 @@ export async function driveTurn(input: Json): Promise<Json> {
       grants.push(shape);
       events.push({ type: "grant", ...shape });
     },
+    ...(typeof input.plan === "string" ? { getPlan: () => plan, onPlan: (items) => void (plan = items) } : {}),
     ...(places
       ? {
           commandPlace: async () => {
@@ -524,6 +534,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         toolRuns,
         approvals,
         grants,
+        ...(plan ? { plan: renderPlan(plan) } : {}),
         ...(windowDetails ? { toolResults: result.toolResults ?? [], outOfContextInfo } : {}),
         // What the turn spent, which its statistics row and the budget count.
         ...(spentDetails ? { spent: result.metrics ? { promptTokens: result.metrics.promptTokens, responseTokens: result.metrics.responseTokens } : null } : {}),
