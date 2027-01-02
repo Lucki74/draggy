@@ -2,12 +2,15 @@
 
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 use crate::text::js_len;
 
 /// Keystore values shorter than this are not registered: they would match ordinary words.
 pub(crate) const MIN_KNOWN_SECRET: usize = 6;
+
+/// Stands for a whole text that could not be cleaned.
+const HIDDEN: &str = "[secret:unavailable]";
 
 /// Text under this many UTF-16 units is returned as it is, as in logger.cjs.
 const MIN_SCANNED_LEN: usize = 6;
@@ -81,7 +84,7 @@ pub(crate) fn scrub_with(text: &str, known: &[String]) -> String {
         return text.to_owned();
     }
     let Some(rules) = RULES_COMPILED.as_ref() else {
-        return "[secret:unavailable]".to_owned();
+        return HIDDEN.to_owned();
     };
     let mut out = text.to_owned();
     for (regex, replacement) in rules {
@@ -103,94 +106,148 @@ pub(crate) fn is_secret_key(key: &str) -> bool {
         .is_none_or(|regex| regex.is_match(&key.to_ascii_lowercase()))
 }
 
-/// Home directory becomes `~`, and the bare user name becomes `<user>` on word boundaries. A Windows home is matched
-/// with forward slashes and with the doubled backslashes a JSON-escaped path takes, as logScrub.cjs does.
-pub fn scrub_paths(text: &str, home: Option<&str>, user: Option<&str>) -> String {
+const SEPARATOR: &str = r"(?:[\\/]|(?i:%5C|%2F))";
+
+/// Nothing is after it that would make it another name.
+const NAME_END: &str = r"(?-u:\b{end-half})";
+
+/// A user name shorter than this is part of ordinary words, so it is only replaced as a folder.
+const MIN_BARE_NAME: usize = 3;
+
+/// Home folders where every system has them: `/home/x`, `/Users/x` and `C:\Users\x`, on another drive and in WSL too.
+static HOME_FOLDERS: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    let drive = r"(?:[\\/]{2,}[?.][\\/]+)?[A-Za-z](?::|%3[Aa])";
+    let share = r"[\\/]{2,}wsl(?:\$|\.localhost)[\\/]+[^\\/\s]+";
+    let mounted =
+        r#"/(?:[a-z]|(?:mnt|cygdrive|media/[^/\s]+)/[^/\s"']+|(?:System/)?Volumes/[^/"']+)"#;
+    let name = r#"(?:%20|%[89A-Fa-f][0-9A-Fa-f]|[^\\/\s"'`<>|:*?,;()\[\]{}%])+"#;
+    Regex::new(&format!(
+        r"(^|%[0-9A-Fa-f]{{2}}|[^A-Za-z0-9_.-])(?:(?:{drive}|{share}|{mounted}){SEPARATOR}+(?i:Users|home)|{SEPARATOR}(?:Users|home)){SEPARATOR}+({name})"
+    ))
+    .ok()
+});
+
+/// Folders beside the home folders that belong to nobody.
+const SHARED_FOLDERS: [&str; 3] = ["Shared", "Public", "Default"];
+
+/// Each of `homes` becomes `~`, and each of `names` becomes `<user>` where it stands alone. Both are found as they are,
+/// escaped for JSON and encoded for a URL.
+pub fn scrub_paths(text: &str, homes: &[String], names: &[String]) -> String {
+    let (short, bare): (Vec<&String>, Vec<&String>) = names
+        .iter()
+        .filter(|name| !name.is_empty())
+        .partition(|name| js_len(name) < MIN_BARE_NAME);
+    let bare = any_of(bare.into_iter().map(|name| spelled(name)));
+    let short = any_of(short.into_iter().map(|name| spelled(name)));
+    let steps = [
+        (
+            any_of(homes.iter().filter_map(|home| home_pattern(home))),
+            "~",
+        ),
+        (
+            bare.map(|name| {
+                format!(r"(%[0-9A-F]{{2}}|\\[nrt]|(?-u:\b{{start-half}})){name}{NAME_END}")
+            }),
+            "${1}<user>",
+        ),
+        (
+            short.map(|name| format!("({SEPARATOR}){name}({SEPARATOR})")),
+            "${1}<user>${2}",
+        ),
+    ];
     let mut out = text.to_owned();
-    if let Some(home) = home.filter(|home| !home.is_empty()) {
-        let mut variants = vec![home.to_owned()];
-        for variant in [home.replace('\\', "/"), home.replace('\\', "\\\\")] {
-            if !variants.contains(&variant) {
-                variants.push(variant);
+    for (pattern, replacement) in steps {
+        let Some(pattern) = pattern else {
+            continue;
+        };
+        let Ok(regex) = Regex::new(&format!("(?i){pattern}")) else {
+            return HIDDEN.to_owned();
+        };
+        out = regex.replace_all(&out, replacement).into_owned();
+    }
+    out
+}
+
+/// Every home folder in its usual place becomes `~`, whoever it belongs to.
+pub fn scrub_home_folders(text: &str) -> String {
+    let Some(regex) = HOME_FOLDERS.as_ref() else {
+        return HIDDEN.to_owned();
+    };
+    let replaced = regex.replace_all(text, |found: &Captures<'_>| {
+        if SHARED_FOLDERS.contains(&&found[2]) {
+            found[0].to_owned()
+        } else {
+            format!("{}~", &found[1])
+        }
+    });
+    replaced.into_owned()
+}
+
+fn any_of(patterns: impl Iterator<Item = String>) -> Option<String> {
+    let patterns: Vec<String> = patterns.collect();
+    (!patterns.is_empty()).then(|| format!("(?:{})", patterns.join("|")))
+}
+
+/// Finds a home folder with any separators. One on a Windows drive is also found as `\\?\C:`, `/mnt/c` and `/c`.
+/// `None` for a folder right under the root, as `/root` would be found in the middle of other paths.
+fn home_pattern(home: &str) -> Option<String> {
+    let home = home
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| home.strip_prefix(r"\\?\"))
+        .unwrap_or(home);
+    let mut parts: Vec<&str> = home
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    let drive = parts
+        .first()
+        .and_then(|part| part.strip_suffix(':'))
+        .filter(|letter| letter.len() == 1 && letter.is_ascii());
+    let root = match drive {
+        Some(letter) => {
+            parts.remove(0);
+            let letter = regex::escape(letter);
+            format!(
+                r"(?:(?:[\\/]{{2,}}[?.][\\/]+)?{letter}(?::|%3A){SEPARATOR}+|{SEPARATOR}(?:(?:mnt|cygdrive){SEPARATOR}+)?{letter}{SEPARATOR}+|{SEPARATOR})"
+            )
+        }
+        None => SEPARATOR.to_owned(),
+    };
+    if parts.len() < 2 {
+        return None;
+    }
+    let folders: Vec<String> = parts.into_iter().map(spelled).collect();
+    let folders = folders.join(&format!("{SEPARATOR}+"));
+    Some(format!("{root}{folders}{NAME_END}"))
+}
+
+/// A pattern for `name` with each character as it is, escaped for JSON or encoded for a URL.
+fn spelled(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                return c.to_string();
             }
-        }
-        for variant in &variants {
-            out = replace_ignoring_case(&out, variant, "~");
-        }
-    }
-    if let Some(user) = user.filter(|user| js_len(user) >= 3) {
-        out = replace_user(&out, user);
-    }
-    out
-}
-
-/// JavaScript's case folding for a pattern without the `u` flag: a non-ASCII letter never folds to ASCII.
-fn canonical(c: char) -> char {
-    let mut upper = c.to_uppercase();
-    match (upper.next(), upper.next()) {
-        (Some(folded), None) if !(c as u32 >= 128 && (folded as u32) < 128) => folded,
-        _ => c,
-    }
-}
-
-/// Every case-insensitive match of `needle`, left to right and without overlap, becomes `replacement`.
-fn replace_ignoring_case(text: &str, needle: &str, replacement: &str) -> String {
-    let haystack: Vec<char> = text.chars().collect();
-    let pattern: Vec<char> = needle.chars().map(canonical).collect();
-    if pattern.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < haystack.len() {
-        let matches = index + pattern.len() <= haystack.len()
-            && pattern
-                .iter()
-                .enumerate()
-                .all(|(offset, expected)| canonical(haystack[index + offset]) == *expected);
-        if matches {
-            out.push_str(replacement);
-            index += pattern.len();
-        } else {
-            out.push(haystack[index]);
-            index += 1;
-        }
-    }
-    out
-}
-
-/// The user name on word boundaries, matched without case: `(?<![A-Za-z0-9_])name(?![A-Za-z0-9_])`.
-fn replace_user(text: &str, user: &str) -> String {
-    let haystack: Vec<char> = text.chars().collect();
-    let pattern: Vec<char> = user.chars().map(canonical).collect();
-    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let mut out = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < haystack.len() {
-        let end = index + pattern.len();
-        let matches = !pattern.is_empty()
-            && end <= haystack.len()
-            && pattern
-                .iter()
-                .enumerate()
-                .all(|(offset, expected)| canonical(haystack[index + offset]) == *expected)
-            && (index == 0 || !is_word(haystack[index - 1]))
-            && (end == haystack.len() || !is_word(haystack[end]));
-        if matches {
-            out.push_str("<user>");
-            index = end;
-        } else {
-            out.push(haystack[index]);
-            index += 1;
-        }
-    }
-    out
+            let mut buffer = [0; 4];
+            let bytes = c.encode_utf8(&mut buffer).bytes();
+            let encoded: String = bytes.map(|byte| format!("%{byte:02X}")).collect();
+            let mut units = [0; 2];
+            let units = c.encode_utf16(&mut units).iter();
+            let escaped: String = units.map(|unit| format!(r"\\+u{unit:04X}")).collect();
+            let plus = if c == ' ' { r"|\+" } else { "" };
+            format!(
+                "(?:{}|{encoded}|{escaped}{plus})",
+                regex::escape(&c.to_string())
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        JS_SPACE, RULES, SECRET_KEY, is_secret_key, scrub_paths, scrub_secrets, scrub_with,
+        JS_SPACE, RULES, SECRET_KEY, is_secret_key, scrub_home_folders, scrub_paths, scrub_secrets,
+        scrub_with,
     };
 
     #[test]
@@ -273,6 +330,10 @@ mod tests {
         );
     }
 
+    fn owned(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
     #[test]
     fn home_and_user_are_replaced_in_every_separator_style() {
         let home = ["C:", "Users", "jdoe"].join("\\");
@@ -281,13 +342,69 @@ mod tests {
             home.replace('\\', "\\\\")
         );
         assert_eq!(
-            scrub_paths(&text, Some(&home), Some("jdoe")),
+            scrub_paths(&text, &[home], &owned(&["jdoe"])),
             "~\\x ~/y {\"p\":\"~\"}"
         );
         assert_eq!(
-            scrub_paths("owner jdoe jdoeson", None, Some("jdoe")),
+            scrub_paths("owner jdoe jdoeson", &[], &owned(&["jdoe"])),
             "owner <user> jdoeson"
         );
-        assert_eq!(scrub_paths("me and my", None, Some("me")), "me and my");
+        assert_eq!(scrub_paths("me and my", &[], &owned(&["me"])), "me and my");
+    }
+
+    #[test]
+    fn every_home_and_name_of_the_person_is_replaced() {
+        let homes = owned(&[
+            r"C:\Users\Anna Maria",
+            r"\\?\C:\Users\ANNAMA~1",
+            "/var/home/anna",
+        ]);
+        let names = owned(&["Anna Maria", "anna", "am"]);
+        let text = r"C:\Users\Anna Maria\x c:\users\annama~1\AppData /var/home/anna/x by Anna Maria (Anna) am";
+        assert_eq!(
+            scrub_paths(text, &homes, &names),
+            r"~\x ~\AppData ~/x by <user> (<user>) am"
+        );
+        assert_eq!(
+            scrub_paths(r"/Users/Ren\u00e9e/x", &owned(&["/Users/Renée"]), &[]),
+            "~/x"
+        );
+    }
+
+    #[test]
+    fn a_home_folder_in_its_usual_place_is_replaced_without_knowing_the_name() {
+        for (text, expected) in [
+            (r"\\wsl$\Ubuntu\home\bob\x", r"~\x"),
+            (r"//wsl.localhost/Ubuntu-24.04/home/bob/x", "~/x"),
+            (
+                r#"{"p":"\\\\wsl.localhost\\Ubuntu\\home\\bob\\x"}"#,
+                r#"{"p":"~\\x"}"#,
+            ),
+            ("open /home/bob: denied", "open ~: denied"),
+            ("file:///home/bob/x", "file://~/x"),
+            ("p=%2Fhome%2Fbob%2Fx", "p=~%2Fx"),
+            ("/home/ren%C3%A9e%20roy/x", "~/x"),
+            (r"D:\Users\bob\x d:\users\bob", r"~\x ~"),
+            ("/mnt/d/Users/bob/x", "~/x"),
+            ("/Volumes/Old Mac/Users/bob/x", "~/x"),
+            ("/home/a:/home/b", "~:~"),
+        ] {
+            assert_eq!(scrub_home_folders(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_only_looks_like_a_home_stays() {
+        for text in [
+            "https://site.test/home/page",
+            "https://api.site.test/users/42",
+            "GET /users/42",
+            "/Users/Shared/x",
+            r"C:\Users\Public\x",
+            "./home/x",
+            "/opt/home/x",
+        ] {
+            assert_eq!(scrub_home_folders(text), text);
+        }
     }
 }

@@ -3479,6 +3479,8 @@ declare global {
       openLink: (url: string) => Promise<void>;
       openLogs: () => Promise<string>;
       readLogs: (target: "debug" | "app" | "events", bytes?: number) => Promise<string>;
+      /** The text without keys, the home folder and the person's name, as the diagnostics file has it. */
+      scrubLogs: (text: string) => Promise<string>;
       getLogLevel: () => Promise<LogLevelState>;
       setLogLevel: (options: {
         level?: string;

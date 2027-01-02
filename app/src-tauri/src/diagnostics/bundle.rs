@@ -4,7 +4,9 @@
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use draggy_diagnostics::{Diagnostics, ErrorInfo, Level, TimeOptions, scrub_paths, scrub_secrets};
+use draggy_diagnostics::{
+    Diagnostics, ErrorInfo, Level, TimeOptions, scrub_home_folders, scrub_paths, scrub_secrets,
+};
 use serde_json::{Map, Value, json};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -49,8 +51,10 @@ const SETTINGS_ALLOWLIST: &[&str] = &[
 pub struct Sources {
     pub log_dir: PathBuf,
     pub crash_dumps: Vec<PathBuf>,
-    pub home_dir: String,
-    pub user_name: String,
+    /// The person's home folder, in every way this system writes it.
+    pub homes: Vec<String>,
+    /// The person's user name and the name of the home folder, the longest first.
+    pub names: Vec<String>,
     pub app_version: String,
     pub created_at: String,
     /// Extra fields for system.json, after createdAt and appVersion.
@@ -83,6 +87,13 @@ pub fn build(sources: &Sources, choices: Choices, diag: Option<&Diagnostics>) ->
     build_capped(sources, choices, diag, EVENTS_LIMIT_BYTES)
 }
 
+/// Text without secrets, home folders and the person's names, for anything that leaves this computer.
+pub fn scrub(text: &str, homes: &[String], names: &[String]) -> String {
+    // The known home first, as its name may hold a space. Names last, or a path would lose its shape.
+    let scrubbed = scrub_paths(&scrub_secrets(text), homes, &[]);
+    scrub_paths(&scrub_home_folders(&scrubbed), &[], names)
+}
+
 /// `build`, with at most `events_limit` bytes of events.
 fn build_capped(
     sources: &Sources,
@@ -91,13 +102,10 @@ fn build_capped(
     events_limit: usize,
 ) -> Vec<Entry> {
     let mut entries = Vec::new();
-    let home = sources.home_dir.as_str();
-    let user = sources.user_name.as_str();
     let mut text = |name: &str, body: &str| {
-        let scrubbed = scrub_paths(&scrub_secrets(body), Some(home), Some(user));
         entries.push(Entry {
             name: name.to_owned(),
-            data: scrubbed.into_bytes(),
+            data: scrub(body, &sources.homes, &sources.names).into_bytes(),
         });
     };
 
@@ -399,7 +407,9 @@ fn readme(sources: &Sources, choices: Choices, files: &[String], removed: usize)
     lines.extend([
         String::new(),
         "What was removed".to_owned(),
-        "  Your home folder is written as ~ and your user name as <user> in every text file."
+        "  Home folders are written as ~ and your user name as <user> in every text file."
+            .to_owned(),
+        "  A name of one or two letters is only replaced in paths, as it is part of many words."
             .to_owned(),
         "  API keys, tokens and OAuth codes are replaced with [secret:...] markers. They are never logged.".to_owned(),
         "  Chats, prompts, replies and file contents are not here: Draggy hashes them before they reach a log.".to_owned(),
@@ -475,8 +485,8 @@ mod tests {
         Sources {
             log_dir: dir.to_path_buf(),
             crash_dumps: Vec::new(),
-            home_dir: HOME.to_owned(),
-            user_name: "zoltan".to_owned(),
+            homes: vec![HOME.to_owned()],
+            names: vec!["zoltan".to_owned()],
             app_version: "1.2.3".to_owned(),
             created_at: "2026-11-11T10:00:00.000Z".to_owned(),
             system: Map::from_iter([("platform".to_owned(), json!("win32"))]),

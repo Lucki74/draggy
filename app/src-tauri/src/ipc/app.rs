@@ -27,7 +27,7 @@ async fn app_version(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
         "electron": "",
         "node": "",
         "chrome": tauri::webview_version().unwrap_or_default(),
-        "platform": "win32",
+        "platform": super::hardware::node_platform(),
         "arch": arch,
         "packaged": !cfg!(debug_assertions),
     }))
