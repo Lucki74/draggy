@@ -67,6 +67,15 @@ struct Status {
 /// Where a refresh run's result goes: the waiters watch the channel until the run sends its answer.
 type Outcome = Option<Value>;
 
+/// Marks a run as over when it ends, also when switching the schedule off aborts it during a download.
+struct Running<'a>(&'a Mutex<Option<watch::Receiver<Outcome>>>);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        *lock(self.0) = None;
+    }
+}
+
 pub struct Refresher<C> {
     client: C,
     user_data: PathBuf,
@@ -104,31 +113,35 @@ impl<C: HttpClient + 'static> Refresher<C> {
     /// Both lists, one run at a time. Callers that arrive during a run wait for it and get its answer.
     /// `force` skips the freshness check, as the Update now button does.
     pub async fn refresh(&self, force: bool) -> Value {
-        enum Role {
+        enum Role<'a> {
             Wait(watch::Receiver<Outcome>),
-            Run(watch::Sender<Outcome>),
+            Run(watch::Sender<Outcome>, Running<'a>),
         }
-        let role = {
-            let mut running = lock(&self.running);
-            match running.as_ref() {
-                Some(receiver) => Role::Wait(receiver.clone()),
-                None => {
-                    let (sender, receiver) = watch::channel(None);
-                    *running = Some(receiver);
-                    Role::Run(sender)
+        loop {
+            let role = {
+                let mut running = lock(&self.running);
+                match running.as_ref() {
+                    Some(receiver) => Role::Wait(receiver.clone()),
+                    None => {
+                        let (sender, receiver) = watch::channel(None);
+                        *running = Some(receiver);
+                        Role::Run(sender, Running(&self.running))
+                    }
                 }
-            }
-        };
-        match role {
-            Role::Wait(mut receiver) => match receiver.wait_for(Option::is_some).await {
-                Ok(answer) => answer.clone().unwrap_or(json!({})),
-                Err(_) => json!({}),
-            },
-            Role::Run(sender) => {
-                let outcome = self.run(force).await;
-                *lock(&self.running) = None;
-                sender.send_replace(Some(outcome.clone()));
-                outcome
+            };
+            match role {
+                Role::Wait(mut receiver) => {
+                    if let Ok(answer) = receiver.wait_for(Option::is_some).await {
+                        return answer.clone().unwrap_or(json!({}));
+                    }
+                    // The run was aborted without an answer, so this caller takes over.
+                }
+                Role::Run(sender, running) => {
+                    let outcome = self.run(force).await;
+                    drop(running);
+                    sender.send_replace(Some(outcome.clone()));
+                    return outcome;
+                }
             }
         }
     }
@@ -574,6 +587,65 @@ mod tests {
         block_on(refresher.refresh(false));
         assert!(h.calls().contains(&LITELLM_URL.to_owned()));
         assert!(h.calls().contains(&RATES_URL.to_owned()));
+    }
+
+    /// Leaves its first request without an answer and serves every later one from the table.
+    #[derive(Clone)]
+    struct HangsOnce {
+        later: Canned,
+        hung: Arc<tokio::sync::Notify>,
+    }
+
+    impl HttpClient for HangsOnce {
+        fn send(
+            &self,
+            request: HttpRequest,
+        ) -> impl Future<Output = Result<HttpResponse, HttpError>> + Send {
+            let first = lock(&self.later.calls).is_empty();
+            let answer = self.later.send(request);
+            let hung = Arc::clone(&self.hung);
+            async move {
+                if first {
+                    hung.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                answer.await
+            }
+        }
+    }
+
+    #[test]
+    fn an_update_works_after_one_was_aborted_during_its_download() {
+        let h = Harness::new();
+        let hung = Arc::new(tokio::sync::Notify::new());
+        let clock = Arc::clone(&h.clock);
+        let refresher = Arc::new(Refresher::new(
+            HangsOnce {
+                later: Canned {
+                    routes: Arc::new(h.routes.clone()),
+                    calls: Arc::clone(&h.calls),
+                },
+                hung: Arc::clone(&hung),
+            },
+            h.user_data(),
+            Arc::clone(&h.table),
+            None,
+            Arc::new(move || *lock(&clock)),
+            None,
+        ));
+        let update = |force| {
+            let refresher = Arc::clone(&refresher);
+            tokio::spawn(async move { refresher.refresh(force).await })
+        };
+        block_on(async {
+            let automatic = update(false);
+            hung.notified().await;
+            let waiting = update(true);
+            tokio::task::yield_now().await;
+            automatic.abort();
+            assert_eq!(waiting.await.expect("waited")["prices"]["ok"], true);
+            assert_eq!(refresher.refresh(true).await["prices"]["ok"], true);
+        });
     }
 
     #[test]
