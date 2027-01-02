@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@te
 import { defaultSettings } from "../app/settings";
 import { FILL_EVENT, RESTORE_EVENT } from "../chat/mentions";
 import { REPLY_COMPONENTS } from "../chat/markdown";
+import { AsksForCodeContext } from "../chat/asksForCode";
 import { ProjectRootContext } from "../chat/openFileContext";
 import { SettledMarkdown } from "../chat/SettledMarkdown";
 import { TurnSettingsContext } from "../chat/turnSettings";
@@ -207,8 +208,12 @@ describe("a page with scripts in a reply", () => {
     await live();
   });
 
-  it("stays code when it is only an example", () => {
-    show({ page: "<button>Go</button>\n<script>go()</script>" });
+  it("runs without a look of its own too, but stays code for someone who asked for code", async () => {
+    const page = "<button>Go</button>\n<script>go()</script>";
+    render(<AsksForCodeContext.Provider value>{reply({ page })}</AsksForCodeContext.Provider>);
     expect(frame()).toBeNull();
+    cleanup();
+    show({ page });
+    await live();
   });
 });

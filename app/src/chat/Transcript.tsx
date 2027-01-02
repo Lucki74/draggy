@@ -1,4 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { asksForCode, AsksForCodeContext } from "./asksForCode";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
 import { shownQuestion } from "./shownQuestion";
 import { TranscriptViewContext, viewOf } from "./transcriptView";
@@ -15,7 +16,7 @@ import { ChatImagesContext } from "./AnswerImage";
 import { ChatIdContext } from "./openEdits";
 import { trackImages } from "../images/imageTracker";
 import { shownMessage } from "../agent/turnHistory";
-import type { AppSettings, ApprovalAnswer, ChatSession } from "../types";
+import type { AppSettings, ApprovalAnswer, ChatSession, Message } from "../types";
 import { allSteps } from "../agent/allSteps";
 import { provideReading, readingIn, readingRestored } from "../reload/place";
 
@@ -50,8 +51,22 @@ const USER_INPUT = ["wheel", "pointerdown", "keydown", "touchstart"];
 const SCROLL_KEY_MS = 400;
 
 /** A turn that follows its own reply, so the text of a stream renders this row alone. */
-function LiveMessageItem(props: MessageItemProps) {
-  return <MessageItem {...props} msg={useLiveMessage(props.isGenerating ? props.chatId : undefined, props.msg, props.idx)} />;
+function LiveMessageItem({ question, ...props }: MessageItemProps & { question?: Message }) {
+  const wantsCode = useMemo(() => question !== undefined && asksForCode(question.textContent ?? question.content), [question]);
+  return (
+    <AsksForCodeContext.Provider value={wantsCode}>
+      <MessageItem {...props} msg={useLiveMessage(props.isGenerating ? props.chatId : undefined, props.msg, props.idx)} />
+    </AsksForCodeContext.Provider>
+  );
+}
+
+/** What a reply answers, as the version on screen has it. */
+function questionOf(messages: Message[], idx: number): Message | undefined {
+  if (messages[idx].role !== "assistant") return undefined;
+  for (let at = idx - 1; at >= 0; at--) {
+    if (messages[at].role === "user" && !messages[at].notice) return shownMessage(messages[at]);
+  }
+  return undefined;
 }
 
 /* Scrollable message transcript managing automatic stream following and view virtualization. */
@@ -375,6 +390,7 @@ export function Transcript({
             <LiveMessageItem
               chatId={chatId}
               msg={msg}
+              question={questionOf(messages, idx)}
               idx={idx}
               isGenerating={isGenerating}
               isLast={idx === messages.length - 1}

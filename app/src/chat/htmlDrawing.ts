@@ -23,9 +23,9 @@ export interface HtmlDrawing {
   hasScripts: boolean;
   /** It has a 3D scene, which stands empty in the page. */
   hasScene: boolean;
-  /** The code says how it looks. If not, it is an example of code. */
+  /** The code says how it looks. If not, it has the look of the app. */
   hasOwnLook: boolean;
-  /** Something is there to see without scripts, with a look of its own. If not, the code says more than the drawing. */
+  /** Something is there to see without scripts. If not, the code says more than the drawing. */
   showsWithoutScripts: boolean;
 }
 
@@ -85,14 +85,14 @@ export function drawHtml(source: string): HtmlDrawing | null {
   const hasText = [...body.querySelectorAll("*"), body].some(
     (element) => tagOf(element) !== "style" && nodesOf(element).some((node) => node.nodeType === Node.TEXT_NODE && node.nodeValue?.trim()),
   );
-  const isVisible = hasText || body.querySelector("svg, a-scene, img, hr, input, button, textarea, select, [style]:not(canvas)") !== null;
+  const isVisible = hasText || body.querySelector("svg, a-scene, img, hr, input, button, textarea, select, progress, meter, [style]:not(canvas)") !== null;
 
   return {
     page: pageOf(bodyAttributes(written), body.innerHTML, isScene ? sceneCss() : ""),
     hasScripts: runsScripts(written),
     hasScene: isScene,
     hasOwnLook: hasOwnLook(source),
-    showsWithoutScripts: isVisible && hasOwnLook(source),
+    showsWithoutScripts: isVisible,
   };
 }
 
