@@ -473,48 +473,39 @@ fn set_active_catalog(catalog: Catalog) {
 fn refresh_one(app: &AppHandle, providers: &mut Store, id: &str) -> Option<()> {
     let listed = with_lister(id, |lister| lister.list(providers, id, true, now_ms())).ok()?;
     let ids: Vec<String> = listed.into_iter().map(|model| model.id).collect();
-    let stored = providers.get(id)?;
     let conn = providers.connection_for(id)?;
-    let plan = plan_pins(
-        conn.entry.as_ref(),
-        &ids,
-        &stored.pinned_models,
-        stored.seen_models.as_deref(),
-    );
-    let seen_changed = stored
-        .seen_models
-        .as_ref()
-        .is_none_or(|seen| seen.len() != plan.seen_models.len());
-    if !plan.added.is_empty() {
-        let patch = Patch {
-            pinned_models: Some(plan.pinned_models.clone()),
-            seen_models: Some(plan.seen_models.clone()),
+    let mut added = Vec::new();
+    // Planned from the list as it is saved now: the person may have ticked a model while the provider answered.
+    let _ = providers.update_with(id, |stored| {
+        let plan = plan_pins(
+            conn.entry.as_ref(),
+            &ids,
+            &stored.pinned_models,
+            stored.seen_models.as_deref(),
+        );
+        let seen_changed = stored
+            .seen_models
+            .as_ref()
+            .is_none_or(|seen| seen.len() != plan.seen_models.len());
+        added = plan.added;
+        (!added.is_empty() || seen_changed).then(|| Patch {
+            pinned_models: (!added.is_empty()).then_some(plan.pinned_models),
+            seen_models: Some(plan.seen_models),
             ..Patch::default()
-        };
-        let _ = providers.update(id, patch);
-    } else if seen_changed {
-        let patch = Patch {
-            seen_models: Some(plan.seen_models.clone()),
-            ..Patch::default()
-        };
-        let _ = providers.update(id, patch);
-    }
+        })
+    });
     let joined = ids.join("\n");
     let before = last_ids()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(id.to_owned(), joined.clone());
-    if !plan.added.is_empty() || before.is_some_and(|before| before != joined) {
+    if !added.is_empty() || before.is_some_and(|before| before != joined) {
         diag(app).info(
             "providers.autorefresh",
             "models changed",
-            Some(json!({ "added": plan.added.len(), "listed": ids.len() })),
+            Some(json!({ "added": added.len(), "listed": ids.len() })),
         );
-        emit(
-            app,
-            MODELS_CHANGED,
-            json!({ "id": id, "added": plan.added }),
-        );
+        emit(app, MODELS_CHANGED, json!({ "id": id, "added": added }));
     }
     Some(())
 }
