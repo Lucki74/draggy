@@ -27,6 +27,9 @@ const REBOOT_PENDING: &str =
     r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending";
 /// Written when the user asked for the whole setup, so the import continues on its own after the restart.
 const REQUESTED: &str = "setup-requested";
+/// Written when the user removed the sandbox or stopped its download. The installer's `nsis/hooks.nsi` then leaves no
+/// REQUESTED, so an update does not download it again.
+const TURNED_DOWN: &str = "setup-declined";
 /// Windows' code for a UAC prompt the user declined (ERROR_CANCELLED), which the install script exits with.
 pub const DECLINED: i32 = 1223;
 /// What `wsl.exe` runs with as administrator, here and in the installer's `nsis/hooks.nsi`; a test compares the two.
@@ -406,6 +409,7 @@ impl Setup {
         Fut: Future<Output = Result<(), SetupError>>,
     {
         let _one_at_a_time = self.installing.lock().await;
+        let _ = std::fs::remove_file(self.dir.join(TURNED_DOWN));
         self.forget();
         let status = self.status().await;
         let chosen = self.tier();
@@ -430,7 +434,16 @@ impl Setup {
         remove_partials(&self.dir);
         let part = match fetch_checked(&self.dir, &fetch, &download).await {
             Ok(part) => part,
-            Err(error) => return self.not_installed(error.of_tier(tier)),
+            Err(error) => {
+                // A stopped switch leaves the sandbox that is set up, so it turns nothing down.
+                if error == SetupError::Cancelled
+                    && status != Status::Ready
+                    && let Err(error) = self.turn_down()
+                {
+                    tracing::warn!(target: "tools.vm", %error, "the stopped setup was not noted");
+                }
+                return self.not_installed(error.of_tier(tier));
+            }
         };
         let tarball = self.dir.join(&download.file);
         let result = match std::fs::rename(&part, &tarball) {
@@ -451,6 +464,12 @@ impl Setup {
                 self.not_installed(format!("The image could not be imported: {error}").into())
             }
         }
+    }
+
+    /// Notes that the user does not want the sandbox, until a setup they start takes the note away.
+    fn turn_down(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        std::fs::write(self.dir.join(TURNED_DOWN), "")
     }
 
     /// A failed download or import drops the resume marker, so the next start asks first instead of downloading again.
@@ -507,10 +526,14 @@ impl Setup {
             }
         }
         remove_partials(&self.dir);
-        match std::fs::remove_file(self.requested()) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        let unmarked = match std::fs::remove_file(self.requested()) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
-        }
+        };
+        // On a full disk the note fails, and a marker left behind would download the sandbox again.
+        let noted = self.turn_down();
+        unmarked.and(noted)?;
+        Ok(())
     }
 
     /// The image is in WSL's own disk, whose use by one image WSL does not report.

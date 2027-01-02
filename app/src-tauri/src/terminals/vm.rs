@@ -516,8 +516,8 @@ mod host {
         }
     }
 
-    /// Stops the download of the running setup, which deletes what came of it. The check and the unpack after a download
-    /// are not stopped. False when nothing was being set up.
+    /// Stops the download of the running setup, but not the check and the unpack after it. False when none was running.
+    /// Only for the stop button, never for quitting: on Windows it counts as declining, so updates stop resuming it.
     pub fn cancel_install() -> bool {
         let stop = lock(&SETUP).clone();
         stop.inspect(CancelToken::cancel).is_some()
