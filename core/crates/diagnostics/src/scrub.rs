@@ -17,7 +17,7 @@ const JS_SPACE: &str = r"\t\n\x0B\x0C\r \x{A0}\x{1680}\x{2000}-\x{200A}\x{2028}\
 
 /// `(?-u:\b)` is the ASCII word boundary JavaScript uses; `{S}` stands for `JS_SPACE`.
 /// Divergence: `(?i)` also folds U+017F and U+212A to ASCII here, which JavaScript does not; a test records it.
-const RULES: [(&str, &str); 10] = [
+const RULES: [(&str, &str); 11] = [
     (
         r##"(?i)(authorization["']?[{S}]*[:=][{S}]*["']?)(?:(?:Bearer|Basic|Token)[{S}]+)?[^{S}"',;]+"##,
         "${1}[secret:authorization]",
@@ -45,6 +45,11 @@ const RULES: [(&str, &str); 10] = [
     (
         r##"(?i)([?&](?:key|token|access_token|refresh_token|id_token|api_key|apikey|code|client_secret|code_verifier|signature|sig|policy|key-pair-id|x-amz-[a-z-]+|x-goog-[a-z-]+|x-xet-cas-uid)=)[^&{S}"'#]+"##,
         "${1}[secret:query]",
+    ),
+    // The password in front of the host. With a `/`, `?` or `#` in it, only what is no port number counts.
+    (
+        r##"(://[^{S}"'/?#@:\[]*:)(?:[^{S}"'/?#]+|[0-9]*[^{S}"'/?#@0-9][^{S}"'/?#@]*[/?#][^{S}"'@]*)@"##,
+        "${1}[secret:address]@",
     ),
 ];
 

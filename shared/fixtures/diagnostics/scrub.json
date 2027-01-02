@@ -136,6 +136,41 @@
       "name": "a tab before the colon of an authorization header",
       "input": "authorization\t: Bearer abcdefghijkl",
       "expected": "authorization\t: [secret:authorization]"
+    },
+    {
+      "name": "password in an address is replaced",
+      "input": "open postgresql://me:p4ss:w@rd@db.example.com/notes now",
+      "expected": "open postgresql://me:[secret:address]@db.example.com/notes now"
+    },
+    {
+      "name": "address without a user name hides its password",
+      "input": "redis://:p4ss@localhost:6379",
+      "expected": "redis://:[secret:address]@localhost:6379"
+    },
+    {
+      "name": "password with a slash in it is replaced",
+      "input": "\"amqp://me:p4/s#s@mq.example.com/\"",
+      "expected": "\"amqp://me:[secret:address]@mq.example.com/\""
+    },
+    {
+      "name": "each address on a line hides its password",
+      "input": "https://a:one1@x.example.com,https://b:two2@y.example.com",
+      "expected": "https://a:[secret:address]@x.example.com,https://b:[secret:address]@y.example.com"
+    },
+    {
+      "name": "address without a password is unchanged",
+      "input": "https://me@x.example.com:8443/@scope/one?to=a@b.example.com",
+      "expected": "https://me@x.example.com:8443/@scope/one?to=a@b.example.com"
+    },
+    {
+      "name": "ports and other @ signs are unchanged",
+      "input": "http://localhost:5173/@vite/client http://[::1]/@x ssh://git@example.com:22/a file:///C:/me@work",
+      "expected": "http://localhost:5173/@vite/client http://[::1]/@x ssh://git@example.com:22/a file:///C:/me@work"
+    },
+    {
+      "name": "git address is unchanged",
+      "input": "git@github.com:someone/notes.git",
+      "expected": "git@github.com:someone/notes.git"
     }
   ]
 }
