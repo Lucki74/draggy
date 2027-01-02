@@ -2825,7 +2825,7 @@ declare global {
         loadChat: (id: string, preview?: boolean) => Promise<{ success: boolean; chat?: ChatSession | null; attachmentsLeftOut?: boolean; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         /** The files that damaged lists were moved to, by the page that shows the list. */
-        setAside: () => Promise<{ providers: string[]; mcp: string[]; settings: string[]; projects: string[]; apiServer: string[] }>;
+        setAside: () => Promise<{ providers: string[]; mcp: string[]; settings: string[]; projects: string[]; apiServer: string[]; skills: string[] }>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */
         saveMessages: (save: ChangedMessagesSave) => Promise<{ success: boolean; stale?: boolean; error?: string }>;
@@ -3059,7 +3059,7 @@ declare global {
         /** The user's skills, plus a project's own when one is named. */
         list: (
           workspaceId?: string,
-        ) => Promise<{ success: boolean; skills?: InstalledSkill[] }>;
+        ) => Promise<{ success: boolean; skills?: InstalledSkill[]; /** Why the switches shown are not the saved ones. */ problem?: string }>;
         read: (
           workspaceId: string,
           id: string,
@@ -3070,7 +3070,7 @@ declare global {
           file?: { name: string; content: string };
           error?: string;
         }>;
-        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean }>;
+        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; error?: string }>;
         diagnose?: (
           skills: InstalledSkill[],
           bodies?: Record<string, string>,

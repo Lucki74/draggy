@@ -323,3 +323,27 @@ fn supports_vision_follows_catalog_patterns_and_defaults_to_true() {
         "anthropic/claude-sonnet-4"
     ));
 }
+
+#[test]
+fn skill_switches_that_cannot_be_read_turn_no_skill_on() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    assert_eq!(skill_switches(dir.path()), BTreeMap::new());
+    let db = draggy_storage::Storage::open(dir.path()).expect("open");
+    let all_off = BTreeMap::from([("*".to_owned(), false)]);
+
+    db.set_value("skillsEnabled", r#"{"careful":false}"#)
+        .expect("saved");
+    let saved = BTreeMap::from([("careful".to_owned(), false)]);
+    assert_eq!(skill_switches(dir.path()), saved);
+
+    db.set_value("skillsEnabled", r#"{"careful":fal"#)
+        .expect("damaged");
+    assert_eq!(skill_switches(dir.path()), all_off);
+
+    drop(db);
+    for file in ["draggy.db-wal", "draggy.db-shm"] {
+        let _ = std::fs::remove_file(dir.path().join(file));
+    }
+    std::fs::write(dir.path().join("draggy.db"), "not a database").expect("broken");
+    assert_eq!(skill_switches(dir.path()), all_off);
+}

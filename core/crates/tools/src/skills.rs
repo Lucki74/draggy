@@ -117,6 +117,9 @@ pub struct SkillRead {
     pub file: Option<SkillFile>,
 }
 
+/// Stands for every skill without a switch of its own. Switched off, it holds back what would be on by default.
+pub const EVERY_SKILL: &str = "*";
+
 /// How a skill read is asked: the user's switches, whether only switched-on skills may be read, and a file to read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadOptions {
@@ -654,6 +657,7 @@ impl Skills {
                 skill.enabled = skill.locked
                     || overrides
                         .get(&skill.id)
+                        .or_else(|| overrides.get(EVERY_SKILL))
                         .copied()
                         .unwrap_or(skill.default_on);
                 skill
@@ -850,6 +854,32 @@ mod tests {
             ("reports", false, Surface::Both)
         );
         assert!(skill.model_invocable);
+    }
+
+    #[test]
+    fn every_skill_can_be_switched_off_at_once_and_one_back_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for id in ["mail", "reports"] {
+            let folder = dir.path().join(id);
+            fs::create_dir_all(&folder).expect("folder");
+            let text = format!("---\nname: {id}\ndescription: Writes {id}.\n---\nBody.\n");
+            fs::write(folder.join(SKILL_FILE), text).expect("skill");
+        }
+        let roots = Roots {
+            library: None,
+            user: Some(dir.path().to_path_buf()),
+            project: None,
+        };
+        let on = |switches: &[(&str, bool)]| -> Vec<String> {
+            let switches = switches.iter().map(|(id, on)| ((*id).to_owned(), *on));
+            let listed = Skills::default().list(&roots, &switches.collect());
+            let on = listed.into_iter().filter(|skill| skill.enabled);
+            on.map(|skill| skill.id).collect()
+        };
+
+        assert_eq!(on(&[]), ["mail", "reports"]);
+        assert!(on(&[(EVERY_SKILL, false)]).is_empty());
+        assert_eq!(on(&[(EVERY_SKILL, false), ("mail", true)]), ["mail"]);
     }
 
     #[test]
