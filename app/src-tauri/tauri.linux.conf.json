@@ -26,11 +26,17 @@
     "windows": null,
     "linux": {
       "appimage": {
-        "bundleMediaFramework": true
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/lib/libgomp.so.1": "/usr/lib/x86_64-linux-gnu/libgomp.so.1"
+        }
       },
       "deb": {
         "depends": [
           "zstd"
+        ],
+        "recommends": [
+          "libgomp1"
         ]
       },
       "rpm": {
@@ -39,6 +45,9 @@
           "gstreamer1(element-appsink)()(64bit)",
           "gstreamer1(element-autoaudiosink)()(64bit)",
           "libayatana-appindicator3.so.1()(64bit)"
+        ],
+        "recommends": [
+          "libgomp.so.1()(64bit)"
         ]
       }
     }

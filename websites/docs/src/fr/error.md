@@ -213,7 +213,8 @@ Le moteur d'image est un programme distinct du moteur de discussion. Draggy n'a 
 #### Que faire
 
 - Réessayez. Redémarrez Draggy si l'échec se répète.
-- Si le message nomme une bibliothèque manquante, réinstallez le moteur d'image dans `Paramètres → Modèles`.
+- Si le message nomme une bibliothèque comme `libgomp.so.1` sous Linux, installez-la et redémarrez Draggy. Le paquet s'appelle `libgomp1` sous Debian et Ubuntu, et `libgomp` sous Fedora.
+- Si le message dit qu'il manque une bibliothèque sans la nommer, réinstallez le moteur d'image dans `Paramètres → Modèles`.
 - Vérifiez qu'un logiciel de sécurité n'a pas mis le moteur en quarantaine. Autorisez-le, puis réessayez.
 
 ### Ce processeur ne peut pas exécuter le moteur d'image {#image-engine-unsupported-cpu}

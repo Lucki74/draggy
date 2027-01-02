@@ -213,7 +213,8 @@ The image engine is a separate program from the chat engine. Draggy could not st
 #### What to do
 
 - Try again. Restart Draggy if it keeps failing.
-- If the message names a missing library, reinstall the image engine in `Settings → Models`.
+- If the message names a library such as `libgomp.so.1` on Linux, install it and restart Draggy. The package is called `libgomp1` on Debian and Ubuntu and `libgomp` on Fedora.
+- If the message says a library is missing but does not name it, reinstall the image engine in `Settings → Models`.
 - Check that security software has not quarantined the engine. Allow it, then try again.
 
 ### This processor cannot run the image engine {#image-engine-unsupported-cpu}

@@ -22,6 +22,8 @@ describe("imageFailure", () => {
       [{ code: "E_ENGINE_START", params: { reason: "boom" } }, "image-engine-would-not-start"],
       [{ code: "E_CRASH" }, "image-engine-would-not-start"],
       [{ kind: "missing-library" }, "image-engine-would-not-start"],
+      [{ kind: "needs-library", params: { library: "libgomp.so.1" } }, "image-engine-would-not-start"],
+      [{ kind: "failed", error: "boom" }, "image-engine-would-not-start"],
       [{ kind: "unsupported-cpu" }, "image-engine-unsupported-cpu"],
       [{ code: "E_MODEL_HASH" }, "image-model-damaged"],
     ];
