@@ -4,11 +4,12 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { uiFill, uiText } from "../i18n";
 import { hostnameOf } from "../utils";
 import type { TrackedImage } from "../images/imageTracker";
-import { isVector, localMediaPath, mediaAddress, mediaKindOf, trackedItem, type MediaItem, type MediaKind } from "../media/mediaItem";
+import { isVector, localMediaPath, mediaKindOf, trackedItem, type MediaItem, type MediaKind } from "../media/mediaItem";
 import { useMediaSource } from "../media/mediaSource";
 import { keepPlaced, useMedia } from "../media/openMedia";
 import { SoundCard } from "./SoundAttachment";
 import { PlayBadge } from "./VideoAttachment";
+import { usePoster } from "./videoPoster";
 import { codeRanges } from "./streamReveal";
 import { Icon } from "../ui";
 
@@ -116,19 +117,14 @@ function PlacedImage({ item, title }: { item: MediaItem; title?: string }) {
   );
 }
 
-/** A video on disk: its first frame, which opens it. Where the page's player cannot read the file, as on Linux, its name stands there. */
+/** A video on disk: a frame of it, which opens it. Its name stands there where there is no frame. */
 function PlacedVideo({ item }: { item: MediaItem }) {
   const { open } = useMedia();
-  const [noFrame, setNoFrame] = useState(false);
-  const address = mediaAddress(item);
+  const { source, name } = item;
+  const poster = usePoster("address", ("address" in source && source.address) || "");
   return (
-    <button type="button" className="img-inline video" aria-label={uiFill("videoPlay", { name: item.name })} onClick={(event) => open(item, event.currentTarget)}>
-      {address && !noFrame ? (
-        // WebKit draws no frame before it is asked for a moment.
-        <video src={`${address}#t=0.1`} preload="metadata" muted playsInline onError={() => setNoFrame(true)} />
-      ) : (
-        <span className="name">{item.name}</span>
-      )}
+    <button type="button" className="img-inline video" aria-label={uiFill("videoPlay", { name })} title={name} onClick={(event) => open(item, event.currentTarget)}>
+      {poster ? <img src={poster} alt="" /> : <span className="name">{name}</span>}
       <PlayBadge className="w-10 h-10" icon={20} />
     </button>
   );
