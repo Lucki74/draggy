@@ -104,7 +104,7 @@ fn no_library_db_only_marks_the_copy_done() {
     let dir = tempfile::tempdir().expect("temp dir");
     let storage = Storage::open(dir.path()).expect("open");
     assert_eq!(ensure_migrated(&storage, dir.path()), Ok(0));
-    assert!(storage.get_value(MIGRATED_KEY).expect("kv").is_some());
+    assert!(storage.get_value(LIBRARY_COPIED_KEY).expect("kv").is_some());
     assert!(!dir.path().join("library.db").exists());
 }
 
@@ -133,6 +133,31 @@ fn a_rebuild_that_loses_the_runs_copies_them_from_library_db_again() {
     let storage = crate::storage::rebuilt(dir.path(), Some("research_runs"));
     assert_eq!(ensure_migrated(&storage, dir.path()), Ok(1));
     assert!(storage.get_research_run("e1").expect("get").is_some());
+}
+
+#[test]
+fn a_rebuild_that_loses_the_runs_brings_back_only_what_was_not_deleted() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    legacy_library(dir.path());
+    Connection::open(dir.path().join("library.db"))
+        .and_then(|conn| {
+            conn.execute_batch(
+                "INSERT INTO research_runs SELECT 'e2', workspace_id, 'chat-10', question, depth, status, plan_json,
+                   started_at, ended_at, budget_used, hosts_json, report_ref FROM research_runs",
+            )
+        })
+        .expect("a second run");
+    let storage = Storage::open(dir.path()).expect("open");
+    assert_eq!(ensure_migrated(&storage, dir.path()), Ok(2));
+    storage.remove_research_run("e1").expect("remove");
+    let dropped = storage.drop_deleted_library_research(dir.path());
+    assert_eq!(dropped.expect("sweep"), 1);
+    drop(storage);
+
+    let storage = crate::storage::rebuilt(dir.path(), Some("research_runs"));
+    assert_eq!(ensure_migrated(&storage, dir.path()), Ok(1));
+    assert!(storage.get_research_run("e1").expect("get").is_none());
+    assert!(storage.get_research_run("e2").expect("get").is_some());
 }
 
 #[test]

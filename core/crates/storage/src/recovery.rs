@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, ErrorCode, OptionalExtension};
 
 use crate::js::{iso_timestamp, now_millis, utf16_prefix};
+use crate::research_library::LIBRARY_COPIED_KEY;
 use crate::{SCHEMA_VERSION, StorageError, chats, migrate, queues, research, schema};
 
 /// The page structure of every real table, the search index's inner tables included, and of the schema itself.
@@ -110,7 +111,7 @@ fn damaged(error: StorageError) -> Result<bool, StorageError> {
 /// If the settings table itself was lost, a table that came back marks its pass as done, or it would fill it twice.
 const PASS_MARKERS: [(&str, &str); 2] = [
     ("metrics_backfilled", "metrics"),
-    ("research_library_migrated_v1", "research_runs"),
+    (LIBRARY_COPIED_KEY, "research_runs"),
 ];
 
 /// Passes over a step that failed because of what the damaged file holds. A full disk or a lock says nothing about
@@ -167,8 +168,9 @@ fn salvage(conn: &Connection, damaged: &Path) -> Result<usize, StorageError> {
         match copy_table(conn, &table) {
             Ok((total, whole)) => {
                 rescued += total;
-                // Part of the settings can lack a pass marker, so only whole settings say which passes ran.
-                if whole || (total > 0 && table != "kv") {
+                // Part of the settings can lack a pass marker, so only whole settings say which passes ran. Runs that
+                // did not all come back are copied from library.db again, or they would pass for deleted ones there.
+                if whole || (total > 0 && table != "kv" && table != "research_runs") {
                     copied.insert(table);
                 }
             }

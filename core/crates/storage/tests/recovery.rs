@@ -631,6 +631,36 @@ fn one_unreadable_page_costs_only_the_rows_on_it() {
 }
 
 #[test]
+fn research_that_only_partly_came_back_is_copied_from_the_library_again() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let before = {
+        let store = filled(dir.path());
+        for n in 0..200 {
+            store
+                .save_research_run(&draggy_storage::RunSave {
+                    id: format!("more-{n}"),
+                    question: "why ".repeat(50),
+                    depth: "deep".into(),
+                    status: "done".into(),
+                    plan_json: "{}".into(),
+                    hosts_json: "[]".into(),
+                    ..Default::default()
+                })
+                .expect("save");
+        }
+        store.list_research_runs(None, 999).expect("list").len()
+    };
+    make_one_page_unreadable(dir.path(), "research_runs");
+
+    let store = Storage::open(dir.path()).expect("open rebuilds");
+
+    let after = store.list_research_runs(None, 999).expect("list").len();
+    assert!(after > 0 && after < before, "{before} {after}");
+    let flag = store.get_value("research_library_migrated_v1");
+    assert_eq!(flag.expect("read"), None);
+}
+
+#[test]
 fn a_lost_settings_table_leaves_the_passes_marked_done_for_the_tables_that_came_back() {
     let dir = tempfile::tempdir().expect("temp dir");
     drop(filled(dir.path()));
