@@ -238,6 +238,26 @@ describe("video and sound in the viewer", () => {
     expect(asked).toHaveBeenCalledOnce();
   });
 
+  it("play a long video from a copy in memory once its start has loaded, and give the memory back", async () => {
+    const { play } = players();
+    const made = vi.fn((_copy: Blob) => "blob:copy");
+    const freed = vi.fn();
+    Object.assign(URL, { createObjectURL: made, revokeObjectURL: freed });
+    servedAs(48_000_001, 48_000_001);
+    openPicture([CLIP]);
+    const video = document.querySelector("video")!;
+    expect(video.autoplay).toBe(true);
+    await act(async () => void fireEvent.error(video));
+    await waitFor(() => expect(video.getAttribute("src")).toBe("blob:copy"));
+    expect(made.mock.calls[0][0].size).toBe(48_000_001);
+    expect(video.autoplay).toBe(false);
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.loadedData(video);
+    expect(play).toHaveBeenCalledTimes(1);
+    cleanup();
+    expect(freed).toHaveBeenCalledWith("blob:copy");
+  });
+
   it("leave Space on a button to the button, and the arrows on the player to the player", () => {
     const { play } = players();
     openPicture([CLIP, SONG]);
