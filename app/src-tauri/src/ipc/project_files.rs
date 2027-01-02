@@ -29,9 +29,16 @@ fn failure(error: impl std::fmt::Display) -> Value {
 }
 
 /// The files with, for each one not sent whole, whether the search can look through it.
-async fn read(app: &AppHandle, project: &str) -> Result<(Vec<Kept>, HashSet<String>), String> {
+async fn read(
+    app: &AppHandle,
+    project: &str,
+    window: Option<&Value>,
+) -> Result<(Vec<Kept>, HashSet<String>), String> {
+    let window = window
+        .and_then(Value::as_u64)
+        .and_then(|tokens| usize::try_from(tokens).ok());
     let folder = folder(&library::data_dir(app), project).ok_or("unknown project")?;
-    let files = blocking(move || kept(&folder))
+    let files = blocking(move || kept(&folder, window))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
@@ -45,7 +52,7 @@ async fn read(app: &AppHandle, project: &str) -> Result<(Vec<Kept>, HashSet<Stri
 
 async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let project = js_string(args.first());
-    Ok(match read(&app, &project).await {
+    Ok(match read(&app, &project, args.get(1)).await {
         Ok((files, indexed)) => {
             let files: Vec<Value> = files
                 .iter()
@@ -68,7 +75,7 @@ async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 /// What a turn carries of the files: `ProjectFiles` of the agent.
 async fn turn(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let project = js_string(args.first());
-    Ok(match read(&app, &project).await {
+    Ok(match read(&app, &project, args.get(1)).await {
         Ok((files, indexed)) => {
             let (whole, long): (Vec<&Kept>, Vec<&Kept>) = files.iter().partition(|file| file.whole);
             let (searched, unread): (Vec<&str>, Vec<&str>) = long

@@ -479,6 +479,13 @@ describe("a project's files", () => {
     expect(within(listing()).getByRole("alert").textContent).toBe("huge.pdf is 9 GB, but a document can be at most 20 MB.");
   });
 
+  it("are listed as the chosen model would get them", async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en", fixedContextSize: 4096 }));
+    const list = vi.spyOn(window.draggy!.projectFiles, "list");
+    await openThesis();
+    await waitFor(() => expect(list).toHaveBeenCalledWith("thesis", 4096));
+  });
+
   it("are refused by their size before a dropped one is read", async () => {
     await openThesis();
     const huge = new File(["x"], "scans.pdf");

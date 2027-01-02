@@ -37,7 +37,7 @@ import type { GenerationMetrics } from "../llama";
 import { buildSystemPrompt, currentTimeNote } from "../prompts";
 import { loadProjectMemory } from "../project/load";
 import { loadAutoMemory } from "../project/autoMemory";
-import { loadProjectFiles, renderProjectFiles } from "../project/projectFiles";
+import { filesWindow, loadProjectFiles, renderProjectFiles } from "../project/projectFiles";
 import {
   describeSkills,
   loadSingleSkill,
@@ -660,7 +660,9 @@ export async function prepareTurn(request: TurnInput): Promise<PreparedTurn> {
     canSave: availableTools(environment).some((spec) => spec.name === "save_memory"),
   });
 
-  const projectFiles = await loadProjectFiles(request.workspaceId, Boolean(environment.hasFolder));
+  const projectFiles = await loadProjectFiles(request.workspaceId, Boolean(environment.hasFolder), () =>
+    filesWindow(model, info?.contextLength ?? null, settings.fixedContextSize),
+  );
 
   // A project is Code's; everything else is Chat's, and each side has its own skills switched on.
   const skills = environment.hasSkills

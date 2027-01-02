@@ -97,6 +97,14 @@ it("sends a Rust turn the instructions of the chat's own project", async () => {
   expect(await told({}, "default", { workspaceId: "thesis", unattended: true })).toBe("Cite in APA style.");
 });
 
+it("sizes a project's files to the context the Rust turn runs with", async () => {
+  const turn = vi.fn(async () => ({ success: true }));
+  window.draggy!.projectFiles.turn = turn;
+  await setupFor({}, "thesis");
+  await setupFor({ fixedContextSize: 4096 }, "thesis");
+  expect(turn.mock.calls).toEqual([["thesis", 32768], ["thesis", 4096]]);
+});
+
 it("gives a chat with its own context, such as a routine's, the hooks of its own project", async () => {
   const projectFile = { hooks: { Stop: [{ command: "./project.sh" }] } };
   (window.draggy!.files as unknown as Record<string, unknown>).read = async (workspaceId: string) =>

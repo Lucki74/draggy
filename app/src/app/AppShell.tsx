@@ -2232,6 +2232,8 @@ export default function AppShell({
                   chats: sortSessions(visibleSessions, "activity"),
                   onOpenChat: openChat,
                   onInstructions: (text) => workspaces.setInstructions(active.id, text),
+                  model: turnModel ?? "",
+                  fixedContext: effectiveSettings.fixedContextSize,
                   embedModel: settings.embedModel,
                   libraryOn: settings.libraryEnabled,
                   onFilesIndexed: refreshLibraryReadiness,

@@ -3170,8 +3170,10 @@ declare global {
 
       /** The files kept with a project in Chat: copies in the app's data folder. */
       projectFiles: {
+        /** `windowTokens` is the model's context, which decides how much of the files is sent whole. */
         list: (
           projectId: string,
+          windowTokens: number,
         ) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFile[]; folder?: string; error?: string }>;
         add: (
           projectId: string,
@@ -3179,7 +3181,10 @@ declare global {
           base64: string,
         ) => Promise<{ success: boolean; name?: string; refused?: import("./project/projectFiles").FileRefusal; error?: string }>;
         remove: (projectId: string, name: string) => Promise<{ success: boolean; error?: string }>;
-        turn: (projectId: string) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFiles; error?: string }>;
+        turn: (
+          projectId: string,
+          windowTokens: number,
+        ) => Promise<{ success: boolean; files?: import("./project/projectFiles").ProjectFiles; error?: string }>;
       };
 
       library: {
