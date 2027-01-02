@@ -10,7 +10,8 @@ export type SoundWords =
   | { status: "loading" | "writing"; percent: number }
   /** Speech recognition is not on this computer. It weighs `bytes`, and only a click downloads it. */
   | { status: "ask"; bytes: number }
-  | { status: "failed" };
+  /** `download` when speech recognition itself did not arrive. */
+  | { status: "failed"; at?: "download" };
 
 interface Job {
   recording: Blob;
@@ -50,7 +51,8 @@ async function write(hash: string, job: Job): Promise<void> {
   } catch (error) {
     if (signal.aborted) return;
     logRendererError("chat", "the words of a recording could not be written down", error);
-    show(hash, job, { status: "failed" });
+    const download = job.mayDownload && job.state.status === "loading";
+    show(hash, job, download ? { status: "failed", at: "download" } : { status: "failed" });
   }
 }
 
