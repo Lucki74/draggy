@@ -443,6 +443,18 @@ describe("the frame of an HTML block", () => {
     expect(root.style.overflow).toBe("");
   });
 
+  it("leaves the chat where it is scrolled to while it is measured", async () => {
+    const chat = show(fenced(CARD));
+    chat.scrollTop = 130;
+    // A browser does this when what is in the chat gets shorter for a moment.
+    await lay((height) => {
+      if (height === 0) chat.scrollTop = 0;
+      return 300;
+    });
+    expect(box().style.height).toBe("300px");
+    expect(chat.scrollTop).toBe(130);
+  });
+
   it.each([
     ["is centred", 200, (height: number) => (height - 200) / 2, "", 232],
     ["is centred and taller than the box", 700, (height: number) => (height - 700) / 2, "", 732],
