@@ -13,29 +13,26 @@ pub const DEFAULT_WORKSPACE: &str = "default";
 pub const DEFAULT_EMBED_MODEL: &str = "nomic-embed-text";
 pub const MAX_INDEXED_CHUNKS: i64 = 60000;
 
-const SCHEMA: &str = "
-  PRAGMA journal_mode = WAL;
-  PRAGMA foreign_keys = ON;
-  -- Overwrites what a delete frees. Without it the text of removed files stays readable in the file.
-  PRAGMA secure_delete = ON;
-
-  CREATE TABLE IF NOT EXISTS library_sources (
+/// A folder, once per project that indexed it.
+const SOURCE_COLUMNS: &str = "
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    path         TEXT NOT NULL UNIQUE,
+    path         TEXT NOT NULL,
     added_at     INTEGER NOT NULL,
-    workspace_id TEXT
-  );
+    workspace_id TEXT NOT NULL,
+    UNIQUE (path, workspace_id)";
 
-  CREATE TABLE IF NOT EXISTS library_files (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    source_id  INTEGER NOT NULL REFERENCES library_sources(id) ON DELETE CASCADE,
-    path       TEXT NOT NULL UNIQUE,
-    mtime      INTEGER NOT NULL,
-    size       INTEGER NOT NULL,
-    chunks     INTEGER NOT NULL DEFAULT 0,
-    indexed_at INTEGER NOT NULL
-  );
+const FILE_COLUMNS: &str = "
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id   INTEGER NOT NULL REFERENCES library_sources(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,
+    mtime       INTEGER NOT NULL,
+    size        INTEGER NOT NULL,
+    chunks      INTEGER NOT NULL DEFAULT 0,
+    indexed_at  INTEGER NOT NULL,
+    embed_model TEXT,
+    UNIQUE (source_id, path)";
 
+const SCHEMA: &str = "
   CREATE TABLE IF NOT EXISTS library_chunks (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id   INTEGER NOT NULL REFERENCES library_files(id) ON DELETE CASCADE,
@@ -111,6 +108,47 @@ fn remove_file_rows(conn: &Connection, file_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Whether a path may still be in the library only once, whichever project it belongs to.
+fn keeps_paths_once(conn: &Connection) -> Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (
+           SELECT 1 FROM pragma_index_list('library_sources') i
+           WHERE i.\"unique\" = 1
+             AND (SELECT group_concat(name) FROM pragma_index_info(i.name)) = 'path')",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// SQLite cannot drop such a rule, so both tables are made again with every row and id. The kept sequence stops an id
+/// from being given out twice.
+fn allow_a_path_in_every_project(conn: &Connection) -> Result<()> {
+    // Dropping a table deletes the rows that refer to it, unless foreign keys are off.
+    conn.execute_batch("PRAGMA foreign_keys = OFF")?;
+    let moved = conn.execute_batch(&format!(
+        "BEGIN IMMEDIATE;
+         CREATE TABLE library_sources_new ({SOURCE_COLUMNS});
+         INSERT INTO library_sources_new (id, path, added_at, workspace_id)
+           SELECT id, path, added_at, COALESCE(NULLIF(workspace_id, ''), '{DEFAULT_WORKSPACE}') FROM library_sources;
+         CREATE TABLE library_files_new ({FILE_COLUMNS});
+         INSERT INTO library_files_new (id, source_id, path, mtime, size, chunks, indexed_at, embed_model)
+           SELECT id, source_id, path, mtime, size, chunks, indexed_at, embed_model FROM library_files;
+         DELETE FROM sqlite_sequence WHERE name IN ('library_sources_new', 'library_files_new');
+         INSERT INTO sqlite_sequence (name, seq)
+           SELECT name || '_new', seq FROM sqlite_sequence WHERE name IN ('library_sources', 'library_files');
+         DROP TABLE library_files;
+         DROP TABLE library_sources;
+         ALTER TABLE library_sources_new RENAME TO library_sources;
+         ALTER TABLE library_files_new RENAME TO library_files;
+         COMMIT;"
+    ));
+    if moved.is_err() && !conn.is_autocommit() {
+        conn.execute_batch("ROLLBACK")?;
+    }
+    conn.execute_batch("PRAGMA foreign_keys = ON")?;
+    moved
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(Connection::open(path)?)
@@ -122,7 +160,15 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Self> {
-        conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&format!(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA foreign_keys = ON;
+             -- Overwrites what a delete frees. Without it the text of removed files stays readable in the file.
+             PRAGMA secure_delete = ON;
+             CREATE TABLE IF NOT EXISTS library_sources ({SOURCE_COLUMNS});
+             CREATE TABLE IF NOT EXISTS library_files ({FILE_COLUMNS});
+             {SCHEMA}"
+        ))?;
         // Vectors from two embedding models cannot be compared, so each file records the model that made its vectors.
         if conn
             .prepare("SELECT embed_model FROM library_files LIMIT 0")
@@ -135,11 +181,10 @@ impl Store {
                 params![DEFAULT_EMBED_MODEL],
             )?;
         }
+        if keeps_paths_once(&conn)? {
+            allow_a_path_in_every_project(&conn)?;
+        }
         let store = Self { conn, matrix: None };
-        store.conn.execute(
-            "UPDATE library_sources SET workspace_id = ?1 WHERE workspace_id IS NULL",
-            params![DEFAULT_WORKSPACE],
-        )?;
         store.conn.execute(
             "DELETE FROM library_search WHERE chunk_id NOT IN (SELECT id FROM library_chunks)",
             [],
@@ -178,14 +223,45 @@ impl Store {
     pub fn ensure_source(&self, path: &str, workspace: &str) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO library_sources (path, added_at, workspace_id) VALUES (?1, ?2, ?3)
-             ON CONFLICT(path) DO NOTHING",
+             ON CONFLICT(path, workspace_id) DO NOTHING",
             params![path, now_ms(), workspace],
         )?;
         self.conn.query_row(
-            "SELECT id FROM library_sources WHERE path = ?1",
-            params![path],
+            "SELECT id FROM library_sources WHERE path = ?1 AND workspace_id = ?2",
+            params![path, workspace],
             |row| row.get(0),
         )
+    }
+
+    pub fn has_source(&self, id: i64) -> Result<bool> {
+        self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM library_sources WHERE id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )
+    }
+
+    /// The sources of a project. Chat is none, and neither is an empty id, which stands for Chat elsewhere.
+    pub fn sources_of_project(&self, project: &str) -> Result<Vec<i64>> {
+        if project.is_empty() || project == DEFAULT_WORKSPACE {
+            return Ok(Vec::new());
+        }
+        self.scope_ids(project)
+    }
+
+    /// The sources of projects not among `kept`, without Chat's. None when no project is kept, as after a new start.
+    pub fn sources_without_project(&self, kept: &[String]) -> Result<Vec<i64>> {
+        if kept.iter().all(|id| id == DEFAULT_WORKSPACE) {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM library_sources
+             WHERE workspace_id <> ?1 AND workspace_id NOT IN (SELECT value FROM json_each(?2))",
+        )?;
+        let ids = stmt.query_map(params![DEFAULT_WORKSPACE, json!(kept).to_string()], |row| {
+            row.get(0)
+        })?;
+        ids.collect()
     }
 
     pub fn existing_files(&self, source_id: i64) -> Result<HashMap<String, FileRow>> {
@@ -288,7 +364,6 @@ impl Store {
     pub fn list_sources(&self, workspace: Option<&str>) -> Result<Vec<Value>> {
         let filter = match workspace {
             None | Some("") => "",
-            Some(DEFAULT_WORKSPACE) => "WHERE s.workspace_id = ?1 OR s.workspace_id IS NULL",
             Some(_) => "WHERE s.workspace_id = ?1",
         };
         let sql = format!(
@@ -299,12 +374,11 @@ impl Store {
         );
         let mut stmt = self.conn.prepare(&sql)?;
         let map = |row: &rusqlite::Row| -> Result<Value> {
-            let workspace_id: Option<String> = row.get(3)?;
             Ok(json!({
                 "id": row.get::<_, i64>(0)?,
                 "path": row.get::<_, String>(1)?,
                 "addedAt": row.get::<_, i64>(2)?,
-                "workspaceId": workspace_id.filter(|w| !w.is_empty()).unwrap_or_else(|| DEFAULT_WORKSPACE.to_owned()),
+                "workspaceId": row.get::<_, String>(3)?,
                 "files": row.get::<_, i64>(4)?,
                 "chunks": row.get::<_, i64>(5)?,
             }))
@@ -374,20 +448,16 @@ impl Store {
         Ok(())
     }
 
-    /// The sources a workspace may search: Chat's own and pre-workspace ones, or a project's own.
+    /// The sources a workspace may search: Chat's own, or a project's own.
     pub fn scope_ids(&self, workspace: &str) -> Result<Vec<i64>> {
-        let (sql, wanted) = if workspace.is_empty() || workspace == DEFAULT_WORKSPACE {
-            (
-                "SELECT id FROM library_sources WHERE workspace_id = ?1 OR workspace_id IS NULL",
-                DEFAULT_WORKSPACE,
-            )
+        let wanted = if workspace.is_empty() {
+            DEFAULT_WORKSPACE
         } else {
-            (
-                "SELECT id FROM library_sources WHERE workspace_id = ?1",
-                workspace,
-            )
+            workspace
         };
-        let mut stmt = self.conn.prepare(sql)?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM library_sources WHERE workspace_id = ?1")?;
         let ids = stmt.query_map(params![wanted], |row| row.get(0))?;
         ids.collect()
     }
@@ -664,10 +734,109 @@ mod tests {
         assert_eq!(ids(&mut store, "other"), 0);
     }
 
+    /// The tables from when a path could be in the library only once.
+    const OLD_TABLES: &str = "
+      CREATE TABLE library_sources (id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL UNIQUE,
+        added_at INTEGER NOT NULL, workspace_id TEXT);
+      CREATE TABLE library_files (id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL REFERENCES library_sources(id) ON DELETE CASCADE, path TEXT NOT NULL UNIQUE,
+        mtime INTEGER NOT NULL, size INTEGER NOT NULL, chunks INTEGER NOT NULL DEFAULT 0, indexed_at INTEGER NOT NULL);
+      CREATE TABLE library_chunks (id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_id INTEGER NOT NULL REFERENCES library_files(id) ON DELETE CASCADE, position INTEGER NOT NULL,
+        heading TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, embedding BLOB NOT NULL);
+      CREATE INDEX chunks_by_file ON library_chunks(file_id);
+      CREATE TABLE library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE VIRTUAL TABLE library_search USING fts5(text, chunk_id UNINDEXED, source_id UNINDEXED);";
+
+    #[test]
+    fn an_old_library_keeps_every_row_and_takes_a_folder_in_a_second_project() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("library.db");
+        let old = Connection::open(&file).expect("open");
+        old.execute_batch(OLD_TABLES).expect("old tables");
+        // Source 3 and file 9 were deleted, so their ids are used up.
+        old.execute_batch(
+            "ALTER TABLE library_files ADD COLUMN embed_model TEXT;
+             INSERT INTO library_sources VALUES (1, '/docs', 5, NULL), (2, '/app', 6, 'p'), (3, '/gone', 7, 'p');
+             INSERT INTO library_files VALUES (4, 1, '/docs/a.md', 11, 12, 1, 13, 'm'), (7, 2, '/app/b.md', 21, 22, 1, 23, 'm'),
+               (9, 3, '/gone/c.md', 1, 1, 0, 1, 'm');
+             INSERT INTO library_chunks VALUES (5, 4, 0, 'Terms', 'net thirty', x'0000803f'), (8, 7, 0, '', 'release steps', x'0000803f');
+             INSERT INTO library_search (text, chunk_id, source_id) VALUES ('Terms net thirty', 5, 1), ('release steps', 8, 2);
+             DELETE FROM library_files WHERE id = 9;
+             DELETE FROM library_sources WHERE id = 3;",
+        )
+        .expect("old rows");
+        drop(old);
+
+        // The second start finds nothing left to change.
+        drop(Store::open(&file).expect("first start"));
+        let mut store = Store::open(&file).expect("second start");
+        let sources = store.list_sources(None).expect("list");
+        let kept: Vec<_> = sources
+            .iter()
+            .map(|row| {
+                (
+                    &row["id"],
+                    &row["path"],
+                    &row["addedAt"],
+                    &row["workspaceId"],
+                    &row["chunks"],
+                )
+            })
+            .map(|row| json!(row))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                json!([1, "/docs", 5, "default", 1]),
+                json!([2, "/app", 6, "p", 1])
+            ]
+        );
+        let files = store.existing_files(1).expect("files");
+        let row = &files["/docs/a.md"];
+        assert_eq!((row.id, row.mtime, row.size, row.chunks), (4, 11, 12, 1));
+        assert_eq!(row.model.as_deref(), Some("m"));
+        let passage = store.passage(5).expect("passage").expect("kept");
+        assert_eq!(passage.2, "net thirty");
+        assert_eq!(store.keyword_candidates("release", &[2], 5), [8]);
+        assert_eq!(store.matrix("m").expect("matrix").ids, [5, 8]);
+
+        let again = store.ensure_source("/docs", "p").expect("source");
+        assert_eq!(again, 4);
+        assert_eq!(store.scope_ids("p").expect("scope"), [2, 4]);
+        let (file_id, _) = store
+            .write_file(again, "/docs/a.md", 11, 12, &[], &[], "m", None)
+            .expect("the same file in a second project");
+        assert_eq!(file_id, 10);
+
+        store.remove_source(1).expect("remove");
+        assert!(store.passage(5).expect("passage").is_none());
+        assert_eq!(store.existing_files(again).expect("files").len(), 1);
+    }
+
+    #[test]
+    fn only_the_folders_of_deleted_projects_are_left_over() {
+        let store = Store::open_memory().expect("open");
+        let add = |workspace: &str| store.ensure_source("/docs", workspace).expect("source");
+        let (_, gone, _) = (add(DEFAULT_WORKSPACE), add("gone"), add("here"));
+        let left = |kept: &[&str]| {
+            let kept: Vec<String> = kept.iter().map(|id| (*id).to_owned()).collect();
+            store.sources_without_project(&kept).expect("left over")
+        };
+        assert_eq!(left(&[DEFAULT_WORKSPACE, "here"]), [gone]);
+        assert!(left(&["here", "gone"]).is_empty());
+        let of = |project: &str| store.sources_of_project(project).expect("sources");
+        assert_eq!(of("gone"), [gone]);
+        assert!(of(DEFAULT_WORKSPACE).is_empty() && of("").is_empty());
+        // A new chat database lists Chat alone.
+        assert!(left(&[DEFAULT_WORKSPACE]).is_empty());
+        assert!(left(&[]).is_empty());
+    }
+
     #[test]
     fn rows_from_before_the_model_column_take_the_stored_model() {
         let conn = Connection::open_in_memory().expect("open");
-        conn.execute_batch(SCHEMA).expect("old schema");
+        conn.execute_batch(OLD_TABLES).expect("old schema");
         conn.execute_batch(
             "INSERT INTO library_sources (path, added_at) VALUES ('C:/docs', 0);
              INSERT INTO library_files (source_id, path, mtime, size, indexed_at) VALUES (1, 'C:/docs/a.md', 1, 1, 0);

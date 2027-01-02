@@ -727,6 +727,7 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
     let owner = chat_owner(&app);
+    let project = id.clone();
     let answer = with_storage(&app, "workspace", closed(), move |storage| {
         let in_project =
             |session: &ChatSession| session.workspace_id.as_deref() == Some(id.as_str());
@@ -737,6 +738,11 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     })
     .await;
     sweep_research(&app);
+    if matches!(&answer, Ok(answer) if answer["success"] == true) {
+        tauri::async_runtime::spawn(async move {
+            super::library::drop_project(&app, project).await;
+        });
+    }
     answer
 }
 

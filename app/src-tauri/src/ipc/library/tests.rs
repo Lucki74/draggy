@@ -491,3 +491,95 @@ async fn index_file_reports_embedding_failure() {
     let outcome = index_file(dir.path(), &fake, None, source_id, &info, "nomic", None).await;
     assert!(matches!(outcome, Err(Failure::Embed(ref m)) if m.contains("500")));
 }
+
+#[tokio::test]
+async fn a_folder_inside_an_indexed_one_gets_its_files_too() {
+    let _writes = WRITES.lock().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = Fake {
+        calls: AtomicUsize::new(0),
+        fail: false,
+    };
+    let files = notes(dir.path(), &["a.md", "b.md"]);
+    for folder in ["/outer", "/outer/inner"] {
+        let source_id = db(dir.path(), move |s| s.ensure_source(folder, "nested"))
+            .await
+            .expect("source");
+        let outcome = index_files(
+            dir.path(),
+            &fake,
+            None,
+            source_id,
+            &files,
+            "nomic",
+            i64::MAX,
+            |_, _| {},
+        )
+        .await
+        .expect("run");
+        assert_eq!(
+            (&outcome["indexed"], &outcome["failed"]),
+            (&json!(2), &json!(0))
+        );
+    }
+
+    // Both folders hold the passage, and a search shows it once.
+    let (hits, allowed) = db(dir.path(), |s| {
+        let allowed = s.scope_ids("nested")?;
+        let found = s.keyword_candidates("payment", &allowed, 10);
+        Ok((s.hydrate(&fuse(&[], &found, 10))?, allowed))
+    })
+    .await
+    .expect("hits");
+    assert_eq!(hits.len(), 4);
+    assert_eq!(shown(hits, &allowed, 10).len(), 2);
+}
+
+#[tokio::test]
+async fn a_run_stops_when_its_folder_was_removed_meanwhile() {
+    let _writes = WRITES.lock().await;
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = Fake {
+        calls: AtomicUsize::new(0),
+        fail: false,
+    };
+    let files = notes(dir.path(), &["a.md", "b.md", "c.md"]);
+    let source_id = db(dir.path(), |s| s.ensure_source("/removed", "default"))
+        .await
+        .expect("source");
+    let outcome = index_files(
+        dir.path(),
+        &fake,
+        None,
+        source_id,
+        &files,
+        "nomic",
+        i64::MAX,
+        |position, _| {
+            if position == 2 {
+                let mut store = STORE.lock().expect("store");
+                let store = store.as_mut().expect("open");
+                store.remove_source(source_id).expect("remove");
+            }
+        },
+    )
+    .await
+    .expect("run");
+    assert_eq!(
+        (&outcome["indexed"], &outcome["failed"]),
+        (&json!(1), &json!(0))
+    );
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_chat_database_that_was_damaged_once_is_remembered() {
+    let folder = tempfile::tempdir().expect("folder");
+    let file = |name: &str| std::fs::write(folder.path().join(name), "x").expect("write");
+    file("draggy.db");
+    file("library.db.corrupt-1");
+    assert!(!was_damaged(folder.path()));
+    file("draggy.db.corrupt-2026-12-27");
+    assert!(was_damaged(folder.path()));
+    assert!(was_damaged(&folder.path().join("missing")));
+}
