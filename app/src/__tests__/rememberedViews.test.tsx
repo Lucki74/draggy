@@ -238,6 +238,23 @@ describe("the panes", () => {
     await paneShows("README.md");
   });
 
+  it("keep a chat's file out of the next chat, and leave no name behind once the chat is deleted", async () => {
+    saveChats("default");
+    onDisk = ["README.md"];
+    await open("chat");
+    await press("F");
+    await act(async () => (await screen.findByText("README.md", { selector: "[data-region=dock] *" })).click());
+    await paneShows("README.md");
+    await waitFor(() => expect(localStorage.getItem("draggy_open_files")).toContain("README.md"));
+    await goTo("Chat second");
+    await waitFor(() => expect(pane("README.md")).toBeNull());
+    await chatMenu("Chat first");
+    await act(async () => screen.getByRole("menuitem", { name: new RegExp(`^${text.delete}`) }).click());
+    await act(async () => within(screen.getByRole("dialog")).getByRole("button", { name: new RegExp(`^${text.delete}`) }).click());
+    await waitFor(() => expect(sidebar().queryByText("Chat first")).toBeNull());
+    expect(localStorage.getItem("draggy_open_files")).not.toContain("README.md");
+  });
+
   it("stay in a new session, with the last one picked in front and one shell for the project", async () => {
     await open("code");
     await press("T");

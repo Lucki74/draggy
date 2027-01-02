@@ -14,7 +14,7 @@ interface OpenFiles {
 /** Each folder's tabs, the one seen last at the end. */
 type Folders = ReadonlyMap<string, OpenFiles>;
 
-/** More folders than anyone goes back to. The oldest go first, so the names of a deleted chat's files do not stay for good. */
+/** More folders than anyone goes back to. The oldest go first, so the list stays short. */
 const MAX_FOLDERS = 20;
 
 function readFolders(): Folders {
@@ -43,6 +43,9 @@ function saveFolder(folder: string, open: OpenFiles): void {
     logSwallow("app", error, "a restart opens without these files");
   }
 }
+
+/** A deleted chat's or project's file names go with it. */
+export const forgetFileTabs = (folder: string): void => saveFolder(folder, { files: [], front: null });
 
 /** A dock with these files' tabs before its others, and the one that was in front there again. */
 export function withFileTabs(layout: DockLayout, files: readonly string[], front: string | null): DockLayout {
