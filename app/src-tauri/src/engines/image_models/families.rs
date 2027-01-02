@@ -255,6 +255,8 @@ const fn size(steps: i64, cfg_scale: f64) -> Defaults {
 /// One image model family. `test` matches the lower-cased repository and file names together.
 pub struct Family {
     pub id: &'static str,
+    /// What its makers call it, for the user.
+    pub name: &'static str,
     pub test: &'static str,
     pub unless: Option<&'static str>,
     /// The role the downloaded file plays.
@@ -274,6 +276,7 @@ const FLASH_ATTENTION: &[&str] = &["--diffusion-fa"];
 pub const FAMILIES: &[Family] = &[
     Family {
         id: "qwen-image-2.1",
+        name: "Qwen-Image 2.1",
         test: r"qwen[-_ ]?image[-_ ]?2[._]\d(\D|$)",
         unless: None,
         main: "diffusion",
@@ -286,6 +289,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "qwen-image-edit",
+        name: "Qwen-Image Edit",
         test: r"qwen[-_ ]?image[-_ ]?edit",
         unless: None,
         main: "diffusion",
@@ -302,6 +306,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "qwen-image",
+        name: "Qwen-Image",
         test: r"qwen[-_ ]?image",
         unless: None,
         main: "diffusion",
@@ -314,6 +319,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "longcat-image",
+        name: "LongCat-Image",
         test: r"longcat",
         unless: None,
         main: "diffusion",
@@ -326,6 +332,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "z-image",
+        name: "Z-Image",
         test: r"z[-_ ]?image",
         unless: None,
         main: "diffusion",
@@ -338,6 +345,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "ovis-image",
+        name: "Ovis-Image",
         test: r"ovis[-_ ]?image",
         unless: None,
         main: "diffusion",
@@ -350,6 +358,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "anima",
+        name: "Anima",
         test: r"(^|[^a-z])anima(\d|[^a-z]|$)",
         unless: None,
         main: "diffusion",
@@ -362,6 +371,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "ernie-image",
+        name: "ERNIE-Image",
         test: r"ernie[-_ ]?image",
         unless: None,
         main: "diffusion",
@@ -374,6 +384,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "krea-2",
+        name: "Krea 2",
         test: r"krea[-_ ]?2",
         unless: None,
         main: "diffusion",
@@ -386,6 +397,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "flux2-klein-9b",
+        name: "FLUX.2 Klein 9B",
         test: r"flux[-_. ]?2.*klein.*9b",
         unless: None,
         main: "diffusion",
@@ -398,6 +410,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "flux2-klein-4b",
+        name: "FLUX.2 Klein 4B",
         test: r"flux[-_. ]?2.*klein",
         unless: None,
         main: "diffusion",
@@ -410,6 +423,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "flux2-dev",
+        name: "FLUX.2 Dev",
         test: r"flux[-_. ]?2",
         unless: None,
         main: "diffusion",
@@ -422,6 +436,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "chroma-radiance",
+        name: "Chroma Radiance",
         test: r"chroma.*radiance",
         unless: None,
         main: "diffusion",
@@ -434,6 +449,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "chroma",
+        name: "Chroma",
         test: r"chroma",
         unless: None,
         main: "diffusion",
@@ -446,6 +462,7 @@ pub const FAMILIES: &[Family] = &[
     },
     Family {
         id: "flux",
+        name: "FLUX.1",
         test: r"flux|kontext",
         unless: None,
         main: "diffusion",
@@ -463,6 +480,7 @@ pub const FAMILIES: &[Family] = &[
     // A checkpoint with its encoders built in loads alone, like any Stable Diffusion file.
     Family {
         id: "sd3",
+        name: "Stable Diffusion 3",
         test: r"(^|[^a-z0-9])sd[-_ ]?3|stable[-_ ]?diffusion[-_ ]?3",
         unless: Some(r"incl[-_]?clips"),
         main: "model",
@@ -609,6 +627,19 @@ pub fn parts_of(family: &Family) -> Vec<ModelFile> {
         .parts
         .iter()
         .filter_map(|(role, id)| component_by_id(id).map(|file| ModelFile { role, ..file }))
+        .collect()
+}
+
+/// The names of the families that need this file.
+pub fn families_with(filename: &str) -> Vec<&'static str> {
+    FAMILIES
+        .iter()
+        .filter(|family| {
+            parts_of(family)
+                .iter()
+                .any(|part| part.filename == filename)
+        })
+        .map(|family| family.name)
         .collect()
 }
 

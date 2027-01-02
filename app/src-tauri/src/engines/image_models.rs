@@ -213,23 +213,76 @@ fn staged_bytes(dir: &Path, file: &ModelFile) -> u64 {
     size_of(&staged).max(size_of(&partial)).min(file.size)
 }
 
-/// One of the two notes, empty when there is none. An error when it could not be read, so nothing is saved over it.
+/// One of the two notes, empty when there is none. An error when it can't be read, `InvalidData` when it is damaged.
 fn read_note<T: serde::de::DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
     match fs::read(path) {
-        Ok(text) => Ok(serde_json::from_slice(&text).unwrap_or_default()),
+        Ok(text) => serde_json::from_slice(&text).map_err(std::io::Error::from),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error),
     }
 }
+
+fn is_damaged(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{InvalidData, UnexpectedEof};
+    matches!(error.kind(), InvalidData | UnexpectedEof)
+}
+
+/// Where the damaged versions of a note are kept, the first one first.
+fn damaged_copies(path: &Path) -> impl Iterator<Item = PathBuf> {
+    (1..).map(move |number| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".damaged-{number}"));
+        PathBuf::from(name)
+    })
+}
+
+/// A note that is about to be written anew. A damaged one is moved aside first, so it is never saved over.
+fn note_to_change<T: serde::de::DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
+    match read_note(path) {
+        Err(error) if is_damaged(&error) => {
+            let free = |copy: &PathBuf| !may_exist(copy);
+            if let Some(copy) = damaged_copies(path).take(100).find(free) {
+                fs::rename(path, copy)?;
+                return Ok(T::default());
+            }
+            Err(error)
+        }
+        read => read,
+    }
+}
+
+fn may_exist(path: &Path) -> bool {
+    !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Held while a note is read and written again, as two downloads can do so at the same time.
+static NOTES: Mutex<()> = Mutex::new(());
 
 /// Families recorded at download, for a file whose own name does not say what it is.
 fn read_family_map(dir: &Path) -> serde_json::Map<String, Value> {
     read_note(&dir.join(FAMILY_FILE)).unwrap_or_default()
 }
 
+/// The recorded families, for deciding what may be deleted. None once the note was damaged: any model may then need
+/// any part.
+fn known_families(dir: &Path) -> std::io::Result<Option<serde_json::Map<String, Value>>> {
+    let path = dir.join(FAMILY_FILE);
+    if damaged_copies(&path)
+        .next()
+        .is_some_and(|copy| may_exist(&copy))
+    {
+        return Ok(None);
+    }
+    match read_note(&path) {
+        Err(error) if is_damaged(&error) => Ok(None),
+        read => read.map(Some),
+    }
+}
+
 /// Records, or with `None` forgets, the family of a downloaded file.
 pub fn record_family(dir: &Path, filename: &str, family: Option<&str>) -> std::io::Result<()> {
-    let mut map: serde_json::Map<String, Value> = read_note(&dir.join(FAMILY_FILE))?;
+    let _writing = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut map: serde_json::Map<String, Value> = note_to_change(&dir.join(FAMILY_FILE))?;
     match family {
         Some(id) => {
             map.insert(filename.to_owned(), Value::from(id));
@@ -250,10 +303,8 @@ fn fetched_files(dir: &Path) -> std::io::Result<BTreeSet<String>> {
 
 /// Notes that Draggy downloaded a file, or with `false` that it is gone.
 fn record_fetched(dir: &Path, filename: &str, there: bool) -> std::io::Result<()> {
-    // Two downloads can finish a file at the same time.
-    static WRITING: Mutex<()> = Mutex::new(());
-    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut names = fetched_files(dir)?;
+    let _writing = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut names: BTreeSet<String> = note_to_change(&dir.join(FETCHED_FILE))?;
     let changed = if there {
         names.insert(filename.to_owned())
     } else {
@@ -444,10 +495,13 @@ pub fn list_image_models(dir: &Path) -> Vec<Value> {
     out
 }
 
+fn is_shared_part(name: &str) -> bool {
+    families::component_filenames().any(|part| part == name)
+}
+
 /// The shared parts that a model in the folder needs. None are needed by a file that is a shared part itself.
 fn parts_needed_by(dir: &Path, name: &str, map: &serde_json::Map<String, Value>) -> Vec<ModelFile> {
-    let shared = |name: &str| families::component_filenames().any(|part| part == name);
-    if shared(name) {
+    if is_shared_part(name) {
         return Vec::new();
     }
     let entry = CATALOGUE
@@ -459,38 +513,37 @@ fn parts_needed_by(dir: &Path, name: &str, map: &serde_json::Map<String, Value>)
             .map(families::parts_of)
             .unwrap_or_default(),
     };
-    files.retain(|file| shared(file.filename));
+    files.retain(|file| is_shared_part(file.filename));
     files
 }
 
-/// Removes a model and the shared parts Draggy downloaded that no other model needs, complete or not. `in_flight`
-/// names the files of running downloads. False for an id that names no model.
-pub fn delete_image_model(dir: &Path, id: &str, in_flight: &[String]) -> std::io::Result<bool> {
-    let name = match catalogue_entry(id) {
-        Some(entry) => entry.files.first().map(|file| file.filename),
-        None => id
-            .strip_prefix("file:")
-            .and_then(|name| Path::new(name).file_name()?.to_str()),
-    };
-    let Some(name) = name else {
-        return Ok(false);
-    };
-    // Read before anything is removed, as they decide what goes along.
-    let map = read_note(&dir.join(FAMILY_FILE))?;
-    let fetched = fetched_files(dir)?;
-    let parts = parts_needed_by(dir, name, &map);
-    match fs::remove_file(dir.join(name)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    if map.contains_key(name) {
-        record_family(dir, name, None)?;
-    }
-    record_fetched(dir, name, false)?;
+/// The shared parts in the folder that no model needs, complete or not. `in_flight` names the files of running
+/// downloads. Only a real file with a part's own name and size counts, but the user may have put that there too.
+pub fn unused_parts(dir: &Path, in_flight: &[String]) -> std::io::Result<Vec<ModelFile>> {
+    unused_parts_without(dir, in_flight, None)
+}
 
+/// The same as if the model file `gone` were deleted already.
+fn unused_parts_without(
+    dir: &Path,
+    in_flight: &[String],
+    gone: Option<&str>,
+) -> std::io::Result<Vec<ModelFile>> {
+    let Some(map) = known_families(dir)? else {
+        return Ok(Vec::new());
+    };
     let mut names = in_flight.to_vec();
-    for entry in fs::read_dir(dir)? {
-        names.push(entry?.file_name().to_string_lossy().into_owned());
+    match fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let name = entry?.file_name().to_string_lossy().into_owned();
+                if gone != Some(name.as_str()) {
+                    names.push(name);
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     }
     let mut needed: BTreeSet<&str> = in_flight
         .iter()
@@ -499,24 +552,125 @@ pub fn delete_image_model(dir: &Path, id: &str, in_flight: &[String]) -> std::io
     for file in &names {
         let file = file.strip_suffix(PARTIAL).unwrap_or(file);
         let file = file.strip_suffix(UNVERIFIED).unwrap_or(file);
-        if is_image_file_name(file) && !is_component_file(&dir.join(file)) {
-            needed.extend(
-                parts_needed_by(dir, file, &map)
-                    .iter()
-                    .map(|part| part.filename),
-            );
+        let path = dir.join(file);
+        if !is_image_file_name(file) || is_component_file(&path) {
+            continue;
+        }
+        if is_unknown_model(dir, file, &map) {
+            return Ok(Vec::new());
+        }
+        needed.extend(
+            parts_needed_by(dir, file, &map)
+                .iter()
+                .map(|part| part.filename),
+        );
+    }
+    let unused = |part: &ModelFile| {
+        // Not `fs::metadata`, which would follow a link.
+        let real = fs::symlink_metadata(dir.join(part.filename))
+            .is_ok_and(|meta| meta.is_file() && meta.len() == part.size);
+        real && !needed.contains(part.filename)
+    };
+    Ok(families::COMPONENTS
+        .iter()
+        .map(|(_, part)| *part)
+        .filter(unused)
+        .collect())
+}
+
+/// A model that may need any part: recorded as a family this version does not know, or a GGUF file whose name says
+/// nothing and whose header cannot be read yet.
+fn is_unknown_model(dir: &Path, name: &str, map: &serde_json::Map<String, Value>) -> bool {
+    let in_catalogue =
+        |entry: &CatalogueEntry| entry.files.iter().any(|file| file.filename == name);
+    if is_shared_part(name) || CATALOGUE.iter().any(in_catalogue) {
+        return false;
+    }
+    if let Some(recorded) = map.get(name) {
+        return recorded.as_str().and_then(families::family_by_id).is_none();
+    }
+    let path = dir.join(name);
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gguf"))
+        && family_of_file(dir, name, map).is_none()
+        && gguf_header(&path).is_none()
+}
+
+/// Removes one part with `remove`. The note goes first: if this stops halfway, the file counts as the user's own.
+fn remove_part(
+    dir: &Path,
+    part: &ModelFile,
+    remove: impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    record_fetched(dir, part.filename, false)?;
+    remove(&dir.join(part.filename)).inspect_err(|error| {
+        tracing::warn!(target: "engine.models", file = part.filename, %error, "unused file not removed");
+    })
+}
+
+/// Hands each offered part that still no model needs to `recycle`. The answer names the files that could not go.
+pub fn remove_unused_parts(
+    dir: &Path,
+    in_flight: &[String],
+    offered: &[String],
+    recycle: impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<Vec<&'static str>> {
+    let mut failed = Vec::new();
+    for part in unused_parts(dir, in_flight)? {
+        if !offered.iter().any(|name| name == part.filename) {
+            continue;
+        }
+        if remove_part(dir, &part, &recycle).is_err() {
+            failed.push(part.filename);
         }
     }
-    for part in parts {
-        let path = dir.join(part.filename);
-        // With another size it is not the file that was downloaded.
-        let ours = fetched.contains(part.filename) && size_matches(&path, part.size);
-        if ours && !needed.contains(part.filename) {
-            fs::remove_file(path)?;
-            record_fetched(dir, part.filename, false)?;
+    Ok(failed)
+}
+
+/// Removes a model and the shared parts Draggy downloaded that no other model needs, complete or not. `in_flight`
+/// names the files of running downloads. False for an id that names no model.
+pub fn delete_image_model(dir: &Path, id: &str, in_flight: &[String]) -> std::io::Result<bool> {
+    let pinned = catalogue_entry(id).and_then(|entry| entry.files.first());
+    let Some(name) = pinned.map(|file| file.filename).or_else(|| own_model(id)) else {
+        return Ok(false);
+    };
+    // All of this is read before anything is removed, as it decides what goes along.
+    let parts = match known_families(dir)? {
+        Some(map) => parts_needed_by(dir, name, &map),
+        None => Vec::new(),
+    };
+    let fetched = match fetched_files(dir) {
+        Err(error) if is_damaged(&error) => BTreeSet::new(),
+        read => read?,
+    };
+    let mut unused = unused_parts_without(dir, in_flight, Some(name))?;
+    unused.retain(|part| {
+        fetched.contains(part.filename) && parts.iter().any(|own| own.filename == part.filename)
+    });
+
+    let path = dir.join(name);
+    // With another size it is not the model that was downloaded, but a file of the user's that was never listed.
+    if pinned.is_none_or(|file| size_matches(&path, file.size)) {
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
+        // The model is gone by now, and a note too many does no harm.
+        let _ = record_family(dir, name, None);
+        let _ = record_fetched(dir, name, false);
+    }
+    for part in unused {
+        // One that stays is shown among the files no model uses.
+        let _ = remove_part(dir, &part, |path| fs::remove_file(path));
     }
     Ok(true)
+}
+
+/// The file a `file:` id names, if it can be a model of its own.
+fn own_model(id: &str) -> Option<&str> {
+    let name = id.strip_prefix("file:")?;
+    let plain = Path::new(name).file_name()?.to_str()? == name;
+    (plain && is_image_file_name(name) && !is_shared_part(name)).then_some(name)
 }
 
 /// A model ready to start: its id, display name, family and the full path of each role's file.
@@ -955,6 +1109,13 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         for name in files {
             write(&temp.path().join(name), 4);
+            let pinned = CATALOGUE
+                .iter()
+                .find(|entry| entry.files[0].filename == *name);
+            if let Some(entry) = pinned {
+                let file = File::create(temp.path().join(name)).expect("create");
+                file.set_len(entry.files[0].size).expect("size");
+            }
         }
         let vae = temp.path().join(shared_vae().filename);
         let file = File::create(&vae).expect("create");
@@ -1025,6 +1186,130 @@ mod tests {
         }
     }
 
+    const TEXT_ENCODER: &str = "Qwen3-4B-Instruct-2507-Q4_K_M.gguf";
+
+    /// What an older version left of Z-Image: its text encoder and VAE, without a note, beside these files.
+    fn left_behind(files: &[&str]) -> tempfile::TempDir {
+        let (temp, _) = folder_with_vae(files);
+        let encoder = families::component_by_id("qwen3-4b-instruct").expect("a component");
+        assert_eq!(encoder.filename, TEXT_ENCODER);
+        let file = File::create(temp.path().join(TEXT_ENCODER)).expect("create");
+        file.set_len(encoder.size).expect("size");
+        fs::remove_file(temp.path().join(FETCHED_FILE)).expect("no note");
+        temp
+    }
+
+    fn unused(dir: &Path, in_flight: &[String]) -> Vec<&'static str> {
+        let parts = unused_parts(dir, in_flight).expect("folder");
+        parts.iter().map(|part| part.filename).collect()
+    }
+
+    #[test]
+    fn parts_that_no_model_needs_are_listed() {
+        let vae = shared_vae().filename;
+        let temp = left_behind(&[]);
+        assert_eq!(unused(temp.path(), &[]), [vae, TEXT_ENCODER]);
+        assert_eq!(families::families_with(TEXT_ENCODER), ["Z-Image"]);
+        // Chroma needs only the VAE.
+        assert_eq!(unused(left_behind(&[CHROMA]).path(), &[]), [TEXT_ENCODER]);
+        assert!(unused(&temp.path().join("missing"), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_part_is_not_listed_while_a_model_needs_it() {
+        let nothing: [&str; 0] = [];
+        for file in [
+            Z_IMAGE.to_owned(),
+            format!("{Z_IMAGE}{UNVERIFIED}"),
+            format!("{Z_IMAGE}{UNVERIFIED}{PARTIAL}"),
+            format!("z-image-other.gguf{PARTIAL}"),
+        ] {
+            assert_eq!(unused(left_behind(&[&file]).path(), &[]), nothing, "{file}");
+        }
+        let temp = left_behind(&[]);
+        let staged = |name: &str| format!("{name}{UNVERIFIED}");
+        let running = [staged(TEXT_ENCODER), staged(shared_vae().filename)];
+        assert_eq!(unused(temp.path(), &running), nothing);
+        assert_eq!(unused(temp.path(), &[Z_IMAGE.to_owned()]), nothing);
+    }
+
+    #[test]
+    fn a_model_draggy_cannot_place_yet_keeps_every_part() {
+        for file in ["mystery.gguf", "mystery.gguf.download"] {
+            assert!(
+                unused(left_behind(&[file]).path(), &[]).is_empty(),
+                "{file}"
+            );
+        }
+        assert_eq!(
+            unused(left_behind(&["mystery.safetensors"]).path(), &[]).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn only_a_real_file_with_the_size_of_a_part_is_listed() {
+        let temp = left_behind(&["notes.txt", "my-vae.safetensors"]);
+        let vae = temp.path().join(shared_vae().filename);
+        write(&vae, 9);
+        assert_eq!(unused(temp.path(), &[]), [TEXT_ENCODER]);
+        #[cfg(unix)]
+        {
+            let elsewhere = tempfile::tempdir().expect("temp dir");
+            let own = elsewhere.path().join("own.safetensors");
+            let file = File::create(&own).expect("create");
+            file.set_len(shared_vae().size).expect("size");
+            fs::remove_file(&vae).expect("remove");
+            std::os::unix::fs::symlink(&own, &vae).expect("link");
+            assert_eq!(unused(temp.path(), &[]), [TEXT_ENCODER]);
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_needed_by_now_stays() {
+        let vae = shared_vae().filename;
+        let offered = [vae.to_owned(), TEXT_ENCODER.to_owned()];
+        let remove = |dir: &Path, in_flight: &[String], offered: &[String]| {
+            remove_unused_parts(dir, in_flight, offered, |path| fs::remove_file(path))
+                .expect("folder")
+        };
+        let temp = left_behind(&[]);
+        assert_eq!(unused(temp.path(), &[]), offered);
+        write(&temp.path().join(format!("{CHROMA}{PARTIAL}")), 4);
+        assert!(remove(temp.path(), &[], &offered).is_empty());
+        assert!(temp.path().join(vae).exists(), "Chroma came in between");
+        assert!(!temp.path().join(TEXT_ENCODER).exists());
+
+        let temp = left_behind(&[]);
+        let running = [format!("{TEXT_ENCODER}{UNVERIFIED}")];
+        // Only what the user was asked about goes, and no other name does anything.
+        write(&temp.path().join("notes.txt"), 4);
+        let asked = [TEXT_ENCODER.to_owned(), "notes.txt".to_owned()];
+        assert!(remove(temp.path(), &running, &asked).is_empty());
+        for name in [vae, TEXT_ENCODER, "notes.txt"] {
+            assert!(temp.path().join(name).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_removed_is_named_and_the_rest_goes() {
+        let vae = shared_vae().filename;
+        let temp = left_behind(&[]);
+        let failed = remove_unused_parts(
+            temp.path(),
+            &[],
+            &[vae.to_owned(), TEXT_ENCODER.to_owned()],
+            |path| {
+                if path.ends_with(vae) {
+                    return Err(std::io::Error::other("in use"));
+                }
+                fs::remove_file(path)
+            },
+        );
+        assert_eq!(failed.expect("folder"), [vae]);
+        assert_eq!(unused(temp.path(), &[]), [vae]);
+    }
+
     #[test]
     fn a_note_that_could_not_be_read_is_never_saved_over() {
         for note in [FETCHED_FILE, FAMILY_FILE] {
@@ -1046,6 +1331,79 @@ mod tests {
             );
             assert!(path.is_dir());
         }
+    }
+
+    #[test]
+    fn with_damaged_notes_a_model_goes_and_every_part_stays() {
+        for note in [FETCHED_FILE, FAMILY_FILE] {
+            let (temp, vae) = folder_with_vae(&[FLUX]);
+            fs::write(temp.path().join(note), "{\"cut of").expect("write");
+            delete(temp.path(), FLUX);
+            assert!(vae.exists(), "{note}");
+
+            // Also after a new note was begun, and the damaged one is still there to look at.
+            record_fetched(temp.path(), shared_vae().filename, true).expect("record");
+            record_family(temp.path(), "odd.gguf", Some("chroma")).expect("record");
+            let copy = temp.path().join(format!("{note}.damaged-1"));
+            assert_eq!(fs::read_to_string(copy).expect("kept"), "{\"cut of");
+            if note == FAMILY_FILE {
+                write(&temp.path().join(FLUX), 4);
+                delete(temp.path(), FLUX);
+                assert!(vae.exists());
+                assert!(unused(temp.path(), &[]).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_family_this_version_does_not_know_keeps_every_part() {
+        let (temp, vae) = folder_with_vae(&[FLUX, "odd.safetensors"]);
+        record_family(temp.path(), "odd.safetensors", Some("from-a-newer-version"))
+            .expect("record");
+        assert!(unused(temp.path(), &[]).is_empty());
+        delete(temp.path(), FLUX);
+        assert!(vae.exists());
+    }
+
+    #[test]
+    fn an_id_that_names_no_model_deletes_nothing() {
+        let (temp, vae) = folder_with_vae(&[FLUX, "notes.txt"]);
+        let vae_id = format!("file:{}", shared_vae().filename);
+        let outside = format!("file:sub/{FLUX}");
+        for id in ["file:fetched.json", "file:notes.txt", &vae_id, &outside] {
+            assert!(
+                !delete_image_model(temp.path(), id, &[]).expect("read"),
+                "{id}"
+            );
+        }
+        for name in [FLUX, "notes.txt", FETCHED_FILE] {
+            assert!(temp.path().join(name).exists(), "{name}");
+        }
+        assert!(vae.exists());
+    }
+
+    #[test]
+    fn a_file_of_the_user_with_the_name_of_a_catalogue_model_stays() {
+        let (temp, _) = folder_with_vae(&[]);
+        let own = temp.path().join(Z_IMAGE);
+        write(&own, 9);
+        assert!(delete_image_model(temp.path(), "z-image-turbo-q3", &[]).expect("delete"));
+        assert_eq!(size_of(&own), 9);
+    }
+
+    #[test]
+    fn a_part_that_was_half_removed_counts_as_the_users_own() {
+        let (temp, vae) = folder_with_vae(&[FLUX]);
+        let stops = |_: &Path| Err(std::io::Error::other("the app was closed"));
+        let offered = [shared_vae().filename.to_owned()];
+        fs::remove_file(temp.path().join(FLUX)).expect("remove");
+        assert_eq!(
+            remove_unused_parts(temp.path(), &[], &offered, stops).expect("folder"),
+            offered
+        );
+        write(&temp.path().join(FLUX), 4);
+        delete(temp.path(), FLUX);
+        assert!(vae.exists());
     }
 
     #[test]

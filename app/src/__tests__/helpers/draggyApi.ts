@@ -411,6 +411,7 @@ export function installFakeDraggyApi(): FakeApi {
       }),
       configure: async () => ({ success: true }),
       cancel: async () => ({ success: true }),
+      unusedParts: async () => [],
       onProgress: () => () => {},
     },
     remote: new Proxy({ onCall: () => () => {}, onStatus: () => () => {} } as Record<string, unknown>, {

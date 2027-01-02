@@ -852,6 +852,13 @@ export interface ImageModelEntry {
   files: ImageModelFile[];
 }
 
+/** A shared file that no picture model needs, and the kinds of model it is for. */
+export interface UnusedImageFile {
+  filename: string;
+  size: number;
+  models: string[];
+}
+
 export interface ImageEngineStatus {
   success: boolean;
   release?: string;
@@ -3742,6 +3749,9 @@ declare global {
         downloadRepo: (reference: string) => Promise<{ success: boolean; cancelled?: boolean; error?: string }>;
         cancelDownload: (id: string) => Promise<{ success: boolean }>;
         deleteModel: (id: string) => Promise<{ success: boolean; error?: string }>;
+        unusedParts: () => Promise<UnusedImageFile[]>;
+        /** Moves these files to the trash. Resolves with the names of those that could not be moved. */
+        removeUnusedParts: (filenames: string[]) => Promise<string[]>;
         generate: (request: ImageRequest) => Promise<ImageResult>;
         cancel: (requestId: string) => Promise<{ success: boolean }>;
         stop: () => Promise<{ success: boolean }>;

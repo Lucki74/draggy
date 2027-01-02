@@ -618,6 +618,8 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       downloadRepo: (reference) => ipc.invoke("sd:download-repo", reference),
       cancelDownload: (id) => ipc.invoke("sd:cancel-download", id),
       deleteModel: (id) => ipc.invoke("sd:delete-model", id),
+      unusedParts: () => ipc.invoke("sd:unused-parts"),
+      removeUnusedParts: (filenames) => ipc.invoke("sd:remove-unused-parts", filenames),
       generate: (request) => ipc.invoke("sd:generate", request),
       cancel: (requestId) => ipc.invoke("sd:cancel", requestId),
       stop: () => ipc.invoke("sd:stop"),
