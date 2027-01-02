@@ -1,5 +1,5 @@
 import { contrast, mix, toHex, toRgb, type Rgb } from "./color";
-import type { AppSettings } from "../types";
+import type { FixedTheme, ThemeChoice } from "../types";
 
 /** A theme beyond Light and Dark. Everything else it paints with is worked out from these four colours. */
 interface ColorTheme {
@@ -38,11 +38,27 @@ export function colorTheme(id: string | undefined): ColorTheme | undefined {
   return COLOR_THEMES.find((theme) => theme.id === id);
 }
 
-/** Whether a theme setting comes out dark. An unknown one, as from a newer build, counts as Dark. */
-export function isDarkSetting(setting: AppSettings["theme"], prefersDark: boolean): boolean {
-  if (setting === "system") return prefersDark;
-  return setting !== "light" && (colorTheme(setting)?.dark ?? true);
+/** Whether a theme is dark. An unknown one, as from a newer build, counts as Dark. */
+export const isDarkTheme = (theme: FixedTheme): boolean => theme !== "light" && (colorTheme(theme)?.dark ?? true);
+
+/** The theme the app shows. Matching the system, that is the last one chosen for its side. */
+export function themeInUse({ theme, lightTheme = "light", darkTheme = "dark" }: ThemeChoice, prefersDark: boolean): FixedTheme {
+  if (theme !== "system") return theme;
+  if (prefersDark) return isDarkTheme(darkTheme) ? darkTheme : "dark";
+  return isDarkTheme(lightTheme) ? "light" : lightTheme;
 }
+
+/** The choice after someone picks a theme: remembered for its side, and matching the system goes on. */
+export const withTheme = (choice: ThemeChoice, picked: FixedTheme): Partial<ThemeChoice> => ({
+  ...(choice.theme === "system" ? {} : { theme: picked }),
+  [isDarkTheme(picked) ? "darkTheme" : "lightTheme"]: picked,
+});
+
+/** The choice after "Match system" is switched. Off, the look the computer had picked stays. */
+export const withSystem = (choice: ThemeChoice, on: boolean, prefersDark: boolean): Partial<ThemeChoice> => {
+  const current = themeInUse(choice, prefersDark);
+  return on ? { ...withTheme(choice, current), theme: "system" } : { theme: current };
+};
 
 const alpha = (color: Rgb, amount: number) => `rgba(${color.join(", ")}, ${amount})`;
 
@@ -93,9 +109,9 @@ export function themeVars(theme: ColorTheme): Record<string, string> {
 const OVERLAID = [...new Set(COLOR_THEMES.flatMap((theme) => Object.keys(themeVars(theme))))];
 
 /** Paints the page in a theme and returns whether it is dark. */
-export function applyTheme(setting: AppSettings["theme"], prefersDark: boolean): boolean {
-  const dark = isDarkSetting(setting, prefersDark);
-  const theme = colorTheme(setting);
+export function applyTheme(shown: FixedTheme): boolean {
+  const dark = isDarkTheme(shown);
+  const theme = colorTheme(shown);
   const vars = theme ? themeVars(theme) : {};
   document.body.classList.toggle("dark", dark);
   paintVars(vars);

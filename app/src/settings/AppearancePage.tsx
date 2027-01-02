@@ -2,16 +2,15 @@ import { AccentPicker } from "./AccentPicker";
 import { Block, Group, Page, Row, Select, Toggle } from "./Controls";
 import { ThemePacksSection } from "./ThemePacksSection";
 import { THEME_PALETTES } from "../onboarding/palettes";
-import { COLOR_THEMES } from "../app/themes";
+import { COLOR_THEMES, withSystem, withTheme } from "../app/themes";
 import { clearActiveThemePack, paintAppearance } from "../app/themePacks";
 import { TEXT_SIZE_OPTIONS, textSizePx } from "../app/settings";
-import type { AppSettings } from "../types";
+import type { AppSettings, FixedTheme, ThemeChoice } from "../types";
 
-type Theme = AppSettings["theme"];
 type Translate = (key: string) => string;
 
 interface Tile {
-  id: Theme;
+  id: FixedTheme;
   label: string;
   canvas: string;
   text: string;
@@ -59,7 +58,7 @@ function Showcase() {
   );
 }
 
-function ThemeTiles({ label, tiles, value, onChange, t }: { label: string; tiles: Tile[]; value: Theme; onChange: (theme: Theme) => void; t: Translate }) {
+function ThemeTiles({ label, tiles, value, onChange, t }: { label: string; tiles: Tile[]; value: FixedTheme; onChange: (theme: FixedTheme) => void; t: Translate }) {
   return (
     <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-4">
       {tiles.map((one) => {
@@ -105,14 +104,15 @@ export default function AppearancePage({
   t: Translate;
 }) {
   // Choosing a theme or an accent turns a theme pack off, or the choice would not show.
-  const choose = (patch: Partial<Pick<AppSettings, "theme" | "accent">>) => {
+  const choose = (patch: Partial<ThemeChoice & Pick<AppSettings, "accent">>) => {
     clearActiveThemePack();
     onUpdate(patch);
-    paintAppearance(patch.theme ?? settings.theme, patch.accent ?? settings.accent);
+    paintAppearance({ ...settings, ...patch }, patch.accent ?? settings.accent);
   };
-  const setTheme = (theme: Theme) => choose({ theme });
-  // Turning Match system off keeps the look the computer had picked.
-  const matchSystem = (on: boolean) => setTheme(on ? "system" : document.body.classList.contains("dark") ? "dark" : "light");
+  const setTheme = (theme: FixedTheme) => choose(withTheme(settings, theme));
+  const matchSystem = (on: boolean) => choose(withSystem(settings, on, window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true));
+  const { theme, lightTheme = "light", darkTheme = "dark" } = settings;
+  const matches = theme === "system";
 
   return (
     <Page title={t("appearance")}>
@@ -120,7 +120,7 @@ export default function AppearancePage({
 
       <Group>
         <Row label={t("themeSystem")} description={t("themeSystemHint")}>
-          <Toggle label={t("themeSystem")} checked={settings.theme === "system"} onChange={matchSystem} />
+          <Toggle label={t("themeSystem")} checked={matches} onChange={matchSystem} />
         </Row>
         <Row label={t("accentColor")}>
           <AccentPicker value={settings.accent} onChange={(accent) => choose({ accent })} t={t} />
@@ -139,12 +139,12 @@ export default function AppearancePage({
       <div data-setting={t("theme")} className="space-y-8">
         <Group title={t("darkThemes")}>
           <Block>
-            <ThemeTiles label={t("darkThemes")} tiles={DARK_TILES} value={settings.theme} onChange={setTheme} t={t} />
+            <ThemeTiles label={t("darkThemes")} tiles={DARK_TILES} value={matches ? darkTheme : theme} onChange={setTheme} t={t} />
           </Block>
         </Group>
         <Group title={t("lightThemes")}>
           <Block>
-            <ThemeTiles label={t("lightThemes")} tiles={LIGHT_TILES} value={settings.theme} onChange={setTheme} t={t} />
+            <ThemeTiles label={t("lightThemes")} tiles={LIGHT_TILES} value={matches ? lightTheme : theme} onChange={setTheme} t={t} />
           </Block>
         </Group>
       </div>

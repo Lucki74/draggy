@@ -1,8 +1,8 @@
 import { accentColor, applyAccent } from "./accent";
 import { contrast, toRgb } from "./color";
-import { applyTheme, colorTheme, isDarkSetting, paintVars, themeVars } from "./themes";
+import { applyTheme, colorTheme, isDarkTheme, paintVars, themeInUse, themeVars } from "./themes";
 import { THEME_PALETTES } from "../onboarding/palettes";
-import type { AppSettings } from "../types";
+import type { AppSettings, ThemeChoice } from "../types";
 
 export const THEME_PACK_FORMAT = "draggy-theme-pack";
 export const THEME_PACK_VERSION = 1;
@@ -220,8 +220,9 @@ export function parseThemePack(raw: string): ThemePackParseResult {
 export function exportCurrentThemePack(settings: AppSettings, name = "My Draggy Theme", prefersDark = true): string {
   const active = activeThemePack();
   if (active) return JSON.stringify(active, null, 2);
-  const custom = colorTheme(settings.theme);
-  const mode = isDarkSetting(settings.theme, prefersDark) ? "dark" : "light";
+  const shown = themeInUse(settings, prefersDark);
+  const custom = colorTheme(shown);
+  const mode = isDarkTheme(shown) ? "dark" : "light";
   const palette = THEME_PALETTES[mode];
   const pack: ThemePack = {
     format: THEME_PACK_FORMAT,
@@ -397,11 +398,11 @@ export function reapplyActiveThemePack(accent?: string): ThemePack | null {
 
 /** Paints the chosen theme and accent, then the active pack over them. */
 export function paintAppearance(
-  theme: AppSettings["theme"],
+  choice: ThemeChoice,
   accent: string | undefined,
   prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true,
 ): void {
-  const dark = applyTheme(theme, prefersDark);
-  applyAccent(accent, dark, colorTheme(theme)?.raised);
+  const theme = themeInUse(choice, prefersDark);
+  applyAccent(accent, applyTheme(theme), colorTheme(theme)?.raised);
   reapplyActiveThemePack(accent);
 }
