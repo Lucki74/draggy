@@ -761,9 +761,12 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 error_reply(404, &format!("No adapter for {model}."), cors),
             );
         }
-        let Ok(body) = serde_json::from_str::<Value>(text) else {
+        let Ok(mut body) = serde_json::from_str::<Value>(text) else {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
+        if let Some(entry) = &connection.entry {
+            picture_limits::fit(&mut body, text.len(), &entry.id, model_id);
+        }
         let label = connection.instance.label.clone();
         if let Some(runtime) = account {
             return self.route_account(runtime, &body, &connection, model_id, cors, &label, sink);
@@ -1249,6 +1252,7 @@ fn completion_value(answer: &Completion) -> Value {
     )
 }
 
+mod picture_limits;
 mod pictures;
 #[cfg(test)]
 mod tests;

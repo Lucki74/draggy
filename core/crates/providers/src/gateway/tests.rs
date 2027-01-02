@@ -2,6 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
 use super::*;
 use crate::catalog::Catalog;
 use crate::http::{ByteStream, HttpHead, HttpResponse, Method};
@@ -1651,4 +1654,47 @@ fn thinking_goes_back_under_the_name_it_came_in_and_only_to_the_model_that_wrote
     ask(&registry, &net, &other, 0, passed_back(&message));
     let told = net.sent.borrow()[4]["messages"][1].clone();
     assert_eq!(told, json!({ "role": "assistant", "content": "Paris." }));
+}
+
+/// The pictures a cloud provider gets for a question under one with this picture, as the parts of its own request.
+fn sent_to(provider: &str, model: &str, picture: &Value) -> Value {
+    let (registry, id) = enabled(provider);
+    let net = MistralTokenizer::default();
+    let gateway = Gateway {
+        registry: &registry,
+        http: &net,
+        sleeper: &Immediate,
+        accounts: &[],
+        allowed_origin: &|_| true,
+        engine_port: &|| 9,
+        clock: &|| 0,
+        learned: RefCell::default(),
+    };
+    let body = json!({ "model": format!("@{id}/{model}"), "stream": true, "messages": [
+        { "role": "user", "content": [picture] },
+        { "role": "assistant", "content": "A kite." },
+        { "role": "user", "content": "And the weather?" },
+    ] });
+    let ask = request("POST", "draggy-ai://chat", None, &body.to_string());
+    gateway.handle(&ask).expect("the gateway answers");
+    net.sent.borrow()[0]["messages"][0]["content"][0].clone()
+}
+
+#[test]
+fn an_old_picture_over_the_providers_limit_no_longer_ends_the_chat() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(8001, 40)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("a picture");
+    let long = picture(&STANDARD.encode(png.into_inner()));
+
+    let sent = sent_to("anthropic", "claude-opus-5-6", &long);
+    let data = sent["source"]["data"].as_str().expect("a picture");
+    let bytes = STANDARD.decode(data).expect("base64");
+    let small = image::load_from_memory(&bytes).expect("a whole picture");
+    assert_eq!((small.width(), small.height()), (8000, 39));
+    assert_eq!(sent["source"]["media_type"], "image/png");
+
+    // Groq names no longest side, so it gets the picture untouched.
+    assert_eq!(sent_to("groq", "llama", &long), long);
 }
