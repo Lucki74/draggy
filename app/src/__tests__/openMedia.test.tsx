@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ReactMarkdown from "react-markdown";
-import { INLINE_COMPONENTS, MARKDOWN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "../chat/markdown";
+import { INLINE_COMPONENTS, REHYPE_PLUGINS, REPLY_COMPONENTS, REPLY_REMARK_PLUGINS } from "../chat/markdown";
 import { UserTurn } from "../chat/UserTurn";
 import { VideoStepFrames } from "../chat/VideoAttachment";
 import { formatVideoRef } from "../chat/videoRef";
@@ -67,7 +67,7 @@ const app = (children: ReactNode, chat: MediaItem[] = []) =>
     </MediaProvider>,
   );
 const answer = (text: string, chat?: MediaItem[]) =>
-  app(<ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>{text}</ReactMarkdown>, chat);
+  app(<ReactMarkdown remarkPlugins={REPLY_REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={REPLY_COMPONENTS}>{text}</ReactMarkdown>, chat);
 const dialog = (name: string) => screen.findByRole("dialog", { name });
 
 describe("a link in an answer", () => {
@@ -130,12 +130,35 @@ describe("a link in an answer", () => {
 });
 
 describe("a file an answer places", () => {
-  it("is drawn when it is a picture, and is a button with its name when it plays", async () => {
-    onDisk({ "chart.png": "chart", "song.mp3": "song" });
-    answer("![Sales](chart.png)\n\n![](song.mp3)");
+  it("is drawn when it is a picture, plays in place when it is a sound, and opens large when it is a video", async () => {
+    onDisk({ "chart.png": "chart", "song.mp3": "song", "clip.mp4": "clip" });
+    const { container } = answer("![Sales](chart.png)\n\n![](song.mp3)\n\n![](clip.mp4)");
     expect((await screen.findByAltText("chart.png")).getAttribute("src")).toBe("draggy://media/chart");
-    fireEvent.click(await screen.findByRole("button", { name: "Play song.mp3" }));
-    expect((await dialog("song.mp3")).querySelector("audio")).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "Play song.mp3" })).toBeTruthy();
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("draggy://media/song");
+    fireEvent.click(await screen.findByRole("button", { name: "Play clip.mp4" }));
+    expect((await dialog("clip.mp4")).querySelector("video")).not.toBeNull();
+  });
+
+  it.each([
+    ['<video controls style="width: 100%"><source src="clip.mp4"></video>', "clip.mp4"],
+    ['Listen: <audio controls src="song.mp3"></audio>', "song.mp3"],
+    ["![](file:///home/me/clip.mp4)", "/home/me/clip.mp4"],
+    ["![](C:\\Users\\me\\song.mp3)", "C:/Users/me/song.mp3"],
+  ])("is found however the model writes it: %s", async (text, path) => {
+    onDisk({ [path]: "x" });
+    answer(text);
+    expect(await screen.findByRole("button", { name: `Play ${path.split("/").pop()}` })).toBeTruthy();
+  });
+
+  it("is opened in the browser when it plays and lies on the web, and nothing of it is loaded", () => {
+    const { container } = answer('![](https://a.org/clip.mp4)\n\n![](https://a.org/song.mp3)\n\n<video src="https://a.org/watch?id=1"></video>');
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Open the video in the browser:a.org", "https://a.org/clip.mp4"],
+      ["Open the sound in the browser:a.org", "https://a.org/song.mp3"],
+      ["Open the video in the browser:a.org", "https://a.org/watch?id=1"],
+    ]);
+    expect(container.querySelector("video, audio, img")).toBeNull();
   });
 
   it("gets a width when it is a drawing, which may name none of its own", async () => {

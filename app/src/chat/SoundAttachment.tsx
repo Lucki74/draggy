@@ -1,7 +1,7 @@
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { formatBytes } from "../formatBytes";
 import { logSwallow } from "../logger";
-import { soundItem } from "../media/mediaItem";
+import { soundItem, type MediaItem } from "../media/mediaItem";
 import { useMediaSource } from "../media/mediaSource";
 import { useMedia } from "../media/openMedia";
 import type { SoundRef } from "../types";
@@ -17,15 +17,16 @@ const KEY_STEP = 5;
 const END_GAP = 0.05;
 const KEYS: Record<string, number> = { ArrowRight: KEY_STEP, ArrowUp: KEY_STEP, ArrowLeft: -KEY_STEP, ArrowDown: -KEY_STEP };
 
-/** A recording on its card, the same in the composer and in the turn: play, name, a line to seek and the time, with `children` below. */
-function SoundCard({ sound, t, action, children }: { sound: SoundRef; t: Translate; action?: ReactNode; children: ReactNode }) {
+/** A sound on its card, the same in the composer, in the turn and in an answer: play, name, a line to seek and the time, with `children` below. */
+export function SoundCard({ item, seconds = null, t, action, children }: { item: MediaItem; seconds?: number | null; t: Translate; action?: ReactNode; children?: ReactNode }) {
   const player = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [measured, setMeasured] = useState(0);
-  const source = useMediaSource(soundItem(sound));
+  const source = useMediaSource(item);
   const { open } = useMedia();
-  const length = sound.duration_s ?? measured;
+  const { name } = item;
+  const length = seconds ?? measured;
 
   const toggle = () => {
     const element = player.current;
@@ -47,7 +48,8 @@ function SoundCard({ sound, t, action, children }: { sound: SoundRef; t: Transla
   };
 
   return (
-    <figure className="flex flex-col gap-1 m-0 w-[360px] max-w-full p-2 rounded-lg border border-rule bg-surface-tint text-[0.75rem] text-text-secondary">
+    // Spans, since an answer places it inside a paragraph.
+    <span role="group" aria-label={name} className="flex flex-col gap-1 w-[360px] max-w-full p-2 rounded-lg border border-rule bg-surface-tint text-[0.75rem] text-text-secondary">
       <audio
         ref={player}
         src={source.src ?? undefined}
@@ -58,7 +60,7 @@ function SoundCard({ sound, t, action, children }: { sound: SoundRef; t: Transla
         onDurationChange={({ currentTarget: { duration } }) => setMeasured(Number.isFinite(duration) ? duration : 0)}
         onError={source.onError}
       />
-      <div className="flex items-center gap-2 text-[0.8125rem]">
+      <span className="flex items-center gap-2 text-[0.8125rem]">
         {source.failed ? (
           <span className="grid place-items-center size-6 shrink-0">
             <Icon name="waveform" size={16} />
@@ -67,20 +69,20 @@ function SoundCard({ sound, t, action, children }: { sound: SoundRef; t: Transla
           <IconButton
             name={playing ? "pause" : "play"}
             size="sm"
-            label={t(playing ? "videoPause" : "videoPlay").replace("{name}", sound.name)}
+            label={t(playing ? "videoPause" : "videoPlay").replace("{name}", name)}
             onClick={toggle}
           />
         )}
         <button
           type="button"
-          title={sound.name}
+          title={name}
           onClick={(event) => {
             player.current?.pause();
-            open(soundItem(sound), event.currentTarget);
+            open(item, event.currentTarget);
           }}
           className={`min-w-0 cursor-pointer truncate rounded-xs text-start text-text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 ${source.failed ? "flex-1" : ""}`}
         >
-          {sound.name}
+          {name}
         </button>
         {!source.failed && (
           <input
@@ -94,7 +96,7 @@ function SoundCard({ sound, t, action, children }: { sound: SoundRef; t: Transla
             disabled={!length}
             onChange={(event) => seek(Number(event.target.value))}
             onKeyDown={onKeyDown}
-            aria-label={t("soundPosition").replace("{name}", sound.name)}
+            aria-label={t("soundPosition").replace("{name}", name)}
             aria-valuetext={t("soundAt").replace("{time}", clockTime(position)).replace("{length}", clockTime(length))}
             className="seek-line min-w-24 flex-1 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{ "--played": `${length ? (position / length) * 100 : 0}%` } as CSSProperties}
@@ -107,12 +109,14 @@ function SoundCard({ sound, t, action, children }: { sound: SoundRef; t: Transla
           </span>
         )}
         {action}
-      </div>
-      <div className="flex flex-col items-start gap-1 ps-8">
-        {source.failed && <span role="status">{t("soundCannotPlay")}</span>}
-        {children}
-      </div>
-    </figure>
+      </span>
+      {(source.failed || children) && (
+        <span className="flex flex-col items-start gap-1 ps-8">
+          {source.failed && <span role="status">{t("soundCannotPlay")}</span>}
+          {children}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -129,7 +133,7 @@ function wordsLine(sound: SoundRef, state: SoundWords | undefined, t: Translate)
 export function SoundTile({ sound, onDelete, t }: { sound: SoundRef; onDelete: () => void; t: Translate }) {
   const state = useSoundWords(sound.hash);
   return (
-    <SoundCard sound={sound} t={t} action={<IconButton name="x" size="sm" label={t("remove")} onClick={onDelete} />}>
+    <SoundCard item={soundItem(sound)} seconds={sound.duration_s} t={t} action={<IconButton name="x" size="sm" label={t("remove")} onClick={onDelete} />}>
       <span role="status">{wordsLine(sound, state, t)}</span>
       {(state?.status === "ask" || state?.status === "failed") && (
         <Button size="dense" variant="secondary" onClick={() => writeWords(sound.hash)}>
@@ -143,7 +147,7 @@ export function SoundTile({ sound, onDelete, t }: { sound: SoundRef; onDelete: (
 /** A sent recording: its player, and the words the model got in place of the sound. */
 export function SoundTurnCard({ sound, t }: { sound: SoundRef; t: Translate }) {
   return (
-    <SoundCard sound={sound} t={t}>
+    <SoundCard item={soundItem(sound)} seconds={sound.duration_s} t={t}>
       {sound.words ? (
         <details className="group/words w-full">
           <summary className="flex w-fit cursor-pointer select-none list-none items-center gap-1 rounded-xs hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">

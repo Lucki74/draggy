@@ -13,6 +13,7 @@ import { MarkdownCode, MarkdownPre } from "./CodeBlock";
 import { CiteChip } from "./CiteChip";
 import { AnswerImage } from "./AnswerImage";
 import { AnswerLink } from "./MediaLink";
+import { rehypeMediaTags } from "./mediaTags";
 import { rehypeSafeStyle } from "./safeCss";
 import { HtmlPre } from "./HtmlBlock";
 import { remarkRawHtml } from "./rawHtml";
@@ -48,6 +49,7 @@ const SANITIZE_SCHEMA = {
     // Only what the plugins write: any other class would be one of the app's own. No space, or one could hide behind a language.
     code: [["className", /^language-\S+$/, "math-inline", "math-display"]],
     div: [...(defaultSchema.attributes?.div ?? []), ["className", "math-display"]],
+    img: [...(defaultSchema.attributes?.img ?? []), ["dataKind", "video", "audio"]],
     span: [["className", "math-inline", "math-display"]],
     "*": [...(defaultSchema.attributes?.["*"] ?? []), "style", "align"],
   },
@@ -98,6 +100,7 @@ function rehypeCitations() {
 
 export const REHYPE_PLUGINS = [
   rehypeRaw,
+  rehypeMediaTags,
   [rehypeSanitize, SANITIZE_SCHEMA],
   rehypeSafeStyle,
   rehypeKatex,

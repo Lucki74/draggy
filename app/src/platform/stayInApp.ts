@@ -33,7 +33,8 @@ function namedFile(link: Element, { written, url }: { written: string; url: URL 
   const path = (absolute ? url.pathname.slice(1) : written).replace(/[?#].*$/s, "");
   if (!path) return link.textContent?.trim() ?? "";
   try {
-    return decodeURIComponent(path);
+    // /C:/notes.txt is how an address writes C:/notes.txt.
+    return decodeURIComponent(path).replace(/^\/(?=[a-z]:[\\/])/i, "");
   } catch (error) {
     logSwallow("links", error, "a stray percent sign is part of the name");
     return path;

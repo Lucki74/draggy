@@ -1,13 +1,14 @@
 /* Shared token rewrite and context, not a hot-reloaded component module. */
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useEffect, useState } from "react";
-import { uiText } from "../i18n";
+import { uiFill, uiText } from "../i18n";
 import { hostnameOf } from "../utils";
 import type { TrackedImage } from "../images/imageTracker";
-import { isVector, localMediaPath, trackedItem, type MediaItem } from "../media/mediaItem";
+import { isVector, localMediaPath, mediaAddress, mediaKindOf, trackedItem, type MediaItem, type MediaKind } from "../media/mediaItem";
 import { useMediaSource } from "../media/mediaSource";
 import { useMedia } from "../media/openMedia";
-import { MediaChip } from "./MediaLink";
+import { SoundCard } from "./SoundAttachment";
+import { PlayBadge } from "./VideoAttachment";
 import { codeRanges } from "./streamReveal";
 import { Icon } from "../ui";
 
@@ -105,6 +106,24 @@ function PlacedImage({ item, title }: { item: MediaItem; title?: string }) {
   );
 }
 
+/** A video on disk: its first frame, which opens it. Where the page's player cannot read the file, as on Linux, its name stands there. */
+function PlacedVideo({ item }: { item: MediaItem }) {
+  const { open } = useMedia();
+  const [noFrame, setNoFrame] = useState(false);
+  const address = mediaAddress(item);
+  return (
+    <button type="button" className="img-inline video" aria-label={uiFill("videoPlay", { name: item.name })} onClick={(event) => open(item, event.currentTarget)}>
+      {address && !noFrame ? (
+        // WebKit draws no frame before it is asked for a moment.
+        <video src={`${address}#t=0.1`} preload="metadata" muted playsInline onError={() => setNoFrame(true)} />
+      ) : (
+        <span className="name">{item.name}</span>
+      )}
+      <PlayBadge className="w-10 h-10" icon={20} />
+    </button>
+  );
+}
+
 /** A media file an answer places by its path, looked up when it is drawn. */
 function LinkedMedia({ path, title }: { path: string; title?: string }) {
   const { find } = useMedia();
@@ -124,16 +143,29 @@ function LinkedMedia({ path, title }: { path: string; title?: string }) {
         <span>{found.problem}</span>
       </span>
     );
-  return found.item.kind === "image" ? <PlacedImage item={found.item} title={title} /> : <MediaChip item={found.item} />;
+  if (found.item.kind === "video") return <PlacedVideo item={found.item} />;
+  if (found.item.kind === "audio") return <SoundCard item={found.item} t={uiText} />;
+  return <PlacedImage item={found.item} title={title} />;
 }
 
-export function AnswerImage({ src, title }: { src?: string; alt?: string; title?: string }) {
+/** What an answer places with `![](address)` or a media tag, whose kind comes along. */
+export function AnswerImage({ src, title, "data-kind": tag }: { src?: string; alt?: string; title?: string; "data-kind"?: MediaKind }) {
   const images = useContext(ChatImagesContext);
   // Other web pictures load only on a click: an answer steered by a page could otherwise send data out in the address.
   const [clicked, setClicked] = useState<string | null>(null);
   const wanted = String(src ?? "").trim();
   if (WEB.test(wanted)) {
     const host = hostnameOf(wanted);
+    const kind = tag ?? mediaKindOf(new URL(wanted, location.href).pathname);
+    // The page may play nothing from the web, so the browser does.
+    if (kind === "video" || kind === "audio")
+      return (
+        <a className="img-missing" href={wanted}>
+          <Icon name={kind === "video" ? "film-strip" : "waveform"} size={14} />
+          <span>{uiText(kind === "video" ? "videoWebOpen" : "soundWebOpen")}</span>
+          <span className="text-text-tertiary">{host}</span>
+        </a>
+      );
     if (clicked === wanted || isTrustedImageHost(wanted))
       return <PlacedImage key={wanted} item={{ kind: "image", name: title || host, source: { from: "web", url: wanted } }} title={title} />;
     return (
@@ -145,11 +177,11 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
     );
   }
   const created = CREATED.exec(wanted)?.[1];
-  if (created) return <PlacedImage item={{ kind: "image", name: title || created, source: { from: "created", file: created } }} title={title} />;
+  if (created && (mediaKindOf(created) ?? "image") === "image") return <PlacedImage item={{ kind: "image", name: title || created, source: { from: "created", file: created } }} title={title} />;
   const tracked = images.find((image) => image.id === wanted.toLowerCase());
   const item = tracked && trackedItem(tracked);
   if (item) return <PlacedImage item={title ? { ...item, name: title } : item} title={title} />;
-  const path = localMediaPath(wanted);
+  const path = created ?? localMediaPath(wanted);
   // An ID the chat does not have draws nothing rather than a broken icon.
   return path ? <LinkedMedia key={path} path={path} title={title} /> : null;
 }
