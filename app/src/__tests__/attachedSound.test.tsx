@@ -180,6 +180,17 @@ describe("attaching a recording", () => {
     await waitFor(() => expect(words(result.current.attachedFiles)).toEqual(["buy milk"]));
   });
 
+  it("says when speech recognition itself could not be downloaded", async () => {
+    vi.mocked(speechDownloadBytes).mockResolvedValue(80e6);
+    vi.mocked(transcribeRecording).mockRejectedValueOnce(new Error("no network"));
+    const { result } = session();
+    await act(() => result.current.processFiles([memo()]));
+    show(result.current.attachedFiles);
+    fireEvent.click(await screen.findByRole("button", { name: en.soundDownload }));
+    expect(await screen.findByText(en.soundDownloadFailed)).toBeTruthy();
+    expect(screen.getByRole("button", { name: en.retry })).toBeTruthy();
+  });
+
   it("holds the message back while the words are being written, and says how far it is", async () => {
     let finish = (_heard: HeardRecording) => {};
     let report = (_progress: RecordingProgress) => {};

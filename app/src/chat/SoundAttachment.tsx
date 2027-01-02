@@ -125,6 +125,7 @@ function wordsLine(sound: SoundRef, state: SoundWords | undefined, t: Translate)
   if (state?.status === "loading") return t("soundModelLoading").replace("{percent}", String(Math.round(state.percent)));
   if (state?.status === "writing") return t("soundWriting").replace("{percent}", String(Math.round(state.percent)));
   if (state?.status === "ask") return t("soundNeedsModel").replace("{size}", formatBytes(state.bytes));
+  if (state?.status === "failed" && state.at === "download") return t("soundDownloadFailed");
   if (sound.words === undefined) return t("soundFailed");
   return t(sound.words ? "soundWordsReady" : "soundNoWords");
 }
