@@ -412,6 +412,14 @@ describe("the frame of an HTML block", () => {
     expect(box().style.height).toBe("480px");
   });
 
+  it("is as tall as its page without a scrollbar, which would make a wide picture lower", async () => {
+    show(fenced(`<svg viewBox="0 0 400 200"><rect width="9" height="9"/></svg>`));
+    const root = frames()[0].contentDocument!.documentElement;
+    await lay(() => (root.style.overflow === "hidden" ? 344 : 340));
+    expect(box().style.height).toBe("344px");
+    expect(root.style.overflow).toBe("");
+  });
+
   it.each([
     ["is centred", 200, (height: number) => (height - 200) / 2, "", 232],
     ["is centred and taller than the box", 700, (height: number) => (height - 700) / 2, "", 732],
