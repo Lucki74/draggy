@@ -2,6 +2,7 @@ import type { AppSettings, ChangedMessagesSave, ChatSession, ListedChat, Message
 import { safeJsonParse, writeLocalStorage } from "./utils";
 import { logRendererEvent } from "./logger";
 import { uiText } from "./i18n";
+import { withoutMarks } from "./research/webMarks";
 
 export const SETTINGS_KEY = "draggy_settings";
 export const CHATS_KEY = "draggy_chats";
@@ -341,18 +342,15 @@ const localStorageBackend: StorageBackend = {
     const hits: ChatSearchHit[] = [];
     for (const session of readLocalSessions()) {
       for (const message of session.messages) {
-        const body = (message.textContent ?? message.content ?? "").toLowerCase();
-        const at = body.indexOf(term);
+        const body = withoutMarks(message.textContent ?? message.content ?? "", message.steps);
+        const at = body.toLowerCase().indexOf(term);
         if (at === -1) continue;
 
         hits.push({
           chatId: session.id,
           messageId: message.id,
           title: session.title,
-          excerpt: (message.textContent ?? message.content ?? "").slice(
-            Math.max(0, at - 40),
-            at + 120,
-          ),
+          excerpt: body.slice(Math.max(0, at - 40), at + 120),
         });
         break;
       }

@@ -25,6 +25,7 @@ unicode-normalization = "0.1"
 url = "2"
 
 [dev-dependencies]
+draggy-research = { path = "../research" }
 draggy-testkit = { path = "../testkit" }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

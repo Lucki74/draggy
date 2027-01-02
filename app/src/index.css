@@ -335,7 +335,7 @@ body.browser-bar {
     border-top: 1px solid var(--rule);
     @apply my-6;
 }
-.markdown-body a {
+.markdown-body a:where(:not(.source-mark)) {
     overflow-wrap: anywhere;
     color: var(--accent-ink);
     text-decoration: underline;
@@ -348,7 +348,7 @@ body.browser-bar {
     color: inherit;
     text-decoration: none;
 }
-.markdown-body a:hover {
+.markdown-body a:where(:not(.source-mark)):hover {
     text-decoration-color: currentColor;
 }
 .markdown-body img {

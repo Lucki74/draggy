@@ -773,6 +773,8 @@ export interface SearchStep {
   researchRun?: import("./research/runView").ResearchRunView;
   /** On a read_url step: the address, so a failed read can be retried or opened in the browser. */
   retryUrl?: string;
+  /** On a read_url step: the page as the reply's marks name it, and the passages they stand on. */
+  cited?: import("./research/webMarks").CitedPage;
   /** On a "loading" step: the model being loaded, and when it started, to count the seconds. */
   model?: string;
   startedAt?: number;
@@ -2697,6 +2699,8 @@ declare global {
         modified?: string;
         language?: string;
         canonicalUrl?: string;
+        /** Where the text came from, after redirects or a rescue. A page can't choose it, unlike `canonicalUrl`. */
+        finalUrl?: string;
         snapshotHash?: string;
         pageCount?: number;
         page?: number;

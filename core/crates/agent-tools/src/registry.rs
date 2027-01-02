@@ -175,6 +175,15 @@ pub trait ToolGroup {
     fn gather_nudge(&mut self) -> Option<String> {
         None
     }
+    /// Checks the marks the model wrote after statements, when this group read the pages they name.
+    fn check_marks(
+        &mut self,
+        _text: &str,
+        _streaming: bool,
+        _steps: &mut Vec<SearchStep>,
+    ) -> Option<String> {
+        None
+    }
     /// The turn ended with a reply, or was stopped. A group may update the steps it pushed.
     fn finish_turn(&mut self, _report: &str, _aborted: bool, _steps: &mut Vec<SearchStep>) {}
     /// The turn failed or ran out of passes or budget; work it leaves open is let go as it stands.
@@ -631,6 +640,17 @@ impl ToolRuntime for ToolRegistry {
             .zip(allowed)
             .filter(|(_, allowed)| *allowed)
             .find_map(|(group, _)| group.gather_nudge())
+    }
+
+    fn check_marks(
+        &mut self,
+        text: &str,
+        streaming: bool,
+        steps: &mut Vec<SearchStep>,
+    ) -> Option<String> {
+        self.groups
+            .iter_mut()
+            .find_map(|group| group.check_marks(text, streaming, steps))
     }
 
     fn start_turn(&mut self, steps: &mut Vec<SearchStep>) {

@@ -229,6 +229,7 @@ fn page_json(page: PageRead) -> Value {
     out.insert("text".to_owned(), json!(page.text));
     out.insert("url".to_owned(), json!(page.url));
     out.insert("canonicalUrl".to_owned(), json!(page.canonical_url));
+    out.insert("finalUrl".to_owned(), json!(page.final_url));
     let optional = [
         ("site", page.meta.site),
         ("author", page.meta.author),
@@ -380,6 +381,7 @@ mod tests {
             text: "Body".to_owned(),
             url: "https://publisher.example/p".to_owned(),
             canonical_url: "https://arxiv.org/html/2401.01234".to_owned(),
+            final_url: "https://arxiv.org/html/2401.01234".to_owned(),
             meta: draggy_web::page::PageMeta::default(),
             page_count: 1,
             page: 1,

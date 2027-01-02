@@ -1,4 +1,5 @@
 import type { ChatSession, Message } from "../types";
+import { withoutMarks } from "../research/webMarks";
 import { TITLE_LENGTH, titleFromContent } from "../utils";
 
 /** Asked after the first answer. It names no language, so a model answers in the one it reads. */
@@ -158,7 +159,7 @@ export function firstExchange(session: ChatSession | undefined, untitled: string
   if (asked.attachments?.length) return null;
   if (replied.failed || replied.error || replied.stopped || replied.cut || replied.interrupted || replied.ending) return null;
   const question = words(asked);
-  const answer = replied.textContent || replied.content;
+  const answer = withoutMarks(replied.textContent || replied.content, replied.steps);
   if (!question.trim() || !answer.trim() || !replied.metrics || session.title !== titleFromContent(question, untitled)) return null;
   // A short message already is its own name, and one that cannot give a name is not worth the request.
   if (session.title.length <= TITLE_LENGTH && !session.title.endsWith("...")) return null;

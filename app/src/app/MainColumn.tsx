@@ -29,6 +29,7 @@ import type {
     Workspace,
 } from "../types";
 import type { ContextMeasurement } from "../agent/agentLoop";
+import { withoutMarks } from "../research/webMarks";
 import type { CompactOutcome } from "../agent/taskManager";
 import type { Utterance } from "../voice/conversation";
 import type { OpenSettings } from "../settings/pages";
@@ -330,5 +331,5 @@ export function MainColumn({
 function talkSeed(session?: ChatSession) {
     return (session?.messages ?? [])
         .filter((message) => (message.role === "user" || message.role === "assistant") && !message.failed)
-        .map((message) => ({ role: message.role as "user" | "assistant", text: message.content }));
+        .map((message) => ({ role: message.role as "user" | "assistant", text: withoutMarks(message.textContent || message.content, message.steps) }));
 }

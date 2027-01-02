@@ -152,6 +152,7 @@ import { raceAbort } from "./abortRace";
 import { describeEnded, inputFor, isHarmlessInput } from "../tools/tasks";
 import { cancelRun, completeRun, detachRun, gatherNudge, loopLimit, prepareWire, resumeRunSession, withoutFooter } from "../research/session";
 import { followUpInstruction, holdsFinishedRun } from "../research/command";
+import { pagesRead, WebMarks } from "../research/webMarks";
 import { toolGrammar } from "./toolGrammar";
 import { callsText, ContextOverflowError, FALLBACK_CHARS_PER_TOKEN, fitWire, keepToolResults, learnRatio, ratioFor, readOverflow, windowFilled } from "./contextFit";
 import { charsPerTokenOf } from "./tokenCount";
@@ -403,6 +404,8 @@ export interface AgentRequest {
   noLimits?: boolean;
   /** The chat's sampling preset, sent as top-level request fields. */
   sampling?: SamplingValues;
+  /** The reader draws the marks that say which page a statement comes from. Without it the model is not asked for any. */
+  webMarks?: boolean;
   signal: AbortSignal;
 }
 
@@ -1205,6 +1208,7 @@ async function runTurn(
   };
 
   let imagesThisTurn = 0;
+  const webMarks = request.webMarks ? new WebMarks(pagesRead([...request.messages, { steps: request.seed?.steps }])) : undefined;
   const ask = host.requestAnswer;
   const toolContext: ToolContext = {
     t: host.t,
@@ -1236,6 +1240,7 @@ async function runTurn(
       return true;
     },
 
+    webMarks,
     signal,
     memo: new Map<string, unknown>(),
   };
@@ -1923,11 +1928,22 @@ async function runTurn(
   /** Set once reasoning arrives in a field of its own. From then on a tag in this reply is text the model wrote. */
   let thoughtApart = false;
 
+  /** Leaves only the marks whose page says the statement, and keeps the passages on the steps that read the pages. */
+  const checkMarks = (text: string, streaming: boolean): string => {
+    if (!webMarks) return text;
+    const settled = webMarks.settle(text, streaming);
+    for (const { id, cited } of steps) {
+      const passages = cited && settled.cited[cited.id];
+      if (passages && JSON.stringify(passages) !== JSON.stringify(cited.passages)) patchStep(id, { cited: { ...cited, passages } });
+    }
+    return settled.text;
+  };
+
   /** Trimming is right for a fresh reply and wrong for a continued one: that space is the only
    * thing keeping the joined words apart. Runaway repetition loops are trimmed first. */
-  const cleanText = (raw: string): string => {
+  const cleanText = (raw: string, streaming = false): string => {
     const trimmed = stripWorkRecap(detectRepetition(raw).trimmedText);
-    const cleaned = cleanStream ? (thoughtApart ? trimmed : stripThought(trimmed)).trim() : stripToolSyntax(trimmed, thoughtApart);
+    const cleaned = checkMarks(cleanStream ? (thoughtApart ? trimmed : stripThought(trimmed)).trim() : stripToolSyntax(trimmed, thoughtApart), streaming);
     if (!cleaned || !request.isContinuation) return cleaned;
     return /^\s/.test(raw) ? " " + cleaned : cleaned;
   };
@@ -2503,7 +2519,7 @@ async function runTurn(
             lastEmittedLength = emitted;
 
             currentThought = thoughtSoFar();
-            textContent = cleanText(rawChunk);
+            textContent = cleanText(rawChunk, true);
 
             patchStep(thinkStepId, {
               content: currentThought,
