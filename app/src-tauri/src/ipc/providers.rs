@@ -40,8 +40,6 @@ const SCAN_PROGRESS: &str = "providers:scan-progress";
 const ROUND_GAP: Duration = Duration::from_secs(60);
 /// The same for a new chat: shorter, since it is where somebody looks for the model they have just added.
 const CHAT_GAP: Duration = Duration::from_secs(15);
-/// A service with a key gains models rarely and need not hear of every new chat.
-const SERVICE_GAP: Duration = Duration::from_secs(60 * 60);
 /// The remote catalog is checked hourly; the file itself is fetched at most once a day.
 const REMOTE_EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -365,33 +363,29 @@ pub(crate) fn start_auto_refresh(app: &AppHandle) {
     });
 }
 
-/// Asks the servers, which need no key, when the main window gains focus, from launch on.
+/// Asks the servers when the main window gains focus, from launch on.
 pub(crate) fn attach_focus_refresh(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let focus_app = app.clone();
         window.on_window_event(move |event| {
             if matches!(event, WindowEvent::Focused(true)) {
-                refresh_round(&focus_app, |view| {
-                    (!view.needs_key && view.kind != "account").then_some(ROUND_GAP)
-                });
+                refresh_round(&focus_app, |view| is_server(view).then_some(ROUND_GAP));
             }
         });
     }
 }
 
-/// The app or a new chat has opened. Answers at once; what the providers say reaches the menus as an event. Accounts
-/// wait for the next round, since asking one starts its own program.
+/// The app or a new chat has opened. Answers at once; what the servers say reaches the menus as an event.
 async fn refresh(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    refresh_round(&app, chat_gap);
+    refresh_round(&app, |view| is_server(view).then_some(CHAT_GAP));
     Ok(Value::Null)
 }
 
-fn chat_gap(view: &ProviderView) -> Option<Duration> {
-    match (view.kind.as_str(), view.needs_key) {
-        ("account", _) => None,
-        (_, true) => Some(SERVICE_GAP),
-        (_, false) => Some(CHAT_GAP),
-    }
+/// A server the user runs. A service, which a Custom one with a key behind https is too, waits for the next round:
+/// it has no need to hear when a chat is opened. So do accounts, since asking one starts its own program.
+fn is_server(view: &ProviderView) -> bool {
+    let is_custom_service = view.has_key && view.base_url.starts_with("https://");
+    view.kind != "account" && !view.needs_key && !is_custom_service
 }
 
 /// Asks the providers that are switched on, all at the same time, so one that is slow or off holds up no other. `gap`
@@ -964,6 +958,30 @@ mod tests {
         ]
         .map(|(kind_of, kind)| (Some(kind_of.to_owned()), Some(kind.to_owned())));
         assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn a_new_chat_asks_the_user_s_own_servers_and_no_service() {
+        let asked = |provider_type: &str, base_url: Option<&str>, key: &str| {
+            let mut registry = Providers::new(
+                MemoryKv::default(),
+                MemoryKeys::default(),
+                Catalog::bundled(),
+            );
+            let add = AddArgs {
+                provider_type: provider_type.to_owned(),
+                base_url: base_url.map(str::to_owned),
+                ..AddArgs::default()
+            };
+            let added = registry.add(add).expect("added");
+            is_server(&registry.set_key(&added.id, key).unwrap_or(added))
+        };
+        assert!(asked("ollama", None, ""));
+        assert!(asked("custom", Some("http://gpu.lan:8000/v1"), "key"));
+        assert!(asked("custom", Some("https://gpu.lan/v1"), ""));
+        assert!(!asked("custom", Some("https://api.example.com/v1"), "key"));
+        assert!(!asked("openai", None, "key"));
+        assert!(!asked("chatgpt", None, ""));
     }
 
     fn source(
