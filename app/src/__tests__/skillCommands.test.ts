@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { prepareTurn, resetTailNotesForTests } from "../agent/agentLoop";
+import { prepareTurn, recordSentMode, resetTailNotesForTests } from "../agent/agentLoop";
 import type { TurnInput } from "../agent/agentLoop";
 import { defaultSettings } from "../app/settings";
 import { forgetContextSize, forgetModelInfo } from "../llama";
@@ -230,6 +230,58 @@ describe("a skill that has been loaded", () => {
     expect(turn.promptParts.skillCount).toBe(2);
     expect(turn.promptParts.toolCount).toBeGreaterThanOrEqual(0);
     expect(turn.promptParts.systemChars).toBeLessThan(turn.wire[0].content.length - turn.promptParts.loadedSkillChars!);
+  });
+});
+
+/** The context meter measures what is typed so far, as a message named "draft". What is sent may be something else. */
+describe("a draft that was measured", () => {
+  const measured = (content: string) => prepareTurn(input(content, { messages: [{ id: "draft", role: "user", content }] }));
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-27T09:00:00"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("leaves no trace of a wiped command in the message sent instead", async () => {
+    await measured("/docx delete chapter two");
+
+    const sent = lastUser(await prepareTurn(input("hello")));
+    expect(sent).toMatch(/^hello\n\n\[Current time: [^\]]*\]$/);
+  });
+
+  it("does not hide a command that was finished after it", async () => {
+    await measured("/do");
+
+    const sent = lastUser(await prepareTurn(input("/docx a packing list")));
+    expect(sent).toContain("The user started this message with /docx");
+    expect(sent).toContain("a packing list");
+  });
+
+  it("reads each new draft for itself", async () => {
+    await measured("/docx delete chapter two");
+
+    expect(lastUser(await measured("hello"))).not.toContain("docx");
+  });
+
+  it("leaves the time and a change of mode to the message that is sent", async () => {
+    await measured("hello");
+    vi.setSystemTime(new Date("2026-12-27T17:30:00"));
+    recordSentMode("chat", "plan");
+
+    const sent = lastUser(await prepareTurn(input("hello", { chatId: "chat", permission: { mode: "ask" } } as Partial<TurnInput>)));
+    expect(sent).toContain("from Plan to Ask");
+    expect(sent).toMatch(/Current time: .*(17:30|5:30)/);
+  });
+
+  it("keeps the note of a message that was sent, so a local engine finds its text again", async () => {
+    const first = lastUser(await prepareTurn(input("hello")));
+    vi.setSystemTime(new Date("2026-12-27T17:30:00"));
+
+    expect(lastUser(await prepareTurn(input("hello")))).toBe(first);
   });
 });
 
