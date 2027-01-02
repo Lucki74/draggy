@@ -39,6 +39,12 @@ const QUESTIONS: Record<string, string> = {
   read_url: "askPage",
   browser_navigate: "askPage",
   run_subagent: "askSubagent",
+  git_commit: "askCommit",
+  git_stage: "askStage",
+  git_unstage: "askUnstage",
+  git_checkout: "askCheckout",
+  pr_create: "askPullRequest",
+  pr_comment: "askComment",
 };
 
 /** For this long after a card appears, grows or is answered, a click may have been meant for what stood there before. */

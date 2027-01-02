@@ -54,7 +54,7 @@ describe("a call waiting on the user", () => {
     expect(document.querySelector("pre")!.textContent).toBe("a.txt\nforce: true");
 
     rerender(<ApprovalCard step={{ ...waiting, approval: { ...approval, tool: "git_commit", kind: "command", allows: [], given: "message: Open every day" } }} t={t} />);
-    expect(screen.getByText("Use git_commit?")).toBeTruthy();
+    expect(screen.getByText("Make this commit?")).toBeTruthy();
     expect(document.querySelector("pre")!.textContent).toBe("message: Open every day");
   });
 
