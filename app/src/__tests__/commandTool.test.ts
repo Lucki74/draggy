@@ -106,7 +106,7 @@ describe("a chat with a folder", () => {
 describe("running as administrator", () => {
   const names = (environment: ToolEnvironment) => availableTools(environment).map((tool) => tool.name);
 
-  it("is offered only when YOLO on Windows allows it", () => {
+  it("is offered only when YOLO and the system allow it", () => {
     expect(names(CODE)).not.toContain("run_as_admin");
     expect(names({ ...CODE, canElevate: true })).toContain("run_as_admin");
   });
@@ -266,7 +266,7 @@ export async function driveCommand(input: {
     }
     return input.reply as CommandResult;
   });
-  const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"] };
+  const environment = { ...CODE, commandSandbox: input.place as ToolEnvironment["commandSandbox"], canElevate: input.tool === "run_as_admin" };
   const text = await runTool(input.tool, input.args, { ...context, permissionMode: input.mode as never, environment }, environment);
   const limit = input.args.timeout_seconds !== undefined ? { timeoutMs: (calls[0].options as { timeoutMs: number }).timeoutMs } : {};
   return { ...(running ? { running } : {}), steps: steps.map(shape), text: String(text), ...limit };
@@ -281,6 +281,7 @@ function shape(step: SearchStep) {
     ...(step.stdout !== undefined ? { stdout: step.stdout } : {}),
     ...(step.taskId ? { taskId: step.taskId } : {}),
     ...(step.commandFiles ? { commandFiles: step.commandFiles } : {}),
+    ...(step.adminReason !== undefined ? { adminReason: step.adminReason } : {}),
   };
 }
 

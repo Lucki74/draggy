@@ -19,6 +19,11 @@ pub fn cmd_path() -> PathBuf {
     crate::vm::windows::system_dir().join("cmd.exe")
 }
 
+/// The pipe that takes the output of the run with this `token`.
+pub fn pipe_name(token: &str) -> String {
+    format!(r"\\.\pipe\draggy-{token}")
+}
+
 /// What `cmd` gets to run `command` in `cwd` with its output going to `pipe`. An inner cmd runs the command, so that
 /// nothing in it can end the redirection of the outer one.
 pub fn cmd_args(
@@ -113,7 +118,7 @@ mod pipe {
     impl OutputPipe {
         /// `token` has to be unguessable. Fails when a pipe of that name exists.
         pub fn open(token: &str) -> io::Result<Self> {
-            let name = format!(r"\\.\pipe\draggy-{token}");
+            let name = super::pipe_name(token);
             let server = ServerOptions::new()
                 .first_pipe_instance(true)
                 .max_instances(1)

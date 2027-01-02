@@ -188,7 +188,7 @@ struct EnvironmentPayload {
     /// The scripts of a drawing in the chat run, which only the window knows.
     #[serde(default)]
     drawing_scripts: bool,
-    /// YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself.
+    /// YOLO: a command may ask for administrator rights, which the user confirms in a dialog and then to the system.
     can_elevate: bool,
     sandbox_tools: Vec<String>,
     chat_folder: bool,

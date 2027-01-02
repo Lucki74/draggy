@@ -33,6 +33,7 @@ async fn app_version(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
         "platform": super::hardware::node_platform(),
         "arch": arch,
         "packaged": !cfg!(debug_assertions),
+        "canElevate": crate::terminals::elevate::available(),
     }))
 }
 

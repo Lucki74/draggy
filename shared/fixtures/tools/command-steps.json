@@ -127,6 +127,71 @@
       }
     },
     {
+      "name": "an administrator command the user declined says so",
+      "input": {
+        "tool": "run_as_admin",
+        "args": {
+          "command": "id -u",
+          "reason": "needs root"
+        },
+        "place": "host",
+        "mode": "auto",
+        "reply": {
+          "success": false,
+          "error": "The user declined the administrator prompt."
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "error",
+            "content": "commandFailed `id -u`: The user declined the administrator prompt.",
+            "isComplete": true,
+            "adminReason": "needs root"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): Could not run the command. The user declined the administrator prompt."
+      }
+    },
+    {
+      "name": "an administrator command on Windows that outlasts its limit is not called stopped",
+      "input": {
+        "tool": "run_as_admin",
+        "args": {
+          "command": "sfc /scannow",
+          "reason": " checks the system files ",
+          "timeout_seconds": 600
+        },
+        "place": "host",
+        "mode": "auto",
+        "reply": {
+          "success": false,
+          "exitCode": null,
+          "timedOut": true,
+          "left": true,
+          "elevated": true,
+          "output": "Beginning system scan.",
+          "truncated": false,
+          "shell": "cmd",
+          "durationMs": 600000
+        }
+      },
+      "expected": {
+        "steps": [
+          {
+            "type": "command",
+            "content": "commandTimedOut `sfc /scannow` (exit ?)",
+            "isComplete": true,
+            "failed": true,
+            "stdout": "Beginning system scan.",
+            "adminReason": "checks the system files"
+          }
+        ],
+        "text": "TOOL RESULT (run_command): The command was still running after 600 seconds and cannot be ended from here, so it may still be running as administrator.\n\nBeginning system scan.",
+        "timeoutMs": 600000
+      }
+    },
+    {
       "name": "a sandbox that stopped answering is named in the user's words",
       "input": {
         "tool": "run_command",

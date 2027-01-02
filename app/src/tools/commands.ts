@@ -79,14 +79,18 @@ const runAsAdmin: ToolSpec = {
   name: "run_as_admin",
   group: "shell",
   description:
-    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. It runs in cmd: one line of at most about 1,500 characters, with & between steps. Use run_command for everything else.",
+    "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. The user reads the whole command first and can decline, and then the system asks. So keep it short: at most 10 lines of 75 characters, and a longer line counts as several. On Windows it runs in cmd: one line, with & between steps. On macOS and Linux it runs in sh as root: files it makes belong to root, and PATH has only the system's own folders. It counts as running there until everything it started has ended, so leave nothing in the background. Use run_command for everything else.",
   parameters: {
-    command: { type: "string", description: "The command line to run, as it would be typed in cmd." },
+    command: { type: "string", description: "The command line to run, as it would be typed in cmd on Windows or in sh elsewhere." },
     reason: { type: "string", description: "One line telling the user why administrator rights are needed." },
-    timeout_seconds: runCommand.parameters.timeout_seconds,
+    timeout_seconds: {
+      type: "integer",
+      description:
+        "Optional. How long it may run, up to 600. Defaults to 120. It never moves to the background: on macOS and Linux it is ended then, and on Windows it may run on unseen. Ask for 600 for an install, since one that is cut off can leave things broken.",
+    },
   },
   required: ["command", "reason"],
-  usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → Windows asks, then it runs as administrator',
+  usage: '{"command": "sc query spooler", "reason": "reads a protected service"} → the user agrees, then it runs as administrator',
   annotations: { ...runCommand.annotations, outsideSandbox: true },
   available: (environment) => canRunCommands(environment) && Boolean(environment.hasFolder && environment.canElevate),
   run: (args, ctx) => runInBox({ ...args, background: false }, ctx, true, true),
@@ -117,6 +121,7 @@ async function runInBox(
       fileContent: command,
       language: shell,
       runId: `${ctx.chatId ?? "turn"}-${stepId}`,
+      ...(elevated ? { adminReason: String(args.reason ?? "").trim() } : {}),
     });
 
     if (!api || !ctx.workspaceId) {
@@ -231,7 +236,7 @@ async function runInBox(
     if (result.cancelled) return "TOOL RESULT (run_command): The user stopped the command.";
 
     const status = result.timedOut
-      ? `The command was still running after ${seconds} seconds and was stopped.${sandboxed ? " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants." : ""}`
+      ? `The command was still running after ${seconds} seconds ${result.left ? "and cannot be ended from here, so it may still be running as administrator." : "and was stopped."}${sandboxed ? " If it hung in the sandbox, run it once with request_outside_sandbox rather than trying variants." : ""}`
       : `Exit code ${result.exitCode}.`;
     const outsideNote = result.outside
       ? `\nIt ended in ${result.outside}, outside the project, so the next command starts in the project folder.`

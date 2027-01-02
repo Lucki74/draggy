@@ -32,6 +32,7 @@ pub fn diag() -> Option<&'static Diagnostics> {
 /// Kills every terminal and background task before the app exits.
 pub fn stop_all() {
     commands::stop_all();
+    elevate::stop_all();
     TERMINALS.stop_all();
     if let Some(manager) = tasks::TASKS.get() {
         manager.stop_all();

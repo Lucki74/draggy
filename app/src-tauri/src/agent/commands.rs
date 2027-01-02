@@ -63,7 +63,7 @@ pub struct Commands {
     pub place: CommandPlace,
     /// `request_outside_sandbox`, offered while the sandbox is ready or its state is not read yet.
     pub offer_outside: bool,
-    /// `run_as_admin`, offered in YOLO on Windows.
+    /// `run_as_admin`, offered in YOLO where the system can ask for administrator rights.
     pub elevate: bool,
 }
 
@@ -147,7 +147,9 @@ struct AppRunner {
 impl AppRunner {
     async fn start(&self, root: PathBuf, request: CommandRequest, live: Live) -> Value {
         if self.elevated {
-            let result = elevate::run_elevated(&request.command, &root, request.timeout_ms).await;
+            let (command, timeout) = (&request.command, request.timeout_ms);
+            let listed = elevate::Listed::new(&live.run_id);
+            let result = elevate::run_elevated(&self.app, listed, command, &root, timeout).await;
             // The window gets an elevated command's output in one piece, when it ends.
             if let Some(chunk) = result["output"].as_str().filter(|chunk| !chunk.is_empty()) {
                 (live.output)(chunk);
@@ -216,7 +218,7 @@ impl CommandRunner for AppRunner {
                 biased;
                 result = &mut running => result,
                 () = cancel.cancelled() => {
-                    if !vm::cancel(&run_id) {
+                    if !vm::cancel(&run_id) && !elevate::cancel(&run_id) {
                         host_commands::cancel(&run_id);
                     }
                     running.await
@@ -370,6 +372,7 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
         output,
         notes,
         files: result.get("files").cloned(),
+        left: result["left"] == true,
     })
 }
 
@@ -824,7 +827,7 @@ pub(crate) mod tests {
             "content": full["content"],
             "isComplete": full["isComplete"],
         });
-        for field in ["failed", "stdout", "taskId", "commandFiles"] {
+        for field in ["failed", "stdout", "taskId", "commandFiles", "adminReason"] {
             if !full[field].is_null() {
                 shape[field] = full[field].clone();
             }
@@ -995,7 +998,7 @@ pub(crate) mod tests {
                     CommandPlace::Vm
                 },
                 offer_outside: true,
-                elevate: false,
+                elevate: input["tool"] == "run_as_admin",
             };
             let workspace = WorkspaceContext::new(PathBuf::from("/work"), runtime.clone());
             let chunks: Option<Vec<String>> = serde_json::from_value(input["chunks"].clone()).ok();
