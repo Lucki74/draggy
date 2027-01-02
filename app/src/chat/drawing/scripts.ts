@@ -1,9 +1,10 @@
 import { useContext } from "react";
 import type { AppSettings } from "../../types";
+import { AsksForCodeContext } from "../asksForCode";
 import { ProjectRootContext } from "../openFileContext";
 import { TurnSettingsContext } from "../turnSettings";
 import { MAX_CHARS, type HtmlDrawing } from "../htmlDrawing";
-import { hasOwnLook, mayGetLook } from "../rawHtml";
+import { hasOwnLook, mayGetLook, startsSeen } from "../rawHtml";
 
 /** Whether the scripts of a drawing in the chat run. */
 
@@ -26,11 +27,17 @@ export const runsDrawingScripts = (settings: Pick<AppSettings, "drawingScripts">
 export const useDrawingScripts = (): boolean => runsDrawingScripts(useContext(TurnSettingsContext));
 
 /** Whether a page shows itself before its code. One with scripts from a project may need the files next to it, and one
- * whose scripts may not run is shown if there is something to see without them. */
+ * whose scripts may not run is shown if there is something to see without them. Without a look of its own it is code in a
+ * project, and for someone who asked for code. */
 export function useStartsDrawn(): (drawing: HtmlDrawing | null) => boolean {
   const runs = useDrawingScripts();
   const isInProject = useContext(ProjectRootContext) !== null;
-  return (drawing) => Boolean(drawing && (drawing.showsWithoutScripts || (runs && drawing.hasOwnLook)) && !(drawing.hasScripts && isInProject));
+  const wantsCode = useContext(AsksForCodeContext);
+  return (drawing) => {
+    if (!drawing || (drawing.hasScripts && isInProject)) return false;
+    if (!drawing.hasOwnLook && (isInProject || wantsCode)) return false;
+    return drawing.showsWithoutScripts || (runs && (drawing.hasOwnLook || drawing.hasScripts));
+  };
 }
 
 /** Nothing yet but comments and a part of the first tag. */
@@ -43,10 +50,12 @@ export type Showing = "nothing" | "outline" | "drawing" | "code";
 /** How a page shows while it is written. One from a project shows its code until it is whole. */
 export function useShowsWhileWriting(): (source: string) => Showing {
   const isInProject = useContext(ProjectRootContext) !== null;
+  const wantsCode = useContext(AsksForCodeContext);
   return (source) => {
     if (isInProject || source.length > MAX_CHARS) return "code";
     if (hasOwnLook(source)) return "drawing";
     if (BEFORE_FIRST_TAG.test(source)) return "nothing";
+    if (!wantsCode) return startsSeen(source) ? "drawing" : "outline";
     return mayGetLook(source) ? "outline" : "code";
   };
 }

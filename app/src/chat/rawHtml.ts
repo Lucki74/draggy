@@ -1,8 +1,8 @@
 import type { Html, Nodes, Paragraph, Parents, Root } from "mdast";
 import type { VFile } from "vfile";
 
-/** What happens to HTML a reply writes without a code fence. A piece with a look of its own, such as a card or a drawing,
- * becomes an ```html block, so it is drawn in the same frame as a fenced one. Small tags in a sentence stay in the text. */
+/** What happens to HTML a reply writes without a code fence. A piece with a look of its own or with controls becomes an
+ * ```html block, so it is drawn in the same frame as a fenced one. Small tags in a sentence stay in the text. */
 
 /** Tags that belong in a line of text. One alone in a paragraph is still text. */
 const IN_TEXT = new Set([
@@ -19,18 +19,28 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 const TAG = /<!--[\s\S]*?(?:-->|$)|<(\/?)([a-z][\w:-]*)(?![\w:-])((?:"[^"]*"|'[^']*'|[^'"<>])*)>/gi;
 const FIRST_TAG = /^\s*(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<(!doctype\s+html|[a-z][\w:-]*)/i;
 
-/** Whether HTML says how it looks. Plain tags are an example of code, or text the app already shows well. */
+/** Whether HTML says how it looks. Plain tags get the look of the app. */
 export const hasOwnLook = (html: string): boolean => /<[^<>]*\sstyle\s*=|<style\b|<svg\b|<a-scene\b|^\s*<(?:!doctype\s+html|html)\b/i.test(html);
+
+/** What the text of a reply cannot show. */
+const CONTROL = /<(?:button|input|select|textarea|progress|meter)\b/i;
+const needsFrame = (html: string): boolean => hasOwnLook(html) || CONTROL.test(html);
 
 const FENCED_PAGE = /(?:`{3}|~{3})\s*(?:html|svg)\b/i;
 
 /** Whether a reply may hold a drawing, in a fence or without one. */
-export const mayHoldDrawing = (text: string): boolean => FENCED_PAGE.test(text) || hasOwnLook(text);
+export const mayHoldDrawing = (text: string): boolean => FENCED_PAGE.test(text) || needsFrame(text);
 
 const firstTag = (text: string): string | null => {
   const name = FIRST_TAG.exec(text)?.[1].toLowerCase();
   return name ? (name.startsWith("!") ? "html" : name) : null;
 };
+
+/** Parts of a page that nobody sees. */
+const UNSEEN = new Set(["head", "link", "meta", "script", "title"]);
+
+/** Whether a piece begins with something to see. */
+export const startsSeen = (html: string): boolean => !UNSEEN.has(firstTag(html) ?? "");
 
 /** Under a heading either may follow: a page that is drawn, or an example of code. */
 const UNDER_HEADING = /^(?:h[1-6]|p|div|section|main|article|header|figure|hr)$/;
@@ -86,7 +96,7 @@ function pageEnd(children: Nodes[], at: number, source: string, unfinished: bool
   if (node.type !== "html" && node.type !== "paragraph") return -1;
   let tag = firstTag(source.slice(from(node), to(node)));
   if (!tag || (IN_TEXT.has(tag) && node.type === "paragraph")) return -1;
-  const looks = (end: number) => (hasOwnLook(source.slice(from(node), to(children[end]))) ? end : -1);
+  const looks = (end: number) => (needsFrame(source.slice(from(node), to(children[end]))) ? end : -1);
 
   let opened = 0;
   let left = 0;
@@ -174,7 +184,7 @@ export function remarkRawHtml({ unfinished = false }: { unfinished?: boolean } =
       if (parent.type === "blockquote" || parent.type === "listItem") {
         // Each line in here may begin with the marks of the quote or the list, so a piece is taken by itself.
         parent.children.forEach((child, at) => {
-          if (child.type === "html" && hasOwnLook(child.value)) parent.children[at] = { ...child, type: "code", lang: "html" };
+          if (child.type === "html" && needsFrame(child.value)) parent.children[at] = { ...child, type: "code", lang: "html" };
         });
       }
       if (!unfinished) showUnclosed(parent, source);

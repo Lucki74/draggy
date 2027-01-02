@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { defaultSettings } from "../app/settings";
 import { HtmlBlock } from "../chat/HtmlBlock";
+import { AsksForCodeContext } from "../chat/asksForCode";
 import { ProjectRootContext } from "../chat/openFileContext";
 import { TurnSettingsContext } from "../chat/turnSettings";
 import { translations } from "../translations";
@@ -25,13 +26,14 @@ interface Options {
   isWriting?: boolean;
   root?: string | null;
   isOn?: boolean;
+  wantsCode?: boolean;
 }
-const block = (value: string, { isWriting = true, root = null, isOn = true }: Options = {}) => (
-  <ProjectRootContext.Provider value={root}>
+const block = (value: string, { isWriting = true, root = null, isOn = true, wantsCode = false }: Options = {}) => (
+  <AsksForCodeContext.Provider value={wantsCode}><ProjectRootContext.Provider value={root}>
     <TurnSettingsContext.Provider value={{ ...defaultSettings, drawingScripts: isOn }}>
       <HtmlBlock language="html" value={value} isWriting={isWriting} />
     </TurnSettingsContext.Provider>
-  </ProjectRootContext.Provider>
+  </ProjectRootContext.Provider></AsksForCodeContext.Provider>
 );
 const frames = () => [...document.querySelectorAll("iframe")];
 const draft = () => document.querySelector<HTMLIFrameElement>("iframe[aria-hidden]");
@@ -221,17 +223,18 @@ describe("a drawing while it is written", () => {
     expect(moved).toEqual([]);
   });
 
-  it("is code in a project, and when it says nothing about its look", () => {
+  it("is code in a project, and when someone who asked for code gets plain tags", () => {
     render(block(START, { root: "/work" }));
     expect(frames()).toHaveLength(0);
     cleanup();
-    render(block(`<ul>${"<li>An example of plain tags</li>".repeat(8)}`));
+    render(block(`<ul>${"<li>An example of plain tags</li>".repeat(8)}`, { wantsCode: true }));
     expect(frames()).toHaveLength(0);
   });
 
   it.each([
     ["code", `<button class="btn" title="a > b">Save</button>`],
     ["code", `<!-- <b>A button</b> --> <button>Save</button>`],
+    ["a drawing", `<table class="week"><tr><td>Monday</td></tr></table> <button>Done</button>`],
     ["a drawing", `<!-- A card --><div class="card" title="a" style="padding:1rem">One</div>`],
     ["a drawing", `<svg viewBox="0 0 1 1"><path d="M0 0"/></svg>`],
     ["a drawing", `<!doctype html><html><head><title>One</title></head><body>One</body></html>`],
@@ -239,7 +242,7 @@ describe("a drawing while it is written", () => {
     const view = render(block(""));
     const seen = new Set<string>();
     for (let end = 0; end <= page.length; end++) {
-      view.rerender(block(page.slice(0, end)));
+      view.rerender(block(page.slice(0, end), { wantsCode: kind === "code" }));
       seen.add(frames().length > 0 ? "a drawing" : document.querySelector("[data-code]") ? "code" : "nothing");
     }
     expect([...seen]).toEqual(["nothing", kind]);
@@ -249,11 +252,11 @@ describe("a drawing while it is written", () => {
     ["a drawing", `<h2>Room</h2><p>4 by <b>5</b> m</p><div class="a"><div style="padding:1rem">One</div></div>`],
     ["code", `<h1 class="title">Hello</h1><p>One</p><button>Save</button>`],
     ["code", `<h1>Hello</h1>${"<p>One more line of an example</p>".repeat(20)}`],
-  ])("starts with a heading: an empty outline, then %s", (kind, page) => {
+  ])("starts with a heading for someone who asked for code: an empty outline, then %s", (kind, page) => {
     const view = render(block(""));
     const seen: string[] = [];
     for (let end = 0; end <= page.length; end++) {
-      view.rerender(block(page.slice(0, end)));
+      view.rerender(block(page.slice(0, end), { wantsCode: true }));
       const now = label() ? (label() === `${en.htmlMakesStart}…` ? "outline" : "drawing") : document.querySelector("[data-code]") ? "code" : "nothing";
       if (seen.at(-1) !== now) seen.push(now);
     }
@@ -262,13 +265,13 @@ describe("a drawing while it is written", () => {
   });
 
   it("leaves the outline empty until it is known to be a drawing", async () => {
-    const view = render(block("<h2>Room</h2>"));
+    const view = render(block("<h2>Room</h2>", { wantsCode: true }));
     await openDraft(0, true);
     expect(drawn().childElementCount).toBe(0);
-    view.rerender(block(`<h2>Room</h2><p style="color:red">4 by 5 m</p>`));
+    view.rerender(block(`<h2>Room</h2><p style="color:red">4 by 5 m</p>`, { wantsCode: true }));
     await waitFor(() => expect(drawn().textContent).toContain("Room"));
     cleanup();
-    render(block("<h1>Hello</h1>", { isWriting: false }));
+    render(block("<h1>Hello</h1>", { isWriting: false, wantsCode: true }));
     expect(frames()).toHaveLength(0);
     expect(document.querySelector("[data-code]")).toBeTruthy();
   });
