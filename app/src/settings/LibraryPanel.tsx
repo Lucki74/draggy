@@ -27,6 +27,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
   const [confirmingSource, setConfirmingSource] = useState<LibrarySource | null>(null);
   const [progress, setProgress] = useState<LibraryProgress | null>(null);
   const [error, setError] = useState("");
+  const [failed, setFailed] = useState<{ count: string; total: string } | null>(null);
   const [revision, setRevision] = useState(0);
 
   const api = window.draggy?.library;
@@ -72,6 +73,7 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
     if (!api) return;
 
     setError("");
+    setFailed(null);
     const model = await resolveModel();
     if (!model) {
       setError(manager.error || t("embedModelFailed"));
@@ -82,7 +84,11 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
     const result = await api.index(path, model, workspaceId);
     setProgress(null);
 
-    if (!result?.success) setError(backendError(result?.error) || t("indexingFailed"));
+    if (!result?.success) {
+      setError(backendError(result?.error) || t("indexingFailed"));
+    } else if (result.failed) {
+      setFailed({ count: String(result.failed), total: String(result.files ?? result.failed) });
+    }
     changed();
   };
 
@@ -179,6 +185,12 @@ export default function LibraryPanel({ workspaceId, manager, embedModel, onChang
           <Icon name="folder-simple-plus" size={16} />
           {t("addFolder")}
         </Button>
+      )}
+
+      {failed && (
+        <p role="status" className="text-[0.8125rem] text-text-secondary">
+          {fill(t("libraryFilesFailed"), failed)}
+        </p>
       )}
 
       {error && (
