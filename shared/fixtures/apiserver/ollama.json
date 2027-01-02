@@ -173,6 +173,185 @@
     },
     {
       "expected": {
+        "messages": [
+          {
+            "content": "weather?",
+            "role": "user"
+          },
+          {
+            "content": "",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Oslo\"}",
+                  "name": "weather"
+                },
+                "id": "call_1_0",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Oslo\"}",
+                  "name": "time"
+                },
+                "id": "call_1_1",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Bergen\"}",
+                  "name": "weather"
+                },
+                "id": "call_1_2",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "rain",
+            "role": "tool",
+            "tool_call_id": "call_1_0"
+          },
+          {
+            "content": "sun",
+            "role": "tool",
+            "tool_call_id": "call_1_2"
+          },
+          {
+            "content": "noon",
+            "role": "tool",
+            "tool_call_id": "call_1_1"
+          },
+          {
+            "content": "",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Tromso\"}",
+                  "name": "weather"
+                },
+                "id": "call_5_0",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Bodo\"}",
+                  "name": "weather"
+                },
+                "id": "call_5_1",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "snow",
+            "role": "tool",
+            "tool_call_id": "call_5_0"
+          },
+          {
+            "content": "wind",
+            "role": "tool",
+            "tool_call_id": "call_5_1"
+          }
+        ],
+        "model": "m",
+        "stream": false
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": "weather?",
+              "role": "user"
+            },
+            {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Oslo"
+                    },
+                    "name": "weather"
+                  }
+                },
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Oslo"
+                    },
+                    "name": "time"
+                  }
+                },
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Bergen"
+                    },
+                    "name": "weather"
+                  }
+                }
+              ]
+            },
+            {
+              "content": "rain",
+              "role": "tool",
+              "tool_name": "weather"
+            },
+            {
+              "content": "sun",
+              "role": "tool",
+              "tool_name": "weather"
+            },
+            {
+              "content": "noon",
+              "role": "tool",
+              "tool_name": "time"
+            },
+            {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Tromso"
+                    },
+                    "name": "weather"
+                  }
+                },
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Bodo"
+                    },
+                    "name": "weather"
+                  }
+                }
+              ]
+            },
+            {
+              "content": "snow",
+              "role": "tool"
+            },
+            {
+              "content": "wind",
+              "role": "tool"
+            }
+          ],
+          "model": "m",
+          "stream": false
+        },
+        "kind": "chat",
+        "op": "request"
+      },
+      "name": "each result of two calls of one tool answers its own call"
+    },
+    {
+      "expected": {
         "error": "messages[].role must be system, user, assistant or tool."
       },
       "input": {
