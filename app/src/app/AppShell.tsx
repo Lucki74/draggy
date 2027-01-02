@@ -1385,6 +1385,7 @@ export default function AppShell({
   const { restored: fileTabsBack, waitsFor: filesWaitFor } = useFileTabs({
     workspaceId: dockWorkspaceId,
     chatId: currentChatId,
+    hasFolder: Boolean(dockRootPath),
     ready: store.hydrated && workspaces.listed && Boolean(currentChatId),
     started: !returning,
     temporary: Boolean(currentSession?.temporary),

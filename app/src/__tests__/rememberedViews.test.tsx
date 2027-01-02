@@ -285,6 +285,8 @@ describe("the panes", () => {
     inFolder.mockClear();
     await goTo("Chat first");
     await waitFor(() => expect(inFolder).toHaveBeenLastCalledWith("chat:first"));
+    const remembered = JSON.parse(localStorage.getItem("draggy_open_files")!) as [string, unknown][];
+    expect(remembered.map(([folder]) => folder).sort()).toEqual(["chat:first", "chat:second"]);
   });
 
   it("stay in a new session, with the last one picked in front and one shell for the project", async () => {
