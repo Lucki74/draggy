@@ -206,30 +206,63 @@ export type ForcedCapability = "tools" | "thinking";
 /** Kept apart from the detected record, so turning one off brings back what was detected. */
 const FORCED_KEY = "forcedCapabilities";
 
-let forcedRecord: Promise<Record<string, ForcedCapability[]>> | null = null;
+type ForcedRecord = Record<string, ForcedCapability[]>;
 
-function forcedCapabilities(): Promise<Record<string, ForcedCapability[]>> {
-  forcedRecord ??= (async () => {
-    const get = typeof window === "undefined" ? undefined : window.draggy?.db?.get;
-    if (typeof get !== "function") return {};
-    const stored = await get(FORCED_KEY).catch(swallowed("app", "the models keep what was detected"));
-    return (stored?.value ? safeJsonParse<Record<string, ForcedCapability[]>>(stored.value) : null) ?? {};
-  })();
+/** The saved choices, or null until a read of them worked. */
+let forcedRecord: ForcedRecord | null = null;
+let forcedReading: Promise<ForcedRecord | null> | null = null;
+
+/** Choices made while the saved ones could not be read. They apply at once and are saved after a read that works. */
+const forcedWaiting: { model: string; capability: ForcedCapability; on: boolean }[] = [];
+
+function withWaiting(record: ForcedRecord): ForcedRecord {
+  for (const { model, capability, on } of forcedWaiting) {
+    const others = (record[model] ?? []).filter((entry) => entry !== capability);
+    const next = on ? [...others, capability] : others;
+    if (next.length > 0) record[model] = next;
+    else delete record[model];
+  }
+  return record;
+}
+
+/** The saved choices. Null when they could not be read, so nothing is saved over them. */
+async function readForced(): Promise<ForcedRecord | null> {
+  const get = typeof window === "undefined" ? undefined : window.draggy?.db?.get;
+  if (typeof get !== "function") return {};
+  try {
+    const stored = await get(FORCED_KEY);
+    if (stored?.success === false) throw new Error(stored.error);
+    return (stored?.value ? safeJsonParse<ForcedRecord>(stored.value) : null) ?? {};
+  } catch (failure) {
+    logSwallow("app", failure, "read again the next time a model is looked at");
+    return null;
+  }
+}
+
+async function forcedCapabilities(): Promise<ForcedRecord> {
+  if (!forcedRecord) {
+    forcedReading ??= readForced().finally(() => (forcedReading = null));
+    const read = await forcedReading;
+    forcedRecord ??= read;
+  }
+  if (!forcedRecord) return withWaiting({});
+  if (forcedWaiting.length > 0) {
+    withWaiting(forcedRecord);
+    forcedWaiting.length = 0;
+    const set = typeof window === "undefined" ? undefined : window.draggy?.db?.set;
+    if (typeof set === "function") {
+      await set(FORCED_KEY, JSON.stringify(forcedRecord)).catch(swallowed("app", "the choice lasts until the app closes"));
+    }
+  }
   return forcedRecord;
 }
 
 /** Turns a capability on or off for one model, whatever was detected, and tells every open screen. */
 export async function forceCapability(model: string, capability: ForcedCapability, on: boolean) {
-  const record = await forcedCapabilities();
-  const others = (record[model] ?? []).filter((entry) => entry !== capability);
-  const next = on ? [...others, capability] : others;
-  if (next.length > 0) record[model] = next;
-  else delete record[model];
+  forcedWaiting.push({ model, capability, on });
+  const saved = forcedCapabilities();
   for (const listener of modelInfoListeners) listener();
-
-  const set = typeof window === "undefined" ? undefined : window.draggy?.db?.set;
-  if (typeof set !== "function") return;
-  await set(FORCED_KEY, JSON.stringify(record)).catch(swallowed("app", "the choice lasts until the app closes"));
+  await saved;
 }
 
 /** What was turned on by hand for a model that was detected without it. */
