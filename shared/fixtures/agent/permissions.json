@@ -1475,6 +1475,271 @@
       "expected": "allow"
     },
     {
+      "name": "a path rule reads a name written another way",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "filePath": "/secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a name that ends in path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "OUTPUT-PATH": "/secret/a.txt"
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a list under a name that ends in paths",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "sourcePaths": [
+            "/open/a.txt",
+            "/secret/b.txt"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a list of files",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            "/open/a.txt",
+            "/secret/b.txt"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file:///secret/a%20b.txt"
+        },
+        "parameters": {},
+        "rule": "/secret/a b.txt"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address that names this computer",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uris": [
+            "FILE://localhost/secret/a.txt"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address with a drive",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file:///C:/secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "C:\\secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address on a share",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file://server/share/a.txt"
+        },
+        "parameters": {},
+        "rule": "\\\\server\\share"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address with only its start cut off",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "file://secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads a file address under a listed name",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "path": "file:///secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a web address is not a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "uri": "https://example.com/a.key"
+        },
+        "parameters": {},
+        "rule": "**/*.key"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a path rule reads the names of files",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": {
+            "/secret/a.txt": "text"
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "a path rule reads the names of files in a list",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            {
+              "/secret/a.txt": "text"
+            }
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "deny"
+    },
+    {
+      "name": "the fields of a file in a list are not paths",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "files": [
+            {
+              "path": "/open/a.txt",
+              "content": "text"
+            }
+          ]
+        },
+        "parameters": {},
+        "rule": "content"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a name inside another argument is not a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "options": {
+            "/secret/a.txt": true
+          }
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "an XPath or a JSONPath is not a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "xpath": "/secret/a",
+          "XPaths": {
+            "/secret/b": "/secret/c"
+          },
+          "json_path": "/secret/d",
+          "jsonPaths": [
+            "/secret/e"
+          ]
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a long text is not read as a path",
+      "input": {
+        "op": "pathRule",
+        "connected": true,
+        "args": {
+          "filePath": "/open/a.md",
+          "content": "See these files:\n/secret/a.txt\nfile:///secret/b.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
+      "name": "a tool of the app has only the listed names",
+      "input": {
+        "op": "pathRule",
+        "connected": false,
+        "args": {
+          "filePath": "/secret/a.txt"
+        },
+        "parameters": {},
+        "rule": "/secret"
+      },
+      "expected": "allow"
+    },
+    {
       "name": "no target when the call is about nothing",
       "input": {
         "op": "targetFromArgs",

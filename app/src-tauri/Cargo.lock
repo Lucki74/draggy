@@ -1646,11 +1646,13 @@ dependencies = [
  "draggy-providers",
  "draggy-risk",
  "fancy-regex 0.19.2",
+ "percent-encoding",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
  "unicode-normalization",
+ "url",
 ]
 
 [[package]]

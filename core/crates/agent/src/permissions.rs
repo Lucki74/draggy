@@ -20,7 +20,9 @@ use crate::json::stringify;
 use crate::smart::{Concern, smart_check};
 use crate::subagent::RUN_SUBAGENT;
 use draggy_risk::Rater;
+use percent_encoding::percent_decode_str;
 use unicode_normalization::UnicodeNormalization;
+use url::Url;
 
 const PLAN_REFUSAL: &str = "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.";
 
@@ -1382,24 +1384,137 @@ pub fn paths_from_args(args: &Value) -> Vec<String> {
     paths
 }
 
+/// How a connected tool's argument names paths: by a name of the list above, or by one that only reads like it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathName {
+    Listed,
+    Alike,
+}
+
+/// Which names inside an argument are paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyPaths {
+    None,
+    /// Only a name written as a path, with a separator or a dot in it.
+    Written,
+    All,
+}
+
+fn path_name(key: &str) -> Option<PathName> {
+    if PATH_KEYS.contains(&key) {
+        return Some(PathName::Listed);
+    }
+    let plain = plain_key(key);
+    let alike = ["files", "filenames", "uri", "uris", "dir"].contains(&plain.as_str())
+        || ends_in_path(&plain)
+        || PATH_KEYS.iter().any(|listed| plain_key(listed) == plain);
+    alike.then_some(PathName::Alike)
+}
+
+fn plain_key(key: &str) -> String {
+    key.replace(['_', '-'], "").to_lowercase()
+}
+
+/// Whether the names inside an argument are paths, as in {"files": {"src/a.ts": "text"}}.
+fn holds_path_names(key: &str) -> KeyPaths {
+    let plain = plain_key(key);
+    if plain == "files" || plain == "filenames" || (plain.ends_with('s') && ends_in_path(&plain)) {
+        KeyPaths::All
+    } else {
+        KeyPaths::None
+    }
+}
+
+/// An XPath or a JSONPath names a place in a page or in data, never a file.
+fn ends_in_path(plain: &str) -> bool {
+    let one = plain.strip_suffix('s').unwrap_or(plain);
+    one.ends_with("path") && one != "xpath" && one != "jsonpath"
+}
+
 /// Every path in the arguments a connected tool's server gets, however deep, for path rules. Draggy's own tools take only
 /// the paths above, so a file whose text is JSON with a "path" in it is not one.
 pub fn paths_sent(sent: &Value) -> Vec<String> {
     let mut paths = Vec::new();
     // A list of what is left to read and no recursion, so no depth hides a path.
-    let mut left = vec![(sent, false)];
-    while let Some((value, is_path)) = left.pop() {
-        match value {
-            Value::String(text) if is_path => paths.extend(paths_in_text(text)),
-            Value::Array(list) => left.extend(list.iter().map(|item| (item, is_path))),
-            Value::Object(fields) => left.extend(
-                fields
-                    .iter()
-                    .map(|(key, item)| (item, PATH_KEYS.contains(&key.as_str()))),
-            ),
+    let mut left = vec![(sent, None, KeyPaths::None)];
+    while let Some((value, name, names)) = left.pop() {
+        match (value, name) {
+            (Value::String(text), Some(name)) => {
+                let found = paths_in_text(text);
+                paths.extend(found.iter().flat_map(|path| paths_meant(path, name)));
+            }
+            (Value::Array(list), _) => {
+                // The objects in a list of files have fields such as "content", so there only a name written as a path
+                // is one.
+                let names = match names {
+                    KeyPaths::None => KeyPaths::None,
+                    _ => KeyPaths::Written,
+                };
+                left.extend(list.iter().map(|item| (item, name, names)));
+            }
+            (Value::Object(fields), _) => {
+                for (key, item) in fields {
+                    let is_path = match names {
+                        KeyPaths::None => false,
+                        KeyPaths::Written => key.contains(['\\', '/', '.']),
+                        KeyPaths::All => true,
+                    };
+                    if is_path {
+                        paths.extend(paths_meant(key.trim(), PathName::Alike));
+                    }
+                    left.push((item, path_name(key), holds_path_names(key)));
+                }
+            }
             _ => {}
         }
     }
+    paths.retain(|path| !path.is_empty());
+    paths
+}
+
+/// The paths a text stands for. Under a listed name the text itself always counts, so that no rule reads less of it.
+fn paths_meant(text: &str, name: PathName) -> Vec<String> {
+    let mut paths = Vec::new();
+    let scheme = text.split_once("://").map(|(scheme, _)| scheme);
+    let is_file = text
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("file:"));
+    if name == PathName::Listed || !(is_file || scheme.is_some_and(is_scheme)) {
+        paths.push(text.to_string());
+    }
+    if is_file {
+        paths.extend(paths_in_address(text));
+    }
+    paths
+}
+
+/// One letter before the colon is a Windows drive.
+fn is_scheme(text: &str) -> bool {
+    text.len() > 1
+        && text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+}
+
+/// The paths servers read in a file address: the one it stands for, and what is left when only its start is cut off.
+fn paths_in_address(address: &str) -> Vec<String> {
+    let decoded = |text: &str| percent_decode_str(text).decode_utf8_lossy().into_owned();
+    let rest = &address["file:".len()..];
+    let cut = rest.strip_prefix("//").unwrap_or(rest);
+    let mut paths = vec![cut.to_string(), decoded(cut)];
+    if let Ok(url) = Url::parse(address) {
+        let host = url.host_str().filter(|host| !host.is_empty());
+        let host = host.map(|host| format!("//{host}")).unwrap_or_default();
+        paths.push(host + &decoded(url.path()));
+    }
+    for path in &mut paths {
+        // "/C:/a.txt" is a path on a Windows drive.
+        if matches!(path.as_bytes(), [b'/', drive, b':', ..] if drive.is_ascii_alphabetic()) {
+            path.remove(0);
+        }
+    }
+    paths.dedup();
     paths
 }
 

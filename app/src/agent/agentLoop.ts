@@ -1457,7 +1457,8 @@ async function runTurn(
       if (signal.aborted) return CANCELLED_RESULT;
     }
     paths.push(...led);
-    // A path deep in the arguments may only refuse a call: "Always allow" for its folder says nothing about the target.
+    // A path deep in the arguments, or under a name that only reads like one, may only refuse a call: "Always allow" for
+    // its folder says nothing about the target.
     if (sent && target && paths.length > 0 && pathsFromArgs(declared).length === 0) paths.push(target);
     const onDisk = window.draggy?.files?.blockedInCommand;
     if (inCommand.length + removed.length > 0 && onDisk) {

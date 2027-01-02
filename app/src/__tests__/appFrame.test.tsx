@@ -2,7 +2,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AppFrame from "../chat/AppFrame";
+import { ProjectRulesContext } from "../chat/projectRulesContext";
 import { MAX_WIDGET_SOURCE, MAX_WIDGET_HEIGHT } from "../chat/widget";
+import { describeMcpTool } from "../tools/mcp";
+import { registerTools, unregisterTool } from "../tools/registry";
+import type { PermissionRule } from "../types";
 import { translations } from "../translations";
 
 /** The widget as it appears in a reply. Nothing about it is put into this document: the markup goes
@@ -195,5 +199,61 @@ describe("what the frame is allowed to ask for", () => {
       { type: "toolResult", name: "list_issues", success: true, text: "two issues" },
       expect.anything(),
     );
+  });
+});
+
+describe("a widget's call and the rules of the project", () => {
+  /** The answer the widget gets, and what reached the server. */
+  async function asked(args: Record<string, unknown>, rules: Partial<PermissionRule>[] | null, files?: Record<string, unknown>) {
+    const call = vi.fn(async () => ({ success: true, text: "read" }));
+    Object.assign((window as unknown as { draggy: object }).draggy, { mcp: { call }, files });
+    const inputSchema = { properties: { path: { type: "string" }, options: { type: "object" } } };
+    registerTools([describeMcpTool("docs", { name: "read", qualifiedName: "docs__read", description: "Reads.", inputSchema, annotations: { readOnlyHint: true } }, call)]);
+    const held = rules && { rules: rules.map((rule) => ({ id: "r", effect: "deny", ...rule }) as PermissionRule), folder: "/p" };
+    await act(async () => {
+      render(
+        <ProjectRulesContext.Provider value={held}>
+          <AppFrame serverId="docs" html="<p>hi</p>" t={t} />
+        </ProjectRulesContext.Provider>,
+      );
+    });
+    const postMessage = vi.fn();
+    const frame = frameOf() as HTMLIFrameElement;
+    Object.defineProperty(frame, "contentWindow", { value: { postMessage } });
+    await send(frame.contentWindow, { type: "tool", name: "read", args });
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalled());
+    unregisterTool("docs__read");
+    cleanup();
+    return { success: postMessage.mock.calls[0][0].success, error: postMessage.mock.calls[0][0].error, ran: call.mock.calls.length };
+  }
+  const refused = { success: false, error: expect.stringContaining("Permissions"), ran: 0 };
+  const ran = { success: true, error: undefined, ran: 1 };
+  const secret = { kind: "path", value: "/p/secret" } as const;
+
+  it("runs when no rule blocks it", async () => {
+    expect(await asked({ path: "open/a.txt" }, [secret])).toEqual(ran);
+    expect(await asked({ path: "open/a.txt" }, [{ kind: "tool", value: "docs__write" }])).toEqual(ran);
+    expect(await asked({ path: "secret/a.txt" }, [{ ...secret, effect: "allow" }])).toEqual(ran);
+  });
+
+  it("is refused when a rule blocks the tool", async () => {
+    expect(await asked({ path: "open/a.txt" }, [{ kind: "tool", value: "docs__read" }])).toEqual(refused);
+  });
+
+  it("is refused when a rule blocks one of its paths", async () => {
+    expect(await asked({ path: "secret/a.txt" }, [secret])).toEqual(refused);
+    expect(await asked({ options: { files: ["open/a.txt", "/p/secret/b.txt"] } }, [secret])).toEqual(refused);
+    expect(await asked({ options: '{"uri":"file:///p/secret/b.txt"}' }, [secret])).toEqual(refused);
+  });
+
+  it("is refused when a path reaches a blocked one by another name", async () => {
+    const blockedAliases = vi.fn(async (paths: string[]) => paths.map((path) => (path === "/p/link" ? ["/p/secret"] : [])));
+    expect(await asked({ path: "link" }, [secret], { blockedAliases })).toEqual(refused);
+    expect(await asked({ path: "open" }, [secret], { blockedAliases })).toEqual(ran);
+    expect(await asked({ path: "open" }, [secret], { blockedAliases: () => Promise.reject(new Error("gone")) })).toEqual(refused);
+  });
+
+  it("is refused where nobody knows the rules", async () => {
+    expect(await asked({ path: "open/a.txt" }, null)).toEqual(refused);
   });
 });

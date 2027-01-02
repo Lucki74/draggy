@@ -620,20 +620,75 @@ export function pathsFromArgs(args: Record<string, unknown>, folder?: string): s
   return fromFolder(named, folder);
 }
 
+/** How a connected tool's argument names paths: by a name of the list above, or by one that only reads like it. */
+type PathName = "listed" | "alike" | undefined;
+
+function pathName(key: string): PathName {
+  if (PATH_KEYS.includes(key)) return "listed";
+  const plain = plainKey(key);
+  return PLAIN_PATH_KEYS.has(plain) || endsInPath(plain) ? "alike" : undefined;
+}
+
+const plainKey = (key: string) => key.toLowerCase().replace(/[_-]/g, "");
+const PLAIN_PATH_KEYS = new Set([...PATH_KEYS.map(plainKey), "files", "filenames", "uri", "uris", "dir"]);
+
+/** Whether the names inside an argument are paths, as in { files: { "src/a.ts": "text" } }. */
+function holdsPathNames(key: string): boolean {
+  const plain = plainKey(key);
+  return plain === "files" || plain === "filenames" || (plain.endsWith("s") && endsInPath(plain));
+}
+
+/** An XPath or a JSONPath names a place in a page or in data, never a file. */
+const endsInPath = (plain: string) => /paths?$/.test(plain) && !/^(x|json)paths?$/.test(plain);
+
 /** Every path in the arguments a connected tool's server gets, however deep, for path rules. Draggy's own tools take only
  * the paths above, so a file whose text is JSON with a "path" in it is not one. */
 export function pathsSent(sent: Record<string, unknown>, folder?: string): string[] {
   const named: string[] = [];
   // A list of what is left to read and no recursion, so no depth hides a path.
-  const left: { value: unknown; isPath: boolean }[] = [{ value: sent, isPath: false }];
+  const left: { value: unknown; name: PathName; names?: "all" | "written" }[] = [{ value: sent, name: undefined }];
   for (let next = left.pop(); next; next = left.pop()) {
-    const { value, isPath } = next;
-    if (typeof value === "string" && isPath) named.push(...pathsInText(value).flatMap((path) => (typeof path === "string" ? path.trim() : [])));
-    else if (Array.isArray(value)) for (const item of value) left.push({ value: item, isPath });
-    else if (typeof value === "object" && value !== null) for (const [key, item] of Object.entries(value)) left.push({ value: item, isPath: PATH_KEYS.includes(key) });
+    const { value, name, names } = next;
+    if (typeof value === "string" && name) named.push(...pathsInText(value).flatMap((path) => (typeof path === "string" ? pathsMeant(path.trim(), name) : [])));
+    // The objects in a list of files have fields such as "content", so there only a name written as a path is one.
+    else if (Array.isArray(value)) for (const item of value) left.push({ value: item, name, names: names && "written" });
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        if (names === "all" || (names && /[\\/.]/.test(key))) named.push(...pathsMeant(key.trim(), "alike"));
+        left.push({ value: item, name: pathName(key), names: holdsPathNames(key) ? "all" : undefined });
+      }
+    }
   }
   return fromFolder(named.filter(Boolean), folder);
 }
+
+/** The paths a text stands for. Under a listed name the text itself always counts, so that no rule reads less of it. */
+function pathsMeant(text: string, name: PathName): string[] {
+  const asIs = name === "listed" ? [text] : [];
+  if (/^file:/i.test(text)) return [...asIs, ...pathsInAddress(text)];
+  // One letter before the colon is a Windows drive.
+  return /^[a-z][a-z0-9+.-]+:\/\//i.test(text) ? asIs : [text];
+}
+
+/** The paths servers read in a file address: the one it stands for, and what is left when only its start is cut off. */
+function pathsInAddress(address: string): string[] {
+  const cut = address.replace(/^file:(\/\/)?/i, "");
+  let meant: string;
+  try {
+    const { hostname, pathname } = new URL(address);
+    meant = (hostname && `//${hostname}`) + decoded(pathname);
+  } catch {
+    // An address that cannot be read has no path but the one it is written with.
+    meant = cut;
+  }
+  return [...new Set([cut, decoded(cut), meant].map((path) => path.replace(/^\/(?=[a-z]:)/i, "")))];
+}
+
+/** Text with its %20 and the like read, as UTF-8. */
+const decoded = (text: string) =>
+  text.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(run.slice(1).split("%"), (byte) => parseInt(byte, 16))),
+  );
 
 const pathsInText = (value: string): unknown[] => [...value.split(/\r?\n/), ...listInText(value)];
 

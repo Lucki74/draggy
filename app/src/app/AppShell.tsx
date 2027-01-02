@@ -25,6 +25,7 @@ import { loadProjectMemory } from "../project/load";
 import { MEMORY_NAMES } from "../project/memory";
 import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
+import { ProjectRulesContext } from "../chat/projectRulesContext";
 import { AnswerQuestionContext } from "../chat/questionContext";
 import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
@@ -469,6 +470,11 @@ export default function AppShell({
     imageReady: imageEngine.ready,
   };
 
+  const projectRules = useMemo(
+    () => ({ rules: rulesFor(settings.permissionRules, active, workspaces.workspaces), folder: active.rootPath ?? undefined }),
+    [settings.permissionRules, active, workspaces.workspaces],
+  );
+
   useApiBridge({ model, settings: settingsForMode(settings, "chat"), t });
 
   // Proceeding out of plan mode sends only after the new mode has rendered, so the turn that
@@ -483,7 +489,7 @@ export default function AppShell({
     settings: effectiveSettings,
     environment,
     workspaceId: active.id,
-    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
+    permission: { mode: permissionMode, grants: active.grants, rules: projectRules.rules },
     projectModes: Object.fromEntries(workspaces.workspaces.map((one) => [one.id, permissionModeOf(one)])),
     onGrant: workspaces.addGrant,
     onFinished: (chatId, failed) => {
@@ -996,7 +1002,7 @@ export default function AppShell({
       environment,
       models,
       prompt,
-      rules: rulesFor(settings.permissionRules, active, workspaces.workspaces),
+      rules: projectRules.rules,
       label: modelLabel,
       newId: generateId,
       addSession: store.addSession,
@@ -1746,6 +1752,7 @@ export default function AppShell({
   ]);
 
   return (
+    <ProjectRulesContext.Provider value={projectRules}>
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
@@ -2200,5 +2207,6 @@ export default function AppShell({
     </TranscriptViewRevisionContext.Provider>
     </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
+    </ProjectRulesContext.Provider>
   );
 }

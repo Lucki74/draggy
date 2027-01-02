@@ -39,7 +39,12 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   {
     file: "chat/widget.ts",
     reason: "the answer to a widget's call, not the screen",
-    literals: ['"A widget may only call its own server."', '"A widget may only call tools that read."', '"That server is not running."'],
+    literals: [
+      '"A widget may only call its own server."',
+      '"A widget may only call tools that read."',
+      '"The Permissions settings of Draggy block this call."',
+      '"That server is not running."',
+    ],
   },
   {
     file: "images/imageJob.ts",

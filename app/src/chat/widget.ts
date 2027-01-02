@@ -26,7 +26,7 @@ export interface WidgetToolResult {
 }
 
 /** A widget's only way out: tools on the server that sent it, and only ones marked read-only, since
- * nobody asked for this markup to change anything. */
+ * nobody asked for this markup to change anything. `blocked` says whether a "Never allow" rule holds the call. */
 export function widgetCaller(
   serverId: string,
   call: (
@@ -38,6 +38,7 @@ export function widgetCaller(
     readOnly?: boolean;
     destructive?: boolean;
   },
+  blocked: (qualified: string, args: Record<string, unknown>) => Promise<boolean>,
 ) {
   return async (
     asked: string,
@@ -48,13 +49,18 @@ export function widgetCaller(
       return { success: false, error: "A widget may only call its own server." };
     }
 
-    const annotations = annotationsFor(qualifyWidgetTool(serverId, tool));
+    const qualified = qualifyWidgetTool(serverId, tool);
+    const annotations = annotationsFor(qualified);
 
     if (!annotations.readOnly || annotations.destructive) {
       return {
         success: false,
         error: "A widget may only call tools that read.",
       };
+    }
+
+    if (await blocked(qualified, args)) {
+      return { success: false, error: "The Permissions settings of Draggy block this call." };
     }
 
     // A server that stopped between the widget appearing and the widget
