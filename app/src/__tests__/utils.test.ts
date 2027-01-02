@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyPendingText, copyText, createFileProgressTracker, decodeText, fromBase64, isBinary, plainPreview, toBase64 } from "../utils";
+import { copyPendingText, copyText, createFileProgressTracker, decodeText, fromBase64, isBinary, plainPreview, setCopyHandler, toBase64 } from "../utils";
 
 describe("tracking a multi-file download", () => {
   it("reports a simple single-file download plainly", () => {
@@ -251,4 +251,17 @@ describe("reading an attached text file", () => {
 it("keeps every byte of a file on its way through Base64", () => {
   const bytes = Uint8Array.from({ length: 9000 }, (_, at) => at % 256);
   expect(fromBase64(toBase64(bytes))).toEqual(bytes);
+});
+
+describe("copying where the page may not write to the clipboard", () => {
+  afterEach(() => setCopyHandler(null));
+
+  it("hands the text over, and says when that failed", async () => {
+    const handler = vi.fn(async (_text: string) => undefined as void);
+    setCopyHandler(handler);
+    expect(await copyText("npm install", "<b>npm install</b>")).toBe(true);
+    expect(handler).toHaveBeenCalledWith("npm install");
+    handler.mockRejectedValueOnce(new Error("refused"));
+    expect(await copyText("again")).toBe(false);
+  });
 });
