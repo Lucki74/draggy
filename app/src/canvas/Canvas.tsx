@@ -459,7 +459,12 @@ export default function Canvas({
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") void commitRename();
-              else if (e.key === "Escape") setRenaming(false);
+              else if (e.key === "Escape") {
+                // Taken here, or it would stop the running answer too.
+                e.preventDefault();
+                e.stopPropagation();
+                setRenaming(false);
+              }
             }}
             onBlur={() => void commitRename()}
             aria-label={t("rename")}

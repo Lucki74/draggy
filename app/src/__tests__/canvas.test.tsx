@@ -301,6 +301,20 @@ describe("leaving a file with unsaved edits", () => {
     expect(order).toEqual(["write", "rename"]);
   });
 
+  it("keeps the Escape that leaves the new name from stopping the answer", async () => {
+    const onRename = vi.fn();
+    await show(PATH, { onRename });
+    await openMenu();
+    await act(async () => fireEvent.click(screen.getByText(t("rename"))));
+    const stop = vi.fn();
+    document.addEventListener("keydown", stop);
+    await act(async () => fireEvent.keyDown(screen.getByLabelText(t("rename")), { key: "Escape" }));
+    document.removeEventListener("keydown", stop);
+    expect(stop).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(t("rename"))).toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
   it("does not bring a deleted file back", async () => {
     const onDelete = vi.fn(async () => true);
     const goTo = await show(PATH, { onDelete });

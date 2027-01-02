@@ -390,7 +390,14 @@ export function DiffPane({
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => event.key === "Escape" && (setSearching(false), setQuery(""))}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              // Taken here, or it would stop the running answer too.
+              event.preventDefault();
+              event.stopPropagation();
+              setSearching(false);
+              setQuery("");
+            }}
             placeholder={t("reviewFilter")}
             aria-label={t("reviewFilter")}
             className="w-full h-7 px-2 rounded-xs border border-rule bg-surface-canvas text-xs text-text-primary outline-none focus:border-accent"

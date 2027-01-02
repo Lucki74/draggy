@@ -12,11 +12,11 @@ import { useThemeKey } from "./useThemeKey";
 const TOOLBAR_BUTTON =
   "flex items-center gap-1.5 h-7 px-2 rounded-xs text-[0.75rem] text-text-secondary hover:text-text-primary hover:bg-surface-raised disabled:opacity-50 disabled:pointer-events-none";
 
+/** False only when the diagram could not be saved. Cancelling the dialog is no failure. */
 async function saveFile(format: "svg" | "png", svg: string): Promise<boolean> {
   try {
     const content = format === "svg" ? svgWithBackground(svg) : (await svgToPng(svg)).split(",")[1] ?? "";
-    const out = await window.draggy?.exportChat({ defaultName: `mermaid-diagram.${format}`, content, ext: format });
-    return out?.saved === true;
+    return Boolean(await window.draggy?.exportChat({ defaultName: `mermaid-diagram.${format}`, content, ext: format }));
   } catch (error) {
     logSwallow("chat", error, "the diagram was not saved");
     return false;

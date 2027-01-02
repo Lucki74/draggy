@@ -4,6 +4,7 @@ import { everyVisible } from "../clock";
 import { uiLocale } from "../i18n";
 import { Badge, Block, Button, FIELD, Group, Page, Row, Segmented, Toggle } from "./Controls";
 import { Icon } from "../ui/icons/Icon";
+import { useModal } from "../ui/modal";
 import { logSwallow, swallowed } from "../logger";
 import type { LogLevelState } from "../types";
 import { ORDER, parseEvents, type Level, type LogLine } from "./logLines";
@@ -16,7 +17,11 @@ const FOLLOW_MS = 2000;
 const VISIBLE_LINES = 400;
 
 const sizeLabel = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`);
-const clock = (ts: string) => ts.slice(11, 19);
+/** The log is written in UTC and read beside the clock on the wall. */
+const clock = (ts: string) => {
+  const at = new Date(ts);
+  return Number.isNaN(at.getTime()) ? "" : at.toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+};
 
 const LEVEL_TONE: Record<Level, string> = {
   DEBUG: "text-text-tertiary",
@@ -102,6 +107,9 @@ function LogViewer({ t }: { t: Translate }) {
   const [copied, setCopied] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const fullRef = useRef<HTMLDivElement>(null);
+  const leaveFull = useCallback(() => setFull(false), []);
+  useModal(full, fullRef, leaveFull);
   /** Like the chat: the list follows new lines while it sits at the bottom and lets go when scrolled up. */
   const pinned = useRef(true);
 
@@ -141,15 +149,6 @@ function LogViewer({ t }: { t: Translate }) {
   useEffect(() => {
     if (pinned.current && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [shown]);
-
-  useEffect(() => {
-    if (!full) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFull(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [full]);
 
   useEffect(() => {
     pinned.current = true;
@@ -194,6 +193,7 @@ function LogViewer({ t }: { t: Translate }) {
             onClick={() => setFull((value) => !value)}
             aria-label={full ? t("diagExitFullscreen") : t("diagFullscreen")}
             aria-pressed={full}
+            data-autofocus
             title={full ? t("diagExitFullscreen") : t("diagFullscreen")}
             className="ms-auto rounded-sm p-1.5 text-text-tertiary outline-none transition-colors hover:bg-surface-raised hover:text-text-primary focus-visible:ring-2 focus-visible:ring-focus"
           >
@@ -243,7 +243,7 @@ function LogViewer({ t }: { t: Translate }) {
   if (full) {
     // Portaled so an ancestor with a transform or containment cannot shrink the overlay.
     return createPortal(
-      <div className="fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col bg-surface-canvas" role="dialog" aria-label={t("diagViewer")}>
+      <div ref={fullRef} className="fixed inset-x-0 bottom-0 top-10 z-50 flex flex-col bg-surface-canvas" role="dialog" aria-modal="true" aria-label={t("diagViewer")}>
         {viewer}
       </div>,
       document.body,

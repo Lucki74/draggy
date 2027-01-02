@@ -50,7 +50,10 @@ export function watchTasks(chatId?: string): void {
   void api
     .list(chatId)
     .then((result) => {
-      for (const task of result.tasks ?? []) publish({ ...state, tasks: upsert(state.tasks, task) });
+      // A task can end while the list is on its way, and what has ended never runs again.
+      const ended = new Set(state.tasks.filter((task) => task.status !== "running").map((task) => task.uid));
+      const news = (result.tasks ?? []).filter((task) => !ended.has(task.uid));
+      if (news.length > 0) publish({ ...state, tasks: news.reduce(upsert, state.tasks) });
     })
     .catch((error) => logSwallow("tasks", error, "the list is filled by the next event"));
 }

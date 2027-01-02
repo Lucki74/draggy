@@ -38,7 +38,10 @@ function stubMain({ instances = [] as ProviderInstance[], catalog = [entry("open
       kept = kept.map((item) => (item.id === id ? { ...item, hasKey: Boolean(key), keyHint: key.slice(-4) } : item));
       return { success: true, instance: find(id) };
     }),
-    remove: vi.fn(async () => ({ success: true })),
+    remove: vi.fn(async (id: string) => {
+      kept = kept.filter((item) => item.id !== id);
+      return { success: true };
+    }),
     test: vi.fn(async () => ({ success: true, count: 0 })),
     models: vi.fn(async (id: string) => ({
       success: true,
@@ -159,6 +162,22 @@ describe("the Providers page", () => {
     expect(api.setKey.mock.invocationCallOrder[0]).toBeLessThan(api.update.mock.invocationCallOrder[0]);
     // The stored key can be changed later, though the server's type never needs one.
     expect((await screen.findByLabelText("API key openai-compatible")).getAttribute("placeholder")).toBe("•••• ey-1");
+  });
+
+  it("keeps the typed key and says so when a found server's key can't be saved", async () => {
+    const api = stubMain({
+      servers: [{ type: "openai-compatible", name: "OpenAI-compatible server", port: 8000, baseUrl: "http://127.0.0.1:8000/v1", guessed: true, needsKey: true }],
+    });
+    api.setKey.mockResolvedValue({ success: false, error: { kind: "provider-unknown-error" } } as never);
+    page();
+    await expand("Port 8000");
+    const field = (await screen.findByLabelText("API key OpenAI-compatible server")) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "local-key-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use OpenAI-compatible server" }));
+    expect(await screen.findByText(en("serverAddFailed"))).toBeTruthy();
+    expect((screen.getByLabelText("API key OpenAI-compatible server") as HTMLInputElement).value).toBe("local-key-1");
+    expect(api.remove).toHaveBeenCalledWith("openai-compatible");
+    expect(api.update).not.toHaveBeenCalled();
   });
 
   it("says that a guessed server is a program Draggy cannot name, and adds nothing by itself", async () => {

@@ -143,7 +143,8 @@ export function closePane(layout: DockLayout, pane: PaneId): DockLayout {
     ...layout,
     panes: nextPanes,
     active: nextActive,
-    split: nextSplit,
+    // The split tab can be the one that moves up, and one tab is never in both halves.
+    split: nextSplit === nextActive ? null : nextSplit,
     file: nextFile,
     diffFile: nextDiffFile,
     ownPanes: layout.ownPanes?.filter((one) => one !== pane),

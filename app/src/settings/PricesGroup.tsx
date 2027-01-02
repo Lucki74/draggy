@@ -43,7 +43,8 @@ export default function PricesGroup({ settings, onUpdate, t }: PricesGroupProps)
       const answer = await pricing.refresh();
       if (answer.status) setStatus(answer.status);
       const error = answer.prices?.error ?? answer.rates?.error;
-      setFailed(answer.success && !error ? null : (error ?? t("priceUpdateFailed")));
+      if (error) logRendererError("settings", "price refresh failed", error);
+      setFailed(answer.success && !error ? null : t("priceUpdateFailed"));
     } catch (error) {
       logRendererError("settings", "price refresh failed", error);
       setFailed(t("priceUpdateFailed"));

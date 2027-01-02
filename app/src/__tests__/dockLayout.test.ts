@@ -107,6 +107,12 @@ describe("dockLayout", () => {
     expect(closed.panes).toEqual(["file"]);
   });
 
+  it("shows the split tab once when the tab beside it is closed", () => {
+    const both = openPane(openPane(createDefaultDockLayout(), "plan"), "diff");
+    const closed = closePane(splitPane(both, "plan"), "diff");
+    expect(closed).toMatchObject({ panes: ["plan"], active: "plan", split: null });
+  });
+
   it("clamps dock width to boundary limits", () => {
     const layout = createDefaultDockLayout({ width: 500 });
     expect(setDockWidth(layout, 100).width).toBe(260);

@@ -313,6 +313,31 @@ describe("terminal and files", () => {
 });
 
 describe("Changes", () => {
+  it("commits what was there when the dialog opened, and lists a later file without a tick", async () => {
+    const { connection, call } = link({ "git.diff": "", "git.commit": null });
+    const tools = { connection, t, fail: ignore } as unknown as RemoteTools;
+    const draw = (...paths: string[]) => (
+      <RemoteContext.Provider value={tools}>
+        <Changes
+          workspaceId="p"
+          status={{ repo: true, branch: "main", files: paths.map((path) => ({ path, kind: "modified" })) } as unknown as RemoteGitStatus}
+          failed={false}
+          revision={1}
+          onRefresh={ignore}
+        />
+      </RemoteContext.Provider>
+    );
+    const view = await act(async () => render(draw("a.ts")));
+    fireEvent.click(screen.getByRole("button", { name: "Commit files (1)" }));
+    await act(async () => view.rerender(draw("a.ts", "secret.env")));
+    expect((screen.getByRole("checkbox", { name: "a.ts" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "secret.env" }) as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Fix a" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Commit files (1)" })));
+    expect(call).toHaveBeenCalledWith("git.commit", { workspaceId: "p", paths: ["a.ts"], message: "Fix a" });
+  });
+
   it("says a diff could not be read instead of loading forever", async () => {
     const { connection } = link({ "git.diff": new Error("failed") });
     const fail = vi.fn();

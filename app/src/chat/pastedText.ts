@@ -8,6 +8,9 @@ const PASTED_TYPE = "text/vnd.draggy.pasted";
 /** About a printed page. Shorter pastes stay in the message box, where they can be edited. */
 export const LONG_PASTE_CHARS = 3000;
 
+/** A longer paste goes on a card after a project's own command too, and is sent beside the command's prompt. */
+const LONG_COMMAND_PASTE_CHARS = 8 * 1024;
+
 type Translate = (key: string) => string;
 
 export const isPasted = (file: Pick<Attachment, "type">): boolean => file.type === PASTED_TYPE;
@@ -29,7 +32,8 @@ export function cardText(pasted: string, place: PastePlace, expandCommands: (tex
   if (text.length < LONG_PASTE_CHARS || !text.trim() || isBinary(text)) return null;
   if (insideCodeFence(place.before)) return null;
   const line = (place.before + text + place.after).trim();
-  return parseSlashArgument(line) || expandCommands(line) !== line ? null : text;
+  if (parseSlashArgument(line)) return null;
+  return text.length <= LONG_COMMAND_PASTE_CHARS && expandCommands(line) !== line ? null : text;
 }
 
 /** "Pasted text, 412 lines". Without the count while a large one is still being read from disk. */

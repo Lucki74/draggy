@@ -156,6 +156,17 @@ describe("DiffPane", () => {
     expect(fileRows()[0].textContent).toContain("second.ts");
   });
 
+  it("keeps the Escape that closes the filter from stopping the answer", async () => {
+    await renderPane();
+    fireEvent.click(screen.getByRole("button", { name: t("search") }));
+    const stop = vi.fn();
+    document.addEventListener("keydown", stop);
+    fireEvent.keyDown(screen.getByLabelText(t("reviewFilter")), { key: "Escape" });
+    document.removeEventListener("keydown", stop);
+    expect(stop).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText(t("reviewFilter"))).toBeNull();
+  });
+
   it("draws every branch and shows a commit's files until going back", async () => {
     await renderPane();
     expect(git.log).toHaveBeenCalledWith("w1", 200, true);

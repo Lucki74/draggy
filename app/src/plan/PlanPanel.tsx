@@ -7,6 +7,7 @@ import {
   editItem,
   followStep,
   isFinished,
+  MAX_PLAN_ITEMS,
   moveItem,
   planProgress,
   removeItem,
@@ -86,8 +87,12 @@ function StepText({
       onChange={(event) => onType(event.target.value)}
       onBlur={onCommit}
       onKeyDown={(event) => {
+        if (composing(event)) return;
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") {
+          // Taken here, or it would stop the running answer too.
+          event.preventDefault();
+          event.stopPropagation();
           onCancel();
           requestAnimationFrame(() => (event.target as HTMLInputElement).blur());
         }
@@ -153,6 +158,7 @@ export default function PlanPanel({
   };
 
   const finished = isFinished(items);
+  const full = items.length >= MAX_PLAN_ITEMS;
   const reviewing = awaitingReview && !running && items.length > 0 && !finished;
 
   const submit = () => {
@@ -247,17 +253,18 @@ export default function PlanPanel({
 
       <div className="flex items-center gap-1 border-t border-rule px-2 py-1.5">
         <input
-          value={draft}
+          value={full ? "" : draft}
+          disabled={full}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (composing(event)) return;
             if (event.key === "Enter") submit();
           }}
-          placeholder={t("addStep")}
+          placeholder={full ? t("planFull").replace("{count}", String(MAX_PLAN_ITEMS)) : t("addStep")}
           aria-label={t("addStep")}
           className="min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[0.8125rem] text-text-primary outline-none placeholder:text-text-tertiary focus:border-rule-control focus:bg-surface-base"
         />
-        <IconButton name="plus" size="dense" label={t("addStep")} onClick={submit} />
+        <IconButton name="plus" size="dense" label={t("addStep")} disabled={full} onClick={submit} />
       </div>
 
       {reviewing && (
