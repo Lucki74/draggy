@@ -36,7 +36,7 @@ export function MediaTile({
                 <button
                     type="button"
                     onClick={onDelete}
-                    className="absolute -top-1.5 -end-1.5 p-0.5 rounded-full bg-surface-base border border-rule hover:bg-danger/10 hover:border-danger transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
+                    className="absolute before:absolute before:-inset-[5px] -top-1.5 -end-1.5 p-0.5 rounded-full bg-surface-base border border-rule hover:bg-danger/10 hover:border-danger transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
                     aria-label={uiText("remove")}
                 >
                     <Icon name="x" size={10} />

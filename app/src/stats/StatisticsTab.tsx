@@ -394,7 +394,7 @@ export default function StatisticsTab({ t, onNewChat, limitsOn = false }: { t: (
           <span className="inline-flex h-7 items-center gap-1.5 rounded-pill bg-surface-base pe-1 ps-2.5 text-[0.75rem] shadow-[inset_0_0_0_1px_var(--rule-control)]">
             <Swatch slot={line.slot} />
             <span className="font-mono">{line.name}</span>
-            <button type="button" aria-label={t("statsShowAll")} className="flex h-5 w-5 items-center justify-center rounded-pill text-text-secondary hover:bg-surface-raised" onClick={() => setSelected(null)}>
+            <button type="button" aria-label={t("statsShowAll")} className="flex size-6 items-center justify-center rounded-pill text-text-secondary hover:bg-surface-raised" onClick={() => setSelected(null)}>
               <Icon name="x" size={12} />
             </button>
           </span>

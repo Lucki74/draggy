@@ -40,7 +40,7 @@ export function PastedCard({
         disabled={!file.content}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
-        className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md py-1.5 ps-2.5 pe-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary disabled:cursor-default"
+        className="flex min-w-0 cursor-pointer items-center gap-2 rounded-md py-1.5 ps-2.5 pe-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default"
       >
         <Icon name="file-text" size={20} className="shrink-0 text-text-secondary" />
         <span className="flex min-w-0 flex-col">
@@ -77,7 +77,7 @@ export function PastedCard({
               data-autofocus
               aria-label={label}
               dir="auto"
-              className="max-h-[56vh] overflow-y-auto rounded-md bg-surface-raised p-3 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap text-text-primary wrap-anywhere focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary"
+              className="max-h-[56vh] overflow-y-auto rounded-md bg-surface-raised p-3 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap text-text-primary wrap-anywhere focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               {file.content}
             </pre>

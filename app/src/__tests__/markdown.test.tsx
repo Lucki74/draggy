@@ -73,6 +73,17 @@ describe("Markdown alert callouts", () => {
     }
   });
 
+  it("starts a callout's text without the line break that ended its marker", () => {
+    const { container } = render(
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={MARKDOWN_COMPONENTS}>
+        {"> [!TIP]\n> First line.\n> Second line."}
+      </ReactMarkdown>,
+    );
+
+    expect(screen.getByText(/First line\./).firstChild?.nodeName).toBe("#text");
+    expect(container.querySelectorAll("br")).toHaveLength(1);
+  });
+
   it("renders ordinary blockquotes as blockquote elements without alert headers", () => {
     const md = "> Simple cited quote.";
     const { container } = render(

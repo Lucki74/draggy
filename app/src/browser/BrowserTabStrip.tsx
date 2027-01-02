@@ -81,7 +81,7 @@ export default function BrowserTabStrip({
                   event.stopPropagation();
                   onClose(tab.index);
                 }}
-                className={`flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:bg-surface-raised hover:text-text-primary focus:opacity-100 group-hover:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
+                className={`relative before:absolute before:-inset-[5px] flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:bg-surface-raised hover:text-text-primary focus:opacity-100 group-hover:opacity-100 ${selected ? "opacity-100" : "opacity-0"}`}
               >
                 <Icon name="x" size={10} />
               </button>

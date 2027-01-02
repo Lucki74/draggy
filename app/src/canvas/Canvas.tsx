@@ -47,7 +47,7 @@ const CODE_BOX = {
   padding: "12px",
   fontSize: "0.8125rem",
   lineHeight: "1.25rem",
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+  fontFamily: "var(--font-mono)",
   tabSize: 2,
   whiteSpace: "pre-wrap",
   overflowWrap: "anywhere",
@@ -437,7 +437,7 @@ export default function Canvas({
   };
 
   return (
-    <div dir="ltr" className="relative flex h-full min-w-0 flex-col bg-[var(--bg-base)]">
+    <div dir="ltr" className="relative flex h-full min-w-0 flex-col bg-surface-canvas">
       <div className="absolute right-3 top-2 z-10">
         <Menu
           label={t("more")}
@@ -449,7 +449,7 @@ export default function Canvas({
               {...props}
               title={t("more")}
               aria-label={t("more")}
-              className="rounded-lg bg-transparent p-1.5 text-[var(--text-muted)] hover:bg-[var(--hover-bg)] hover:text-[var(--text-main)]"
+              className="rounded-xs bg-transparent p-1.5 text-text-tertiary hover:bg-surface-raised hover:text-text-primary"
             >
               <Icon name="dots-three" size={16} />
             </button>
@@ -474,7 +474,7 @@ export default function Canvas({
             }}
             onBlur={() => void commitRename()}
             aria-label={t("rename")}
-            className="w-full rounded-lg border-2 border-[var(--border-light)] bg-[var(--bg-panel)] px-2 py-0.5 text-sm font-medium outline-none text-text-primary"
+            className="w-full rounded-xs border border-rule-control bg-surface-base px-2 py-0.5 text-sm font-medium outline-none text-text-primary"
           />
         </div>
       )}
@@ -495,7 +495,7 @@ export default function Canvas({
           role="alert"
           className="flex flex-wrap items-center gap-2 border-b border-rule bg-surface-raised px-3 py-2 text-xs"
         >
-          <span className="flex-1 text-[var(--text-muted)]">{t("canvasChangedOnDisk")}</span>
+          <span className="flex-1 text-text-tertiary">{t("canvasChangedOnDisk")}</span>
           <button
             onClick={() => setState((previous) => (previous ? takeTheirs(previous) : previous))}
             className="rounded-lg px-2 py-1 font-medium hover:bg-surface-raised"
@@ -551,12 +551,12 @@ export default function Canvas({
           )}
         </div>
       ) : isImage && (!isSvg || activeMode === "preview") ? (
-        <div className="relative flex flex-1 flex-col items-center justify-center overflow-auto p-4 select-none bg-[var(--bg-base)]">
+        <div className="relative flex flex-1 flex-col items-center justify-center overflow-auto p-4 select-none bg-surface-canvas">
           <div
-            className="relative flex max-h-full max-w-full items-center justify-center rounded-lg border-2 border-[var(--border-light)] p-2 shadow-inner overflow-hidden"
+            className="relative flex max-h-full max-w-full items-center justify-center rounded-sm border border-rule p-2 overflow-hidden"
             style={{
               backgroundImage:
-                "linear-gradient(45deg, var(--hover-bg) 25%, transparent 25%), linear-gradient(-45deg, var(--hover-bg) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--hover-bg) 75%), linear-gradient(-45deg, transparent 75%, var(--hover-bg) 75%)",
+                "linear-gradient(45deg, var(--surface-raised) 25%, transparent 25%), linear-gradient(-45deg, var(--surface-raised) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--surface-raised) 75%), linear-gradient(-45deg, transparent 75%, var(--surface-raised) 75%)",
               backgroundSize: "16px 16px",
               backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0px",
             }}
@@ -579,14 +579,14 @@ export default function Canvas({
                 }}
               />
             ) : (
-              <Icon name="circle-notch" size={20} className="animate-spin text-[var(--text-muted)]" />
+              <Icon name="circle-notch" size={20} className="animate-spin text-text-tertiary" />
             )}
           </div>
           <div className="mt-3 flex items-center gap-2 rounded-xl border border-rule bg-surface-base px-3 py-1 text-xs font-medium text-text-secondary">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
-              className="hover:text-[var(--text-main)] px-1"
+              className="hover:text-text-primary px-1"
               title={t("zoomOut")}
               aria-label={t("zoomOut")}
             >
@@ -596,7 +596,7 @@ export default function Canvas({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
-              className="hover:text-[var(--text-main)] px-1"
+              className="hover:text-text-primary px-1"
               title={t("zoomIn")}
               aria-label={t("zoomIn")}
             >
@@ -615,7 +615,7 @@ export default function Canvas({
         </div>
       ) : state ? (
         activeMode === "preview" && isMarkdown ? (
-          <div className="flex-1 overflow-y-auto p-6 bg-[var(--bg-base)] text-[var(--text-main)] markdown-body max-w-none">
+          <div className="flex-1 overflow-y-auto p-6 bg-surface-canvas text-text-primary markdown-body max-w-none">
             <ReactMarkdown
               remarkPlugins={DOCUMENT_REMARK_PLUGINS}
               rehypePlugins={REHYPE_PLUGINS}
@@ -627,18 +627,14 @@ export default function Canvas({
         ) : (
           <div
             data-code-scroller
-            className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden font-mono text-[0.8125rem] leading-5 ${
-              isCode ? "bg-surface-base text-text-primary" : "bg-[var(--bg-base)] text-[var(--text-main)]"
+            className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden font-mono text-[0.8125rem] leading-5 text-text-primary ${
+              isCode ? "bg-surface-base" : "bg-surface-canvas"
             }`}
           >
             <div className="flex min-h-full items-stretch">
               <div
                 aria-hidden="true"
-                className={`flex-shrink-0 select-none text-right ${
-                  isCode
-                    ? "text-text-tertiary border-r border-rule bg-surface-canvas"
-                    : "text-[var(--text-muted)] border-r border-[var(--border-light)] bg-[var(--bg-panel)]"
-                }`}
+                className="flex-shrink-0 select-none text-right text-text-tertiary border-r border-rule bg-surface-canvas"
                 style={{ minWidth: "3.5rem", padding: "12px 8px 12px 12px" }}
               >
                 {/* Holds the gutter as wide as its longest number; the numbers themselves stand beside their lines. */}
@@ -647,9 +643,7 @@ export default function Canvas({
               <div className="relative min-w-0 flex-1">
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none select-none ${
-                    isCode ? "[--line-number:var(--text-tertiary)]" : "invisible [--line-number:var(--text-muted)]"
-                  }`}
+                  className={`pointer-events-none select-none ${isCode ? "" : "invisible"}`}
                   style={CODE_BOX}
                 >
                   <CodeLayer text={shown} language={isCode ? prismLanguageOf(path) : null} />
@@ -669,7 +663,7 @@ export default function Canvas({
                   wrap="soft"
                   aria-label={baseName(path)}
                   className={`absolute inset-0 h-full w-full resize-none overflow-hidden border-0 bg-transparent font-mono outline-none ${
-                    isCode ? "code-editor-textarea" : "text-[var(--text-main)] caret-[var(--text-main)]"
+                    isCode ? "code-editor-textarea" : "text-text-primary caret-text-primary"
                   }`}
                   style={CODE_BOX}
                 />
@@ -680,7 +674,7 @@ export default function Canvas({
       ) : (
         !problem && (
           <div className="flex flex-1 items-center justify-center">
-            <Icon name="circle-notch" size={20} className="animate-spin text-[var(--text-muted)]" />
+            <Icon name="circle-notch" size={20} className="animate-spin text-text-tertiary" />
           </div>
         )
       )}

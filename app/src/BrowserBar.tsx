@@ -247,7 +247,7 @@ export default function BrowserBar({ t, embedded = false, onState, agent, setup 
           aria-pressed={state.adblock}
           title={t("adBlocker")}
           onClick={() => window.draggy?.browserBar.setAdblock(!state.adblock)}
-          className="flex-shrink-0 rounded-pill p-0.5 text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="grid size-6 flex-shrink-0 place-items-center rounded-pill text-text-tertiary hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
           <Icon name={state.adblock ? "shield-check" : "shield"} size={14} />
         </button>

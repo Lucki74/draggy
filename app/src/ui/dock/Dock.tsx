@@ -227,7 +227,7 @@ export function Dock({
                       onClosePane(pane);
                     }}
                     aria-label={`${t("closePane")} ${titleOf(pane)}`}
-                    className={`p-0.5 rounded-pill hover:bg-surface-raised text-text-secondary hover:text-text-primary transition-opacity focus:opacity-100 group-hover:opacity-100 ${isActive ? "opacity-100" : "opacity-0"}`}
+                    className={`relative before:absolute before:-inset-1 p-0.5 rounded-pill hover:bg-surface-raised text-text-secondary hover:text-text-primary transition-opacity focus:opacity-100 group-hover:opacity-100 ${isActive ? "opacity-100" : "opacity-0"}`}
                   >
                     <Icon name="x" size={12} />
                   </button>

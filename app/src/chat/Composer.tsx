@@ -1027,7 +1027,7 @@ export function Composer({
                                                         dismissRefused(message);
                                                         inputRef.current?.focus();
                                                     }}
-                                                    className="shrink-0 p-0.5 rounded-xs hover:bg-danger/10"
+                                                    className="relative before:absolute before:-inset-[3px] shrink-0 p-0.5 rounded-xs hover:bg-danger/10"
                                                 >
                                                     <Icon name="x" size={14} />
                                                 </button>

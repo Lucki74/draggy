@@ -88,7 +88,7 @@ function FileRow({
             onClick={onOpen}
             title={t("openFile")}
             aria-label={t("openFile")}
-            className="p-0.5 rounded-xs text-text-tertiary hover:text-text-primary opacity-0 group-hover:opacity-100 focus:opacity-100"
+            className="grid size-6 place-items-center rounded-xs text-text-tertiary hover:text-text-primary opacity-0 group-hover:opacity-100 focus:opacity-100"
           >
             <Icon name="arrow-square-out" size={13} />
           </button>
@@ -308,7 +308,7 @@ export function DiffPane({
     );
   };
 
-  const tool = "p-1 rounded-xs text-text-secondary hover:text-text-primary hover:bg-surface-raised";
+  const tool = "p-[5px] rounded-xs text-text-secondary hover:text-text-primary hover:bg-surface-raised";
 
   return (
     <div ref={root} className="flex flex-col h-full bg-surface-canvas overflow-hidden select-none">

@@ -114,7 +114,7 @@ function useCodeBlocks(text: string, language: string | null) {
 const CodeLine = memo(function CodeLine({ number, text, runs }: { number: number; text: string; runs: Segment[] | null }) {
   return (
     <div className="relative">
-      <span data-line-number className="visible absolute end-full me-[21px] whitespace-nowrap font-mono text-[var(--line-number)]">
+      <span data-line-number className="visible absolute end-full me-[21px] whitespace-nowrap font-mono text-text-tertiary">
         {number}
       </span>
       {runs && text

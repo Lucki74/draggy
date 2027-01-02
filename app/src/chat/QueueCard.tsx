@@ -86,7 +86,7 @@ export function QueueCard({ queue, editing, setEditing, saveEdit, onMove, onSend
                 <button
                     type="button"
                     onClick={onClear}
-                    className="rounded-pill px-2 py-0.5 text-[0.75rem] text-text-secondary transition-colors duration-120 hover:bg-surface-raised hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-text-primary"
+                    className="rounded-pill px-2 py-0.5 text-[0.75rem] text-text-secondary transition-colors duration-120 hover:bg-surface-raised hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                 >
                     {t("queueClear")}
                 </button>

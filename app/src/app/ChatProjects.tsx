@@ -147,7 +147,7 @@ export function ChatProjects({
                 event.preventDefault();
                 setMenuFor(project.id);
               }}
-              className={`group flex items-center h-8 rounded-sm text-[0.8125rem] text-text-primary select-none transition-colors duration-120 ${
+              className={`group relative flex items-center h-8 rounded-sm text-[0.8125rem] text-text-primary select-none transition-colors duration-120 ${
                 shown ? "bg-surface-raised" : "hover:bg-surface-raised/60"
               }`}
             >
@@ -156,7 +156,7 @@ export function ChatProjects({
                 aria-expanded={open}
                 aria-label={t("projectChats").replace("{name}", () => project.name)}
                 onClick={() => onToggle(project.id)}
-                className="grid h-full w-6 shrink-0 place-items-center rounded-sm text-text-tertiary hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                className="flex h-full w-6 shrink-0 items-center ps-2 rounded-sm text-text-tertiary hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
               >
                 <Icon name={open ? "caret-down" : "caret-right"} size={12} />
               </button>
@@ -164,52 +164,57 @@ export function ChatProjects({
                 type="button"
                 aria-current={shown ? "page" : undefined}
                 onClick={() => onShow(project.id)}
-                className="flex-1 min-w-0 h-full flex items-center gap-2 pe-1 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
+                className={`flex-1 min-w-0 h-full flex items-center gap-2 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                  menuFor === project.id ? "pe-7" : "pe-1 group-hover:pe-7 group-has-[[aria-haspopup]:focus-visible]:pe-7"
+                }`}
               >
                 <Icon name="folder-simple" size={16} className="shrink-0 text-text-secondary" />
                 <span className="truncate flex-1 min-w-0">{project.name}</span>
                 {!open && markOf(project.id)}
               </button>
-              <Menu
-                label={t("projectActions")}
-                align="end"
-                open={menuFor === project.id}
-                onOpenChange={(next) => setMenuFor(next ? project.id : null)}
-                items={[
-                  {
-                    id: "rename",
-                    label: t("rename"),
-                    icon: <Icon name="pencil-simple" size={16} />,
-                    onSelect: () => setNaming(project),
-                  },
-                  ...(onDelete
-                    ? [
-                        {
-                          id: "delete",
-                          label: t("deleteProject"),
-                          icon: <Icon name="trash" size={16} />,
-                          danger: true,
-                          onSelect: () => setDeleting({ project, withChats: false }),
-                        },
-                      ]
-                    : []),
-                ]}
-                trigger={(props) => (
-                  <button
-                    {...props}
-                    type="button"
-                    title={t("projectActions")}
-                    aria-label={t("projectActions")}
-                    className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
-                      menuFor === project.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-                    }`}
-                  >
-                    <Icon name="dots-three" size={14} />
-                  </button>
-                )}
-              />
+              {/* Over the end of the name, which steps aside only while the button shows. */}
+              <div className="absolute inset-y-0 end-0 flex items-center">
+                <Menu
+                  label={t("projectActions")}
+                  align="end"
+                  open={menuFor === project.id}
+                  onOpenChange={(next) => setMenuFor(next ? project.id : null)}
+                  items={[
+                    {
+                      id: "rename",
+                      label: t("rename"),
+                      icon: <Icon name="pencil-simple" size={16} />,
+                      onSelect: () => setNaming(project),
+                    },
+                    ...(onDelete
+                      ? [
+                          {
+                            id: "delete",
+                            label: t("deleteProject"),
+                            icon: <Icon name="trash" size={16} />,
+                            danger: true,
+                            onSelect: () => setDeleting({ project, withChats: false }),
+                          },
+                        ]
+                      : []),
+                  ]}
+                  trigger={(props) => (
+                    <button
+                      {...props}
+                      type="button"
+                      title={t("projectActions")}
+                      aria-label={t("projectActions")}
+                      className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                        menuFor === project.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                      }`}
+                    >
+                      <Icon name="dots-three" size={14} />
+                    </button>
+                  )}
+                />
+              </div>
             </div>
-            {open && <div className="ps-1 space-y-0.5 border-s border-rule ms-3">{rowsOf(project.id)}</div>}
+            {open && <div className="ps-1.5 space-y-0.5 border-s border-rule ms-3.5">{rowsOf(project.id)}</div>}
           </div>
         );
       })}
