@@ -7,31 +7,8 @@ import { MediaTile } from "../ui/ImagePreview";
 import { logSwallow } from "../logger";
 import type { VideoRef } from "../types";
 import { formatDuration, videoFrameKey, videoFrameUrls } from "./videoRef";
+import { usePoster } from "./videoPoster";
 import { startVideoIndex, useVideoIndexState } from "./videoStatus";
-
-const posters = new Map<string, string>();
-
-/** A small frame for the chip and the turn, fetched once per video and kept for the session. */
-function usePoster(hash: string): string | null {
-  const [poster, setPoster] = useState<string | null>(posters.get(hash) ?? null);
-  useEffect(() => {
-    if (posters.has(hash) || !window.draggy?.video) return;
-    let live = true;
-    window.draggy.video
-      .poster(hash)
-      .then((reply) => {
-        if (!reply.success) return;
-        const url = `data:${reply.image.mime};base64,${reply.image.data}`;
-        posters.set(hash, url);
-        if (live) setPoster(url);
-      })
-      .catch((error) => logSwallow("video.poster", error, "the chip shows an icon instead"));
-    return () => {
-      live = false;
-    };
-  }, [hash]);
-  return poster;
-}
 
 function Thumb({ poster, className }: { poster: string | null; className: string }) {
   return poster ? (
@@ -99,7 +76,7 @@ export const PlayBadge = ({ className, icon }: { className: string; icon: number
 
 /** Composer tile, the size of an image's: the poster, which opens the video large. */
 export function VideoTile({ video, onDelete, t }: { video: VideoRef; onDelete: () => void; t: (key: string) => string }) {
-  const poster = usePoster(video.hash);
+  const poster = usePoster("hash", video.hash);
   const { open } = useMedia();
   const state = useVideoIndexState(video.hash);
   return (
@@ -140,7 +117,7 @@ export function VideoTile({ video, onDelete, t }: { video: VideoRef; onDelete: (
 
 /** A sent video: its poster, which opens it. */
 export function VideoTurnCard({ video, t }: { video: VideoRef; t: (key: string) => string }) {
-  const poster = usePoster(video.hash);
+  const poster = usePoster("hash", video.hash);
   const { open } = useMedia();
   return (
     <button

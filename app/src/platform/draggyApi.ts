@@ -229,7 +229,7 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
       select: (hash, start, end, max) => ipc.invoke("video:select", { hash, start, end, max }),
       frame: (hash, timeS, maxSide) => ipc.invoke("video:frame", { hash, timeS, maxSide }),
       frames: (hash, times, options) => ipc.invoke("video:frames", { hash, times, ...options }),
-      poster: (hash) => ipc.invoke("video:poster", { hash }),
+      poster: (video) => ipc.invoke("video:poster", video),
       cancel: (hash) => ipc.invoke("video:cancel", { hash }),
       onIndexProgress: (callback) => subscribe("video-index-progress", callback),
     },

@@ -67,6 +67,11 @@ pub(crate) fn opened(name: &str) -> Option<MediaFile> {
     asked.find().ok()
 }
 
+/// The file behind a whole address, as `address_of` wrote it.
+pub(crate) fn at_address(address: &str) -> Option<MediaFile> {
+    opened(address.strip_prefix("media/")?.split('?').next()?)
+}
+
 /// Where the page finds a file. A file that is written anew gets another address, or the page would go on showing the
 /// picture it has.
 fn address_of(name: &str, file: &MediaFile) -> String {
