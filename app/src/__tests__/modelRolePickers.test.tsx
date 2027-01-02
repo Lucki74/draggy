@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import ModelsPage from "../settings/ModelsPage";
 import { CodePreferencesPage } from "../settings/CodePages";
 import type { ModelManager } from "../settings/useModelManager";
@@ -59,6 +59,19 @@ describe("model role pickers", () => {
     const settings = { ...defaultSettings, planModel: "gone:1b" };
     render(<ModelsPage manager={manager} settings={settings} chatModel="chat:7b" onUpdate={vi.fn()} t={t} />);
     expect(screen.getByText("gone:1b (unavailable)")).toBeTruthy();
+  });
+
+  it("lists no local model for summaries, showing a saved one as unavailable", () => {
+    const local = { ...manager, installed: ["local:7b", "small:1b"].map((name) => ({ name, capabilities: ["completion"] })) } as unknown as ModelManager;
+    render(<ModelsPage manager={local} settings={{ ...defaultSettings, summaryModel: "small:1b" }} chatModel="chat:7b" onUpdate={vi.fn()} t={t} />);
+    const names = (label: string) => {
+      fireEvent.click(screen.getByRole("combobox", { name: new RegExp(`^${t(label)}`) }));
+      const found = screen.getAllByRole("option").map((option) => option.textContent);
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      return found.join("|");
+    };
+    expect(names("summaryModel")).toBe(`${t("sameAsActiveModel")}|small:1b (unavailable)`);
+    expect(names("planModel")).toContain("local:7b");
   });
 
   it("lists no local model for a subagent tier, showing a saved one as unavailable", () => {
