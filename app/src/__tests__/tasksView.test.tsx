@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyTaskEvent, resetTaskStore } from "../tasks/taskStore";
@@ -13,6 +14,10 @@ const task: BackgroundTask = {
   uid: "chat/t1", id: "t1", chatId: "chat", command: "npm run dev", shell: "bash", mode: "pty", status: "running",
   exitCode: null, signal: null, startedAt: 1_000, endedAt: null, canInput: true, lastLine: "", error: null,
 };
+
+it("gives a task's buttons the height of the smallest button", () => {
+  expect(readFileSync("src/index.css", "utf8").match(/^\.terminal-tasks-action \{[^}]*\}/m)?.[0]).toContain("min-height: 24px");
+});
 
 let listening = 0;
 let answer: (snapshot: { data: string }) => void = () => {};
