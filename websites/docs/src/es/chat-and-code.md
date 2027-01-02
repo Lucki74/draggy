@@ -76,7 +76,7 @@ En Linux y macOS funcionan los botones y las partes móviles de un dibujo. En Wi
 
 **Exportar…** en el menú de sesión de la barra lateral abre **Exportar el chat**. Elige un **Formato**, Markdown (`.md`), HTML (`.html`) o PDF (`.pdf`), y si incluir **Incluir las llamadas a herramientas** e **Incluir el razonamiento**. El archivo también contiene las diferencias de código y las métricas de generación.
 
-**Archivo de sesión**, en **Más**, guarda un archivo con todo lo que muestra el chat: cada mensaje y sus versiones anteriores, los resultados de las herramientas, los adjuntos y el contenido de los archivos que el agente leyó o cambió. Deja fuera las claves de API, los ajustes, los permisos que diste y las copias guardadas para **Deshacer**. Revisa el archivo antes de compartirlo, porque contiene lo que contenían esos archivos. **Importar una sesión (.draggy-session)**, un botón arriba de la barra lateral, abre uno.
+**Archivo de sesión**, en **Más**, guarda un archivo con todo lo que muestra el chat: cada mensaje y sus versiones anteriores, los resultados de las herramientas, los adjuntos y el contenido de los archivos que el agente leyó o cambió. Deja fuera las claves de API, los ajustes, los permisos que diste y las copias guardadas para **Deshacer**. Revisa el archivo antes de compartirlo, porque contiene lo que contenían esos archivos. **Abrir un chat desde un archivo de sesión (.draggy-session)**, un botón arriba de la barra lateral, abre uno.
 
 ## Cuando una conversación se alarga {#long-conversations}
 

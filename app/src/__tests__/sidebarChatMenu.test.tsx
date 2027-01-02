@@ -252,7 +252,8 @@ describe("copying an export from the chat menu in the app", () => {
     render(<App />);
     await screen.findByText("Refactor", {}, FIRST_LOAD);
     fireEvent.click(screen.getByRole("button", { name: en.importSession }));
-    expect(await screen.findByText(en.importSessionNewer)).toBeTruthy();
+    // An alert waits for the person to close it, unlike the short word after a copy.
+    expect((await screen.findByText(en.importSessionNewer)).closest("[role=alert]")).toBeTruthy();
   });
 
   it("still exports the session through the save dialog", async () => {
