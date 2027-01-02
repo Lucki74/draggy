@@ -941,7 +941,7 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
                 seen.push(json!({"chatId": chat, "contents": contents}));
             }
             "stop" => manager.stop(chat, now, &mut ids),
-            "stopAll" => manager.stop_all(),
+            "stopAll" => manager.stop_all(&mut ids),
             "forget" => manager.forget(chat, now, &mut ids),
             "enqueue" => manager.enqueue(chat, outgoing(op), now, &mut ids),
             "editQueued" => {

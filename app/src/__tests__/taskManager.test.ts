@@ -528,6 +528,22 @@ describe("the task manager", () => {
     expect(manager.running()).toEqual([]);
   });
 
+  it("marks every reply it cuts off as stopped, with what it had written", () => {
+    const { host, sessions } = createHost();
+    const manager = createTaskManager(host);
+    manager.send("chat-1", "first");
+    manager.send("chat-2", "second");
+    pending[0].host.onSteps([{ id: "s", type: "text", content: "One two", isComplete: false }]);
+
+    manager.stopAll();
+
+    for (const chat of ["chat-1", "chat-2"]) {
+      expect(sessions.get(chat)).toMatchObject({ isGenerating: false });
+      expect(sessions.get(chat)?.messages.at(-1)).toMatchObject({ role: "assistant", stopped: true });
+    }
+    expect(sessions.get("chat-1")?.messages.at(-1)?.content).toBe("One two");
+  });
+
   it("tells subscribers which conversations are busy", () => {
     const { host } = createHost();
     const manager = createTaskManager(host);

@@ -485,7 +485,7 @@
           {
             "id": "chat-1",
             "workspaceId": "default",
-            "isGenerating": true,
+            "isGenerating": false,
             "isOutOfContext": false,
             "compaction": null,
             "messages": [
@@ -516,7 +516,7 @@
           {
             "id": "chat-2",
             "workspaceId": "default",
-            "isGenerating": true,
+            "isGenerating": false,
             "isOutOfContext": false,
             "compaction": null,
             "messages": [
@@ -2680,7 +2680,7 @@
           {
             "id": "chat-1",
             "workspaceId": "default",
-            "isGenerating": true,
+            "isGenerating": false,
             "isOutOfContext": false,
             "compaction": null,
             "messages": [
@@ -2711,7 +2711,7 @@
           {
             "id": "chat-2",
             "workspaceId": "default",
-            "isGenerating": true,
+            "isGenerating": false,
             "isOutOfContext": false,
             "compaction": null,
             "messages": [

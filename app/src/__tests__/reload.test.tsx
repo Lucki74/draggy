@@ -11,7 +11,7 @@ import { SETTINGS_KEY, flushSessionSaves } from "../storage";
 import { openSession, resetSessions } from "../terminal/terminalSessions";
 import { translations } from "../translations";
 import { clearFakeDraggyApi, installFakeDraggyApi } from "./helpers/draggyApi";
-import type { ChatSession } from "../types";
+import type { ChatSession, Message } from "../types";
 
 vi.mock("../agent/agentLoop", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../agent/agentLoop")>();
@@ -353,5 +353,32 @@ describe("the app after a reload", () => {
     expect(load).not.toHaveBeenCalled();
     expect(screen.getByText(en.reloadHeld)).toBeTruthy();
     expect(screen.getByText(en.unfinishedReply)).toBeTruthy();
+  });
+
+  it("keeps a reply it cuts off as a stopped one, which can be continued", async () => {
+    const kept = new Map<string, Message>();
+    const save = async (saved: { messages?: Message[]; changed?: { message: Message }[] }) => {
+      for (const message of saved.messages ?? saved.changed?.map((one) => one.message) ?? []) kept.set(message.id, message);
+      return { success: true };
+    };
+    vi.mocked(runAgentTurn).mockImplementation((_, host) => {
+      host.onSteps([{ id: "words", type: "text", content: "One two three", isComplete: false }]);
+      return new Promise(() => {});
+    });
+    let saveAll = async () => {};
+    Object.assign(window.draggy!, { onBeforeQuit: (save: () => Promise<void>) => ((saveAll = save), () => {}), saveAll: () => saveAll() });
+    open();
+    Object.assign(window.draggy!.db!, { saveChat: save, saveMessages: save });
+    fireEvent.click(await row("Older"));
+    await screen.findByText("words of Older");
+    fireEvent.change(box(), { target: { value: "go on" } });
+    await act(async () => void fireEvent.submit(box().closest("form") as HTMLFormElement));
+    await vi.waitFor(() => expect(runAgentTurn).toHaveBeenCalled());
+    let atLoad: Message[] = [];
+    load.mockImplementation(() => void (atLoad = [...kept.values()]));
+    await press();
+    await act(async () => screen.getByRole("button", { name: en.reloadAnyway }).click());
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(atLoad.find((message) => message.role === "assistant")).toMatchObject({ stopped: true, content: "One two three" });
   });
 });
