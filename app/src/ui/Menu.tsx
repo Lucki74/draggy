@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons/Icon";
 import { Kbd } from "./Kbd";
-import { FLOAT_CLASSES, floatPosition, placeInWindow, useDismiss, type PopoverAlign, type PopoverSide } from "./float";
+import { FLOAT_CLASSES, floatPosition, useDismiss, usePlaceInWindow, type PopoverAlign, type PopoverSide } from "./float";
 import type { TriggerProps } from "./Popover";
 
 /** A small button at the end of a row, shown on hover or focus, beside the row's own action. */
@@ -67,7 +67,7 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
     const anchorRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const [active, setActive] = useState(0);
-    const [place, setPlace] = useState<ReturnType<typeof placeInWindow> | null>(null);
+    const place = usePlaceInWindow(open && fitWindow, anchorRef, listRef, align);
 
     const enabled = items.filter(isItem).filter((item) => !item.disabled);
 
@@ -91,27 +91,6 @@ export function Menu({ trigger, items, label, align = "start", side = "bottom", 
         setSeenOpen(open);
         if (open) setActive(Math.max(0, enabled.findIndex((item) => item.checked && !item.toggle)));
     }
-
-    useLayoutEffect(() => {
-        if (!open || !fitWindow) return;
-        const measure = (event?: Event) => {
-            const anchor = anchorRef.current;
-            const list = listRef.current;
-            if (!anchor || !list || (event?.target instanceof Node && list.contains(event.target))) return;
-            setPlace(placeInWindow(anchor.getBoundingClientRect(), { width: list.offsetWidth, height: list.scrollHeight }, { width: window.innerWidth, height: window.innerHeight }, align));
-        };
-        measure();
-        window.addEventListener("resize", measure);
-        // A phone's keyboard moves the trigger without resizing the window.
-        window.visualViewport?.addEventListener("resize", measure);
-        window.addEventListener("scroll", measure, true);
-        return () => {
-            setPlace(null);
-            window.removeEventListener("resize", measure);
-            window.visualViewport?.removeEventListener("resize", measure);
-            window.removeEventListener("scroll", measure, true);
-        };
-    }, [open, fitWindow, align]);
 
     useEffect(() => {
         if (!open) return;
