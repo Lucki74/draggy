@@ -1032,11 +1032,19 @@ mod export {
         }
 
         /// Pages, and a text in each that must be on paper.
-        pub const KEPT: [(&str, &str, &str); 1] = [(
-            "text for a browser without scripts",
-            "<html><body><p>text</p><noscript><p>Without scripts.</p></noscript></body></html>",
-            "Without scripts.",
-        )];
+        pub const KEPT: [(&str, &str, &str); 2] = [
+            (
+                "text for a browser without scripts",
+                "<html><body><p>text</p><noscript><p>Without scripts.</p></noscript></body></html>",
+                "Without scripts.",
+            ),
+            (
+                "a wide table on a page that names a form like a part of the document",
+                "<html><body><form name=images></form><form name=querySelectorAll></form><table><tr>\
+                 <td style='min-width:1600px'>first</td><td>Rightmost</td></tr></table></body></html>",
+                "Rightmost",
+            ),
+        ];
 
         pub async fn keeps(
             app: &AppHandle,

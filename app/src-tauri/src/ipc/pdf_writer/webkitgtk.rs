@@ -32,11 +32,14 @@ const HEIGHT: i32 = 930;
 /// Gets the page ready for paper and answers its width. Animations stand still in a hidden window, so text that fades
 /// in would be missing. One that follows scrolling may also hide its text in the end, and is left out then.
 const PREPARE: &str = "(() => {
+    // An element can hide a property of the document behind its name, so these are read from where they are defined.
+    const page = Document.prototype.querySelector.call(document, ':root');
+    const timeline = Object.getOwnPropertyDescriptor(Document.prototype, 'timeline').get.call(document);
     for (const animation of Document.prototype.getAnimations.call(document)) {
         if (animation.playState === 'paused') continue;
-        const scrolls = animation.timeline !== document.timeline;
+        const scrolls = animation.timeline !== timeline;
         try {
-            if (scrolls) animation.timeline = document.timeline;
+            if (scrolls) animation.timeline = timeline;
             animation.finish();
             if (scrolls && getComputedStyle(animation.effect.target).opacity === '0') animation.cancel();
             else animation.commitStyles();
@@ -44,19 +47,18 @@ const PREPARE: &str = "(() => {
             // It has no end, or belongs to a part without styles of its own.
         }
     }
-    const page = document.documentElement;
     const room = page.clientWidth;
     const set = (element, name, value) => element.style.setProperty(name, value, 'important');
-    for (const picture of document.images) {
+    for (const picture of page.querySelectorAll('img')) {
         if (picture.width <= room) continue;
         set(picture, 'max-width', '100%');
         set(picture, 'height', 'auto');
     }
     // A long address in a table breaks, and a table that scrolls sideways shows all its columns.
-    for (const cell of document.querySelectorAll('td, th')) {
+    for (const cell of page.querySelectorAll('td, th')) {
         if (cell.offsetWidth > room / 2) set(cell, 'overflow-wrap', 'anywhere');
     }
-    for (const box of document.querySelectorAll('div, figure, section, main, article')) {
+    for (const box of page.querySelectorAll('div, figure, section, main, article')) {
         const style = getComputedStyle(box);
         const scrolls = (way) => ['auto', 'scroll'].includes(way);
         if (scrolls(style.overflowX) && box.scrollWidth > box.clientWidth && box.scrollWidth <= 2 * room) {
@@ -72,7 +74,8 @@ const PREPARE: &str = "(() => {
             if (getComputedStyle(part).position === 'fixed') set(part, 'position', 'static');
         }
     }
-    const cutsOff = [page, document.body].some((part) => getComputedStyle(part).overflowX !== 'visible');
+    const body = page.querySelector('body') ?? page;
+    const cutsOff = [page, body].some((part) => getComputedStyle(part).overflowX !== 'visible');
     return cutsOff ? room : page.scrollWidth;
 })()";
 
