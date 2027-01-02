@@ -1486,6 +1486,14 @@ export interface LoadedSkill extends InstalledSkill {
   files: string[];
 }
 
+/** One of the user's own skills, whole, for the editor. */
+export interface OwnSkillText {
+  description: string;
+  body: string;
+  /** The file as it was opened. Handed back on save, which refuses when the file has changed since. */
+  text: string;
+}
+
 /** A server found in the registry rather than one Draggy ships. */
 export interface RegistryEntry {
   id: string;
@@ -2989,12 +2997,13 @@ declare global {
           bodies?: Record<string, string>,
           usage?: Record<string, { count: number; lastUsedAt: number }>,
         ) => Promise<{ success: boolean; summary?: import("./skills/skillDoctor").SkillDoctorSummary; error?: string }>;
-        /** Writes a user skill. Refuses an existing one unless overwrite is set. */
+        forEditing: (id: string) => Promise<{ success: boolean; skill?: OwnSkillText; error?: string }>;
+        /** Writes a new skill, or saves an existing one when `opened` carries the text it was opened with. */
         save: (skill: {
           name: string;
           description: string;
           body: string;
-          overwrite?: boolean;
+          opened?: string;
         }) => Promise<{ success: boolean; id?: string; error?: string }>;
         openFolder: () => Promise<string>;
       };

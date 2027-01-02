@@ -6,7 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use draggy_storage::Storage;
-use draggy_tools::skills::{ReadOptions, Roots, Skill, SkillError, SkillRead, Skills};
+use draggy_tools::files::write_whole;
+use draggy_tools::skills::{
+    MAX_SKILL_BYTES, ReadOptions, Roots, Skill, SkillError, SkillRead, SkillText, Skills,
+    description_line, open_own, save_own,
+};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
@@ -26,6 +30,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "skills:read" => read);
     register!(registry, "skills:set-enabled" => set_enabled);
     register!(registry, "skills:open" => open);
+    register!(registry, "skills:for-editing" => for_editing);
     register!(registry, "skills:save" => save);
     register!(registry, "skills:diagnose" => diagnose);
 }
@@ -189,9 +194,6 @@ async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     .await
 }
 
-/// The largest SKILL.md the renderer may write.
-const MAX_SKILL_BYTES: usize = 64 * 1024;
-
 /// A folder name a skill may take: lowercase letters, digits and hyphens, starting with a letter or digit.
 fn valid_slug(slug: &str) -> bool {
     let bytes = slug.as_bytes();
@@ -202,14 +204,13 @@ fn valid_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
-/// Writes `<root>/<slug>/SKILL.md`. The slug is the folder name and the skill's id, so nothing else can steer the path.
+/// Writes a new `<root>/<slug>/SKILL.md`. The slug is the folder name and the skill's id, so nothing else can steer the path.
 /// Returns the error text the renderer shows, or the folder written.
 fn write_user_skill(
     root: &Path,
     slug: &str,
     description: &str,
     body: &str,
-    overwrite: bool,
 ) -> Result<PathBuf, String> {
     if !valid_slug(slug) {
         return Err(
@@ -222,11 +223,12 @@ fn write_user_skill(
         return Err("The description is empty.".to_owned());
     }
     let text = format!(
-        "---\nname: {slug}\ndescription: {description}\n---\n\n{}\n",
+        "---\nname: {slug}\n{}\n---\n\n{}\n",
+        description_line(&description, "\n"),
         body.trim()
     );
     if text.len() > MAX_SKILL_BYTES {
-        return Err("The skill is larger than 64 KB.".to_owned());
+        return Err(SkillError::TooLarge.to_string());
     }
     // The file must read back as the skill that was meant, or the description holds something the format cannot carry.
     match draggy_tools::skills::parse_skill(&text) {
@@ -236,14 +238,29 @@ fn write_user_skill(
 
     let folder = root.join(slug);
     let file = folder.join("SKILL.md");
-    if file.exists() && !overwrite {
+    if file.exists() {
         return Err(format!("A skill called {slug} already exists."));
     }
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    std::fs::write(&file, text).map_err(|error| error.to_string())?;
+    write_whole(&file, text.as_bytes()).map_err(|error| error.to_string())?;
     Ok(folder)
 }
 
+/// The reply that opens one of the user's own skills in the editor.
+fn editing_reply(result: Result<SkillText, SkillError>) -> Value {
+    match result {
+        Ok(skill) => json!({ "success": true, "skill": skill }),
+        Err(error) => json!({ "success": false, "error": error.to_string() }),
+    }
+}
+
+async fn for_editing(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = js_string(args.first());
+    let root = app.state::<AppState>().storage.data_dir().join("skills");
+    blocking(move || editing_reply(open_own(&root, &id))).await
+}
+
+/// Writes a new skill, or saves one that was opened for editing when the request carries the text it had then.
 async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let request = args.first().cloned().unwrap_or(Value::Null);
     let text = |key: &str| {
@@ -254,14 +271,22 @@ async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             .to_owned()
     };
     let (name, description, body) = (text("name"), text("description"), text("body"));
-    let overwrite = request.get("overwrite").is_some_and(truthy);
+    let opened = request
+        .get("opened")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let root = app.state::<AppState>().storage.data_dir().join("skills");
-    blocking(
-        move || match write_user_skill(&root, &name, &description, &body, overwrite) {
-            Ok(_) => json!({ "success": true, "id": name }),
+    blocking(move || {
+        let saved = match opened {
+            Some(opened) => save_own(&root, &name, &description, &body, &opened)
+                .map_err(|error| error.to_string()),
+            None => write_user_skill(&root, &name, &description, &body).map(drop),
+        };
+        match saved {
+            Ok(()) => json!({ "success": true, "id": name }),
             Err(error) => json!({ "success": false, "error": error }),
-        },
-    )
+        }
+    })
     .await
 }
 
@@ -289,28 +314,32 @@ mod tests {
     use draggy_tools::skills::Source;
 
     #[test]
-    fn a_saved_skill_reads_back_and_is_not_overwritten_without_the_flag() {
+    fn a_saved_skill_reads_back_and_is_not_written_over_by_a_new_one() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("skills");
-        let folder = write_user_skill(
-            &root,
-            "ship-it",
-            "Ship a\nrelease.",
-            "# Steps\n1. Tag.",
-            false,
-        )
-        .expect("saved");
+        let folder = write_user_skill(&root, "ship-it", "Ship a\nrelease.", "# Steps\n1. Tag.")
+            .expect("saved");
         let text = std::fs::read_to_string(folder.join("SKILL.md")).expect("file");
         let read = draggy_tools::skills::parse_skill(&text).expect("parses");
         assert_eq!(read.name, "ship-it");
         assert_eq!(read.description, "Ship a release.");
         assert!(read.body.starts_with("# Steps"));
 
-        let again = write_user_skill(&root, "ship-it", "New.", "Body", false);
-        assert!(again.is_err());
-        write_user_skill(&root, "ship-it", "New.", "Body", true).expect("overwritten");
+        assert!(write_user_skill(&root, "ship-it", "New.", "Body").is_err());
+        let after = std::fs::read_to_string(folder.join("SKILL.md")).expect("file");
+        assert_eq!(after, text);
+    }
+
+    #[test]
+    fn a_skill_opened_for_editing_carries_its_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folder = write_user_skill(dir.path(), "ship-it", "Ship it.", "Body").expect("saved");
         let text = std::fs::read_to_string(folder.join("SKILL.md")).expect("file");
-        assert!(text.contains("description: New."));
+        let reply = editing_reply(open_own(dir.path(), "ship-it"));
+        assert_eq!(
+            reply["skill"],
+            json!({ "description": "Ship it.", "body": "Body", "text": text })
+        );
     }
 
     #[test]
@@ -328,10 +357,7 @@ mod tests {
             "..",
             &"a".repeat(65),
         ] {
-            assert!(
-                write_user_skill(&root, bad, "d", "b", true).is_err(),
-                "{bad}"
-            );
+            assert!(write_user_skill(&root, bad, "d", "b").is_err(), "{bad}");
         }
         assert!(!dir.path().join("evil").exists());
     }
@@ -341,8 +367,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("skills");
         let big = "x".repeat(MAX_SKILL_BYTES);
-        assert!(write_user_skill(&root, "big", "d", &big, true).is_err());
-        assert!(write_user_skill(&root, "empty", "  ", "b", true).is_err());
+        assert!(write_user_skill(&root, "big", "d", &big).is_err());
+        assert!(write_user_skill(&root, "empty", "  ", "b").is_err());
         assert!(!root.join("big").exists());
     }
 

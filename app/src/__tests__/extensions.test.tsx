@@ -6,6 +6,7 @@ import SkillsTab from "../extensions/SkillsTab";
 import RemoteServers from "../extensions/RemoteServers";
 import McpPanel from "../settings/McpPanel";
 import { setUiLanguage } from "../i18n";
+import { BACKEND_ERRORS } from "../backendErrors";
 import { translations } from "../translations";
 import { ES } from "../extensions/descriptions.es";
 import { FR } from "../extensions/descriptions.fr";
@@ -212,6 +213,51 @@ describe("the skills list", () => {
     expect(screen.getByText("Steps for dockerfile.")).toBeTruthy();
     expect(screen.getByText("checklist.md")).toBeTruthy();
     expect(setEnabled).not.toHaveBeenCalled();
+  });
+
+  /** One of the user's own skills, opened with the pencil. */
+  async function openForEditing(answer: unknown, saved: unknown = { success: true, id: "invoices" }) {
+    stubSkills();
+    const bridge = window.draggy!.skills;
+    const save = vi.fn(async () => saved);
+    Object.assign(bridge, { forEditing: vi.fn(async () => answer), save });
+    await show();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Edit skill: Invoices" })));
+    return { bridge, save };
+  }
+
+  const text = "---\nname: Our Invoices\ndescription: Ours.\nlicense: MIT\n---\n\n" + "x".repeat(30_000);
+  const whole = { success: true, skill: { description: "Ours.", body: "x".repeat(30_000), text } };
+
+  it("edits the whole skill and hands back the file it opened", async () => {
+    const { bridge, save } = await openForEditing(whole);
+    expect(bridge.forEditing).toHaveBeenCalledWith("invoices");
+
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Our invoices." } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+
+    expect(save).toHaveBeenCalledWith({
+      name: "invoices",
+      description: "Our invoices.",
+      body: "x".repeat(30_000),
+      opened: text,
+    });
+  });
+
+  it("keeps the typed text on screen when the file changed meanwhile", async () => {
+    const error = Object.keys(BACKEND_ERRORS).find((sentence) => BACKEND_ERRORS[sentence] === "backendSkillChanged");
+    await openForEditing(whole, { success: false, error });
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Our invoices." } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillChanged"));
+    expect(screen.getByDisplayValue("Our invoices.")).toBeTruthy();
+  });
+
+  it("says why a skill cannot be opened", async () => {
+    await openForEditing({ success: false, error: "That skill could not be read." });
+    expect(screen.getByRole("alert").textContent).toBe(t("backendSkillUnreadable"));
+    expect(screen.queryByTestId("skill-editor")).toBeNull();
   });
 });
 

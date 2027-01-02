@@ -13,6 +13,9 @@ use serde_json::Value;
 use crate::files::locale_cmp;
 use crate::fs_guard::{is_denied_name, is_inside, lexical, relative_text};
 
+mod own;
+pub use own::{MAX_SKILL_BYTES, SkillText, description_line, open_own, save_own};
+
 pub const SKILL_FILE: &str = "SKILL.md";
 pub const CATALOGUE_FILE: &str = "library.json";
 /// How much of a skill body is worth handing over in one go.
@@ -139,6 +142,12 @@ pub enum SkillError {
     Credentials(String),
     #[error("That skill could not be read.")]
     Unparsed,
+    #[error(
+        "The skill's file has changed since you opened it, so nothing was saved. Copy your text and open the skill again."
+    )]
+    Changed,
+    #[error("The skill is larger than 64 KB.")]
+    TooLarge,
     #[error("{0}")]
     Io(String),
 }
@@ -196,6 +205,9 @@ fn split_front_matter(source: &str) -> Option<(&str, &str)> {
     Some((&rest[..block_end], body))
 }
 
+/// What stands after the colon when the value is in the indented lines below.
+const BLOCK_STYLES: [&str; 6] = [">", "|", ">-", ">+", "|-", "|+"];
+
 /// Flat `key: value` lines and block values, read without a YAML parser. Nested keys are skipped.
 fn read_fields(block: &str) -> HashMap<String, String> {
     let lines: Vec<&str> = block
@@ -218,7 +230,7 @@ fn read_fields(block: &str) -> HashMap<String, String> {
 
         let key = draggy_js::trim(&line[..at]).to_lowercase();
         let raw = draggy_js::trim(&line[at + 1..]);
-        if matches!(raw, ">" | "|" | ">-" | ">+" | "|-" | "|+") {
+        if BLOCK_STYLES.contains(&raw) {
             let (value, next) = read_block(&lines, index + 1, raw);
             if !key.is_empty() {
                 fields.insert(key, value);
@@ -383,9 +395,14 @@ fn read_catalogue(library: Option<&Path>) -> HashMap<String, CatalogueEntry> {
     catalogue
 }
 
-/// The bytes of a skill's SKILL.md, read through its real path. `Ok(None)` when a link takes it out of the skill folder,
-/// or to a credentials-named file, which `read_skill_file` refuses too.
+/// The bytes of a skill's SKILL.md, read through its real path. `Ok(None)` as for `skill_file`.
 fn read_skill_text(folder: &Path) -> io::Result<Option<Vec<u8>>> {
+    skill_file(folder)?.map(fs::read).transpose()
+}
+
+/// The real path of a skill's SKILL.md. `Ok(None)` when a link takes it out of the skill folder, or to a
+/// credentials-named file, which `read_skill_file` refuses too.
+fn skill_file(folder: &Path) -> io::Result<Option<PathBuf>> {
     let real_folder = fs::canonicalize(folder)?;
     let real_file = fs::canonicalize(folder.join(SKILL_FILE))?;
     if !is_inside(&real_folder, &real_file) {
@@ -397,7 +414,7 @@ fn read_skill_text(folder: &Path) -> io::Result<Option<Vec<u8>>> {
     {
         return Ok(None);
     }
-    fs::read(real_file).map(Some)
+    Ok(Some(real_file))
 }
 
 /// One skill folder, or None when its SKILL.md is unreadable or has no usable front matter. A broken skill is skipped.
