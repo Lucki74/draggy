@@ -34,7 +34,6 @@ import type {
   InstalledSkill,
   PermissionMode,
 } from "./types";
-import { modHeld } from "./ui/shortcuts";
 
 const NO_SKILLS: InstalledSkill[] = [];
 
@@ -272,22 +271,13 @@ export default function ChatScreen({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        // An open menu, image or settings page takes Escape first, even when its listener runs after this one.
-        if (chat.isGenerating && escapeIsFree(event)) onStopGeneration();
-        return;
-      }
-      if (!modHeld(event)) return;
-      const key = event.key.toLowerCase();
-      if (key === "n") {
-        event.preventDefault();
-        onNewChat();
-      }
+      // An open menu, image or settings page takes Escape first, even when its listener runs after this one.
+      if (event.key === "Escape" && chat.isGenerating && escapeIsFree(event)) onStopGeneration();
     };
 
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [chat.isGenerating, onStopGeneration, onNewChat]);
+  }, [chat.isGenerating, onStopGeneration]);
 
   const copyToClipboard = useCallback(async (text: string, idx: number, isReply = false) => {
     if (!(await (isReply ? copyReply(text) : copyText(text)))) return;
