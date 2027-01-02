@@ -83,7 +83,8 @@ const OWN_ICON: Partial<Record<SearchStep["type"], IconName>> = {
 };
 
 /** The icon before a step's line. */
-export const stepIcon = (step: SearchStep): IconName => OWN_ICON[step.type] ?? ICON[kindOf(step)];
+export const stepIcon = (step: SearchStep): IconName =>
+  step.type === "approval" && step.answer === "no" ? "shield-slash" : (OWN_ICON[step.type] ?? ICON[kindOf(step)]);
 
 /** Steps that fold into a work block. Prose, reasoning, questions for the user and written files
  * stay in the transcript on their own; an answered approval folds in with the call it allowed.

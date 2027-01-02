@@ -139,6 +139,8 @@ describe("a step's icon", () => {
     expect(stepIcon(step("a", "reading"))).toBe("file-text");
     expect(stepIcon(step("a", "reading", { url: "https://example.com" }))).toBe("globe-simple");
     expect(stepIcon(step("a", "extension"))).toBe("gear-six");
+    expect(stepIcon(step("a", "approval", { answer: "once" }))).toBe("shield-check");
+    expect(stepIcon(step("a", "approval", { answer: "no" }))).toBe("shield-slash");
   });
 });
 
