@@ -40,7 +40,15 @@ describe("the look of a drawn page", () => {
     expect(strong).toEqual(["*, ::before, ::after"]);
   });
 
+  it("styles scroll bars nowhere but off Apple's systems, where a styled one never hides", () => {
+    for (const sheet of [css, readFileSync("src/index.css", "utf8")]) {
+      const rest = sheet.replace(/@supports not \(font: -apple-system-body\) \{[\s\S]*?\n\}/g, "");
+      expect(sheet).toContain("::-webkit-scrollbar-thumb");
+      expect(rest).not.toContain("::-webkit-scrollbar");
+    }
+  });
+
   it("sizes text in rem, so it follows the settings", () => {
-    expect(css).not.toMatch(/font(-size)?:[^;]*\d(px|pt)/);
+    expect(css).not.toMatch(/font(-size)?:[^;{}]*\d(px|pt)/);
   });
 });
