@@ -98,10 +98,11 @@ fn the_install_is_elevated_by_full_path_and_an_old_wsl_is_updated() {
     assert!(install.contains("WindowStyle = 'Hidden'"), "{install}");
 }
 
+const HOOKS: &str = include_str!("../../../../../../app/src-tauri/nsis/hooks.nsi");
+
 /// The app's button and the installer run one step: the same `wsl.exe`, arguments, elevation and marker.
 #[test]
 fn the_installer_runs_the_same_wsl_step() {
-    let hooks = include_str!("../../../../../../app/src-tauri/nsis/hooks.nsi");
     for line in [
             // The gate that keeps updates and silent installs from ever asking for elevation.
             r#"${If} $UpdateMode <> 1"#.to_owned(),
@@ -119,7 +120,7 @@ fn the_installer_runs_the_same_wsl_step() {
             // Every install, updates and silent ones too, leaves the marker once WSL can run the sandbox.
             r#"!insertmacro DRAGGY_RESUME_SANDBOX "$PROGRAMFILES64\WSL" "$APPDATA\Draggy""#.to_owned(),
         ] {
-            assert!(hooks.contains(&line), "hooks.nsi lacks {line}");
+            assert!(HOOKS.contains(&line), "hooks.nsi lacks {line}");
         }
 }
 
@@ -710,6 +711,90 @@ async fn a_failed_download_or_import_is_not_resumed_at_the_next_start() {
         .to_string();
     assert!(error.contains("Access is denied."), "{error}");
     assert!(!setup.resume_pending(), "a failed import");
+}
+
+/// Carries out the resume step every update runs, line by line from `hooks.nsi`, on the machine's folders.
+#[cfg(unix)]
+fn update_draggy(machine: &fake::Machine) {
+    let (_, step) = HOOKS
+        .split_once("!macro DRAGGY_RESUME_SANDBOX WSL_DIR DATA_DIR")
+        .expect("the resume step");
+    let (step, _) = step.split_once("!macroend").expect("its end");
+    let mut applies = true;
+    for line in step.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let path = line.split('"').nth(1).map(|path| {
+            let path = path
+                .replace(r"${DATA_DIR}\sandbox\wsl", "data")
+                .replace("${WSL_DIR}", "wsl");
+            machine.path(&path.replace('\\', "/"))
+        });
+        match (line.split_whitespace().next(), path) {
+            (Some("${If}" | "${AndIf}"), Some(path)) => applies &= path.exists(),
+            (Some("${AndIfNot}"), Some(path)) => applies &= !path.exists(),
+            (Some("FileOpen"), Some(path)) if applies => std::fs::write(path, "").expect("writes"),
+            (Some("CreateDirectory" | "FileOpen" | "FileClose" | "${EndIf}"), _) => {}
+            _ => panic!("the stand-in does not know {line}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_removed_sandbox_is_not_downloaded_again_after_an_update() {
+    let machine = fake::Machine::new();
+    let has = images_wslc(&machine);
+    update_draggy(&machine);
+    let setup = tiered(&machine);
+    assert!(setup.resume_pending(), "never declined");
+    setup.install(fetch_tier).await.expect("imports");
+
+    setup.remove().await.expect("removes");
+    update_draggy(&machine);
+    assert!(!setup.resume_pending(), "removed");
+
+    setup.install(fetch_tier).await.expect("imports");
+    std::fs::write(&has, "").expect("writes");
+    update_draggy(&machine);
+    assert!(setup.resume_pending(), "set up by hand since");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_removal_that_cannot_be_noted_still_ends_the_waiting_setup() {
+    let machine = fake::Machine::new();
+    images_wslc(&machine);
+    let setup = tiered(&machine);
+    setup.install(fetch_tier).await.expect("imports");
+    update_draggy(&machine);
+    // A folder in the note's place fails the write, as a full disk does.
+    std::fs::create_dir(machine.path("data").join(TURNED_DOWN)).expect("mkdir");
+    setup.remove().await.expect_err("the note is not written");
+    assert!(!setup.resume_pending(), "the next start downloads nothing");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_a_stopped_download_keeps_the_next_update_from_resuming() {
+    let machine = fake::Machine::new();
+    let has = images_wslc(&machine);
+    let setup = tiered(&machine);
+    let stopped = |_: Download, _: PathBuf| async { Err(SetupError::Cancelled) };
+    let offline = |_: Download, _: PathBuf| async { Err("offline".into()) };
+
+    setup.install(stopped).await.expect_err("stops");
+    update_draggy(&machine);
+    assert!(!setup.resume_pending(), "stopped");
+
+    setup.install(offline).await.expect_err("no download");
+    update_draggy(&machine);
+    assert!(setup.resume_pending(), "failed by itself");
+
+    setup.install(fetch_tier).await.expect("imports");
+    let switched = setup.install_tier(SandboxTier::Minimal, stopped).await;
+    switched.expect_err("stops");
+    std::fs::write(&has, "").expect("writes");
+    update_draggy(&machine);
+    assert!(setup.resume_pending(), "only a switch was stopped");
 }
 
 /// Two requests at once, as after a page reload during the import: one download and one import serve both.
