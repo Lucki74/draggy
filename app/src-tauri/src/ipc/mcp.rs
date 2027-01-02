@@ -231,11 +231,8 @@ async fn start_enabled(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
         })
         .collect();
     servers.sort_by_key(|(id, config)| is_remote(id, config));
-    for (id, config) in &servers {
-        host.start(id, config).await;
-    }
+    host.start_all(&servers).await;
     let servers = host.list().await;
-    emit(&app, "mcp-state", json!({ "servers": servers }));
     Ok(json!({ "success": true, "servers": to_value(&servers)? }))
 }
 

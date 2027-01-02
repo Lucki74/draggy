@@ -143,6 +143,18 @@ impl Host {
         self.servers.start(id, config).await
     }
 
+    /// Starts several servers side by side. What is up is shown and offered after each one.
+    pub async fn start_all(&self, servers: &[(String, ServerConfig)]) {
+        let show = || {
+            crate::ipc::emit(
+                &self.app,
+                "mcp-state",
+                json!({ "servers": self.servers.list() }),
+            );
+        };
+        self.servers.start_all(servers, show).await;
+    }
+
     pub async fn stop(&self, id: &str) -> bool {
         self.servers.stop(id).await
     }
