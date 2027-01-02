@@ -17,11 +17,13 @@ describe("a link to a file in an answer", () => {
   let stop: () => void;
   const openFile = vi.fn();
   const read = vi.fn();
+  const findMedia = vi.fn();
 
   beforeEach(() => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelName: "qwen3:8b", language: "en" }));
     openFile.mockReset().mockResolvedValue({ success: false, reason: "missing" });
     read.mockReset().mockResolvedValue({ success: false, error: "missing" });
+    findMedia.mockReset().mockResolvedValue({ success: false, error: "There is no plane.png." });
     stop = stayInApp();
   });
 
@@ -44,12 +46,13 @@ describe("a link to a file in an answer", () => {
       isGenerating: false,
       messages: [
         { id: "m1", role: "user", content: "draw a plane" },
-        { id: "m2", role: "assistant", content: "Here it is: [the plane](plane.dxf)" },
+        { id: "m2", role: "assistant", content: "Here it is: [the plane](plane.dxf), or [as a picture](plane.png)" },
       ],
     };
     const draggy = (window as unknown as { draggy: { db: object; files: object; openFile: unknown } }).draggy;
     Object.assign(draggy.db, { loadChats: async () => ({ success: true, chats: [stored] }) });
     Object.assign(draggy.files, { read });
+    Object.assign(draggy, { media: { open: findMedia } });
     draggy.openFile = openFile;
     localStorage.setItem("draggy_mode", mode);
     localStorage.setItem("draggy_workspace", workspace.id);
@@ -92,5 +95,20 @@ describe("a link to a file in an answer", () => {
     await screen.findByText(notice("plane.dxf"));
     await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: /^New chat/ })[0]));
     expect(screen.queryByText(notice("plane.dxf"))).toBeNull();
+  });
+
+  it("does the same for a missing picture, and says nothing once the chat was left", async () => {
+    const gone = translations.en.openFileMissing.replace("{name}", "plane.png");
+    await openAnswer(chats, "chat");
+    const picture = screen.getByRole("button", { name: "as a picture" });
+    await act(async () => void fireEvent.click(picture));
+    await screen.findByText(gone);
+    let answer: (found: unknown) => void = () => {};
+    findMedia.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await act(async () => void fireEvent.click(picture));
+    await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: /^New chat/ })[0]));
+    expect(screen.queryByText(gone)).toBeNull();
+    await act(async () => answer({ success: false, error: "There is no plane.png." }));
+    expect(screen.queryByText(gone)).toBeNull();
   });
 });

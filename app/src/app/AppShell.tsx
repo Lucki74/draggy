@@ -1544,6 +1544,12 @@ export default function AppShell({
   );
   useEffect(() => provideFileLinkOpener((path) => void openFileLink(path)), [openFileLink]);
 
+  /** The same for a picture, a video or a sound. It is made anew for each chat, so a late answer knows where it was asked. */
+  const sayMediaProblem = useCallback(
+    (problem: string) => sayFileProblem(problem, `${viewMode} ${currentChatId}`),
+    [currentChatId, sayFileProblem, viewMode],
+  );
+
   const handleOpenBrowser = useCallback(() => pickPane("browser"), [pickPane]);
 
   // Each shell is a dock tab. A Run button in a code block also lands here, with a command for a prompt.
@@ -1966,7 +1972,7 @@ export default function AppShell({
     <ProjectRulesContext.Provider value={projectRules}>
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
-    <MediaProvider workspaceId={active.rootPath ? active.id : `chat:${currentChatId}`} notify={store.setStorageWarning}>
+    <MediaProvider workspaceId={active.rootPath ? active.id : `chat:${currentChatId}`} notify={sayMediaProblem}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
     <div className="app-shell w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
