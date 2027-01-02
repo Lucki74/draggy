@@ -21,6 +21,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use super::again::{self, Changes, Start};
 use super::library::DEFAULT_EMBED_MODEL;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
@@ -34,6 +35,7 @@ const STARTING: &str = "Draggy is still starting. Try again in a moment.";
 const TOO_LONG: &str = "The reply took too long.";
 const GONE: &str = "The client went away.";
 const FAILED: &str = "The reply failed.";
+const KEY_NOT_STORED: &str = "The key could not be stored.";
 const GATEWAY_DOWN: &str = "The model gateway is not running.";
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -53,6 +55,7 @@ static SERVER: Mutex<Option<(u16, tauri::async_runtime::JoinHandle<()>)>> = Mute
 static SETTINGS: Mutex<Option<ApiSettings>> = Mutex::new(None);
 static LOG: Mutex<Ring> = Mutex::new(Ring::new());
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
+static CHANGES: Changes = Changes::new();
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "api-server:status" => status);
@@ -77,6 +80,7 @@ pub fn apply_saved(app: &AppHandle) {
 
 /// Stops the server and fails every waiting request. Called on app exit.
 pub fn stop_all() {
+    CHANGES.note();
     if let Some((_, task)) = SERVER.lock().unwrap_or_else(|p| p.into_inner()).take() {
         task.abort();
     }
@@ -123,9 +127,16 @@ async fn configure(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> 
 
 async fn regenerate_key(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let key = new_key();
-    store_key(&app, &key);
-    *KEY.lock().unwrap_or_else(|p| p.into_inner()) = key;
-    Ok(status_value(&app))
+    // A stored key would be back after a restart, so it stays in use until the new one is stored.
+    let replaced = store_key(&app, &key) || keys::saved(&app, KEY_OWNER) == Ok(None);
+    if replaced {
+        *KEY.lock().unwrap_or_else(|p| p.into_inner()) = key;
+    }
+    let mut status = status_value(&app);
+    if !replaced {
+        status["keyError"] = json!(KEY_NOT_STORED);
+    }
+    Ok(status)
 }
 
 async fn request_log(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -275,11 +286,28 @@ fn status_value(app: &AppHandle) -> Value {
     status
 }
 
-/// Brings the server in line with the saved settings: stops it, then starts it when enabled.
+/// Brings the server in line with the saved settings. When its key could not be read, it tries again by itself.
 fn apply(app: &AppHandle) {
     // The start and a click on the settings page may both be here, and only one server can have the port.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+    let turn = || ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+    let _turn = turn();
+    let change = CHANGES.note();
+    if restart(app) == Start::Unread {
+        let app = app.clone();
+        again::later(&CHANGES, change, move || {
+            let _turn = turn();
+            if CHANGES.is_latest(change) {
+                restart(&app)
+            } else {
+                Start::Settled
+            }
+        });
+    }
+}
+
+/// Stops the server, then starts it when enabled.
+fn restart(app: &AppHandle) -> Start {
     if let Some((_, task)) = SERVER.lock().unwrap_or_else(|p| p.into_inner()).take() {
         task.abort();
     }
@@ -288,15 +316,18 @@ fn apply(app: &AppHandle) {
     MODEL_MODE.store(config.model_mode, Ordering::SeqCst);
     *SETTINGS.lock().unwrap_or_else(|p| p.into_inner()) = Some(config.settings.clone());
     if !config.enabled {
-        return;
+        return Start::Settled;
     }
     if current_key().is_empty() {
-        match key_or_new(keys::saved(app, KEY_OWNER), |key| store_key(app, key)) {
+        let store = |key: &str| {
+            store_key(app, key);
+        };
+        match key_or_new(keys::saved(app, KEY_OWNER), store) {
             Ok(key) => *KEY.lock().unwrap_or_else(|p| p.into_inner()) = key,
             Err(message) => {
                 *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
                 log(app, "warn", "api server has no key", None);
-                return;
+                return Start::Unread;
             }
         }
     }
@@ -311,7 +342,7 @@ fn apply(app: &AppHandle) {
                 "api server did not start",
                 Some(json!({ "port": config.port })),
             );
-            return;
+            return Start::Settled;
         }
     };
     let _ = listener.set_nonblocking(true);
@@ -331,6 +362,7 @@ fn apply(app: &AppHandle) {
         "api server listening",
         Some(json!({ "port": port })),
     );
+    Start::Settled
 }
 
 /// The bridge to the renderer: it takes the request as an event and answers on the channels above.
@@ -760,12 +792,14 @@ fn key_or_new(
     Ok(key)
 }
 
-/// The key lives in the shared keystore under its own owner. Without one, it lasts the launch.
-fn store_key(app: &AppHandle, key: &str) {
+/// The key lives in the shared keystore under its own owner. False when it could not be stored.
+fn store_key(app: &AppHandle, key: &str) -> bool {
     let mut keys = AppKeys { app: app.clone() };
-    if !keys.set(KEY_OWNER, Some(key)) {
-        log(app, "warn", "api key kept for this launch only", None);
+    let stored = keys.set(KEY_OWNER, Some(key));
+    if !stored {
+        log(app, "warn", "api key not stored", None);
     }
+    stored
 }
 
 fn read_config(app: &AppHandle) -> Config {

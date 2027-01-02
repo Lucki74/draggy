@@ -529,7 +529,9 @@ export function createRemoteHost(deps: () => HostDeps) {
       api?.mcp.enabled(),
       api?.skills.list(deps().workspaces[0].id),
     ]);
-    const on = new Set(enabled?.ids ?? []);
+    // A list that could not be read is not an empty one.
+    checked(config);
+    const on = new Set(checked(enabled).ids ?? []);
     const running = (await api?.mcp.running())?.servers ?? [];
     return [
       // One that was never set up needs keys or a sign-in, which only this computer may enter.
@@ -557,7 +559,7 @@ export function createRemoteHost(deps: () => HostDeps) {
   }
 
   async function setServer(id: string, on: boolean): Promise<Record<string, string>> {
-    const config = (await api?.mcp.config())?.config[id];
+    const config = checked(await api?.mcp.config()).config[id];
     checked(await api?.mcp.save(id, { ...(config ?? { env: {}, arguments: {} }), enabled: on }));
     checked(await api?.mcp.setEnabled(id, on));
     if (!on) {

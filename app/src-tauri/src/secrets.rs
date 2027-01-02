@@ -2,6 +2,7 @@
 //! The key comes from `Local State` under DPAPI on Windows, and from the machine id with `secrets.key` or the
 //! system keyring elsewhere.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -32,6 +33,8 @@ pub struct Keystore {
     /// `secrets.bin`'s modified time and length as this store last read or wrote it, so a save by
     /// `draggy acp --setup` is seen.
     seen: Option<(Option<SystemTime>, u64)>,
+    /// Owners whose entry is gone though their fields could not be removed. They read as having none.
+    left_behind: BTreeSet<String>,
 }
 
 impl Keystore {
@@ -71,7 +74,11 @@ impl Keystore {
         register: impl Fn(&str) + Send + Sync + 'static,
     ) -> Self {
         let store = SecretStore::new(user_data, vault).with_registrar(register);
-        let mut keystore = Self { store, seen: None };
+        let mut keystore = Self {
+            store,
+            seen: None,
+            left_behind: BTreeSet::new(),
+        };
         keystore.seen = keystore.stamp();
         keystore
     }
@@ -90,7 +97,8 @@ impl Keystore {
         }
     }
 
-    /// Runs a change under the writers' lock on the file as it is now, so no other writer's save is lost.
+    /// Runs a change under the writers' lock on the file as it is now, so no other writer's save is lost. After a
+    /// failed save the file is read again, so a key still in it is never shown as removed.
     fn write(
         &mut self,
         change: impl FnOnce(&mut SecretStore<WindowsVault>) -> bool,
@@ -108,8 +116,14 @@ impl Keystore {
         if written {
             Ok(())
         } else {
+            self.store.close();
             Err(KeystoreError(failed()))
         }
+    }
+
+    /// From now on `owner` reads as having no fields, until something new is saved under it.
+    pub fn leave_behind(&mut self, owner: &str) {
+        self.left_behind.insert(owner.to_owned());
     }
 
     pub fn available(&self) -> bool {
@@ -137,17 +151,20 @@ impl Keystore {
 
     /// Stores `value` under `field`, keeping the owner's other fields. An empty value removes the field.
     pub fn set(&mut self, owner: &str, field: &str, value: &str) -> Result<(), KeystoreError> {
+        let left_behind = self.left_behind.contains(owner);
         self.write(
             |store| {
                 let mut fields = match store.get(owner) {
-                    Value::Object(fields) => fields,
+                    Value::Object(fields) if !left_behind => fields,
                     _ => Map::new(),
                 };
                 fields.insert(field.to_owned(), Value::String(value.to_owned()));
                 store.set(owner, &fields)
             },
             || format!("could not save {owner}.{field}"),
-        )
+        )?;
+        self.left_behind.remove(owner);
+        Ok(())
     }
 
     /// Forgets every field of `owner`. Returns an error only when the file could not be rewritten.
@@ -155,14 +172,16 @@ impl Keystore {
         self.write(
             |store| store.remove(owner),
             || format!("could not remove {owner}"),
-        )
+        )?;
+        self.left_behind.remove(owner);
+        Ok(())
     }
 
     /// Every field stored under `owner`, and empty only when none is.
     pub fn saved_fields(&mut self, owner: &str) -> Result<Map<String, Value>, KeystoreError> {
         self.read()?;
         Ok(match self.store.get(owner) {
-            Value::Object(fields) => fields,
+            Value::Object(fields) if !self.left_behind.contains(owner) => fields,
             _ => Map::new(),
         })
     }
@@ -184,7 +203,9 @@ impl Keystore {
         self.write(
             |store| store.set(owner, fields),
             || format!("could not save {owner}"),
-        )
+        )?;
+        self.left_behind.remove(owner);
+        Ok(())
     }
 
     /// The owners that hold at least one stored field, in file order.
@@ -349,20 +370,28 @@ mod file_key_tests {
 
     use super::*;
 
-    /// Files another program holds for this many reads. `usize::MAX` never lets one through.
+    /// Files another program holds for this many reads, then renames. `usize::MAX` never lets one through.
     #[derive(Clone, Default)]
-    struct Held(Arc<AtomicUsize>);
+    struct Held(Arc<AtomicUsize>, Arc<AtomicUsize>);
+
+    fn call(left: &AtomicUsize) -> io::Result<()> {
+        match left.load(Ordering::SeqCst) {
+            0 => return Ok(()),
+            usize::MAX => {}
+            count => left.store(count - 1, Ordering::SeqCst),
+        }
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
 
     impl Files for Held {
         fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            let left = self.0.load(Ordering::SeqCst);
-            if left == 0 {
-                return fs::read(path);
-            }
-            if left != usize::MAX {
-                self.0.store(left - 1, Ordering::SeqCst);
-            }
-            Err(io::ErrorKind::PermissionDenied.into())
+            call(&self.0)?;
+            fs::read(path)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            call(&self.1)?;
+            fs::rename(from, to)
         }
 
         fn held(&self, error: &io::Error) -> bool {
@@ -412,6 +441,71 @@ mod file_key_tests {
             store.get("openai", "apiKey").as_deref(),
             Some("sk-test-value")
         );
+    }
+
+    /// What the API server does at the start, on key files that are held for longer than one read waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_key_held_at_the_start_is_found_by_a_later_try() {
+        use crate::ipc::again::{Changes, Start, tries};
+        use std::sync::Mutex;
+
+        let files = Held::default();
+        let (_dir, path, mut store) = with_a_saved_key(&files);
+        let before = fs::read(&path).expect("file");
+        files.0.store(9, Ordering::SeqCst);
+        assert!(store.saved("openai", "apiKey").is_err());
+        let found = Arc::new(Mutex::new(Vec::new()));
+
+        let (seen, store) = (Arc::clone(&found), Mutex::new(store));
+        let changes = Changes::new();
+        tries(&changes, changes.note(), move || {
+            let read = store.lock().expect("store").saved("openai", "apiKey");
+            seen.lock().expect("seen").push(read.clone().ok().flatten());
+            read.map_or(Start::Unread, |_| Start::Settled)
+        })
+        .await;
+
+        let found = found.lock().expect("found");
+        assert_eq!(*found, [None, None, Some("sk-test-value".to_owned())]);
+        assert_eq!(fs::read(&path).expect("file"), before);
+    }
+
+    #[test]
+    fn a_key_left_behind_is_given_to_nobody_and_a_new_one_takes_its_place() {
+        let files = Held::default();
+        let (_dir, _, mut store) = with_a_saved_key(&files);
+        files.1.store(usize::MAX, Ordering::SeqCst);
+        assert!(store.delete("openai").is_err());
+
+        store.leave_behind("openai");
+
+        assert_eq!(store.get("openai", "apiKey"), None);
+        assert!(store.fields("openai").is_empty());
+        assert!(store.set("openai", "other", "new").is_err());
+        assert_eq!(store.get("openai", "apiKey"), None);
+
+        files.1.store(0, Ordering::SeqCst);
+        store.set("openai", "other", "new").expect("set");
+        assert_eq!(store.get("openai", "other").as_deref(), Some("new"));
+        assert_eq!(store.get("openai", "apiKey"), None);
+    }
+
+    #[test]
+    fn a_key_that_could_not_be_removed_is_not_shown_as_removed() {
+        let files = Held::default();
+        let (_dir, _, mut store) = with_a_saved_key(&files);
+        files.1.store(usize::MAX, Ordering::SeqCst);
+
+        assert!(store.delete("openai").is_err());
+        assert!(store.set("openai", "apiKey", "").is_err());
+        assert_eq!(
+            store.get("openai", "apiKey").as_deref(),
+            Some("sk-test-value")
+        );
+
+        files.1.store(1, Ordering::SeqCst);
+        assert_eq!(store.delete("openai"), Ok(()));
+        assert_eq!(store.get("openai", "apiKey"), None);
     }
 
     #[test]

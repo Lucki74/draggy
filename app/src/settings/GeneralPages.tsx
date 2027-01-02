@@ -11,6 +11,7 @@ import { languages } from "../translations";
 import { researchDepthOptions, researchKeepOptions, searchProviderOptions } from "./pages";
 import type { AppSettings, CliLinkStatus, Language, SearchProvider, StorageStats } from "../types";
 import { swallowed } from "../logger";
+import { backendError } from "../backendErrors";
 
 type Translate = (key: string) => string;
 
@@ -346,6 +347,7 @@ export function DataPage({ t, onClearChats, onClearSessions }: DataPageProps) {
 export function ServiceKeyRow({ id, label, hint, t }: { id: "openalex" | "github"; label: string; hint?: string; t: Translate }) {
   const [status, setStatus] = useState<{ hasKey: boolean; keystore: boolean } | null>(null);
   const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState("");
   const { ask, dialog } = useConfirm(t);
 
   useEffect(() => {
@@ -355,13 +357,14 @@ export function ServiceKeyRow({ id, label, hint, t }: { id: "openalex" | "github
   const save = async (value: string) => {
     const api = window.draggy;
     if (!api?.setServiceKey) return;
-    await api.setServiceKey(id, value).catch(swallowed("settings", "the main process already logged this call"));
+    const answer = await api.setServiceKey(id, value).catch(swallowed("settings", "the main process already logged this call", null));
+    setProblem(answer?.error ? backendError(answer.error) : answer && !answer.kept ? t("searchKeyThisRun") : "");
     setDraft("");
     setStatus(await api.serviceKeyStatus(id).catch(swallowed("settings", "the main process already logged this call", null)));
   };
 
   return (
-    <Row label={label} description={status && !status.keystore ? t("searchKeyThisRun") : hint}>
+    <Row label={label} description={problem || (status && !status.keystore ? t("searchKeyThisRun") : hint)}>
       <div className="flex w-full items-center gap-2 sm:w-auto">
         <input
           type="password"

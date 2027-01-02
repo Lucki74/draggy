@@ -1024,6 +1024,8 @@ export interface ApiServerStatus {
   baseUrl: string;
   /** Only while enabled. */
   key: string | null;
+  /** Why a new key did not take the old one's place. Only in the answer to that. */
+  keyError?: string;
   error: string | null;
   settings: ApiSettings;
 }
@@ -1602,6 +1604,10 @@ export interface McpServerConfig {
   cwd?: string;
   /** Whether this server may answer with an interface rather than with text. */
   apps?: boolean;
+  /** Its saved keys could not be read, so `env` lacks them. Sent back with a save, it keeps them. */
+  keysUnread?: boolean;
+  /** Its sign-in could not be saved and lasts until Draggy closes. */
+  signInUnsaved?: boolean;
 }
 
 export interface McpToolDescription {
@@ -1805,6 +1811,8 @@ export interface ProviderFailure {
   message?: string;
   providerMessage?: string;
   retryAfter?: number;
+  /** The change failed because a key is still stored. */
+  keyStays?: boolean;
 }
 
 export type ProviderCapability = "tools" | "vision" | "thinking";
@@ -2613,7 +2621,7 @@ declare global {
       setSearchConfig: (config: { searchProvider: string }) => Promise<{ success: boolean }>;
       /** Write-only keys for OpenAlex and GitHub; an empty key removes one, `kept` is false when no keystore holds
        * it past this run, and the status never carries any part of the key. */
-      setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean }>;
+      setServiceKey: (id: "openalex" | "github", key: string) => Promise<{ success: boolean; kept: boolean; error?: string }>;
       serviceKeyStatus: (id: "openalex" | "github") => Promise<{ hasKey: boolean; keystore: boolean }>;
       /** Where the key to the saved keys is kept. Every call answers null where Draggy uses no system keyring.
        * `unlock` and `use` may open the keyring's own window and wait for the user. */
@@ -2621,6 +2629,8 @@ declare global {
         status: () => Promise<KeyringStatus | null>;
         unlock: () => Promise<KeyringStatus | null>;
         use: (on: boolean) => Promise<KeyringStatus | null>;
+        /** The saved keys were locked and are open now, whatever asked for them. */
+        onOpened: (callback: () => void) => Unsubscribe;
       };
       readUrl: (url: string, page?: number) => Promise<{
         title: string;
@@ -2810,6 +2820,8 @@ declare global {
         /** One chat with its messages. Null when it is not stored. With `preview`, large attachments come empty and `attachmentsLeftOut` is true. */
         loadChat: (id: string, preview?: boolean) => Promise<{ success: boolean; chat?: ChatSession | null; attachmentsLeftOut?: boolean; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
+        /** The files that damaged lists were moved to, by the page that shows the list. */
+        setAside: () => Promise<{ providers: string[]; mcp: string[] }>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */
         saveMessages: (save: ChangedMessagesSave) => Promise<{ success: boolean; stale?: boolean; error?: string }>;
@@ -3434,20 +3446,22 @@ declare global {
           success: boolean;
           servers: McpCatalogueEntry[];
         }>;
-        config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig> }>;
+        /** `success` is false when the list could not be read. An empty `config` says nothing then. */
+        config: () => Promise<{ success: boolean; config: Record<string, McpServerConfig>; error?: string }>;
         save: (
           id: string,
           entry: McpServerConfig,
         ) => Promise<{ success: boolean; error?: string }>;
-        forget: (id: string) => Promise<{ success: boolean }>;
+        /** `keyStays` when it failed because a key is still stored. `anyway` lets the server go without removing it. */
+        forget: (id: string, anyway?: boolean) => Promise<{ success: boolean; error?: string; keyStays?: boolean }>;
         start: (
           id: string,
-        ) => Promise<{ success: boolean; state: McpServerState; error?: string }>;
+        ) => Promise<{ success: boolean; state?: McpServerState; error?: string }>;
         stop: (id: string) => Promise<{ success: boolean }>;
         running: () => Promise<{ success: boolean; servers: McpServerState[] }>;
         /** The servers switched on, for the whole app. */
-        enabled: () => Promise<{ success: boolean; ids?: string[] }>;
-        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; ids?: string[] }>;
+        enabled: () => Promise<{ success: boolean; ids?: string[]; error?: string }>;
+        setEnabled: (id: string, enabled: boolean) => Promise<{ success: boolean; ids?: string[]; error?: string }>;
         search: (query: string) => Promise<{
           success: boolean;
           entries?: RegistryEntry[];
@@ -3455,11 +3469,11 @@ declare global {
           stale?: boolean;
           error?: string;
         }>;
-        startEnabled: () => Promise<{ success: boolean; servers: McpServerState[] }>;
+        startEnabled: () => Promise<{ success: boolean; servers: McpServerState[]; error?: string }>;
         signIn: (
           id: string,
         ) => Promise<{ success: boolean; error?: string }>;
-        signOut: (id: string) => Promise<{ success: boolean }>;
+        signOut: (id: string) => Promise<{ success: boolean; error?: string }>;
         call: (
           serverId: string,
           toolName: string,
@@ -3545,7 +3559,8 @@ declare global {
         list: () => Promise<ProviderInstance[]>;
         add: (input: { type: string; label?: string; baseUrl?: string; headers?: Record<string, string> }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         update: (id: string, patch: Partial<Pick<ProviderInstance, "label" | "baseUrl" | "headers" | "enabled" | "pinnedModels" | "promptProfile" | "modelOverrides" | "routing">> & { activeKey?: string }) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
-        remove: (id: string) => Promise<ProviderResult<object>>;
+        /** `anyway` lets the provider go without removing a key that could not be removed. */
+        remove: (id: string, anyway?: boolean) => Promise<ProviderResult<object>>;
         /** Write-only: an empty key removes it and switches the provider off. */
         setKey: (id: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;
         addKey: (id: string, label: string, apiKey: string) => Promise<ProviderResult<{ instance: ProviderInstance }>>;

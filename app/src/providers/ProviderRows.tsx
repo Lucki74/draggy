@@ -8,9 +8,10 @@ import { VENDOR_NAMES } from "./vendors";
 import { ProviderIcon } from "./ProviderIcon";
 import { RoutingPanel } from "./RoutingPanel";
 import { ROUTED_PROVIDER } from "./routing";
-import type { Providers } from "./useProviders";
+import type { ChangeResult, Providers } from "./useProviders";
 import type { ProviderCatalogEntry, ProviderFailure, ProviderInstance, ProviderModel } from "../types";
 import { swallowed } from "../logger";
+import { BACKEND_ERRORS, backendError } from "../backendErrors";
 import { NameField, KeyField, KeyList, ModelList, Advanced, AdvancedFields, RemoveProvider } from "./ProviderFields";
 import { type Translate, NAMEABLE, hostOf } from "./providerFacts";
 import { RowHead, type Pane, type Tone, ListItem, Detail, Alert, FieldRow, Expander } from "./providerParts";
@@ -68,7 +69,11 @@ export function InstanceRow({
     local && running === false ? t("serverNotRunning") : models ? fill(t("pinnedOfModels"), { pinned: String(pinned), count: String(models.length) }) : null,
   ].filter(Boolean);
 
-  const saved = (result: { ok: boolean }) => setMessage(result.ok ? "" : t("providerChangeFailed"));
+  const saved = (result: ChangeResult) => {
+    const said = result.ok ? undefined : result.error.message;
+    const known = said !== undefined && said in BACKEND_ERRORS;
+    setMessage(result.ok ? "" : known ? backendError(said) : t("providerChangeFailed"));
+  };
   const subtitleNode = (
     <>
       {subtitle.join(" · ")}
@@ -196,7 +201,7 @@ export function InstanceRow({
               <Button onClick={runTest}>{t("testConnection")}</Button>
               {message && <p className="min-w-0 break-words text-xs font-medium text-text-secondary">{message}</p>}
               <span className="flex-1" />
-              <RemoveProvider instance={instance} providers={providers} t={t} />
+              <RemoveProvider instance={instance} providers={providers} onSaved={saved} t={t} />
             </>
           }
         >

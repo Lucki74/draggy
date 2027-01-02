@@ -22,10 +22,12 @@ macro_rules! register {
     };
 }
 
+pub(crate) mod again;
 mod agent;
 pub(crate) mod agent_tasks;
 pub(crate) mod api_server;
 mod app;
+pub(crate) mod aside;
 pub(crate) mod aux_engine;
 mod broken;
 pub(crate) mod browser;

@@ -1,23 +1,29 @@
 //! Handlers for the MCP channels and `registry:search`. Ports of the `mcp:*` handlers in main.cjs. The server
 //! table is `crate::mcp::Host`; the stored config and enabled list live in the storage key-value store.
 
+mod saved;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use draggy_mcp::catalogue;
 use draggy_mcp::definition::{ServerConfig, is_remote};
 use draggy_mcp::server::CallOptions;
+use draggy_storage::{Storage, StorageError};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::storage::with_storage;
+use self::saved::Failure;
+use super::aside::{List, MCP_ENABLED, MCP_SERVERS};
+use super::storage::blocking;
+use super::web::keys;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::mcp::{self, Host, config};
 
-const CONFIG_KEY: &str = "mcpServers";
-const ENABLED_KEY: &str = "mcpEnabledByWorkspace";
+/// How long a list that could not be read at the start is left alone before the second try.
+const SECOND_TRY_AFTER: Duration = Duration::from_secs(5);
 const SCOPE: &str = "mcp";
-const SAVE_FAILED: &str = "Draggy could not save the MCP settings.";
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "mcp:catalogue" => catalogue_list);
@@ -44,59 +50,90 @@ fn arg(args: &[Value], index: usize) -> Option<&Value> {
     args.get(index)
 }
 
-/// A JSON object read from the store. Anything missing or unreadable is an empty object.
-async fn read_object(app: &AppHandle, key: &'static str) -> Map<String, Value> {
-    let raw = with_storage(app, SCOPE, Value::Null, move |db| {
-        Ok(match db.get_value(key)? {
-            Some(text) => Value::String(text),
-            None => Value::Null,
-        })
-    })
-    .await
-    .unwrap_or(Value::Null);
-    raw.as_str()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+/// Runs work on the stored lists off the async runtime. A failure is logged and answered with its sentence.
+async fn with_lists<T: Send + 'static>(
+    app: &AppHandle,
+    work: impl FnOnce(&Storage) -> Result<T, Failure> + Send + 'static,
+) -> Result<T, &'static str> {
+    let (storage, diag) = {
+        let state = app.state::<AppState>();
+        (state.storage.handle(), Arc::clone(&state.diag))
+    };
+    let done = blocking(move || match storage {
+        Some(storage) => work(&storage),
+        None => Err(Failure::Unread(StorageError::Closed)),
+    });
+    match done.await {
+        Ok(Ok(done)) => Ok(done),
+        Ok(Err(failure)) => {
+            diag.error(SCOPE, &failure.to_string(), None);
+            Err(failure.said())
+        }
+        Err(_) => Err(saved::UNREAD),
+    }
 }
 
-/// Writes a JSON value to the store. False when it could not be saved.
-async fn write_object(app: &AppHandle, key: &'static str, value: &Map<String, Value>) -> bool {
-    let text = Value::Object(value.clone()).to_string();
-    let saved = with_storage(app, SCOPE, json!({"success": false}), move |db| {
-        db.set_value(key, &text)?;
-        Ok(json!({"success": true}))
-    })
-    .await
-    .unwrap_or(json!({"success": false}));
-    saved.get("success") == Some(&json!(true))
+/// A stored list, and an error when there may be one that could not be read.
+async fn read_object(
+    app: &AppHandle,
+    list: &'static List,
+) -> Result<Map<String, Value>, &'static str> {
+    with_lists(app, move |db| saved::read(db, list)).await
 }
 
-/// The stored server config, for the import to read and add to.
-pub(super) async fn read_mcp_config(app: &AppHandle) -> Map<String, Value> {
-    read_object(app, CONFIG_KEY).await
+/// Changes a stored list as it is at that moment. One that could not be read is left alone.
+async fn change_object<T: Send + 'static>(
+    app: &AppHandle,
+    list: &'static List,
+    change: impl FnOnce(&mut Map<String, Value>) -> T + Send + 'static,
+) -> Result<T, &'static str> {
+    with_lists(app, move |db| saved::change(db, list, change)).await
 }
 
-/// Writes the server config back. False when it could not be saved.
-pub(super) async fn write_mcp_config(app: &AppHandle, config: &Map<String, Value>) -> bool {
-    write_object(app, CONFIG_KEY, config).await
+fn refused(error: &str) -> Value {
+    json!({ "success": false, "error": error })
 }
 
-async fn enabled_ids(app: &AppHandle) -> Vec<String> {
-    let record = Value::Object(read_object(app, ENABLED_KEY).await);
-    let config = read_object(app, CONFIG_KEY).await;
-    config::enabled_ids(&record, &config)
+/// The stored server config, for the import to read.
+pub(super) async fn read_mcp_config(app: &AppHandle) -> Result<Map<String, Value>, &'static str> {
+    read_object(app, &MCP_SERVERS).await
 }
 
-/// The config entry with the keystore's secrets merged in, each value under the name its server reads now.
-fn full_entry(app: &AppHandle, id: &str, entry: &Value) -> Value {
-    config::with_secrets(entry, &mcp::owner_fields(app, id), |env| {
-        catalogue::renamed_fields(id, env)
-    })
+/// Adds servers to the stored config. One whose id was taken in the meantime is left as it is, with its keys.
+pub(super) async fn add_to_mcp_config(
+    app: &AppHandle,
+    servers: Map<String, Value>,
+) -> Result<(), &'static str> {
+    let clearing = app.clone();
+    let added = with_lists(app, move |db| {
+        saved::add_new(db, servers, |id| clear_old_keys(&clearing, id))
+    });
+    if added.await? {
+        Ok(())
+    } else {
+        Err(keys::not_removed(app))
+    }
+}
+
+async fn enabled_ids(app: &AppHandle) -> Result<Vec<String>, &'static str> {
+    let record = Value::Object(read_object(app, &MCP_ENABLED).await?);
+    let config = read_object(app, &MCP_SERVERS).await?;
+    Ok(config::enabled_ids(&record, &config))
+}
+
+/// Clears the keys an earlier server of this name may have left, so that a new one is not given them. False when it
+/// still could be.
+fn clear_old_keys(app: &AppHandle, id: &str) -> bool {
+    host(app).forget_keys(id, true)
+}
+
+/// The config entry with its secrets merged in, each value under the name its server reads now.
+fn full_entry(id: &str, entry: &Value, secrets: &Map<String, Value>) -> Value {
+    config::with_secrets(entry, secrets, |env| catalogue::renamed_fields(id, env))
 }
 
 fn server_config(app: &AppHandle, id: &str, entry: &Value) -> ServerConfig {
-    serde_json::from_value(full_entry(app, id, entry)).unwrap_or_default()
+    serde_json::from_value(full_entry(id, entry, &mcp::owner_fields(app, id))).unwrap_or_default()
 }
 
 async fn broadcast(app: &AppHandle) {
@@ -109,7 +146,8 @@ fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, IpcError> {
 }
 
 async fn catalogue_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let config = read_object(&app, CONFIG_KEY).await;
+    // The shipped servers are known without it, and `mcp:config` says that it could not be read.
+    let config = read_object(&app, &MCP_SERVERS).await.unwrap_or_default();
     let mut shipped = catalogue::list_catalogue();
     shipped.extend(
         catalogue::list_retired()
@@ -126,10 +164,21 @@ async fn catalogue_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
 }
 
 async fn config_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let stored = read_object(&app, CONFIG_KEY).await;
+    let stored = match read_object(&app, &MCP_SERVERS).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(json!({ "success": false, "error": error, "config": {} })),
+    };
     let mut out = Map::new();
     for (id, entry) in &stored {
-        out.insert(id.clone(), full_entry(&app, id, entry));
+        let secrets = keys::saved_fields(&app, id);
+        let mut shown = full_entry(id, entry, &secrets.clone().unwrap_or_default());
+        if secrets.is_err() {
+            config::mark(&mut shown, config::KEYS_UNREAD);
+        }
+        if entry.get("url").is_some() && host(&app).sign_in_is_unsaved(id) {
+            config::mark(&mut shown, config::SIGN_IN_UNSAVED);
+        }
+        out.insert(id.clone(), shown);
     }
     Ok(json!({ "success": true, "config": out }))
 }
@@ -137,56 +186,94 @@ async fn config_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErro
 async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
     let entry = arg(&args, 1).cloned().unwrap_or(Value::Null);
-    let mut stored = read_object(&app, CONFIG_KEY).await;
+    let stored = match read_object(&app, &MCP_SERVERS).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(refused(error)),
+    };
     let known = catalogue::find_entry(&id).is_some();
     let existing = stored.get(&id).cloned();
     let plan = match config::plan_save(&id, &entry, existing.as_ref(), known, |field| {
         catalogue::is_secret_field(&id, field)
     }) {
         Ok(plan) => plan,
-        Err(error) => return Ok(json!({ "success": false, "error": error })),
+        Err(error) => return Ok(refused(&error)),
+    };
+    if existing.is_none() && !known && !clear_old_keys(&app, &id) {
+        return Ok(refused(keys::not_removed(&app)));
+    }
+    // The form was never shown the saved fields, so they stay, or nothing is saved while they are still unread.
+    let stay = if config::truthy(entry.get(config::KEYS_UNREAD)) {
+        match keys::saved_fields(&app, &id) {
+            Ok(saved) => catalogue::renamed_fields(&id, &saved).unwrap_or(saved),
+            Err(error) => return Ok(refused(&error)),
+        }
+    } else {
+        Map::new()
     };
     if let Some(fields) = &plan.secrets {
-        let present: Map<String, Value> = fields
-            .iter()
-            .filter(|(_, value)| !config::text(Some(value)).is_empty())
-            .map(|(field, value)| (field.clone(), value.clone()))
-            .collect();
+        let present = config::fields_to_store(stay, fields);
         if !mcp::replace_owner(&app, &id, &present) {
             return Ok(json!({ "success": false, "error": "Draggy could not save the secret." }));
         }
     }
-    stored.insert(id, plan.entry);
-    if !write_object(&app, CONFIG_KEY, &stored).await {
-        return Ok(json!({ "success": false, "error": SAVE_FAILED }));
-    }
-    Ok(json!({ "success": true }))
+    let saved = change_object(&app, &MCP_SERVERS, |stored| {
+        stored.insert(id, plan.entry);
+    });
+    Ok(match saved.await {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => refused(error),
+    })
 }
 
 async fn forget(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
-    let mut stored = read_object(&app, CONFIG_KEY).await;
-    stored.remove(&id);
-    if !write_object(&app, CONFIG_KEY, &stored).await {
-        return Ok(json!({ "success": false, "error": SAVE_FAILED }));
+    let anyway = config::truthy(arg(&args, 1));
+    // Without the list the server could not be taken off it, so it keeps its keys too.
+    if let Err(error) = read_object(&app, &MCP_SERVERS).await {
+        return Ok(refused(error));
     }
-    mcp::forget_owner(&app, &id);
+    // The stored entry does not tell whether the server has a key, so the keyring may be needed for any of them.
+    if !anyway {
+        keys::open_for_removal(&app);
+    }
+    // The keys go first, so a server whose keys are still stored stays listed and can be deleted again.
+    if !host(&app).forget_keys(&id, anyway) {
+        return Ok(json!({ "success": false, "error": keys::not_removed(&app), "keyStays": true }));
+    }
+    let gone = id.clone();
+    let removed = change_object(&app, &MCP_SERVERS, move |stored| {
+        stored.remove(&gone);
+    });
+    if let Err(error) = removed.await {
+        return Ok(refused(error));
+    }
     host(&app).sign_out(&id).await;
     // Left in the list, a deleted server would be started again at the next launch.
-    let ids = enabled_ids(&app).await;
-    if ids.contains(&id) {
-        let record = json!({ config::DEFAULT_WORKSPACE: config::with_enabled(ids, &id, false) });
-        let saved = record.as_object().cloned().unwrap_or_default();
-        if !write_object(&app, ENABLED_KEY, &saved).await {
-            return Ok(json!({ "success": false, "error": SAVE_FAILED }));
-        }
+    Ok(match switch_off(&app, id).await {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => refused(error),
+    })
+}
+
+/// Takes a deleted server off the list of those switched on. Without a list only the server's own entry counted.
+async fn switch_off(app: &AppHandle, id: String) -> Result<(), &'static str> {
+    if !enabled_ids(app).await?.contains(&id) {
+        return Ok(());
     }
-    Ok(json!({ "success": true }))
+    change_object(app, &MCP_ENABLED, move |record| {
+        let ids = config::enabled_ids(&Value::Object(record.clone()), &Map::new());
+        let ids = config::with_enabled(ids, &id, false);
+        *record = Map::from_iter([(config::DEFAULT_WORKSPACE.to_owned(), json!(ids))]);
+    })
+    .await
 }
 
 async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
-    let stored = read_object(&app, CONFIG_KEY).await;
+    let stored = match read_object(&app, &MCP_SERVERS).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(refused(error)),
+    };
     let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
     let state = host(&app)
         .start(&id, &server_config(&app, &id, &entry))
@@ -208,19 +295,30 @@ async fn running(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 async fn enabled(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!({ "success": true, "ids": enabled_ids(&app).await }))
+    Ok(match enabled_ids(&app).await {
+        Ok(ids) => json!({ "success": true, "ids": ids }),
+        Err(error) => json!({ "success": false, "error": error, "ids": [] }),
+    })
 }
 
 async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
     let on = config::truthy(arg(&args, 1));
-    let ids = config::with_enabled(enabled_ids(&app).await, &id, on);
-    let record = json!({ config::DEFAULT_WORKSPACE: ids });
-    let saved = record.as_object().cloned().unwrap_or_default();
-    if !write_object(&app, ENABLED_KEY, &saved).await {
-        return Ok(json!({ "success": false, "error": SAVE_FAILED }));
-    }
-    let stored = read_object(&app, CONFIG_KEY).await;
+    let stored = match read_object(&app, &MCP_SERVERS).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(refused(error)),
+    };
+    let (server, servers) = (id.clone(), stored.clone());
+    let saved = change_object(&app, &MCP_ENABLED, move |record| {
+        let before = config::enabled_ids(&Value::Object(record.clone()), &servers);
+        let ids = config::with_enabled(before, &server, on);
+        *record = Map::from_iter([(config::DEFAULT_WORKSPACE.to_owned(), json!(ids))]);
+        ids
+    });
+    let ids = match saved.await {
+        Ok(ids) => ids,
+        Err(error) => return Ok(refused(error)),
+    };
     let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
     if on {
         // Switching a server on is the user asking for it, remote ones included.
@@ -234,13 +332,33 @@ async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     Ok(json!({ "success": true, "ids": ids }))
 }
 
+/// Reads once more a little later when that failed. Another program may hold the database while the computer starts.
+async fn with_second_try<T, E, Read: Future<Output = Result<T, E>>>(
+    read: impl Fn() -> Read,
+) -> Result<T, E> {
+    if let Ok(done) = read().await {
+        return Ok(done);
+    }
+    tokio::time::sleep(SECOND_TRY_AFTER).await;
+    read().await
+}
+
+async fn servers_and_enabled(
+    app: &AppHandle,
+) -> Result<(Map<String, Value>, Vec<String>), &'static str> {
+    let stored = read_object(app, &MCP_SERVERS).await?;
+    Ok((stored, enabled_ids(app).await?))
+}
+
 async fn start_enabled(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let stored = read_object(&app, CONFIG_KEY).await;
+    let (stored, ids) = match with_second_try(|| servers_and_enabled(&app)).await {
+        Ok(lists) => lists,
+        Err(error) => return Ok(json!({ "success": false, "error": error, "servers": [] })),
+    };
     let host = host(&app);
     // A server the user switched on stays on across launches, remote ones included. Local servers start first, so a
     // remote host that is slow to answer does not hold them up.
-    let mut servers: Vec<(String, ServerConfig)> = enabled_ids(&app)
-        .await
+    let mut servers: Vec<(String, ServerConfig)> = ids
         .into_iter()
         .map(|id| {
             let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
@@ -256,7 +374,10 @@ async fn start_enabled(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 
 async fn sign_in(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
-    let stored = read_object(&app, CONFIG_KEY).await;
+    let stored = match read_object(&app, &MCP_SERVERS).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(refused(error)),
+    };
     let url = match stored.get(&id).and_then(|entry| entry.get("url")) {
         Some(Value::String(url)) if !url.is_empty() => url.clone(),
         _ => {
@@ -267,7 +388,7 @@ async fn sign_in(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": error }));
     }
     // A server switched on before its sign-in could not start yet; it starts now with the new token.
-    if enabled_ids(&app).await.contains(&id) {
+    if enabled_ids(&app).await.is_ok_and(|ids| ids.contains(&id)) {
         let entry = stored.get(&id).cloned().unwrap_or_else(|| json!({}));
         let config = server_config(&app, &id, &entry);
         let state = host(&app).restart(&id, &config).await;
@@ -279,8 +400,12 @@ async fn sign_in(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn sign_out(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = config::text(arg(&args, 0));
-    host(&app).sign_out(&id).await;
+    keys::open_for_removal(&app);
+    let forgotten = host(&app).sign_out(&id).await;
     broadcast(&app).await;
+    if !forgotten {
+        return Ok(json!({ "success": false, "error": keys::not_removed(&app) }));
+    }
     Ok(json!({ "success": true }))
 }
 
@@ -312,7 +437,7 @@ pub fn adopt_stored_credentials(app: &AppHandle) {
     let Some(db) = state.storage.handle() else {
         return;
     };
-    let Ok(Some(text)) = db.get_value(CONFIG_KEY) else {
+    let Ok(Some(text)) = db.get_value(MCP_SERVERS.key) else {
         return;
     };
     let Some(stored) = serde_json::from_str::<Value>(&text)
@@ -327,7 +452,7 @@ pub fn adopt_stored_credentials(app: &AppHandle) {
     }
     // A failed keystore write keeps the config as it was, so no secret is lost.
     for (owner, fields) in &moved {
-        let stored = mcp::saved_fields(app, owner).is_some_and(|mut all| {
+        let stored = keys::saved_fields(app, owner).is_ok_and(|mut all| {
             all.extend(fields.clone());
             mcp::replace_owner(app, owner, &all)
         });
@@ -338,10 +463,38 @@ pub fn adopt_stored_credentials(app: &AppHandle) {
             return;
         }
     }
-    let _ = db.set_value(CONFIG_KEY, &Value::Object(records).to_string());
+    let _ = db.set_value(MCP_SERVERS.key, &Value::Object(records).to_string());
     state.diag.info(
         "mcp",
         "credentials moved into the store",
         Some(json!({ "servers": moved.len() })),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    async fn reading(failures: u32) -> (Result<(), ()>, u32) {
+        let tries = Cell::new(0);
+        let read = with_second_try(|| async {
+            tries.set(tries.get() + 1);
+            if tries.get() > failures {
+                Ok(())
+            } else {
+                Err(())
+            }
+        });
+        let read = read.await;
+        (read, tries.get())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_list_that_could_not_be_read_at_the_start_is_read_once_more() {
+        assert_eq!(reading(0).await, (Ok(()), 1));
+        assert_eq!(reading(1).await, (Ok(()), 2));
+        assert_eq!(reading(u32::MAX).await, (Err(()), 2));
+    }
 }

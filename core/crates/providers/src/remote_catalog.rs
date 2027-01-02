@@ -469,6 +469,8 @@ impl<K: KvStore, H: HttpClient> RemoteCatalog<K, H> {
     fn read(&self) -> Value {
         self.storage
             .get(STORE)
+            .ok()
+            .flatten()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}))

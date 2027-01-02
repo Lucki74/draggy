@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::mcp::{read_mcp_config, write_mcp_config};
+use super::mcp::{add_to_mcp_config, read_mcp_config};
 use super::storage::blocking;
 use super::{IpcError, Registry};
 use crate::AppState;
@@ -689,25 +689,29 @@ fn home_dir() -> Option<PathBuf> {
     std::env::home_dir()
 }
 
-async fn taken(app: &AppHandle) -> Taken {
+/// What is there already. An error when the servers are not known, as one of them could be taken for a new one.
+async fn taken(app: &AppHandle) -> Result<Taken, &'static str> {
     let skills_root = app.state::<AppState>().storage.data_dir().join("skills");
-    let mut mcp_ids: HashSet<String> = read_mcp_config(app).await.keys().cloned().collect();
+    let mut mcp_ids: HashSet<String> = read_mcp_config(app).await?.keys().cloned().collect();
     mcp_ids.extend(
         draggy_mcp::catalogue::catalogue()
             .iter()
             .map(|entry| entry.id.clone()),
     );
-    Taken {
+    Ok(Taken {
         skills_root,
         mcp_ids,
-    }
+    })
 }
 
 async fn scan_command(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(home) = home_dir() else {
         return Ok(json!({ "success": true, "items": [] }));
     };
-    let taken = taken(&app).await;
+    let taken = match taken(&app).await {
+        Ok(taken) => taken,
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
     blocking(move || {
         let items = scan(&home, &taken);
         json!({ "success": true, "items": items.iter().map(Item::preview).collect::<Vec<_>>() })
@@ -740,18 +744,27 @@ async fn apply_command(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
         return Ok(json!({ "success": false, "error": "No home folder." }));
     };
     let requests = requests_from(&args);
-    let taken = taken(&app).await;
+    let taken = match taken(&app).await {
+        Ok(taken) => taken,
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
     let skills_root = taken.skills_root.clone();
-    let mut stored = read_mcp_config(&app).await;
-    let before = stored.len();
-    let (done, stored) = blocking(move || {
+    let mut stored = match read_mcp_config(&app).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
+    let before: HashSet<String> = stored.keys().cloned().collect();
+    let (done, mut added) = blocking(move || {
         let items = scan(&home, &taken);
         let done = apply(&items, &requests, &skills_root, &mut stored);
         (done, stored)
     })
     .await?;
-    if stored.len() != before && !write_mcp_config(&app, &stored).await {
-        return Ok(json!({ "success": false, "error": "Draggy could not save the MCP settings." }));
+    added.retain(|id, _| !before.contains(id));
+    if !added.is_empty()
+        && let Err(error) = add_to_mcp_config(&app, added).await
+    {
+        return Ok(json!({ "success": false, "error": error }));
     }
     let results: Vec<Value> = done
         .outcomes

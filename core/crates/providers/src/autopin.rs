@@ -94,7 +94,7 @@ mod tests {
     use crate::catalog::Catalog;
     use crate::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
     use crate::models::ModelLister;
-    use crate::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+    use crate::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 
     fn entry(noise: &[&str]) -> CatalogEntry {
         serde_json::from_value(json!({
@@ -162,11 +162,12 @@ mod tests {
     struct Kv(HashMap<String, String>);
 
     impl KvStore for Kv {
-        fn get(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
+        fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+            Ok(self.0.get(key).cloned())
         }
-        fn set(&mut self, key: &str, value: &str) {
+        fn set(&mut self, key: &str, value: &str) -> bool {
             self.0.insert(key.to_owned(), value.to_owned());
+            true
         }
     }
 
@@ -182,7 +183,9 @@ mod tests {
         fn set(&mut self, _owner: &str, _key: Option<&str>) -> bool {
             true
         }
-        fn remove(&mut self, _owner: &str) {}
+        fn remove(&mut self, _owner: &str) -> bool {
+            true
+        }
     }
 
     /// Answers every request with one body; a 500 stands for a refused listing.

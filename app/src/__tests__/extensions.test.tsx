@@ -413,7 +413,7 @@ describe("a server row", () => {
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     });
-    expect(calls.find((call) => call.method === "forget")?.args).toEqual(["github"]);
+    expect(calls.find((call) => call.method === "forget")?.args).toEqual(["github", false]);
   });
 
   it("offers no deletion for a server that is still in the list", async () => {
@@ -536,12 +536,12 @@ describe("adding an npm server from the registry", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Actions for .*Weather/ })));
     await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Delete" })));
 
-    expect(calls).not.toContainEqual({ method: "forget", args: ["weather"] });
+    expect(calls).not.toContainEqual({ method: "forget", args: ["weather", false] });
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/Delete.*Weather.*\?/)).toBeTruthy();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Delete" })));
 
-    expect(calls).toContainEqual({ method: "forget", args: ["weather"] });
+    expect(calls).toContainEqual({ method: "forget", args: ["weather", false] });
   });
 
   it("does not offer a toggle to enable or disable interfaces", async () => {

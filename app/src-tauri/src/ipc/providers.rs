@@ -18,7 +18,7 @@ use draggy_providers::discovery::{Discovery, targets};
 use draggy_providers::gateway::parse_ref;
 use draggy_providers::models::{ListError, ModelInfo, ModelLister};
 use draggy_providers::registry::{
-    AddArgs, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
+    AddArgs, KEY_NOT_REMOVED, Keystore, KvStore, Patch, Registry as Providers, RegistryError,
 };
 use draggy_providers::remote_catalog::{InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog};
 use draggy_providers::routing::RoutingRules;
@@ -27,6 +27,7 @@ use tauri::{AppHandle, Manager, WindowEvent};
 
 use self::adapters::{AppHttp, AppKeys, AppKv};
 use super::storage::blocking;
+use super::web::keys;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 
@@ -91,7 +92,10 @@ async fn catalog(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 async fn list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    blocking(move || json!(store(&app).list())).await
+    let listed = blocking(move || store(&app).list()).await?;
+    listed
+        .map(|views| json!(views))
+        .map_err(|error| IpcError::Failed(error.0))
 }
 
 async fn add(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -124,10 +128,15 @@ async fn update(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
+    let anyway = args.get(1).and_then(Value::as_bool).unwrap_or(false);
     blocking(move || {
-        store(&app).remove(&id);
+        let mut store = store(&app);
+        if !anyway && store.may_have_key(&id) {
+            keys::open_for_removal(&app);
+        }
+        let result = store.remove(&id, |owner| anyway && keys::forget_later(&app, owner));
         forget(&id);
-        json!({ "success": true })
+        removal(&app, result, |()| json!({}))
     })
     .await
 }
@@ -136,9 +145,12 @@ async fn set_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = text(&args, 0);
     let key = text(&args, 1);
     blocking(move || {
+        if key.trim().is_empty() {
+            keys::open_for_removal(&app);
+        }
         let result = store(&app).set_key(&id, &key);
         forget(&id);
-        outcome(&app, result, |view| json!({ "instance": view }))
+        removal(&app, result, |view| json!({ "instance": view }))
     })
     .await
 }
@@ -156,9 +168,10 @@ async fn add_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn remove_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let (id, slot) = (text(&args, 0), text(&args, 1));
     blocking(move || {
+        keys::open_for_removal(&app);
         let result = store(&app).remove_key(&id, &slot);
         forget(&id);
-        outcome(&app, result, |view| json!({ "instance": view }))
+        removal(&app, result, |view| json!({ "instance": view }))
     })
     .await
 }
@@ -179,7 +192,7 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         let (sender, answer) = std::sync::mpsc::channel();
         let (worker, worker_id, worker_key) = (app.clone(), id.clone(), saved_key.clone());
         std::thread::spawn(move || {
-            let before = kv(&worker).get(&worker_key);
+            let before = kv(&worker).get(&worker_key).ok().flatten();
             let result = with_lister(&worker_id, |lister| {
                 lister.list(&mut store(&worker), &worker_id, refresh, now_ms())
             });
@@ -198,7 +211,7 @@ async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             Ok(result) => result,
             Err(_) => {
                 let saved = (!refresh)
-                    .then(|| kv(&app).get(&saved_key))
+                    .then(|| kv(&app).get(&saved_key).ok().flatten())
                     .flatten()
                     .and_then(|text| serde_json::from_str::<Value>(&text).ok());
                 if let Some(models) = saved {
@@ -362,7 +375,7 @@ pub(crate) fn attach_focus_refresh(app: &AppHandle) {
 fn refresh_round(app: &AppHandle, kinds: &[bool]) {
     let mut providers = store(app);
     for &local in kinds {
-        for view in providers.list() {
+        for view in providers.list().unwrap_or_default() {
             if !view.enabled || (view.kind == "local") != local {
                 continue;
             }
@@ -428,6 +441,7 @@ fn instance_uses(app: &AppHandle) -> Vec<InstanceUse> {
 pub(crate) fn bundle_entries(app: &AppHandle) -> Vec<Value> {
     store(app)
         .list()
+        .unwrap_or_default()
         .into_iter()
         .map(|view| {
             json!({
@@ -537,6 +551,21 @@ fn non_empty(text: &str) -> Value {
     } else {
         json!(text)
     }
+}
+
+/// `outcome` for a change that removes a key. One that is still stored is said with what to do about it.
+fn removal<T>(
+    app: &AppHandle,
+    result: Result<T, RegistryError>,
+    wrap: impl FnOnce(T) -> Value,
+) -> Value {
+    let key_stays = matches!(&result, Err(error) if error.0 == KEY_NOT_REMOVED);
+    let mut body = outcome(app, result, wrap);
+    if key_stays {
+        body["error"]["message"] = json!(keys::not_removed(app));
+        body["error"]["keyStays"] = json!(true);
+    }
+    body
 }
 
 /// A success carries the registry's view; a refusal carries the reference's message as the user reads it.
@@ -658,6 +687,7 @@ pub(crate) fn cloud_models(app: &AppHandle) -> Vec<CloudModel> {
     let mut providers = store(app);
     let sources: Vec<CloudSource> = providers
         .list()
+        .unwrap_or_default()
         .into_iter()
         .map(|view| CloudSource {
             connected: view.kind == "account" || !view.needs_key || view.has_key,
@@ -694,7 +724,7 @@ fn last_ids() -> &'static Mutex<HashMap<String, String>> {
 
 /// The configured providers as the budget and pricing read them, as `providers:list` serves them to the window.
 pub(crate) fn provider_instances(app: &AppHandle) -> Vec<draggy_agent::budget::ProviderInstance> {
-    instances_of(store(app).list())
+    instances_of(store(app).list().unwrap_or_default())
 }
 
 /// The fields the budget and pricing read of each view: its id, type, kind and label.
@@ -754,6 +784,7 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use draggy_providers::registry::Unread;
 
     fn listing(id: &str) -> Listing {
         Ok(vec![ModelInfo {
@@ -782,7 +813,7 @@ mod tests {
         let (gave_up, _) = std::sync::mpsc::channel();
         let failing = Mutex::new(BTreeSet::new());
         let mut lands = |result| {
-            let before = saved.get("models");
+            let before = saved.get("models").expect("read");
             land(
                 &mut saved,
                 "models",
@@ -823,11 +854,12 @@ mod tests {
     struct MemoryKv(HashMap<String, String>);
 
     impl KvStore for MemoryKv {
-        fn get(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
+        fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+            Ok(self.0.get(key).cloned())
         }
-        fn set(&mut self, key: &str, value: &str) {
+        fn set(&mut self, key: &str, value: &str) -> bool {
             self.0.insert(key.to_owned(), value.to_owned());
+            true
         }
     }
 
@@ -848,8 +880,9 @@ mod tests {
             };
             true
         }
-        fn remove(&mut self, owner: &str) {
+        fn remove(&mut self, owner: &str) -> bool {
             self.0.remove(owner);
+            true
         }
     }
 
@@ -867,10 +900,11 @@ mod tests {
             };
             registry.add(add).expect("added");
         }
-        let read: Vec<(Option<String>, Option<String>)> = instances_of(registry.list())
-            .into_iter()
-            .map(|instance| (instance.r#type, instance.kind))
-            .collect();
+        let read: Vec<(Option<String>, Option<String>)> =
+            instances_of(registry.list().expect("read"))
+                .into_iter()
+                .map(|instance| (instance.r#type, instance.kind))
+                .collect();
         let expected = [
             ("openai", "cloud"),
             ("chatgpt", "account"),

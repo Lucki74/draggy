@@ -22,7 +22,7 @@ use draggy_providers::http::{ByteStream, HttpClient, HttpRequest, HttpResponse, 
 use draggy_providers::install_fs::{
     Download, FileView, InstallFs, Progress, SingleFlight, sha256_hex,
 };
-use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 use draggy_providers::rpc::{
     DEFAULT_MAX_LINE_BYTES, DEFAULT_TIMEOUT_MS, Event, Framed, LineFramer, Rpc, RpcCode, RpcError,
     RpcOptions, redact,
@@ -453,11 +453,12 @@ fn run_pure(file: &str, input: &Value) -> Value {
 struct Kv(HashMap<String, String>);
 
 impl KvStore for Kv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.get(key).cloned())
     }
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -478,8 +479,9 @@ impl Keystore for Vault {
         };
         true
     }
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.0.remove(owner);
+        true
     }
 }
 

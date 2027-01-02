@@ -19,7 +19,7 @@ use draggy_providers::http::{
     ByteStream, HttpClient, HttpHead, HttpRequest, HttpResponse, Method, TransportError, read_text,
 };
 use draggy_providers::models::{ListError, ModelLister};
-use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 use draggy_providers::remote_catalog::{
     InstanceUse, PUBLIC_KEY, Refresh, RemoteCatalog, STORE, URL_JSON, verified,
 };
@@ -82,11 +82,12 @@ impl HttpClient for FakeNet {
 struct Kv(Rc<RefCell<BTreeMap<String, String>>>);
 
 impl KvStore for Kv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.borrow().get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.borrow().get(key).cloned())
     }
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.borrow_mut().insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -107,8 +108,9 @@ impl Keystore for Vault {
         };
         true
     }
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.0.borrow_mut().remove(owner);
+        true
     }
 }
 
@@ -255,7 +257,8 @@ fn registry_holding(kv: &Kv, rules: &Value) -> Registry<Kv, Vault> {
 }
 
 fn stored_providers(kv: &Kv) -> Value {
-    serde_json::from_str(&kv.get("providers").expect("the provider is stored")).expect("it is JSON")
+    let stored = kv.get("providers").expect("read");
+    serde_json::from_str(&stored.expect("the provider is stored")).expect("it is JSON")
 }
 
 #[test]
@@ -263,7 +266,7 @@ fn rules_this_version_cannot_read_are_never_saved_over() {
     let kv = Kv::default();
     let rules = json!({ "defaults": { "mode": "from-the-future", "zdr": true }, "new": [1] });
     let mut registry = registry_holding(&kv, &rules);
-    let view = registry.list().remove(0);
+    let view = registry.list().expect("read").remove(0);
     assert!(view.routing_unread && view.routing.is_none());
 
     let rename = json!({ "label": "Mine" });
@@ -288,7 +291,7 @@ fn rules_with_a_field_this_version_does_not_know_are_unread() {
     let kv = Kv::default();
     let rules = json!({ "rules": [{ "zdr": true }] });
     let mut registry = registry_holding(&kv, &rules);
-    assert!(registry.list().remove(0).routing_unread);
+    assert!(registry.list().expect("read").remove(0).routing_unread);
     let neutral = routing_patch(json!({ "defaults": {} }));
     assert!(registry.update("openrouter", neutral).is_err());
     assert_eq!(stored_providers(&kv)["instances"][0]["routing"], rules);
@@ -342,7 +345,7 @@ fn every_listing_request_carries_the_fifteen_second_timeout() {
 fn a_catalog_swap_changes_which_models_are_offered_as_new() {
     let vault = Vault::default();
     let mut registry = openai_registry(&vault);
-    let before = registry.list();
+    let before = registry.list().expect("read");
     assert!(before[0].new_models.is_empty());
 
     let mut catalog = Catalog::bundled();
@@ -359,7 +362,7 @@ fn a_catalog_swap_changes_which_models_are_offered_as_new() {
         .collect();
     catalog = Catalog::from_entries(entries);
     registry.set_catalog(catalog);
-    let after = registry.list();
+    let after = registry.list().expect("read");
     assert_eq!(after[0].new_models, vec!["gpt-9".to_owned()]);
     assert!(
         !after[0].pinned_models.contains(&"gpt-9".to_owned()),
@@ -752,7 +755,7 @@ fn a_provider_the_list_drops_stays_over_restarts_and_may_come_back() {
         Refresh::Failed("newcloud is in use and changes its address".to_owned())
     );
 
-    let stored = kv.get(STORE).expect("stored");
+    let stored = kv.get(STORE).expect("read").expect("stored");
     kv.clone()
         .set(STORE, &stored.replace("api.newcloud", "api.evil"));
     assert_eq!(address(start().load(&in_use)), None, "an edit on disk");
@@ -768,7 +771,8 @@ fn a_provider_the_list_drops_stays_over_restarts_and_may_come_back() {
     let back = start().refresh(day(4), &in_use);
     assert!(matches!(back, Refresh::Updated(_)), "{back:?}");
     assert_eq!(address(start().load(&in_use)), own);
-    let stored: Value = serde_json::from_str(&kv.get(STORE).expect("stored")).expect("JSON");
+    let stored: Value =
+        serde_json::from_str(&kv.get(STORE).expect("read").expect("stored")).expect("JSON");
     assert_eq!(stored["earlier"], json!([]), "nothing is kept without need");
 }
 
@@ -788,7 +792,9 @@ fn a_tampered_file_is_refused_and_the_bundled_catalog_stays() {
         Refresh::Failed("bad signature".to_owned())
     );
     assert!(
-        kv.get(STORE).is_some_and(|text| !text.contains("body")),
+        kv.get(STORE)
+            .expect("read")
+            .is_some_and(|text| !text.contains("body")),
         "the failed copy is not stored"
     );
     assert!(remote.load(&cloud_enabled()).is_none());
@@ -849,8 +855,9 @@ fn a_stored_copy_is_checked_again_at_start_so_an_edit_on_disk_is_not_trusted() {
             .is_some()
     );
 
-    let mut saved: Value = serde_json::from_str(&kv.get(STORE).expect("the copy is stored"))
-        .expect("the stored copy is JSON");
+    let mut saved: Value =
+        serde_json::from_str(&kv.get(STORE).expect("read").expect("the copy is stored"))
+            .expect("the stored copy is JSON");
     saved["body"] = json!(
         saved["body"]
             .as_str()
@@ -1029,7 +1036,7 @@ fn an_answer_is_timed_from_the_first_token_to_the_last() {
 fn a_key_is_never_in_the_listed_view_of_the_registry() {
     let vault = Vault::default();
     let registry = openai_registry(&vault);
-    let text = serde_json::to_string(&registry.list()).expect("the view is JSON");
+    let text = serde_json::to_string(&registry.list().expect("read")).expect("the view is JSON");
     assert!(!text.contains("sk-test"));
     assert!(text.contains("\"keyHint\":\"test\""));
 }
@@ -1193,4 +1200,126 @@ fn a_model_that_thinks_only_without_tools_says_so_for_the_gauge() {
         .expect("the listing answers");
     let says_so: Vec<bool> = models.iter().map(|m| m.tools_stop_auto).collect();
     assert_eq!(says_so, [true, false]);
+}
+
+/// A keystore that cannot remove a key this many times. `usize::MAX` never can.
+struct Stuck {
+    vault: Vault,
+    refusals: Rc<Cell<usize>>,
+}
+
+impl Keystore for Stuck {
+    fn available(&self) -> bool {
+        true
+    }
+    fn get(&self, owner: &str) -> Option<String> {
+        self.vault.get(owner)
+    }
+    fn set(&mut self, owner: &str, key: Option<&str>) -> bool {
+        self.vault.set(owner, key)
+    }
+    fn remove(&mut self, owner: &str) -> bool {
+        match self.refusals.get() {
+            0 => self.vault.remove(owner),
+            left => {
+                self.refusals
+                    .set(left.saturating_sub(usize::from(left != usize::MAX)));
+                false
+            }
+        }
+    }
+}
+
+/// OpenAI with two keys, in a keystore that starts to refuse removals now.
+fn stuck_registry(refusals: usize) -> (Registry<Kv, Stuck>, Vault) {
+    let vault = Vault::default();
+    let stuck = Stuck {
+        vault: vault.clone(),
+        refusals: Rc::new(Cell::new(refusals)),
+    };
+    let mut registry = Registry::new(Kv::default(), stuck, Catalog::bundled());
+    let add = AddArgs {
+        provider_type: "openai".to_owned(),
+        ..AddArgs::default()
+    };
+    registry.add(add).expect("openai is in the catalog");
+    for key in ["sk-first", "sk-second"] {
+        registry
+            .add_key("openai", "", key)
+            .expect("a key is stored");
+    }
+    (registry, vault)
+}
+
+const STILL_STORED: &str = "Draggy could not remove the saved key. Try again.";
+
+#[test]
+fn a_provider_whose_keys_cannot_be_removed_stays_listed_with_them() {
+    let (mut registry, vault) = stuck_registry(usize::MAX);
+    let before = registry.list().expect("read");
+
+    for _ in 0..2 {
+        let refused = registry.remove("openai", |_| false).expect_err("refused");
+        assert_eq!(refused.0, STILL_STORED);
+        let refused = registry.remove_key("openai", "k2").expect_err("refused");
+        assert_eq!(refused.0, STILL_STORED);
+        let refused = registry.set_key("openai", "").expect_err("refused");
+        assert_eq!(refused.0, STILL_STORED);
+    }
+
+    assert_eq!(registry.list().expect("read"), before);
+    assert_eq!(vault.0.borrow().len(), 2);
+}
+
+#[test]
+fn a_removal_that_failed_once_works_when_it_is_asked_again() {
+    let (mut registry, vault) = stuck_registry(1);
+    assert!(registry.remove("openai", |_| false).is_err());
+
+    registry.remove("openai", |_| false).expect("removed");
+
+    assert!(registry.list().expect("read").is_empty());
+    assert!(vault.0.borrow().is_empty());
+}
+
+#[test]
+fn a_provider_can_go_without_its_keys_when_the_person_says_so() {
+    let (mut registry, vault) = stuck_registry(usize::MAX);
+    let left = RefCell::new(Vec::new());
+
+    // Not even then when the keys could not be noted.
+    assert!(registry.remove("openai", |_| false).is_err());
+    let leave = |owner: &str| {
+        left.borrow_mut().push(owner.to_owned());
+        true
+    };
+    registry.remove("openai", leave).expect("removed");
+
+    assert!(registry.list().expect("read").is_empty());
+    let mut kept: Vec<String> = vault.0.borrow().keys().cloned().collect();
+    kept.sort();
+    let mut left = left.into_inner();
+    left.sort();
+    assert_eq!(left, kept);
+}
+
+#[test]
+fn a_provider_that_takes_no_key_is_removed_while_the_keystore_is_closed() {
+    let (mut registry, _vault) = stuck_registry(usize::MAX);
+    for provider_type in ["ollama", "chatgpt", "custom"] {
+        let add = AddArgs {
+            provider_type: provider_type.to_owned(),
+            base_url: (provider_type == "custom").then(|| "http://localhost:9000/v1".to_owned()),
+            ..AddArgs::default()
+        };
+        registry.add(add).expect("added");
+    }
+
+    for id in ["ollama", "chatgpt"] {
+        assert!(!registry.may_have_key(id));
+        registry.remove(id, |_| false).expect("removed");
+    }
+    // A key is a choice for this one, so nobody can say that it has none.
+    assert!(registry.may_have_key("custom"));
+    assert!(registry.remove("custom", |_| false).is_err());
 }

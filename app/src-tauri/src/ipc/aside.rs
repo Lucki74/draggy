@@ -1,0 +1,154 @@
+//! Saved lists that are damaged. Each is moved into a file in the data folder, where it can still be repaired, and a
+//! new list is started. One that only could not be read is not damaged, and stays where it is.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use draggy_providers::registry;
+use draggy_storage::secrets::write_private_atomic_with;
+use draggy_storage::{Storage, StorageError, held::Disk};
+use serde_json::{Map, Value};
+
+/// A list kept in the database.
+pub struct List {
+    pub key: &'static str,
+    /// What a damaged one is called in the data folder, before the time.
+    file: &'static str,
+    is_damaged: fn(&str) -> bool,
+}
+
+pub static PROVIDERS: List = List {
+    key: registry::LIST_KEY,
+    file: "providers.json",
+    is_damaged: registry::is_damaged,
+};
+pub static MCP_SERVERS: List = List {
+    key: "mcpServers",
+    file: "mcp-servers.json",
+    is_damaged: is_no_object,
+};
+/// The servers that are switched on.
+pub static MCP_ENABLED: List = List {
+    key: "mcpEnabledByWorkspace",
+    file: "mcp-enabled.json",
+    is_damaged: is_no_object,
+};
+
+fn is_no_object(text: &str) -> bool {
+    serde_json::from_str::<Map<String, Value>>(text).is_err()
+}
+
+/// Held while a list is moved, so that a new one started by then is not taken for the damaged one.
+static MOVING: Mutex<()> = Mutex::new(());
+
+impl List {
+    /// The saved text, with a damaged one set aside first. `None` when nothing is saved.
+    pub fn read(&self, db: &Storage) -> Result<Option<String>, StorageError> {
+        let _moving = MOVING.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(text) = db.get_value(self.key)? else {
+            return Ok(None);
+        };
+        if !(self.is_damaged)(&text) {
+            return Ok(Some(text));
+        }
+        let kept = self.new_file(db.folder());
+        write_private_atomic_with(&Disk, &kept, text.as_bytes())?;
+        if let Err(error) = db.set_value(self.key, "{}") {
+            // The damaged list is still in the database, so the next read moves it.
+            let _ = std::fs::remove_file(&kept);
+            return Err(error);
+        }
+        tracing::warn!(target: "storage", list = self.key, "the saved list is damaged, so it is set aside");
+        Ok(None)
+    }
+
+    fn new_file(&self, folder: &Path) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis());
+        folder.join(format!("{}.unreadable-{stamp}", self.file))
+    }
+
+    /// Where the last damaged list is kept, if one still is.
+    pub fn kept(&self, folder: &Path) -> Option<PathBuf> {
+        let prefix = format!("{}.unreadable-", self.file);
+        let names = std::fs::read_dir(folder).ok()?.flatten();
+        let last = names
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with(&prefix))
+            .max()?;
+        Some(folder.join(last))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open() -> (tempfile::TempDir, Storage) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Storage::open(dir.path()).expect("open");
+        (dir, db)
+    }
+
+    #[test]
+    fn a_damaged_list_is_kept_in_a_file_and_a_new_one_is_started() {
+        for list in [&PROVIDERS, &MCP_SERVERS, &MCP_ENABLED] {
+            for damaged in ["{\"instances\":[{", "[]", "\"text\"", ""] {
+                let (dir, db) = open();
+                db.set_value(list.key, damaged).expect("damaged");
+
+                assert_eq!(list.read(&db).expect("read"), None);
+
+                let kept = list.kept(dir.path()).expect("kept");
+                let text = std::fs::read_to_string(kept).expect("file");
+                assert_eq!(text, damaged);
+                assert_eq!(list.read(&db).expect("read").as_deref(), Some("{}"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_that_is_whole_or_was_never_saved_stays_where_it_is() {
+        let (dir, db) = open();
+        assert_eq!(MCP_SERVERS.read(&db).expect("read"), None);
+        let whole = "{\"notion\":{\"enabled\":true}}";
+        db.set_value(MCP_SERVERS.key, whole).expect("saved");
+
+        assert_eq!(MCP_SERVERS.read(&db).expect("read").as_deref(), Some(whole));
+        assert_eq!(MCP_SERVERS.kept(dir.path()), None);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_now_is_never_set_aside() {
+        let (dir, db) = open();
+        db.set_value(PROVIDERS.key, "{\"instances\":[]}")
+            .expect("saved");
+        let other = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("other");
+        other
+            .execute_batch("UPDATE kv SET value = CAST(value AS BLOB)")
+            .expect("changed");
+        assert!(PROVIDERS.read(&db).is_err());
+
+        db.close();
+        assert!(PROVIDERS.read(&db).is_err());
+        assert_eq!(PROVIDERS.kept(dir.path()), None);
+    }
+
+    #[test]
+    fn a_damaged_list_that_cannot_be_moved_stays_and_is_an_error() {
+        let (dir, db) = open();
+        db.set_value(MCP_SERVERS.key, "{").expect("damaged");
+        let other = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("other");
+        let refuse =
+            "CREATE TRIGGER refuse BEFORE UPDATE ON kv BEGIN SELECT RAISE(ABORT, 'full'); END";
+        other.execute_batch(refuse).expect("trigger");
+
+        assert!(MCP_SERVERS.read(&db).is_err());
+
+        assert_eq!(MCP_SERVERS.kept(dir.path()), None);
+        let still = db.get_value(MCP_SERVERS.key).expect("read");
+        assert_eq!(still.as_deref(), Some("{"));
+    }
+}

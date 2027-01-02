@@ -94,7 +94,7 @@ it("asks before a remote server is deleted", async () => {
     fireEvent.click(screen.getByRole("menuitem", { name: t("delete") }));
   };
   await asksFirst(press, t("deleteServerTitle").replace("{name}", "Notes"), t("delete"), forget);
-  expect(forget).toHaveBeenCalledWith("notes");
+  expect(forget).toHaveBeenCalledWith("notes", false);
 });
 
 const provider = (over: object) => ({

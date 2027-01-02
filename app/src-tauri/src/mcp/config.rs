@@ -271,6 +271,32 @@ pub fn custom_entries(config: &Map<String, Value>, shipped: &[String]) -> Vec<Va
         .collect()
 }
 
+/// Marks an entry whose saved secrets could not be read, so that a save of it adds to them and drops none.
+pub const KEYS_UNREAD: &str = "keysUnread";
+
+/// Marks an entry whose sign-in would be lost on quitting.
+pub const SIGN_IN_UNSAVED: &str = "signInUnsaved";
+
+/// Puts a mark on what the page is shown of an entry. A damaged entry, which is no object, is left as it is.
+pub fn mark(shown: &mut Value, name: &str) {
+    if let Some(entry) = shown.as_object_mut() {
+        entry.insert(name.to_owned(), json!(true));
+    }
+}
+
+/// The filled secret fields of a save, laid over those that stay stored.
+pub fn fields_to_store(
+    mut stay: Map<String, Value>,
+    given: &Map<String, Value>,
+) -> Map<String, Value> {
+    for (field, value) in given {
+        if !text(Some(value)).is_empty() {
+            stay.insert(field.clone(), value.clone());
+        }
+    }
+    stay
+}
+
 /// The entry with its env merged over the secrets kept for its server. The stored secrets win. `rename` puts values saved
 /// by an earlier version under the names the server reads now; saving the server stores them that way.
 pub fn with_secrets(
@@ -411,6 +437,36 @@ mod tests {
             ),
             json!({"DISCORD_TOKEN": "t"})
         );
+    }
+
+    #[test]
+    fn a_save_drops_no_secret_the_form_could_not_show() {
+        let fields = |value: Value| value.as_object().cloned().unwrap_or_default();
+        let saved = fields(json!({"TOKEN": "old", "OTHER": "old"}));
+        let given = fields(json!({"OTHER": "new", "TOKEN": ""}));
+
+        let kept = fields_to_store(saved, &given);
+        assert_eq!(Value::Object(kept), json!({"TOKEN": "old", "OTHER": "new"}));
+        // A form that showed the saved token and now has none was emptied on purpose.
+        let emptied = fields_to_store(Map::new(), &given);
+        assert_eq!(Value::Object(emptied), json!({"OTHER": "new"}));
+
+        let marked = json!({ KEYS_UNREAD: true });
+        let plan = plan_save("github", &marked, None, true, |_| true).unwrap();
+        assert_eq!(plan.entry.get(KEYS_UNREAD), None);
+    }
+
+    #[test]
+    fn a_damaged_entry_is_shown_without_a_mark() {
+        let mut entry = json!({"enabled": true});
+        mark(&mut entry, KEYS_UNREAD);
+        assert_eq!(entry, json!({"enabled": true, "keysUnread": true}));
+
+        for damaged in [json!(null), json!("text"), json!([1]), json!(7)] {
+            let mut shown = with_secrets(&damaged, &Map::new(), |_| None);
+            mark(&mut shown, KEYS_UNREAD);
+            assert_eq!(shown, damaged);
+        }
     }
 
     #[test]
