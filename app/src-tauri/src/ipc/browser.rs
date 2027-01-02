@@ -672,16 +672,11 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
         builder.on_page_load(move |webview, payload| {
             let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
             let url = payload.url().to_string();
-            // At the start WebKitGTK names the address to come, and WKWebView the page that arrived.
-            let step = if !loading {
-                LoadStep::Finished
-            } else if cfg!(target_os = "macos") {
+            // What wry calls the start is when the page arrived.
+            let step = if loading {
                 LoadStep::Shown { url }
             } else {
-                LoadStep::Started {
-                    request: None,
-                    left: url,
-                }
+                LoadStep::Finished
             };
             if follow_load(&watcher, &webview, step) {
                 return;
@@ -1067,7 +1062,7 @@ async fn guarded(webview: &Webview) -> Result<(), Value> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn begin_load(webview: &Webview, url: &Url) -> tauri::Result<()> {
     // A failure stays until the next load begins, which would show it again for a moment.
-    with_load(webview, PageLoad::leave);
+    with_load(webview, |load| load.send(url.as_str()));
     webview.navigate(url.clone())
 }
 

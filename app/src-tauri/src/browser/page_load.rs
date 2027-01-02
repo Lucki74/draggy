@@ -44,7 +44,7 @@ impl Fault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadStep {
     /// A load began. The page at `left` stays on screen until the new one is there, except that a step in the history
-    /// already names the page it goes to.
+    /// already names the page it goes to, and WebKitGTK the address the person sent the tab to.
     Started {
         request: Option<u64>,
         left: String,
@@ -95,6 +95,9 @@ pub struct PageLoad {
     shown: String,
     /// The number of the request that repeats one whose page's process ended.
     repeat: Option<u64>,
+    /// Where the person sent the tab on Linux, whose WebKit numbers no loads, and whether that load began. Until a page
+    /// arrives.
+    sent: Option<(String, bool)>,
 }
 
 impl PageLoad {
@@ -104,6 +107,20 @@ impl PageLoad {
         self.request = Request::Waiting;
         url.clone_into(&mut self.asked);
         self.requests
+    }
+
+    /// The person sent the tab to `url`, and its load cannot be told from others by a number.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn send(&mut self, url: &str) {
+        self.leave();
+        self.sent = Some((url.to_owned(), false));
+    }
+
+    /// The address the person asked for, if an empty page came in its place, which is all WebKitGTK says about one it
+    /// never opens, as one with a mail server's port. An empty page that the tab went to by itself is no such answer.
+    fn refused_by(&mut self, shown: &str) -> Option<String> {
+        let (sent, _) = self.sent.take_if(|(_, begun)| *begun)?;
+        (shown == "about:blank" && sent.starts_with("http")).then_some(sent)
     }
 
     /// Whether this request is still the last one, and WebKit has not begun to load it.
@@ -125,9 +142,17 @@ impl PageLoad {
                     self.request = Request::Over;
                 }
                 self.under_way = true;
+                if let Some((sent, begun)) = &mut self.sent {
+                    *begun = *sent == left;
+                }
                 self.shown = left;
             }
             LoadStep::Shown { url } => {
+                if let Some(refused) = self.refused_by(&url) {
+                    self.asked = refused;
+                    self.request = Request::Failed(Fault::Other);
+                    return;
+                }
                 // It may be the page of an older load, such as the empty one that every tab begins with.
                 if self.request != Request::Waiting {
                     self.request = Request::Over;
@@ -283,6 +308,47 @@ mod tests {
         ] {
             assert_eq!(Fault::of_url_error(code), expected, "{code}");
         }
+    }
+
+    /// The steps WebKitGTK gives for a load that the person asked for.
+    fn sent_to(load: &mut PageLoad, url: &str) {
+        load.send(url);
+        load.step(started(None, url));
+    }
+
+    #[test]
+    fn a_page_without_a_number_is_loading_until_it_is_there() {
+        let mut load = PageLoad::default();
+        load.send(NEW);
+        // The empty page that a new tab begins with.
+        for step in [started(None, ""), shown(BLANK), LoadStep::Finished] {
+            load.step(step);
+            assert_eq!(load.failure(), None);
+        }
+        load.step(started(None, NEW));
+        assert_eq!(state(&load), (true, NEW, None));
+        load.step(shown(NEW));
+        load.step(LoadStep::Finished);
+        assert_eq!(state(&load), (false, "current", None));
+    }
+
+    #[test]
+    fn only_an_empty_page_in_place_of_the_address_asked_for_is_a_refusal() {
+        let mut load = PageLoad::default();
+        sent_to(&mut load, NEW);
+        load.step(shown(BLANK));
+        load.step(LoadStep::Finished);
+        assert_eq!(state(&load), (false, NEW, Some("failed")));
+
+        // Back to the empty page that the tab began with, which also starts out at the page on screen.
+        let mut load = PageLoad::default();
+        sent_to(&mut load, NEW);
+        load.step(shown(NEW));
+        load.step(LoadStep::Finished);
+        for step in [started(None, NEW), shown(BLANK), LoadStep::Finished] {
+            load.step(step);
+        }
+        assert_eq!(state(&load), (false, "current", None));
     }
 
     #[test]
