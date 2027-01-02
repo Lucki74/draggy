@@ -539,6 +539,13 @@ fn without_refused_wish(
     Some((without_wish(chat), lessons))
 }
 
+fn blames_the_level(refusal: &ProviderError) -> bool {
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    ["reasoning", "none"]
+        .iter()
+        .any(|word| words.to_lowercase().contains(word))
+}
+
 /// Whether a refusal can be about a field the server does not take, and not about the conversation or the account.
 fn may_refuse_a_field(failure: &ProviderError) -> bool {
     matches!(failure.status, Some(400 | 422))
@@ -834,6 +841,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         let mut request = (upstream.build)(&chat);
         let mut lessons = Vec::new();
         let mut asked = Vec::new();
+        let mut refused_tools = None;
         loop {
             let refusal = match self.fetch_with_retries(&request, cid, &mut on_retry) {
                 Ok(answer) => {
@@ -859,15 +867,19 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             } else {
                 without_refused_wish(&chat, &refusal, sent.as_deref())
             };
-            let Some((next, taught)) = leaner else {
-                return Err(Stopped::Failed(refusal));
-            };
-            let retry = (upstream.build)(&next);
             asked.push(request.body);
-            if asked.contains(&retry.body) {
-                return Err(Stopped::Failed(refusal));
-            }
+            let retry = leaner
+                .map(|(next, taught)| ((upstream.build)(&next), next, taught))
+                .filter(|(retry, ..)| !asked.contains(&retry.body));
+            let Some((retry, next, taught)) = retry else {
+                // Off was our idea, so a refusal of it would tell the user nothing about their request.
+                let told = refused_tools.filter(|_| blames_the_level(&refusal));
+                return Err(Stopped::Failed(told.unwrap_or(refusal)));
+            };
             warn!(target: "providers.gateway", model = %upstream.model, status = refusal.status, lessons = ?taught, "refused, asking once more without that part");
+            if taught.contains(&Lesson::ToolsStopThinking) {
+                refused_tools = Some(refusal);
+            }
             lessons.extend(taught);
             chat = Cow::Owned(next);
             request = retry;

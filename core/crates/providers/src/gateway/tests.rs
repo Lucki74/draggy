@@ -1254,6 +1254,61 @@ fn an_openai_model_that_takes_tools_only_without_thinking_is_told_to_stop_from_t
     assert_eq!(net.sent.borrow()[3].get("reasoning_effort"), None);
 }
 
+const TOOLS_ELSEWHERE: &str = r#"{"error":{"message":"Function tools with reasoning_effort are not supported for gpt-6.1-sol in /v1/chat/completions. To use function tools, use /v1/responses."}}"#;
+
+/// What an OpenAI model that gives these replies answers to a request with tools, and the levels it was asked with.
+fn offer_tools(replies: &[(u16, &str)], thinking: Value) -> (String, Vec<Learned>, Vec<Value>) {
+    let (registry, id) = enabled("openai");
+    let net = Scripted::new(replies);
+    let mut body =
+        json!({ "tools": [{ "type": "function", "function": { "name": "read_file" } }] });
+    for (field, value) in thinking.as_object().into_iter().flatten() {
+        body[field] = value.clone();
+    }
+    let (reply, learned) = ask(&registry, &net, &format!("@{id}/gpt-6.1-sol"), 0, body);
+    let sent = net.sent.borrow();
+    assert!(sent.iter().all(|body| body.get("tools").is_some()));
+    let levels = sent.iter().map(|body| body["reasoning_effort"].clone());
+    (reply, learned, levels.collect())
+}
+
+#[test]
+fn a_model_that_takes_neither_tools_nor_off_is_reported_as_refusing_the_tools() {
+    let no_off = r#"{"error":{"message":"Unsupported value: 'reasoning_effort' does not support 'none' with this model. Supported values are: 'low', 'medium', 'high', and 'xhigh'."}}"#;
+    let replies = [(400, TOOLS_ELSEWHERE), (400, no_off)];
+
+    let (reply, learned, levels) = offer_tools(&replies, json!({}));
+    assert!(reply.contains("provider-tools-unsupported"), "{reply}");
+    assert!(reply.contains("/v1/responses"), "{reply}");
+    assert!(!reply.contains("Unsupported value"), "{reply}");
+    assert_eq!(levels, [Value::Null, json!("none")]);
+    assert!(learned.is_empty());
+}
+
+#[test]
+fn a_model_that_refuses_tools_with_thinking_off_too_does_not_lose_them_unsaid() {
+    let replies = [
+        (400, TOOLS_ELSEWHERE),
+        (400, TOOLS_ELSEWHERE),
+        (200, SPOKEN),
+    ];
+    let off = json!({ "think": false, "thinking_level": "off" });
+    for (thinking, asked) in [(json!({}), 2), (off, 1)] {
+        let (reply, learned, levels) = offer_tools(&replies, thinking);
+        assert!(reply.contains("provider-tools-unsupported"), "{reply}");
+        assert_eq!(levels.len(), asked);
+        assert!(learned.is_empty());
+    }
+}
+
+#[test]
+fn another_problem_found_after_switching_thinking_off_is_the_one_reported() {
+    let schema = r#"{"error":{"message":"Invalid schema for function 'read_file'"}}"#;
+    let replies = [(400, TOOLS_ELSEWHERE), (400, schema)];
+    let (reply, ..) = offer_tools(&replies, json!({}));
+    assert!(reply.contains("Invalid schema"), "{reply}");
+}
+
 #[test]
 fn a_model_documented_to_take_tools_only_without_thinking_is_told_to_stop_at_once() {
     let (registry, id) = enabled("openai");
