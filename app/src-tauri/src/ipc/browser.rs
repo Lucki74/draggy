@@ -1870,13 +1870,13 @@ fn text_arg(args: &[Value], at: usize) -> String {
         .to_owned()
 }
 
-pub(crate) async fn snapshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn snapshot(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let options = observe::SnapshotOptions::from_value(args.first());
     let (observer, _) = panes_parts(&app);
     Ok(agent_step(&app, "reading", None, |_| {
-        with_page(
-            &app,
-            |cdp| async move { settle(observer.snapshot(&*cdp).await) },
-        )
+        with_page(&app, |cdp| async move {
+            settle(observer.snapshot(&*cdp, options).await)
+        })
     })
     .await)
 }
@@ -2124,6 +2124,10 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
         .get("submit")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let slowly = options
+        .get("slowly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
     Ok(acting(
@@ -2147,7 +2151,8 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
                 let why = act::enter_why(&*cdp, &object).await?;
                 confirm(&gate, &cdp, &why).await?;
             }
-            let (value, landed) = act::type_into(&*cdp, &object, &text, clear, submit).await?;
+            let (value, landed) =
+                act::type_into(&*cdp, &object, &text, clear, submit, slowly).await?;
             Ok(json!({ "value": value, "landed": landed }))
         },
     )

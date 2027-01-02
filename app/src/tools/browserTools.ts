@@ -116,10 +116,10 @@ const browserSnapshot: ToolSpec = {
   annotations: toolFlags({ readOnly: true, idempotent: true, sandboxed: true }),
   group: "browser",
   description:
-    "List the controls, links, headings and inputs on the current browser page with a ref (e1, e2...) for each. Refs stay valid until the next snapshot or a navigation.",
+    "List the controls, links, headings and inputs on the current browser page with a ref (e1, e2...) for each. Refs stay valid until the next full snapshot or a navigation.",
   parameters: {
-    scope: { type: "string", description: "Optional ref of a dialog or form to list only what is inside it." },
-    maxItems: { type: "integer", description: "Optional cap on the number of items listed." },
+    scope: { type: "string", description: "Optional ref of a part of the page to list only what is inside it." },
+    more: { type: "boolean", description: "List only what the last snapshot left out." },
   },
   required: [],
   usage: '{} → refs for everything on the page, or {"scope": "e4"} → only what is inside e4',
@@ -129,8 +129,7 @@ const browserSnapshot: ToolSpec = {
     ctx.pushStep({ id: stepId, type: "scanned", content: ctx.t("scanningPage"), isComplete: false });
 
     const scope = typeof args.scope === "string" && args.scope ? args.scope : undefined;
-    const maxItems = Number.isFinite(Number(args.maxItems)) && Number(args.maxItems) > 0 ? Number(args.maxItems) : undefined;
-    const result = await api()?.browserSnapshot({ scope, maxItems });
+    const result = await api()?.browserSnapshot({ scope, more: args.more === true });
     ctx.patchStep(
       stepId,
       result?.ok ? { isComplete: true, content: ctx.t("foundElements").replace("{count}", `**${result.total - result.omitted}**`) } : failedStep(result),
@@ -138,7 +137,7 @@ const browserSnapshot: ToolSpec = {
     ctx.syncSteps();
 
     if (!result?.ok) return `TOOL RESULT (browser_snapshot): Failed: ${browserFailure(result)}`;
-    return `TOOL RESULT (browser_snapshot):\n${pageContent(result.text)}`;
+    return `TOOL RESULT (browser_snapshot):\n${pageContent(result.text)}${result.note ? `\n${result.note}` : ""}`;
   },
 };
 

@@ -1,0 +1,95 @@
+{
+  "area": "tools",
+  "description": "What browser_snapshot asks the pane for and what the model reads back, in both runtimes",
+  "cases": [
+    {
+      "name": "a page that fits is listed without a note",
+      "input": {
+        "args": {},
+        "reply": {
+          "ok": true,
+          "title": "Shop",
+          "url": "https://shop.test/",
+          "text": "e1 button \"Buy\"",
+          "total": 1,
+          "omitted": 0
+        }
+      },
+      "expected": {
+        "options": {
+          "more": false
+        },
+        "text": "TOOL RESULT (browser_snapshot):\n<page_content>\ne1 button \"Buy\"\n</page_content>"
+      }
+    },
+    {
+      "name": "a long page says what was left out, after the page's own text",
+      "input": {
+        "args": {},
+        "reply": {
+          "ok": true,
+          "title": "Shop",
+          "url": "https://shop.test/",
+          "text": "e1 button \"Buy\"\ne2 main \"\" (40 not listed)",
+          "total": 41,
+          "omitted": 40,
+          "note": "Elements left out: 40."
+        }
+      },
+      "expected": {
+        "options": {
+          "more": false
+        },
+        "text": "TOOL RESULT (browser_snapshot):\n<page_content>\ne1 button \"Buy\"\ne2 main \"\" (40 not listed)\n</page_content>\nElements left out: 40."
+      }
+    },
+    {
+      "name": "the next elements of one part",
+      "input": {
+        "args": {
+          "scope": "e2",
+          "more": true
+        },
+        "reply": {
+          "ok": true,
+          "title": "Shop",
+          "url": "https://shop.test/",
+          "text": "",
+          "total": 0,
+          "omitted": 0,
+          "note": "There is nothing left to list."
+        }
+      },
+      "expected": {
+        "options": {
+          "scope": "e2",
+          "more": true
+        },
+        "text": "TOOL RESULT (browser_snapshot):\n<page_content>\n\n</page_content>\nThere is nothing left to list."
+      }
+    },
+    {
+      "name": "a ref that is gone",
+      "input": {
+        "args": {
+          "scope": "e9"
+        },
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "stale_ref",
+            "message": "e9 is not on the page any more. Call browser_snapshot again.",
+            "hint": "Call browser_snapshot again to get fresh refs."
+          }
+        }
+      },
+      "expected": {
+        "options": {
+          "scope": "e9",
+          "more": false
+        },
+        "text": "TOOL RESULT (browser_snapshot): Failed: e9 is not on the page any more. Call browser_snapshot again. Call browser_snapshot again to get fresh refs."
+      }
+    }
+  ]
+}
