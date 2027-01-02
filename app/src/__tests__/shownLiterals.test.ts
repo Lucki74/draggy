@@ -81,6 +81,7 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
     literals: ['"failed"'],
   },
   { file: "remote/ui/RemoteApp.tsx", reason: "a code that is turned into a sentence", literals: ['"not_found"'] },
+  { file: "remote/ui/noSpeech.ts", reason: "a mistake in the code, as nothing on that page records", literals: ['"Speech recognition runs on the PC."'] },
   { file: "remote/ui/photo.ts", reason: "a photo that cannot be read shows the general failure", literals: ['"no canvas"'] },
   { file: "remote/ui/remoteContext.ts", reason: "a mistake in the code, which no user can cause", literals: ['"useRemoteTools needs RemoteContext"'] },
   {
