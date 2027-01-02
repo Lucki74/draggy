@@ -618,7 +618,7 @@ pub(crate) async fn fs_read(app: AppHandle, args: Vec<Value>) -> Result<Value, I
 fn read_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String> {
     let opened = s.ops.read(workspace, target).map_err(|e| e.to_string())?;
     let path = path_text(&opened.path);
-    Ok(match opened.kind {
+    let mut reply = match opened.kind {
         ContentKind::Text => json!({
             "success": true,
             "path": path,
@@ -635,7 +635,11 @@ fn read_now(s: &Services, workspace: &str, target: &str) -> Result<Value, String
             "text": opened.text,
             "bytes": opened.bytes,
         }),
-    })
+    };
+    if !opened.utf8 {
+        reply["notUtf8"] = Value::Bool(true);
+    }
+    Ok(reply)
 }
 
 /// Writes the text the editor shows to a file the user picks. The open file and its workspace play no part in it.

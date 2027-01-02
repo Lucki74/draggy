@@ -30,7 +30,7 @@ beforeAll(() => (SyntaxHighlighter as unknown as { preload: () => Promise<unknow
 beforeEach(() => {
   onDisk = "first\n";
   listeners = [];
-  read.mockClear();
+  read.mockReset().mockImplementation(async () => ({ success: true, path: PATH, text: onDisk }));
   write.mockClear();
 
   (window as unknown as { draggy: unknown }).draggy = {
@@ -94,6 +94,45 @@ describe("opening a file", () => {
 });
 
 describe("saving", () => {
+  it.each([
+    ["notes.md", {}],
+    ["drawing.svg", { isImage: true, dataUrl: "data:image/svg+xml;base64,PHN2Zz4=" }],
+  ])("only shows %s when it is not UTF-8, and writes nothing", async (name, more) => {
+    vi.useFakeTimers();
+    read.mockResolvedValue({ success: true, path: name, text: "caf\ufffd\n", notUtf8: true, ...more } as never);
+    await open({ path: name });
+    expect(screen.getByRole("status").textContent).toBe(t("canvasOnlyRead"));
+
+    const field = screen.getByLabelText(name) as HTMLTextAreaElement;
+    expect(field.value).toBe("caf\ufffd\n");
+    expect(field.readOnly).toBe(true);
+    // Tab leaves a field that takes no text.
+    expect(fireEvent.keyDown(field, { key: "Tab" })).toBe(true);
+
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "s", ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    cleanup();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(write).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("lets the user type again once the file is UTF-8", async () => {
+    read.mockResolvedValueOnce({ success: true, path: PATH, text: "caf\ufffd\n", notUtf8: true } as never);
+    await open();
+    expect(editor().readOnly).toBe(true);
+
+    onDisk = "café\n";
+    await announce({ workspaceId: "w1", path: PATH });
+    expect(editor().readOnly).toBe(false);
+    expect(editor().value).toBe("café\n");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
   it("writes nothing until the user types", async () => {
     vi.useFakeTimers();
     try {
@@ -120,6 +159,40 @@ describe("saving", () => {
       });
 
       expect(write).toHaveBeenCalledWith("w1", PATH, "first\nsecond\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the line ends and the byte order mark of the file it saves", async () => {
+    onDisk = "\ufefffirst\r\nsecond\r\nthird\n";
+    await open();
+    expect(editor().value).toBe("first\nsecond\nthird\n");
+
+    fireEvent.change(editor(), { target: { value: "first\nsecond!\nnew\nthird\n" } });
+    await act(async () => {
+      fireEvent.keyDown(editor(), { key: "s", ctrlKey: true });
+    });
+    expect(onDisk).toBe("\ufefffirst\r\nsecond!\r\nnew\r\nthird\n");
+
+    // The news of the user's own save is no change from outside.
+    fireEvent.change(editor(), { target: { value: "first\nsecond!!\nnew\nthird\n" } });
+    await announce({ workspaceId: "w1", path: PATH });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(editor().value).toBe("first\nsecond!!\nnew\nthird\n");
+  });
+
+  it("writes nothing when what was typed is taken back in a CRLF file", async () => {
+    vi.useFakeTimers();
+    try {
+      onDisk = "first\r\n";
+      await open();
+      fireEvent.change(editor(), { target: { value: "first!\n" } });
+      fireEvent.change(editor(), { target: { value: "first\n" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(write).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -593,6 +666,14 @@ describe("copying the file or saving it elsewhere", () => {
     await openMenu();
     expect(screen.getByText(t("rename"))).toBeTruthy();
     expect(screen.queryByText(t("copy"))).toBeNull();
+    expect(screen.queryByText(t("canvasSaveAs"))).toBeNull();
+  });
+
+  it("offers no copy of text that was read with losses", async () => {
+    read.mockResolvedValue({ success: true, path: PATH, text: "caf\ufffd\n", notUtf8: true } as never);
+    await open();
+    await openMenu();
+    expect(screen.getByText(t("copy"))).toBeTruthy();
     expect(screen.queryByText(t("canvasSaveAs"))).toBeNull();
   });
 });

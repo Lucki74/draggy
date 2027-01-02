@@ -25,6 +25,8 @@ const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 /// A search hit shows its line up to this many UTF-16 units, as the reference slices it.
 const MAX_LINE_UNITS: usize = 300;
 
+const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
+
 /// Generated, vendored or someone else's. A search walks past all of these.
 pub const SKIPPED_DIRS: [&str; 17] = [
     "node_modules",
@@ -207,6 +209,30 @@ pub fn snapshot<S: CheckpointStore>(store: &S, file: &Path) -> Option<String> {
     }
     let bytes = fs::read(file).ok()?;
     store.keep(&bytes).ok()
+}
+
+/// The bytes of a new text for `file`. Refuses a text that would destroy letters the file has, and keeps its byte order mark.
+fn text_over(file: &Path, contents: &str, by_model: bool) -> Result<Vec<u8>, FileError> {
+    if !file.is_file() {
+        return Ok(contents.as_bytes().to_vec());
+    }
+    let old = fs::read(file)?;
+    if !fs_guard::is_utf8_text(&old) {
+        return Err(refused(
+            "This file is not UTF-8 text, so Draggy will not write over it.",
+        ));
+    }
+    // A model may have read the file while it was in another encoding. A person can type this character on purpose.
+    let lost = char::REPLACEMENT_CHARACTER;
+    if by_model && contents.contains(lost) && !String::from_utf8_lossy(&old).contains(lost) {
+        return Err(refused(
+            "This text has lost letters of the file, so Draggy will not write it. Read the file again first.",
+        ));
+    }
+    let mark =
+        old.starts_with(BYTE_ORDER_MARK) && !contents.as_bytes().starts_with(BYTE_ORDER_MARK);
+    let mark = if mark { BYTE_ORDER_MARK } else { b"" };
+    Ok([mark, contents.as_bytes()].concat())
 }
 
 /// The payload of a `data:<type>;base64,<payload>` string, or None when the text is not one. Mirrors the JS pattern.
@@ -406,6 +432,8 @@ pub struct Opened {
     pub data_url: Option<String>,
     pub text: String,
     pub bytes: u64,
+    /// Whether `text` is the file's own text, not one read with losses.
+    pub utf8: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -882,6 +910,7 @@ where
                 data_url: None,
                 text: text.text,
                 bytes: text.bytes,
+                utf8: text.utf8,
             });
         };
 
@@ -899,7 +928,8 @@ where
         }
 
         let bytes = fs::read(&resolved)?;
-        let text = if ext == ".svg" {
+        let is_svg = ext == ".svg";
+        let text = if is_svg {
             String::from_utf8_lossy(&bytes).into_owned()
         } else {
             String::new()
@@ -915,6 +945,7 @@ where
             data_url: Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes))),
             text,
             bytes: meta.len(),
+            utf8: !is_svg || fs_guard::is_utf8_text(&bytes),
         })
     }
 
@@ -929,7 +960,7 @@ where
         let resolved = self.resolve(workspace, requested, with_op(MAY_CREATE, "write"))?;
         let data = match data_url_payload(contents) {
             Some(payload) => node_base64(payload),
-            None => contents.as_bytes().to_vec(),
+            None => text_over(&resolved, contents, chat.is_some())?,
         };
 
         let before = snapshot(&self.store, &resolved);

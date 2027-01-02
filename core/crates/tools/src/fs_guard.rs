@@ -130,6 +130,8 @@ pub struct ResolveOptions {
 pub struct TextFile {
     pub text: String,
     pub bytes: u64,
+    /// False when the text was read with losses, so it must not be written back.
+    pub utf8: bool,
 }
 
 /// Lexical resolution, like Node's path.resolve: `.` and `..` collapse, nothing touches the disk.
@@ -470,6 +472,7 @@ fn nearest_existing(target: &Path) -> Option<PathBuf> {
 pub fn read_text(file: &Path, limit: u64, op: &'static str) -> Result<TextFile, ReadError> {
     let (bytes, size) = read_checked(file, limit, op)?;
     Ok(TextFile {
+        utf8: is_utf8_text(&bytes),
         text: String::from_utf8_lossy(&bytes).into_owned(),
         bytes: size,
     })
@@ -486,7 +489,20 @@ pub fn read_editable(file: &Path, limit: u64, op: &'static str) -> Result<TextFi
             "This file is not UTF-8 text, so Draggy will not edit it in place.",
         )
     })?;
-    Ok(TextFile { text, bytes: size })
+    Ok(TextFile {
+        text,
+        bytes: size,
+        utf8: true,
+    })
+}
+
+/// Whether bytes are text Draggy can read and write back unchanged. UTF-16 is not: it shows as zero bytes.
+pub fn is_utf8_text(bytes: &[u8]) -> bool {
+    !has_nul(bytes) && std::str::from_utf8(bytes).is_ok()
+}
+
+fn has_nul(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(TEXT_PROBE_BYTES)].contains(&0)
 }
 
 fn read_checked(file: &Path, limit: u64, op: &'static str) -> Result<(Vec<u8>, u64), ReadError> {
@@ -511,8 +527,7 @@ fn read_checked(file: &Path, limit: u64, op: &'static str) -> Result<(Vec<u8>, u
     }
 
     let bytes = fs::read(file)?;
-    let probe = &bytes[..bytes.len().min(TEXT_PROBE_BYTES)];
-    if probe.contains(&0) {
+    if has_nul(&bytes) {
         return Err(refuse(op, "binary", "That file is not text.").into());
     }
     Ok((bytes, meta.len()))

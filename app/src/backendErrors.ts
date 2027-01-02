@@ -76,6 +76,7 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "Something is already there.": "backendAlreadyThere",
   "Draggy does not delete folders. Name the files instead.": "backendNoFolderDelete",
   "That file is not text.": "backendNotText",
+  "This file is not UTF-8 text, so Draggy will not write over it.": "backendNotUtf8",
   "That file is {} KB, over the {} KB a single read allows. Ask for part of it instead.": "backendFileTooLarge",
 };
 

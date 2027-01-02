@@ -115,7 +115,8 @@
           "success": true,
           "path": "{root}/latin1.txt",
           "text": "caf�\n",
-          "bytes": 5
+          "bytes": 5,
+          "notUtf8": true
         },
         "disk": null
       },
@@ -385,6 +386,150 @@
           "bytes": 5
         },
         "disk": "hello"
+      },
+      "expected": {
+        "request": {
+          "path": "notes.txt",
+          "contents": "hello"
+        },
+        "steps": [
+          {
+            "type": "edit_file",
+            "content": "wroteFile **notes.txt**",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "filepath": "{root}/notes.txt",
+            "fileContent": "hello",
+            "checkpointId": 1
+          }
+        ],
+        "text": "TOOL RESULT (write_file): Replaced {root}/notes.txt."
+      }
+    },
+    {
+      "name": "a write over a Latin-1 file is refused and leaves it alone",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "latin1.txt",
+          "content": "caf�!\n"
+        },
+        "file": {
+          "base64": "Y2Fm6Qo="
+        },
+        "reply": {
+          "success": false,
+          "error": "This file is not UTF-8 text, so Draggy will not write over it."
+        },
+        "disk": "caf�\n"
+      },
+      "expected": {
+        "request": {
+          "path": "latin1.txt",
+          "contents": "caf�!\n"
+        },
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **latin1.txt**...",
+            "isComplete": true,
+            "filename": "latin1.txt",
+            "fileContent": "caf�!\n",
+            "reason": "This file is not UTF-8 text, so Draggy will not write over it."
+          }
+        ],
+        "text": "TOOL RESULT (write_file): This file is not UTF-8 text, so Draggy will not write over it."
+      }
+    },
+    {
+      "name": "a write over a UTF-16 file is refused and leaves it alone",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "utf16.txt",
+          "content": "x = 2\n"
+        },
+        "file": {
+          "base64": "//54ACAAPQAgADEACgA="
+        },
+        "reply": {
+          "success": false,
+          "error": "This file is not UTF-8 text, so Draggy will not write over it."
+        },
+        "disk": "��x\u0000 \u0000=\u0000 \u00001\u0000\n\u0000"
+      },
+      "expected": {
+        "request": {
+          "path": "utf16.txt",
+          "contents": "x = 2\n"
+        },
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **utf16.txt**...",
+            "isComplete": true,
+            "filename": "utf16.txt",
+            "fileContent": "x = 2\n",
+            "reason": "This file is not UTF-8 text, so Draggy will not write over it."
+          }
+        ],
+        "text": "TOOL RESULT (write_file): This file is not UTF-8 text, so Draggy will not write over it."
+      }
+    },
+    {
+      "name": "a write of text that was read with losses is refused",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "notes.txt",
+          "content": "caf�!\n"
+        },
+        "file": {
+          "base64": "Y2Fmw6kK"
+        },
+        "reply": {
+          "success": false,
+          "error": "This text has lost letters of the file, so Draggy will not write it. Read the file again first."
+        },
+        "disk": "café\n"
+      },
+      "expected": {
+        "request": {
+          "path": "notes.txt",
+          "contents": "caf�!\n"
+        },
+        "steps": [
+          {
+            "type": "error",
+            "content": "savingFile **notes.txt**...",
+            "isComplete": true,
+            "filename": "notes.txt",
+            "fileContent": "caf�!\n",
+            "reason": "This text has lost letters of the file, so Draggy will not write it. Read the file again first."
+          }
+        ],
+        "text": "TOOL RESULT (write_file): This text has lost letters of the file, so Draggy will not write it. Read the file again first."
+      }
+    },
+    {
+      "name": "a rewrite of a file keeps its byte order mark",
+      "input": {
+        "tool": "write_file",
+        "args": {
+          "path": "notes.txt",
+          "content": "hello"
+        },
+        "file": {
+          "base64": "77u/b25lCg=="
+        },
+        "reply": {
+          "success": true,
+          "path": "{root}/notes.txt",
+          "checkpointId": 1,
+          "created": false,
+          "bytes": 8
+        },
+        "disk": "﻿hello"
       },
       "expected": {
         "request": {

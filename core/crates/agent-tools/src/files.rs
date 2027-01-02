@@ -306,7 +306,8 @@ impl FilesGroup {
         }
         let written = self
             .files
-            .write(WORKSPACE, target, contents, None)
+            // Named as a chat, since this is a model's write.
+            .write(WORKSPACE, target, contents, Some(WORKSPACE))
             .map_err(|error| error.to_string())?;
         Ok(Saved {
             path: written.path,
