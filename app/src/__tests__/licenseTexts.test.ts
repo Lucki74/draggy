@@ -4,11 +4,11 @@ import { expect, it } from "vitest";
 
 const APP = resolve(__dirname, "../..");
 
-it("ships the license texts NOTICE points to with the Linux packages", () => {
+it("ships the license texts NOTICE points to on every system", () => {
   const named = readFileSync(resolve(APP, "../NOTICE"), "utf8").match(/licenses\/[\w.-]+\.txt/g) ?? [];
-  const linux = JSON.parse(readFileSync(resolve(APP, "src-tauri/tauri.linux.conf.json"), "utf8")) as { bundle: { resources: Record<string, string> } };
+  const config = JSON.parse(readFileSync(resolve(APP, "src-tauri/tauri.conf.json"), "utf8")) as { bundle: { resources: Record<string, string> } };
 
-  expect(linux.bundle.resources["../licenses/"]).toBe("licenses/");
-  expect(named).toContain("licenses/LGPL-2.1.txt");
+  expect(config.bundle.resources["../licenses/"]).toBe("licenses/");
+  expect(named).toEqual(expect.arrayContaining(["licenses/LGPL-2.1.txt", "licenses/LGPL-3.0.txt", "licenses/GPL-3.0.txt", "licenses/dav1d.txt"]));
   expect(named.filter((file) => !existsSync(resolve(APP, file)))).toEqual([]);
 });

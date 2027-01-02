@@ -40,6 +40,7 @@
       "../../shared/fixtures/web/config.json": "search-config.json",
       "../../LICENSE": "LICENSE",
       "../../NOTICE": "NOTICE",
+      "../licenses/": "licenses/",
       "../skills-library/": "skills-library/",
       "../../websites/docs/src/": "docs/"
     },
