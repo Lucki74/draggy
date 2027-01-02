@@ -29,7 +29,7 @@ const chat = (id: string, title: string, workspaceId: string, hoursAgo: number) 
 
 const everyday = row("default", "");
 const thesis = row("thesis", "Thesis");
-const code = row("code", "draggy", { kind: "project", rootPath: "/work/draggy", permissionMode: "acceptEdits" });
+const code = row("code", "draggy", { kind: "project", rootPath: "/work/draggy", permissionMode: "smart" });
 const chats = () => [
   chat("dinner", "Dinner for six", "default", 1),
   chat("outline", "Outline of chapter two", "thesis", 2),
