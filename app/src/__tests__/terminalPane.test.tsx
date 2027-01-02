@@ -6,13 +6,15 @@ import TerminalPane from "../terminal/TerminalPane";
 import { createDefaultDockLayout, terminalIdOf } from "../app/dockLayout";
 import { useShellTabs } from "../terminal/useShellTabs";
 import { allSessions, closeSession, resetSessions, sessionLabels, shellName } from "../terminal/terminalSessions";
-import { appendAgentBlock, finishAgentBlock, requestPrefill, resetTerminalBus, startAgentBlock } from "../terminal/terminalBus";
+import { agentBlocks, appendAgentBlock, finishAgentBlock, requestPrefill, resetTerminalBus, startAgentBlock } from "../terminal/terminalBus";
 import { translations } from "../translations";
+import { setUiLanguage } from "../i18n";
 
 /** Each shell is a dock tab. Opening one starts it in the project, a code block's command lands on a
  * prompt without running, and the agent's commands show read-only. */
 
-const t = (key: string) => translations.en[key] || key;
+let language = "en";
+const t = (key: string) => translations[language][key] || key;
 
 const views: Array<{ write: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn> }> = [];
 
@@ -72,6 +74,8 @@ afterEach(() => {
   cleanup();
   resetSessions();
   resetTerminalBus();
+  language = "en";
+  setUiLanguage("en");
   vi.unstubAllGlobals();
 });
 
@@ -105,6 +109,25 @@ function Harness({ savedShell = "auto" }: { savedShell?: string }) {
     </div>
   );
 }
+
+describe("the agent's commands", () => {
+  const listed = () => agentBlocks().map((block) => block.id);
+
+  it("keep a running one in the list however many follow, and drop the oldest that ended", () => {
+    const run = (id: string) => startAgentBlock({ id, command: id });
+    run("server");
+    for (let at = 1; at <= 25; at += 1) {
+      run(`c${at}`);
+      finishAgentBlock(`c${at}`, { status: "done", exitCode: 0 });
+    }
+    expect(listed()).toEqual(["server", ...Array.from({ length: 19 }, (_, at) => `c${at + 7}`)]);
+
+    finishAgentBlock("server", { status: "stopped" });
+    run("last");
+    expect(listed()).toHaveLength(20);
+    expect(listed()).not.toContain("server");
+  });
+});
 
 describe("shell tabs", () => {
   beforeEach(() => {
@@ -347,7 +370,37 @@ describe("shell tabs", () => {
 
     expect(await screen.findByText("git status")).toBeTruthy();
     expect(screen.getByText("clean")).toBeTruthy();
-    expect(screen.getByText("exit 0")).toBeTruthy();
+    expect(screen.getByText("done")).toBeTruthy();
     expect(screen.getByText("git status").closest("[data-status]")?.querySelector("textarea,input")).toBeNull();
+  });
+
+  it.each([
+    ["en", "[exit 1]", ["done", "failed", "stopped", "moved to the background", "failed · exit 2"]],
+    ["fr", "[code de sortie 1]", ["terminée", "échouée", "arrêtée", "passée en arrière-plan", "échouée · code de sortie 2"]],
+    ["es", "[código de salida 1]", ["terminado", "fallido", "detenido", "pasado a segundo plano", "fallido · código de salida 2"]],
+    ["ru", "[код выхода 1]", ["готово", "ошибка", "остановлено", "перенесено в фон", "ошибка · код выхода 2"]],
+  ])("says how a shell and the agent's commands ended in %s, and leaves what they printed", async (code, shellEnd, ends) => {
+    language = code;
+    setUiLanguage(code);
+    render(<Harness />);
+    fireEvent.click(screen.getByText("new shell"));
+    await waitFor(() => expect(views).toHaveLength(1));
+    act(() => {
+      (["done", "failed", "stopped", "background"] as const).forEach((status) => {
+        startAgentBlock({ id: status, command: `run ${status}` });
+        finishAgentBlock(status, { status });
+      });
+      startAgentBlock({ id: "code", command: "npm test" });
+      appendAgentBlock("code", "failed [exit 1]");
+      finishAgentBlock("code", { status: "failed", exitCode: 2 });
+    });
+    expect([...document.querySelectorAll(".terminal-agent-status")].map((status) => status.textContent)).toEqual(ends);
+    expect(screen.getByText("failed [exit 1]")).toBeTruthy();
+
+    act(() => {
+      data({ id: "pty-1", data: "stopped" });
+      exit({ id: "pty-1", exitCode: 1 });
+    });
+    await waitFor(() => expect(views[0].write.mock.calls).toEqual([["stopped"], [`\r\n${shellEnd}\r\n`]]));
   });
 });

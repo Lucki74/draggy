@@ -118,7 +118,7 @@ async function started(overrides: Partial<TaskHost> = {}) {
 describe("createCoreTaskManager", () => {
   it("feeds the terminal pane and the send-to-background shortcut from Rust's command events while it runs", async () => {
     await started();
-    fake.commandStart.emit({ runId: "run-9", command: "npm test", shell: null });
+    fake.commandStart.emit({ runId: "run-9", command: "npm test", shell: null, chatId: "chat-1" });
     fake.commandOutput.emit({ runId: "run-9", chunk: "ok\n" });
     expect(agentBlocks().at(-1)).toMatchObject({ id: "run-9", output: "ok\n", status: "running" });
     expect(latestForeground()).toBe("run-9");

@@ -12,8 +12,11 @@ export interface AgentBlock {
   id: string;
   command: string;
   shell?: string;
+  /** The chat whose agent ran it. */
+  chatId?: string;
   output: string;
-  status: "running" | "done" | "failed" | "stopped";
+  /** "background" has left for the task list, where it runs on. */
+  status: "running" | "done" | "failed" | "stopped" | "background";
   exitCode?: number | null;
 }
 
@@ -54,8 +57,11 @@ const changed = () => {
   for (const listener of blockListeners) listener();
 };
 
-export function startAgentBlock(block: Pick<AgentBlock, "id" | "command" | "shell">): void {
-  blocks = [...blocks.filter((entry) => entry.id !== block.id), { ...block, output: "", status: "running" as const }].slice(-MAX_BLOCKS);
+export function startAgentBlock(block: Pick<AgentBlock, "id" | "command" | "shell" | "chatId">): void {
+  const next = [...blocks.filter((entry) => entry.id !== block.id), { ...block, output: "", status: "running" as const }];
+  // The oldest that ended make room. One still running stays, whatever the number.
+  let over = next.length - MAX_BLOCKS;
+  blocks = next.filter((entry) => entry.status === "running" || over-- <= 0);
   changed();
 }
 

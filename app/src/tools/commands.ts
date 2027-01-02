@@ -129,7 +129,7 @@ async function runInBox(
     const runId = `${ctx.chatId ?? "turn"}-${stepId}`;
     const stop = () => void api.cancel(runId);
     ctx.signal.addEventListener("abort", stop, { once: true });
-    startAgentBlock({ id: runId, command, shell });
+    startAgentBlock({ id: runId, command, shell, chatId: ctx.chatId });
     markForeground(runId);
 
     // The pane shows output as it arrives; the step keeps the whole of it when the command ends.
@@ -182,7 +182,7 @@ async function runInBox(
 
     if (result.background || result.detached) {
       const taskId = result.taskId ?? "";
-      finishAgentBlock(runId, { status: "stopped", shell: result.shell ?? shell });
+      finishAgentBlock(runId, { status: "background", shell: result.shell ?? shell });
       ctx.patchStep(stepId, {
         isComplete: true,
         content: `${ctx.t("commandBackground")} \`${command}\``,

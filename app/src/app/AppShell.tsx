@@ -2380,6 +2380,10 @@ export default function AppShell({
               workspaceId={dockWorkspaceId}
               rootPath={dockRootPath}
               gitStatus={gitStatus}
+              otherChatTitle={(id) => {
+                const chat = id === currentChatId ? undefined : store.sessions.find((one) => one.id === id);
+                return chat && (chat.title || t("newDiscussion"));
+              }}
               t={t}
               resize={paneResize}
               onPlanChange={(items: PlanItem[]) =>

@@ -1,4 +1,5 @@
 import { logBreadcrumb, logRendererEvent, logSwallow, swallowed } from "../logger";
+import { uiFill } from "../i18n";
 import { createTerminalView, type TerminalView } from "./xtermView";
 import { promptText } from "./terminalBus";
 import { atPrompt, screenTells } from "./atPrompt";
@@ -128,7 +129,7 @@ function receive(event: ShellEvent): void {
   session.exited = true;
   session.exitCode = exitCode;
   logRendererEvent("terminal", "INFO", "session exited", { id, exitCode });
-  show(session, `\r\n[exit ${exitCode}]\r\n`);
+  show(session, `\r\n[${uiFill("terminalExitCode", { code: exitCode })}]\r\n`);
   notify();
 }
 

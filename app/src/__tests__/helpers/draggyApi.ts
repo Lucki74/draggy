@@ -122,7 +122,7 @@ export interface FakeApi {
   /** Chats whose stored state changed outside the window. */
   chatState: Channel<ChatStateEvent>;
   /** What Rust tells the window about the commands a core turn runs: started, printed, ended. */
-  commandStart: Channel<{ runId: string; command: string; shell: string | null }>;
+  commandStart: Channel<{ runId: string; command: string; shell: string | null; chatId: string }>;
   commandOutput: Channel<{ runId: string; chunk: string }>;
   commandEnd: Channel<{ runId: string; status: "done" | "failed" | "stopped"; exitCode: number | null; shell: string | null }>;
   /** What the pane told main, in order: rectangles and visibility. */

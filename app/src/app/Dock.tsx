@@ -47,6 +47,8 @@ export interface DockProps {
   workspaceId: string;
   rootPath?: string | null;
   gitStatus?: GitStatus | null;
+  /** The title of a chat that is not the one on screen, for the terminal's list of commands. */
+  otherChatTitle?: (chatId: string) => string | undefined;
   t: (key: string) => string;
   resize: PaneResize;
   onPlanChange: (items: PlanItem[]) => void;
@@ -81,6 +83,7 @@ export function Dock({
   workspaceId,
   rootPath,
   gitStatus,
+  otherChatTitle,
   t,
   resize,
   onPlanChange,
@@ -263,7 +266,7 @@ export function Dock({
       }
       const shellId = terminalIdOf(pane);
       if (shellId) {
-        return <TerminalPane key={shellId} sessionId={shellId} t={t} />;
+        return <TerminalPane key={shellId} sessionId={shellId} otherChatTitle={otherChatTitle} t={t} />;
       }
       if (pane === "browser") {
         return <BrowserPane t={t} />;
@@ -282,6 +285,7 @@ export function Dock({
       onContinuePlan,
       awaitingPlanReview,
       onProceedPlan,
+      otherChatTitle,
       t,
       canvasPath,
       layout,
