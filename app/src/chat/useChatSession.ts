@@ -63,7 +63,7 @@ import {
     usableCommands,
 } from "./slashCommands";
 import { onMac } from "../ui/shortcuts";
-import { decodeText, isBinary } from "../utils";
+import { decodeText, fromBase64, isBinary } from "../utils";
 import {
     draftForgotten,
     draftKeyFor,
@@ -603,7 +603,7 @@ export function useChatSession({
         const read = await api.readPicked(path);
         if (!read.success) return { remark: `${name} - ${t("unsupportedFile")}` };
         const type = looksLikeImage(facts) ? `image/${extensionOf(name)}` : "";
-        return readFile(new File([Uint8Array.from(atob(read.data), (char) => char.charCodeAt(0))], name, { type }));
+        return readFile(new File([fromBase64(read.data)], name, { type }));
     };
 
     const pickFiles = async () => {

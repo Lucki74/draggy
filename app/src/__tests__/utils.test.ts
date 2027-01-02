@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { copyPendingText, copyText, createFileProgressTracker, decodeText, isBinary, plainPreview } from "../utils";
+import { copyPendingText, copyText, createFileProgressTracker, decodeText, fromBase64, isBinary, plainPreview, toBase64 } from "../utils";
 
 describe("tracking a multi-file download", () => {
   it("reports a simple single-file download plainly", () => {
@@ -246,4 +246,9 @@ describe("reading an attached text file", () => {
     expect(decodeText(plain)).toBe(text);
     expect(decodeText(new Uint8Array([0xef, 0xbb, 0xbf, ...plain]))).toBe(text);
   });
+});
+
+it("keeps every byte of a file on its way through Base64", () => {
+  const bytes = Uint8Array.from({ length: 9000 }, (_, at) => at % 256);
+  expect(fromBase64(toBase64(bytes))).toEqual(bytes);
 });

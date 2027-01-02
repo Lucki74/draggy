@@ -1,14 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { swallowed } from "../logger";
+import { fromBase64 } from "../utils";
 
 interface WordPreviewProps {
   base64: string;
   onFail: () => void;
-}
-
-function bytesOf(base64: string): Uint8Array {
-  const raw = atob(base64);
-  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
 /** A .docx drawn by a Word layout engine: page boxes, page breaks, the file's own fonts and styles. */
@@ -24,7 +20,7 @@ export function WordPreview({ base64, onFail }: WordPreviewProps) {
     void (async () => {
       try {
         const { renderAsync } = await import("docx-preview");
-        await renderAsync(bytesOf(base64), host, undefined, {
+        await renderAsync(fromBase64(base64), host, undefined, {
           className: "word-page",
           inWrapper: true,
           breakPages: true,
