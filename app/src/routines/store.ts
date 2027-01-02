@@ -29,6 +29,8 @@ export interface Routine {
   permissionMode: PermissionMode;
   enabled: boolean;
   createdAt: number;
+  /** When it was last switched on or changed, so a slot from before then is not caught up. */
+  activeSince?: number;
   /** When the last run started. The next run is the first slot after it. */
   lastRunAt: number | null;
   lastStatus: RoutineStatus | null;
@@ -80,6 +82,20 @@ function sanitizeRuns(value: unknown): RoutineRun[] {
   });
 }
 
+/** What decides when a routine runs and what it does. Its name, its mode and its last run do not count as a change. */
+const RUN_FIELDS = ["cron", "prompt", "workspaceId"] as const;
+
+/** `after` with the routines that were switched on or changed since `before` marked as active from `now`. */
+export function markChangedRoutines(before: Routine[], after: Routine[], now: number): Routine[] {
+  const earlier = new Map(before.map((routine) => [routine.id, routine]));
+  return after.map((routine) => {
+    const was = earlier.get(routine.id);
+    if (!was || !routine.enabled) return routine;
+    const changed = !was.enabled || RUN_FIELDS.some((field) => was[field] !== routine[field]);
+    return changed ? { ...routine, activeSince: now } : routine;
+  });
+}
+
 /** Saved routines as they should be after loading: missing fields filled, a mode that is not one of the
  * five reset to the default, and a schedule that no longer parses switched off instead of lost. A run
  * that was still going when the app closed reads as failed. */
@@ -109,6 +125,7 @@ export function sanitizeRoutines(value: unknown): Routine[] {
       permissionMode: mode,
       enabled: parsed.ok && entry.enabled !== false,
       createdAt: time(entry.createdAt) ?? 0,
+      ...(time(entry.activeSince) === null ? {} : { activeSince: entry.activeSince as number }),
       lastRunAt: time(entry.lastRunAt),
       lastStatus: status === "running" ? "failed" : status,
       lastChatId: typeof entry.lastChatId === "string" ? entry.lastChatId : null,

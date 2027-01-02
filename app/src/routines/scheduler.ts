@@ -6,12 +6,14 @@ export const MAX_CATCH_UP = 10;
 /** A slot this recent is on time: the timer can fire late in a window nobody is looking at. */
 const ON_TIME_MS = 2 * 60_000;
 
-/** The slot to run at `now`, or null when none is due. By default, and with "once", several missed slots
- * count as one run. "skip" runs only a slot that is on time. "all" gives the oldest slot not yet run,
- * one at a time, among the last `MAX_CATCH_UP`. */
+/** The slot to run at `now`, or null when none is due. One from before the last change does not count. By default,
+ * and with "once", several missed slots count as one run. "skip" runs only a slot that is on time. "all" gives the
+ * oldest slot not yet run, one at a time, among the last `MAX_CATCH_UP`. */
 export function dueSlot(routine: Routine, now: number): number | null {
   const all = routine.catchUp === "all";
-  let after = (all ? routine.caughtUpTo : undefined) ?? routine.lastRunAt ?? routine.createdAt;
+  const since = Math.max(routine.lastRunAt ?? routine.createdAt, routine.activeSince ?? 0);
+  // With "all", `caughtUpTo` moves on its own, so a new prompt keeps the runs still to be made up.
+  let after = (all ? routine.caughtUpTo : undefined) ?? since;
   if (routine.catchUp === "skip") after = Math.max(after, now - ON_TIME_MS);
   const missed: number[] = [];
   for (let slot = nextRun(routine.cron, after); slot !== null && slot <= now; slot = nextRun(routine.cron, slot)) {
