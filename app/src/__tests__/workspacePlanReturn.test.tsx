@@ -21,7 +21,8 @@ it("saves the mode to go back to with the project, and a mode the user picks cle
   act(() => result.current.setPermissionMode("p1", "plan", "auto"));
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ permissionMode: "plan", settings: { planReturn: "auto" } }));
 
-  act(() => result.current.setPermissionMode("p1", "ask"));
+  // It waits for the first save.
+  await act(async () => result.current.setPermissionMode("p1", "ask"));
   expect(save.mock.lastCall?.[0]).toMatchObject({ permissionMode: "ask" });
   expect(save.mock.lastCall?.[0].settings.planReturn).toBeUndefined();
 });

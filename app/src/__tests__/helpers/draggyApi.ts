@@ -390,7 +390,7 @@ export function installFakeDraggyApi(): FakeApi {
     db: {
       stats: async () => ({ stats: null }),
       set: async () => ({ success: true }),
-      setAside: async () => ({ providers: [], mcp: [], settings: [] }),
+      setAside: async () => ({ providers: [], mcp: [], settings: [], projects: [] }),
       saveChat: async () => ({ success: true }),
       saveMessages: async () => ({ success: true }),
     },

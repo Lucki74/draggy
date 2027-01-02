@@ -38,6 +38,7 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
   return (
     <Page title={t("settingsGeneral")}>
       <SetAsideNotice list="settings" t={t} />
+      <SetAsideNotice list="projects" t={t} />
       <Group>
         <Row label={t("language")}>
           <Select
