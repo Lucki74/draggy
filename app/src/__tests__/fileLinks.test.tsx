@@ -85,4 +85,12 @@ describe("a link to a file in an answer", () => {
     await act(async () => void fireEvent.click(link));
     expect(await screen.findByText(notice("plane.svg"))).toBeTruthy();
   });
+
+  it("takes the message about a missing file away with the chat", async () => {
+    const link = await openAnswer(chats, "chat");
+    await act(async () => void fireEvent.click(link));
+    await screen.findByText(notice("plane.svg"));
+    await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: /^New chat/ })[0]));
+    expect(screen.queryByText(notice("plane.svg"))).toBeNull();
+  });
 });

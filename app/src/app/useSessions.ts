@@ -45,7 +45,7 @@ export interface SessionStore {
   sessions: ChatSession[];
   hydrated: boolean;
   storageWarning: string | null;
-  setStorageWarning: (warning: string | null) => void;
+  setStorageWarning: React.Dispatch<React.SetStateAction<string | null>>;
   chatStorageProblem: ChatStorageProblem | null;
   dismissChatStorageProblem: () => void;
   getSession: (chatId: string) => ChatSession | undefined;
