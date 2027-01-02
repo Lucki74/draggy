@@ -131,9 +131,9 @@ describe("settings that could not be read", () => {
     render(<App />);
 
     const said = await screen.findByText(translations.en.settingsNotRead, undefined, FIRST_LOAD);
-    expect(screen.queryByRole("button", { name: /right sidebar$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /right sidebar/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: translations.en.openOnDefaults }));
-    await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
+    await screen.findByRole("button", { name: /right sidebar/ }, FIRST_LOAD);
     expect(said.isConnected).toBe(false);
   }, 30_000);
 
@@ -197,7 +197,7 @@ describe("damaged settings", () => {
       vi.resetModules();
       const App = (await import("../App")).default;
       render(<App />);
-      await screen.findByRole("button", { name: /right sidebar$/ }, FIRST_LOAD);
+      await screen.findByRole("button", { name: /right sidebar/ }, FIRST_LOAD);
     };
     onTestFinished(clearFakeDraggyApi);
     await open();
