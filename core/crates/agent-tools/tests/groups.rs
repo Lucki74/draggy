@@ -1420,6 +1420,43 @@ fn a_video_named_by_path_is_imported_only_from_the_project_folder() {
     assert_eq!(calls.lock().expect("lock").imported.len(), 1);
 }
 
+/// `shared/fixtures/tools/video-paths.json`, which the page and the desktop app run too.
+#[cfg(unix)]
+#[test]
+fn a_video_path_leads_where_the_shared_fixture_says() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../shared/fixtures/tools/video-paths.json"
+    ))
+    .expect("the fixture");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let base = dir.path().canonicalize().expect("the real path");
+    for file in fixture["tree"]["files"].as_array().expect("files") {
+        let file = base.join(file.as_str().expect("a file"));
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(file, "a video").expect("a file");
+    }
+    for (link, target) in fixture["tree"]["links"].as_object().expect("links") {
+        let target = base.join(target.as_str().expect("a target"));
+        std::os::unix::fs::symlink(target, base.join(link)).expect("a link");
+    }
+    for case in fixture["cases"].as_array().expect("cases") {
+        let (backend, calls) = FakeVideo::new(None);
+        let group = VideoGroup::new(Box::new(backend), vec![chat_video()], true)
+            .with_project(base.join("project"), Guard::new([]));
+        let mut registry = ToolRegistry::new().with_group(group);
+        let video = case["input"]["video"].as_str().expect("a name");
+        let video = video.replace("{base}", &base.to_string_lossy());
+        Turn::default().call(&mut registry, "video_info", json!({ "video": video }));
+        let opened = &calls.lock().expect("lock").imported;
+        let expected: Vec<_> = case["expected"]
+            .as_str()
+            .map(|file| base.join(file))
+            .into_iter()
+            .collect();
+        assert_eq!(*opened, expected, "{}", case["name"]);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Memory
 // ---------------------------------------------------------------------------------------------------------------
