@@ -47,9 +47,9 @@ export function MediaTile({
 }
 
 /** Holds the place of a file that is still being read. */
-export function ReadingTile({ name }: { name: string }) {
+export function ReadingTile({ name, onDelete }: { name: string; onDelete?: () => void }) {
     return (
-        <MediaTile>
+        <MediaTile onDelete={onDelete}>
             {(className) => (
                 <span
                     role="status"

@@ -99,11 +99,15 @@ function subscribe(listener: () => void) {
 
 export const useSoundWords = (hash: string): SoundWords | undefined => useSyncExternalStore(subscribe, () => jobs.get(hash)?.state);
 
-/** Whether the words of one of these files are being written down right now, so sending waits for them. */
-export const useWritingWords = (files: Attachment[]): boolean =>
-  useSyncExternalStore(subscribe, () =>
-    files.some((file) => {
-      const status = jobs.get(soundRefOf(file)?.hash ?? "")?.state.status;
-      return status === "loading" || status === "writing";
-    }),
+/** How many of these files have words in one of these states. */
+const useWordsIn = (files: Attachment[], states: SoundWords["status"][]): number =>
+  useSyncExternalStore(
+    subscribe,
+    () => files.filter((file) => states.some((status) => status === jobs.get(soundRefOf(file)?.hash ?? "")?.state.status)).length,
   );
+
+/** Whether the words of one of these files are being written down right now, so sending waits for them. */
+export const useWritingWords = (files: Attachment[]): boolean => useWordsIn(files, ["loading", "writing"]) > 0;
+
+/** How many recordings wait for the person: to download speech recognition, to try again or to go without words. */
+export const useWordsToDecide = (files: Attachment[]): number => useWordsIn(files, ["ask", "failed"]);
