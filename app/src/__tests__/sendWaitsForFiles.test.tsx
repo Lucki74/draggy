@@ -200,4 +200,19 @@ describe("a file that is still being read", () => {
     expect(enqueue.mock.calls[0][0]).toBe("then this");
     expect(enqueue.mock.calls[0][1]).toHaveLength(1);
   });
+
+  it("is queued by Send beside Stop too, which turns while it waits", async () => {
+    const queue = { chatId: "c", running: true, queue: [], enqueue } as unknown as ComposerQueue;
+    render(<ComposerQueueContext.Provider value={queue}>{screenOf({ isGenerating: true })}</ComposerQueueContext.Provider>);
+    await drop(pdf("report.pdf"));
+    type("then this");
+    const send = () => screen.getByRole("button", { name: "Send" });
+    expect(send().title).toContain(en.queueAdd);
+    await act(async () => send().click());
+    expect(send().title).toBe(en.sendsOnceRead);
+    expect(enqueue).not.toHaveBeenCalled();
+    await read("report.pdf");
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
 });
