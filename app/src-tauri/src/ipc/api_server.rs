@@ -1,18 +1,21 @@
 //! The local API server: an OpenAI-style endpoint on 127.0.0.1 that answers with the local engine. The renderer does
 //! the generating, so each request goes to it as an event and its text comes back on the `api-server:*` channels.
 
+mod config;
+mod listener;
+
 use draggy_api::limits::Finish;
 use draggy_api::log::{LogEntry, Ring};
 use draggy_api::settings::ApiSettings;
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_api::search::Hit;
 use draggy_api::server::{
-    Backend, BackendError, ByteStream, CompletionRequest, DEFAULT_PORT, Embedded, Env,
-    ForwardReply, HOST, Mode, ModelEntry, Reply, Sink, Usage,
+    Backend, BackendError, ByteStream, CompletionRequest, Embedded, Env, ForwardReply, HOST, Mode,
+    ModelEntry, Reply, Sink, Usage,
 };
 use draggy_engine::binary_manager::find_llama_binary;
 use draggy_providers::registry::Keystore;
@@ -23,13 +26,15 @@ use tokio_util::sync::CancellationToken;
 
 use super::again::{self, Changes, Start};
 use super::library::DEFAULT_EMBED_MODEL;
+use super::storage::blocking;
 use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::engines::{EngineSetup, embed_server, host_platform};
 use crate::ipc::providers::adapters::AppKeys;
 use crate::ipc::web::keys;
+use config::Config;
+use listener::Listener;
 
-const CONFIG_KEY: &str = "apiServer";
 const KEY_OWNER: &str = "__draggy_api_server";
 const STARTING: &str = "Draggy is still starting. Try again in a moment.";
 const TOO_LONG: &str = "The reply took too long.";
@@ -51,7 +56,13 @@ static MODEL_MODE: AtomicBool = AtomicBool::new(false);
 type Prepared = oneshot::Sender<Result<String, String>>;
 static PREPARING: Mutex<Option<HashMap<String, Prepared>>> = Mutex::new(None);
 static KEY: Mutex<String> = Mutex::new(String::new());
-static SERVER: Mutex<Option<(u16, tauri::async_runtime::JoinHandle<()>)>> = Mutex::new(None);
+/// Set when the saved key is to be read again, instead of using the one in memory.
+static KEY_AGAIN: AtomicBool = AtomicBool::new(false);
+static LISTENER: Listener = Listener::new();
+/// The settings as they were last read, shown while they cannot be read.
+static LAST_READ: Mutex<Option<Config>> = Mutex::new(None);
+/// Held while the server is brought in line. The start and a click on the settings page may both be here.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 static SETTINGS: Mutex<Option<ApiSettings>> = Mutex::new(None);
 static LOG: Mutex<Ring> = Mutex::new(Ring::new());
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
@@ -74,55 +85,42 @@ pub fn register_all(registry: &mut Registry) {
 /// Starts the server if the saved settings turn it on. Called once at launch.
 pub fn apply_saved(app: &AppHandle) {
     // A key made while the saved one was locked gives way to it.
-    KEY.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    KEY_AGAIN.store(true, Ordering::SeqCst);
+    let _turn = turn();
     apply(app);
 }
 
 /// Stops the server and fails every waiting request. Called on app exit.
 pub fn stop_all() {
     CHANGES.note();
-    if let Some((_, task)) = SERVER.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        task.abort();
-    }
+    LISTENER.abort();
     let waiting = PENDING.lock().unwrap_or_else(|p| p.into_inner()).take();
     drop(waiting);
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Config {
-    enabled: bool,
-    port: u16,
-    /// Plain requests go to the model alone instead of the agent.
-    model_mode: bool,
-    /// Everything else the settings page sets, applied per request.
-    settings: ApiSettings,
-}
-
 async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(status_value(&app))
+    blocking(move || status_value(&app)).await
 }
 
+/// Saves the fields a call names, and applies them. What could not be saved is not applied either.
 async fn configure(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let input = args.first().cloned().unwrap_or(Value::Null);
-    // A call that names only some fields keeps the saved rest.
-    let saved = read_config(&app);
-    let config = Config {
-        enabled: input
-            .get("enabled")
-            .and_then(Value::as_bool)
-            .unwrap_or(saved.enabled),
-        port: input
-            .get("port")
-            .map_or(saved.port, |port| port_from(Some(port))),
-        model_mode: input
-            .get("mode")
-            .and_then(Value::as_str)
-            .map_or(saved.model_mode, |mode| mode == "model"),
-        settings: saved.settings.patched(&input),
-    };
-    save_config(&app, &config);
-    apply(&app);
-    Ok(status_value(&app))
+    blocking(move || {
+        let _turn = turn();
+        let storage = app.state::<AppState>().storage.handle();
+        let saved = config::change(storage.as_deref(), &input);
+        if saved.is_ok() {
+            apply(&app);
+        } else {
+            log(&app, "warn", "api server settings not saved", None);
+        }
+        let mut status = status_value(&app);
+        if let Err(message) = saved {
+            status["saveError"] = json!(message);
+        }
+        status
+    })
+    .await
 }
 
 async fn regenerate_key(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -261,44 +259,61 @@ fn take_pending(id: &str) -> Option<Pending> {
 
 /// The port the API server listens on, while it runs.
 pub(crate) fn running_port() -> Option<u16> {
-    let server = SERVER.lock().unwrap_or_else(|p| p.into_inner());
-    server.as_ref().map(|(port, _)| *port)
+    LISTENER.port()
+}
+
+/// The saved settings, or why they could not be read.
+fn read_config(app: &AppHandle) -> Result<Config, &'static str> {
+    let storage = app.state::<AppState>().storage.handle();
+    let config = config::read(storage.as_deref())?;
+    *LAST_READ.lock().unwrap_or_else(|p| p.into_inner()) = Some(config.clone());
+    Ok(config)
+}
+
+fn last_read() -> Config {
+    let last = LAST_READ.lock().unwrap_or_else(|p| p.into_inner());
+    last.clone().unwrap_or_default()
 }
 
 /// The status the renderer sees. The key is shown only while the server is on.
 fn status_value(app: &AppHandle) -> Value {
-    let config = read_config(app);
-    let running = SERVER.lock().unwrap_or_else(|p| p.into_inner()).is_some();
+    let read = read_config(app);
+    let unread = read.as_ref().err().copied();
+    let config = read.unwrap_or_else(|_| last_read());
     let error = LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let mut status = json!({
         "success": true,
         "enabled": config.enabled,
         "port": config.port,
-        "mode": if config.model_mode { "model" } else { "agent" },
-        "running": running,
+        "mode": config.mode(),
+        "running": running_port().is_some(),
         "baseUrl": format!("http://{HOST}:{}/v1", config.port),
         "error": error,
         "settings": config.settings.to_value(),
     });
+    if let Some(message) = unread {
+        status["settingsError"] = json!(message);
+    }
     if config.enabled {
         status["key"] = json!(current_key());
     }
     status
 }
 
-/// Brings the server in line with the saved settings. When its key could not be read, it tries again by itself.
+fn turn() -> MutexGuard<'static, ()> {
+    ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Brings the server in line with the saved settings. When they or its key could not be read, it tries again by
+/// itself. The caller holds the turn, and is not on an async thread.
 fn apply(app: &AppHandle) {
-    // The start and a click on the settings page may both be here, and only one server can have the port.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let turn = || ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
-    let _turn = turn();
     let change = CHANGES.note();
-    if restart(app) == Start::Unread {
+    if follow_settings(app) == Start::Unread {
         let app = app.clone();
         again::later(&CHANGES, change, move || {
             let _turn = turn();
             if CHANGES.is_latest(change) {
-                restart(&app)
+                follow_settings(&app)
             } else {
                 Start::Settled
             }
@@ -306,16 +321,27 @@ fn apply(app: &AppHandle) {
     }
 }
 
-/// Stops the server, then starts it when enabled.
-fn restart(app: &AppHandle) -> Start {
-    if let Some((_, task)) = SERVER.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        task.abort();
-    }
+/// Requests read their settings as they come, so only another port or the switch touches the running server.
+fn follow_settings(app: &AppHandle) -> Start {
+    let fail = |message: String| {
+        *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
+    };
+    let config = match read_config(app) {
+        Ok(config) => config,
+        Err(message) => {
+            fail(message.to_owned());
+            log(app, "warn", "api server settings not read", None);
+            return Start::Unread;
+        }
+    };
     *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    let config = read_config(app);
     MODEL_MODE.store(config.model_mode, Ordering::SeqCst);
     *SETTINGS.lock().unwrap_or_else(|p| p.into_inner()) = Some(config.settings.clone());
+    if KEY_AGAIN.swap(false, Ordering::SeqCst) {
+        KEY.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    }
     if !config.enabled {
+        LISTENER.stop();
         return Start::Settled;
     }
     if current_key().is_empty() {
@@ -325,43 +351,33 @@ fn restart(app: &AppHandle) -> Start {
         match key_or_new(keys::saved(app, KEY_OWNER), store) {
             Ok(key) => *KEY.lock().unwrap_or_else(|p| p.into_inner()) = key,
             Err(message) => {
-                *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(message);
+                LISTENER.stop();
+                fail(message);
                 log(app, "warn", "api server has no key", None);
                 return Start::Unread;
             }
         }
     }
-    let listener = match std::net::TcpListener::bind((HOST, config.port)) {
-        Ok(listener) => listener,
+    let port = config.port;
+    let router = || draggy_api::server::router(port, Bridge(app.clone()), Keys);
+    match LISTENER.listen(port, router) {
+        Ok(true) => log(
+            app,
+            "info",
+            "api server listening",
+            Some(json!({ "port": port })),
+        ),
+        Ok(false) => {}
         Err(error) => {
-            let message = draggy_api::server::listen_failure(&error, config.port);
-            *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(message.clone());
+            fail(draggy_api::server::listen_failure(&error, port));
             log(
                 app,
                 "warn",
                 "api server did not start",
-                Some(json!({ "port": config.port })),
+                Some(json!({ "port": port })),
             );
-            return Start::Settled;
         }
-    };
-    let _ = listener.set_nonblocking(true);
-    let port = config.port;
-    let bridge = Bridge(app.clone());
-    let task = tauri::async_runtime::spawn(async move {
-        let Ok(socket) = tokio::net::TcpListener::from_std(listener) else {
-            return;
-        };
-        let router = draggy_api::server::router(port, bridge, Keys);
-        let _ = axum::serve(socket, router).await;
-    });
-    *SERVER.lock().unwrap_or_else(|p| p.into_inner()) = Some((port, task));
-    log(
-        app,
-        "info",
-        "api server listening",
-        Some(json!({ "port": port })),
-    );
+    }
     Start::Settled
 }
 
@@ -751,7 +767,8 @@ impl Env for Keys {
 
 /// The extra llama-server arguments saved in the API settings, applied at the next model load.
 pub(crate) fn extra_engine_args(app: &AppHandle) -> String {
-    read_config(app).settings.extra_engine_args
+    let config = read_config(app).unwrap_or_else(|_| last_read());
+    config.settings.extra_engine_args
 }
 
 /// The settings the running server uses, as of the last save.
@@ -802,54 +819,6 @@ fn store_key(app: &AppHandle, key: &str) -> bool {
     stored
 }
 
-fn read_config(app: &AppHandle) -> Config {
-    let raw = app
-        .state::<AppState>()
-        .storage
-        .handle()
-        .and_then(|storage| storage.get_value(CONFIG_KEY).ok().flatten());
-    let value = raw.and_then(|text| serde_json::from_str::<Value>(&text).ok());
-    Config {
-        enabled: value
-            .as_ref()
-            .and_then(|value| value.get("enabled"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        port: port_from(value.as_ref().and_then(|value| value.get("port"))),
-        model_mode: value
-            .as_ref()
-            .and_then(|value| value.get("mode"))
-            .and_then(Value::as_str)
-            == Some("model"),
-        settings: value
-            .as_ref()
-            .map_or_else(ApiSettings::default, ApiSettings::from_value),
-    }
-}
-
-fn save_config(app: &AppHandle, config: &Config) {
-    let mode = if config.model_mode { "model" } else { "agent" };
-    let mut value = config.settings.to_value();
-    value["enabled"] = json!(config.enabled);
-    value["port"] = json!(config.port);
-    value["mode"] = json!(mode);
-    let value = value.to_string();
-    let Some(storage) = app.state::<AppState>().storage.handle() else {
-        return;
-    };
-    if storage.set_value(CONFIG_KEY, &value).is_err() {
-        log(app, "warn", "api server settings not saved", None);
-    }
-}
-
-/// A port in the user range, or the default when the value is missing or outside it.
-fn port_from(value: Option<&Value>) -> u16 {
-    value
-        .and_then(Value::as_u64)
-        .filter(|port| (1024..=65535).contains(port))
-        .map_or(DEFAULT_PORT, |port| port as u16)
-}
-
 fn log(app: &AppHandle, level: &str, message: &str, data: Option<Value>) {
     let state = app.state::<AppState>();
     match level {
@@ -880,15 +849,6 @@ mod tests {
         let made = key_or_new(Ok(None), |key| stored = key.to_owned()).expect("a key");
         assert_eq!(made, stored);
         assert!(!made.is_empty());
-    }
-
-    #[test]
-    fn keeps_only_user_range_ports() {
-        assert_eq!(port_from(Some(&json!(8080))), 8080);
-        assert_eq!(port_from(Some(&json!(80))), DEFAULT_PORT);
-        assert_eq!(port_from(Some(&json!(70000))), DEFAULT_PORT);
-        assert_eq!(port_from(Some(&json!("8080"))), DEFAULT_PORT);
-        assert_eq!(port_from(None), DEFAULT_PORT);
     }
 
     #[test]

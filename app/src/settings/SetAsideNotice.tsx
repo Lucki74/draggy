@@ -5,7 +5,13 @@ import { Button, Dialog } from "../ui";
 import { IconButton } from "../ui/IconButton";
 import { writeLocalStorage } from "../utils";
 
-const TEXTS = { providers: "providersSetAside", mcp: "mcpSetAside", settings: "settingsSetAside", projects: "projectsSetAside" };
+const TEXTS = {
+  providers: "providersSetAside",
+  mcp: "mcpSetAside",
+  settings: "settingsSetAside",
+  projects: "projectsSetAside",
+  apiServer: "apiServerSetAside",
+};
 
 type List = keyof typeof TEXTS;
 

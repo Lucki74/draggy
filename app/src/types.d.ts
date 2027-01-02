@@ -1026,6 +1026,10 @@ export interface ApiServerStatus {
   key: string | null;
   /** Why a new key did not take the old one's place. Only in the answer to that. */
   keyError?: string;
+  /** Why the last change was not saved. Only in the answer to that change. */
+  saveError?: string;
+  /** The saved settings cannot be read right now, so these are the last ones known. */
+  settingsError?: string;
   error: string | null;
   settings: ApiSettings;
 }
@@ -2821,7 +2825,7 @@ declare global {
         loadChat: (id: string, preview?: boolean) => Promise<{ success: boolean; chat?: ChatSession | null; attachmentsLeftOut?: boolean; error?: string }>;
         openNotice: () => Promise<{ key: "chatsNotLoaded" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull"; values: Record<string, string> } | null>;
         /** The files that damaged lists were moved to, by the page that shows the list. */
-        setAside: () => Promise<{ providers: string[]; mcp: string[]; settings: string[]; projects: string[] }>;
+        setAside: () => Promise<{ providers: string[]; mcp: string[]; settings: string[]; projects: string[]; apiServer: string[] }>;
         saveChat: (session: unknown) => Promise<{ success: boolean; error?: string }>;
         /** Saves a chat's fields and the messages that changed. `stale` means nothing was written and the whole chat is due. */
         saveMessages: (save: ChangedMessagesSave) => Promise<{ success: boolean; stale?: boolean; error?: string }>;

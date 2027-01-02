@@ -7,6 +7,7 @@ import type { ApiSampling, ApiServerConfig, ApiServerStatus } from "../types";
 import { copyText } from "../utils";
 import { swallowed } from "../logger";
 import { backendError } from "../backendErrors";
+import { SetAsideNotice } from "./SetAsideNotice";
 
 interface ApiServerFieldProps {
   t: (key: string) => string;
@@ -239,7 +240,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
   }, [api]);
 
   // A start that failed is tried again by itself, so the error is looked at again while it shows.
-  const stopped = Boolean(status?.enabled && !status.running && status.error);
+  const stopped = Boolean((status?.enabled && !status.running && status.error) || status?.settingsError);
   useEffect(() => {
     if (!api || !stopped) return;
     let current = true;
@@ -247,7 +248,8 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
       api
         .status()
         .then((next) => {
-          if (current) setStatus(next);
+          // What went wrong with the last change stays until the next one.
+          if (current) setStatus((last) => ({ ...next, saveError: last?.saveError, keyError: last?.keyError }));
         })
         .catch(swallowed("settings", "the main process already logged this call"));
     }, 5000);
@@ -261,6 +263,7 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
   if (!status) return <Icon name="circle-notch" size={16} className="animate-spin text-text-tertiary" />;
 
   const settings = status.settings;
+  const problem = status.saveError ?? status.settingsError;
   const apply: Apply = async (work) => {
     setBusy(true);
     try {
@@ -300,6 +303,12 @@ export default function ApiServerField({ t, models = [] }: ApiServerFieldProps) 
 
   return (
     <div className="space-y-8">
+      <SetAsideNotice list="apiServer" after={status} t={t} />
+      {problem && (
+        <p role="alert" className="px-1 text-[0.8125rem] text-danger">
+          {backendError(problem)}
+        </p>
+      )}
       <Group title={t("apiSectionServer")}>
         <Row label={t("apiServerEnable")}>
           <div className="flex items-center gap-2">

@@ -36,6 +36,12 @@ pub static MCP_ENABLED: List = List {
     is_damaged: is_no_object,
 };
 
+pub static API_SERVER: List = List {
+    key: "apiServer",
+    file: "api-server.json",
+    is_damaged: is_no_object,
+};
+
 pub static SETTINGS: List = List {
     key: crate::theme::SETTINGS_KEY,
     file: "settings.json",
@@ -139,7 +145,13 @@ mod tests {
 
     #[test]
     fn a_damaged_list_is_kept_in_a_file_and_a_new_one_is_started() {
-        for list in [&PROVIDERS, &MCP_SERVERS, &MCP_ENABLED, &SETTINGS] {
+        for list in [
+            &PROVIDERS,
+            &MCP_SERVERS,
+            &MCP_ENABLED,
+            &API_SERVER,
+            &SETTINGS,
+        ] {
             for damaged in ["{\"instances\":[{", "[]", "\"text\"", ""] {
                 let (dir, db) = open();
                 db.set_value(list.key, damaged).expect("damaged");
