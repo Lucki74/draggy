@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "../App";
+import AppShell from "../app/AppShell";
+import { defaultSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 import { allTools } from "../tools/registry";
 import { translations } from "../translations";
@@ -130,6 +132,30 @@ describe("the app shell", () => {
     await screen.findByRole("dialog", { name: translations.en.keyboardShortcuts });
     fireEvent.keyDown(document.activeElement!, { key: ",", ctrlKey: true });
     expect(overlay?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it.each([true, false])("starts a routine that is due unless the settings cannot be read (%s)", async (settingsUnread) => {
+    const routine = {
+      id: "daily",
+      name: "Daily report",
+      prompt: "Report on the open issues.",
+      schedule: "every day at 9",
+      cron: "0 9 * * *",
+      workspaceId: "default",
+      permissionMode: "plan" as const,
+      enabled: true,
+      createdAt: 0,
+      lastRunAt: null,
+      lastStatus: null,
+      lastChatId: null,
+    };
+    const onUpdateSettings = vi.fn();
+    const settings = { ...defaultSettings, routines: [routine] };
+    render(<AppShell model="qwen3:8b" settings={settings} settingsUnread={settingsUnread} onUpdateSettings={onUpdateSettings} onSelectModel={() => {}} />);
+    await settingsOverlay();
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 100))));
+
+    expect(onUpdateSettings.mock.calls.length > 0).toBe(!settingsUnread);
   });
 
   it("registers MCP tools when a server is switched on", async () => {

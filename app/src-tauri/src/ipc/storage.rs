@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::agent_tasks::{chat_owner, deleting, unless_held};
-use super::aside::{List, MCP_ENABLED, MCP_SERVERS, PROVIDERS};
+use super::aside::{List, MCP_ENABLED, MCP_SERVERS, PROVIDERS, SETTINGS};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::storage::checkpoints::{RecycleBin, Store};
@@ -118,9 +118,14 @@ where
 
 async fn db_get(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = js_string(args.first());
-    let empty = json!({ "success": true, "value": null });
-    with_storage(&app, "db", empty, move |storage| {
-        Ok(json!({ "success": true, "value": storage.get_value(&key)? }))
+    // A closed database is reported, not read as an empty one, or the window would save its defaults.
+    with_storage(&app, "db", closed(), move |storage| {
+        let value = if key == SETTINGS_KEY {
+            SETTINGS.read(storage)?
+        } else {
+            storage.get_value(&key)?
+        };
+        Ok(json!({ "success": true, "value": value }))
     })
     .await
 }
@@ -324,7 +329,7 @@ async fn db_set_aside(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcErr
             let files = lists.iter().filter_map(|list| list.kept(&folder));
             files.map(|file| file.display().to_string()).collect()
         };
-        json!({ "providers": kept(&[&PROVIDERS]), "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]) })
+        json!({ "providers": kept(&[&PROVIDERS]), "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]), "settings": kept(&[&SETTINGS]) })
     })
     .await
 }

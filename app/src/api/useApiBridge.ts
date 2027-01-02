@@ -9,6 +9,8 @@ import { holdReload } from "../reload/unfinished";
 interface BridgeInput {
   model: string | null;
   settings: AppSettings;
+  /** The saved settings cannot be read, so no request is answered. */
+  settingsUnread: boolean;
   t: (key: string) => string;
 }
 
@@ -38,7 +40,8 @@ export function useApiBridge(input: BridgeInput): void {
             .then((models) => models.map((model) => model.name))
             .catch(swallowed("api", "best effort, the screen works without it", null));
 
-          const { model, settings, t } = latest.current;
+          const { model, settings, settingsUnread, t } = latest.current;
+          if (settingsUnread) throw new Error(t("settingsUnreadRefusal"));
 
           const result = await answerApiRequest(request, {
             model: defaultModel?.trim() || model,
@@ -69,7 +72,8 @@ export function useApiBridge(input: BridgeInput): void {
           const installed = await listInstalledModels()
             .then((models) => models.map((model) => model.name))
             .catch(swallowed("api", "best effort, the screen works without it", null));
-          const { model, settings } = latest.current;
+          const { model, settings, settingsUnread, t } = latest.current;
+          if (settingsUnread) throw new Error(t("settingsUnreadRefusal"));
           const chosen = pickModel(requested, defaultModel?.trim() || model, installed);
           if (!chosen) throw new Error("No model is selected in Draggy yet.");
           const overBudget = await budgetStop(chosen, settings.budgets);

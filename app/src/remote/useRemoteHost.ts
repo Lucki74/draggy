@@ -38,5 +38,5 @@ export function useRemoteHost(input: Omit<HostDeps, "commandsOutside"> & { ready
       current.closeAll();
       for (const stop of off) stop();
     };
-  }, [input.ready]);
+  }, [input.ready, input.settingsUnread]);
 }

@@ -188,6 +188,12 @@ async function readChat(id: string, preview: boolean): Promise<ChatPreview | nul
   return result.chat ? { session: settleSession(result.chat), whole: !result.attachmentsLeftOut } : null;
 }
 
+/** Saved settings, or null when the text is damaged. */
+export function parseSettings(text: string): Partial<AppSettings> | null {
+  const parsed = safeJsonParse<Partial<AppSettings>>(text);
+  return typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+}
+
 /** The database answers a refused write with `success: false` and does not throw, so the answer has to be read. */
 function requireSuccess(result: { success: boolean; error?: string } | undefined): void {
   if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
@@ -261,9 +267,11 @@ const sqliteBackend: StorageBackend = {
 
   async loadSettings() {
     const result = await window.draggy!.db.get(SETTINGS_KEY);
-    if (!result?.value) return null;
-    const parsed = safeJsonParse<Partial<AppSettings>>(result.value);
-    if (parsed === null) logRendererEvent("storage", "WARN", "stored settings are not valid JSON", { chars: result.value.length });
+    requireSuccess(result);
+    if (!result.value) return null;
+    // The backend sets damaged settings aside and answers none, so this only guards what it let through.
+    const parsed = parseSettings(result.value);
+    if (parsed === null) throw new Error("the stored settings are damaged");
     return parsed;
   },
 
@@ -391,9 +399,10 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
 
   try {
     const flag = await db.get(MIGRATION_FLAG);
-    if (flag?.value !== "done") {
+    // Unread is not "not moved yet": the window's copy may be older than the one in the database.
+    if (flag?.success && flag.value !== "done") {
       const settings = localStorage.getItem(SETTINGS_KEY);
-      if (settings) await db.set(SETTINGS_KEY, settings);
+      if (settings && parseSettings(settings)) await db.set(SETTINGS_KEY, settings);
       await db.set(MIGRATION_FLAG, "done");
     }
 

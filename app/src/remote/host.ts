@@ -76,6 +76,8 @@ export interface HostDeps {
   /** The workspaces with documents to search. */
   indexedWorkspaces: string[];
   settings: AppSettings;
+  /** The saved settings cannot be read, so no call is answered. */
+  settingsUnread: boolean;
   commandsOutside: boolean;
   updateSettings: (patch: Partial<AppSettings>) => void;
   /** The chat side's model, which the app keeps apart from the settings. */
@@ -898,6 +900,7 @@ export function createRemoteHost(deps: () => HostDeps) {
     try {
       if (!Object.hasOwn(handlers, name)) throw new RemoteRefusal("unknown");
       if (!deps().workspaces.length) throw new RemoteRefusal("starting");
+      if (deps().settingsUnread) throw new RemoteRefusal("settings_unread");
       let device = devices.get(deviceId);
       if (!device) {
         device = { chatId: null, sent: new Map(), sentMeta: "", sentOrder: "", deltas: false, revision: null, terminals: new Set(), opening: 0 };

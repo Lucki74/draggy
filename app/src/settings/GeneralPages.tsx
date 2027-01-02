@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, ConfirmDialog, FIELD, Group, Page, Row, Select, Stat, Toggle } from "./Controls";
 import { BrowserGroup } from "./BrowserGroup";
 import { KeyringGroup } from "./Keyring";
+import { SetAsideNotice } from "./SetAsideNotice";
 import { UpdatesGroup } from "./UpdatesGroup";
 import { useConfirm } from "./useConfirm";
 import { LanguageFlag } from "../ui/LanguageFlag";
@@ -36,6 +37,7 @@ export function GeneralPage({ settings, onUpdate, t }: SettingsProps) {
 
   return (
     <Page title={t("settingsGeneral")}>
+      <SetAsideNotice list="settings" t={t} />
       <Group>
         <Row label={t("language")}>
           <Select

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { CHATS_KEY, flushSessionSaves, migrateFromLocalStorage, queueSessionSave, sessionsToMerge, storageBackend } from "../storage";
+import { CHATS_KEY, SETTINGS_KEY, flushSessionSaves, migrateFromLocalStorage, queueSessionSave, sessionsToMerge, storageBackend } from "../storage";
 import { useSessions } from "../app/useSessions";
 import { onChatsDeleted } from "../routines/history";
 import type { ChatSession } from "../types";
@@ -115,6 +115,20 @@ describe("merging chats left in localStorage", () => {
 
     expect(report.error).toBe("The chat database is not open.");
     expect(localStorage.getItem(CHATS_KEY)).not.toBeNull();
+  });
+
+  it.each([
+    ["the database cannot say whether they were moved", { success: false, error: "database is locked" }, "{\"theme\":\"dark\"}"],
+    ["the window's copy is damaged", { success: true, value: null }, "{\"theme\":"],
+  ])("leaves the settings in the database alone when %s", async (_when, flag, local) => {
+    installBridge({});
+    const set = vi.fn(async (_key: string, _value: string) => ({ success: true }));
+    Object.assign(window.draggy!.db, { get: async () => flag, set });
+    localStorage.setItem(SETTINGS_KEY, local);
+
+    await migrateFromLocalStorage();
+
+    expect(set.mock.calls.filter(([key]) => key === SETTINGS_KEY)).toEqual([]);
   });
 
   it("retries next launch without writing again what already landed", async () => {
