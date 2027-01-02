@@ -4,21 +4,27 @@
 pub mod families;
 pub mod requests;
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
 use crate::engines::sd::Defaults;
-use crate::models::large_store::sha256_file;
-use draggy_models::download::{DownloadError, DownloadRequest, Downloaded};
+use crate::models::large_store::sha256_unless;
+use draggy_models::download::{Cancel, DownloadError, DownloadRequest, Downloaded};
 use draggy_models::gguf::{GgufHeader, read_header};
 use families::{Family, ModelFile};
 
 /// Staged name a file downloads under until its hash matches; the image folder never lists it.
 pub const UNVERIFIED: &str = ".unverified";
 const FAMILY_FILE: &str = "families.json";
+/// The names of the files Draggy downloaded into the folder. Any other file there may be the user's own.
+const FETCHED_FILE: &str = "fetched.json";
+/// Added by the downloader to a file that is not complete yet.
+const PARTIAL: &str = ".download";
 const IMAGE_EXTENSIONS: &[&str] = &[".gguf", ".safetensors", ".ckpt", ".sft"];
 
 /// An image model Draggy offers by name. Every file is pinned by hash; no repository needs an account.
@@ -229,6 +235,30 @@ pub fn record_family(dir: &Path, filename: &str, family: Option<&str>) -> std::i
     fs::write(dir.join(FAMILY_FILE), text)
 }
 
+fn fetched_files(dir: &Path) -> BTreeSet<String> {
+    fs::read_to_string(dir.join(FETCHED_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Notes that Draggy downloaded a file, or with `false` that it is gone.
+fn record_fetched(dir: &Path, filename: &str, there: bool) -> std::io::Result<()> {
+    // Two downloads can finish a file at the same time.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut names = fetched_files(dir);
+    let changed = if there {
+        names.insert(filename.to_owned())
+    } else {
+        names.remove(filename)
+    };
+    if !changed {
+        return Ok(());
+    }
+    fs::write(dir.join(FETCHED_FILE), json!(names).to_string())
+}
+
 /// GGUF header of a file, if it parses. Anything else gives None.
 fn gguf_header(path: &Path) -> Option<GgufHeader> {
     if !path
@@ -408,6 +438,80 @@ pub fn list_image_models(dir: &Path) -> Vec<Value> {
     out
 }
 
+/// The shared parts that a model in the folder needs. None are needed by a file that is a shared part itself.
+fn parts_needed_by(dir: &Path, name: &str, map: &serde_json::Map<String, Value>) -> Vec<ModelFile> {
+    let shared = |name: &str| families::component_filenames().any(|part| part == name);
+    if shared(name) {
+        return Vec::new();
+    }
+    let entry = CATALOGUE
+        .iter()
+        .find(|entry| entry.files.iter().any(|file| file.filename == name));
+    let mut files = match entry {
+        Some(entry) => entry.files.to_vec(),
+        None => family_of_file(dir, name, map)
+            .map(families::parts_of)
+            .unwrap_or_default(),
+    };
+    files.retain(|file| shared(file.filename));
+    files
+}
+
+/// Removes a model and the shared parts Draggy downloaded that no other model needs, complete or not. `in_flight`
+/// names the files of running downloads. False for an id that names no model.
+pub fn delete_image_model(dir: &Path, id: &str, in_flight: &[String]) -> std::io::Result<bool> {
+    let name = match catalogue_entry(id) {
+        Some(entry) => entry.files.first().map(|file| file.filename),
+        None => id
+            .strip_prefix("file:")
+            .and_then(|name| Path::new(name).file_name()?.to_str()),
+    };
+    let Some(name) = name else {
+        return Ok(false);
+    };
+    let map = read_family_map(dir);
+    let parts = parts_needed_by(dir, name, &map);
+    match fs::remove_file(dir.join(name)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    if map.contains_key(name) {
+        record_family(dir, name, None)?;
+    }
+    record_fetched(dir, name, false)?;
+
+    let mut names = in_flight.to_vec();
+    for entry in fs::read_dir(dir)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    let mut needed: BTreeSet<&str> = in_flight
+        .iter()
+        .filter_map(|file| file.strip_suffix(UNVERIFIED))
+        .collect();
+    for file in &names {
+        let file = file.strip_suffix(PARTIAL).unwrap_or(file);
+        let file = file.strip_suffix(UNVERIFIED).unwrap_or(file);
+        if is_image_file_name(file) && !is_component_file(&dir.join(file)) {
+            needed.extend(
+                parts_needed_by(dir, file, &map)
+                    .iter()
+                    .map(|part| part.filename),
+            );
+        }
+    }
+    let fetched = fetched_files(dir);
+    for part in parts {
+        let path = dir.join(part.filename);
+        // With another size it is not the file that was downloaded.
+        let ours = fetched.contains(part.filename) && size_matches(&path, part.size);
+        if ours && !needed.contains(part.filename) {
+            fs::remove_file(path)?;
+            record_fetched(dir, part.filename, false)?;
+        }
+    }
+    Ok(true)
+}
+
 /// A model ready to start: its id, display name, family and the full path of each role's file.
 pub struct Resolved {
     pub id: String,
@@ -505,11 +609,22 @@ pub enum InstallError {
     Io(String),
 }
 
+/// Hashes a staged file away from the async threads, which also carry the chat. Stops when cancelled.
+async fn hash_staged(path: &Path, cancel: &Cancel) -> Result<String, InstallError> {
+    let (path, cancel) = (path.to_owned(), cancel.clone());
+    tokio::task::spawn_blocking(move || sha256_unless(&path, || cancel.is_cancelled()))
+        .await
+        .map_err(|e| InstallError::Io(e.to_string()))?
+        .map_err(|e| InstallError::Io(e.to_string()))?
+        .ok_or(InstallError::Cancelled)
+}
+
 /// Fetches each file not yet in `dir` under its staged name, then gives it its real name only once its SHA-256
 /// matches. `fetch` downloads one request; progress is reported through `on_progress`.
 pub async fn install_files<F, Fut>(
     files: &[ModelFile],
     dir: &Path,
+    cancel: &Cancel,
     mut fetch: F,
     mut on_progress: impl FnMut(InstallProgress),
 ) -> Result<(), InstallError>
@@ -522,6 +637,9 @@ where
     for file in files {
         let target = dir.join(file.filename);
         if !size_matches(&target, file.size) {
+            if cancel.is_cancelled() {
+                return Err(InstallError::Cancelled);
+            }
             let staged = format!("{}{UNVERIFIED}", file.filename);
             let mut request = DownloadRequest::new(file.url(), dir, &staged);
             request.keep_extension = true;
@@ -535,8 +653,14 @@ where
                 total,
                 stage: "model-verify",
             });
-            let hash =
-                sha256_file(&downloaded.path).map_err(|e| InstallError::Io(e.to_string()))?;
+            let hash = match hash_staged(&downloaded.path, cancel).await {
+                Ok(hash) => hash,
+                Err(error) => {
+                    // A retry fetches the file anew, so a staged one would only take up space.
+                    let _ = fs::remove_file(&downloaded.path);
+                    return Err(error);
+                }
+            };
             if hash != file.sha256 {
                 let _ = fs::remove_file(&downloaded.path);
                 return Err(InstallError::Hash {
@@ -544,6 +668,8 @@ where
                 });
             }
             fs::rename(&downloaded.path, &target).map_err(|e| InstallError::Io(e.to_string()))?;
+            // Without this note the file stays when its model is deleted, which is no reason to fail here.
+            let _ = record_fetched(dir, file.filename, true);
         }
         before += file.size;
         on_progress(InstallProgress {
@@ -587,6 +713,7 @@ pub fn list_loras(dir: &Path) -> Vec<Value> {
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::sync::Arc;
 
     fn write(path: &Path, bytes: usize) {
         let mut file = File::create(path).expect("create");
@@ -706,10 +833,194 @@ mod tests {
                 })
             }
         };
-        let result = install_files(&[file], temp.path(), fetch, |_| {}).await;
+        let result = install_files(&[file], temp.path(), &Cancel::new(), fetch, |_| {}).await;
         assert!(matches!(result, Err(InstallError::Hash { .. })));
         assert!(!temp.path().join("pinned.gguf").exists());
         assert!(!temp.path().join("pinned.gguf.unverified").exists());
+    }
+
+    const FLUX: &str = "flux1-dev-Q4_0.gguf";
+    const CHROMA: &str = "chroma-unlocked-v40-Q4_K_M.gguf";
+    const Z_IMAGE: &str = "z_image_turbo-Q3_K.gguf";
+
+    /// The VAE that Z-Image, FLUX.1 and Chroma share.
+    fn shared_vae() -> ModelFile {
+        families::component_by_id("flux-vae").expect("flux-vae is a component")
+    }
+
+    /// A folder with these files, and the shared VAE at its full size as if Draggy had downloaded it.
+    fn folder_with_vae(files: &[&str]) -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("temp dir");
+        for name in files {
+            write(&temp.path().join(name), 4);
+        }
+        let vae = temp.path().join(shared_vae().filename);
+        let file = File::create(&vae).expect("create");
+        file.set_len(shared_vae().size).expect("size");
+        record_fetched(temp.path(), shared_vae().filename, true).expect("record");
+        (temp, vae)
+    }
+
+    fn delete(dir: &Path, name: &str) {
+        assert!(delete_image_model(dir, &format!("file:{name}"), &[]).expect("delete"));
+        assert!(!dir.join(name).exists());
+    }
+
+    #[test]
+    fn deleting_the_last_model_that_uses_a_part_takes_the_part_along() {
+        let (temp, vae) = folder_with_vae(&[FLUX, CHROMA]);
+        delete(temp.path(), FLUX);
+        assert!(vae.exists(), "Chroma still needs it");
+        delete(temp.path(), CHROMA);
+        assert!(!vae.exists());
+        assert!(fetched_files(temp.path()).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_model_of_the_catalogue_leaves_the_parts_another_model_needs() {
+        let (temp, vae) = folder_with_vae(&[Z_IMAGE, FLUX]);
+        assert!(delete_image_model(temp.path(), "z-image-turbo-q3", &[]).expect("delete"));
+        assert!(!temp.path().join(Z_IMAGE).exists());
+        assert!(vae.exists());
+        delete(temp.path(), FLUX);
+        assert!(!vae.exists());
+    }
+
+    #[test]
+    fn a_part_stays_for_a_model_that_is_not_complete_yet() {
+        let flux = format!("file:{FLUX}");
+        for (id, partial) in [
+            ("z-image-turbo-q3", format!("{CHROMA}{PARTIAL}")),
+            (&flux, format!("{Z_IMAGE}{UNVERIFIED}{PARTIAL}")),
+            (&flux, format!("{Z_IMAGE}{UNVERIFIED}")),
+        ] {
+            let (temp, vae) = folder_with_vae(&[Z_IMAGE, FLUX, &partial]);
+            let other = if id == flux { Z_IMAGE } else { FLUX };
+            fs::remove_file(temp.path().join(other)).expect("only the partial one is left");
+            delete_image_model(temp.path(), id, &[]).expect("delete");
+            assert!(vae.exists(), "{partial}");
+        }
+        // Its own file is not on disk yet, only its download is running.
+        let (temp, vae) = folder_with_vae(&[Z_IMAGE]);
+        let running = [format!("{}{UNVERIFIED}", shared_vae().filename)];
+        delete_image_model(temp.path(), "z-image-turbo-q3", &running).expect("delete");
+        assert!(vae.exists());
+    }
+
+    #[test]
+    fn a_part_the_user_put_there_is_never_deleted_with_a_model() {
+        for id in ["z-image-turbo-q3".to_owned(), format!("file:{FLUX}")] {
+            let (temp, vae) = folder_with_vae(&[Z_IMAGE]);
+            fs::remove_file(temp.path().join(FETCHED_FILE)).expect("no note");
+            delete_image_model(temp.path(), &id, &[]).expect("delete");
+            assert!(vae.exists(), "{id}");
+
+            // Downloaded once, then replaced by hand.
+            let (temp, vae) = folder_with_vae(&[Z_IMAGE]);
+            write(&vae, 9);
+            delete_image_model(temp.path(), &id, &[]).expect("delete");
+            assert!(vae.exists(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_catalogue_model_has_one_file_of_its_own() {
+        for entry in CATALOGUE {
+            let shared =
+                |file: &&ModelFile| families::component_filenames().any(|f| f == file.filename);
+            assert_eq!(
+                entry.files.iter().filter(shared).count(),
+                entry.files.len() - 1
+            );
+            assert!(!shared(&&entry.files[0]), "{}", entry.id);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_file_that_was_downloaded_is_noted_as_such() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        // SHA-256 of five bytes of 7, as `write` leaves them.
+        const SEVENS: &str = "dcaee57a8101f9b948dd74b43f69c82b8c4d2382abee8e60b997a362e888c576";
+        let file = |filename| ModelFile {
+            role: "vae",
+            hf_repo: "x/y",
+            repo_path: None,
+            filename,
+            sha256: SEVENS,
+            size: 5,
+        };
+        write(&temp.path().join("own.gguf"), 5);
+        let dir = temp.path().to_path_buf();
+        let fetch = move |request: DownloadRequest| {
+            let path = dir.join(&request.filename);
+            async move {
+                write(&path, 5);
+                Ok(Downloaded {
+                    path,
+                    filename: request.filename.clone(),
+                })
+            }
+        };
+        let files = [file("own.gguf"), file("fetched.gguf")];
+        install_files(&files, temp.path(), &Cancel::new(), fetch, |_| {})
+            .await
+            .expect("install");
+        assert_eq!(
+            fetched_files(temp.path()),
+            BTreeSet::from(["fetched.gguf".to_owned()])
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_works_while_a_file_is_being_checked() {
+        const SIZE: u64 = 64 << 20;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let dir = temp.path().to_path_buf();
+        let fetch = move |request: DownloadRequest| {
+            let path = dir.join(&request.filename);
+            async move {
+                File::create(&path)?.set_len(SIZE)?;
+                Ok(Downloaded {
+                    path,
+                    filename: request.filename.clone(),
+                })
+            }
+        };
+        let file = ModelFile {
+            filename: "big.gguf",
+            size: SIZE,
+            ..shared_vae()
+        };
+        let cancel = Cancel::new();
+        let checking = Arc::new(tokio::sync::Notify::new());
+        // The test has one async thread, so this task only runs when the check leaves it free.
+        let button = tokio::spawn({
+            let (cancel, checking) = (cancel.clone(), Arc::clone(&checking));
+            async move {
+                checking.notified().await;
+                cancel.cancel();
+            }
+        });
+        let outcome = install_files(&[file], temp.path(), &cancel, fetch, |progress| {
+            if progress.stage == "model-verify" {
+                checking.notify_one();
+            }
+        })
+        .await;
+        assert_eq!(outcome, Err(InstallError::Cancelled));
+        button.await.expect("the button");
+        let left = fs::read_dir(temp.path()).expect("folder").count();
+        assert_eq!(left, 0, "nothing of a cancelled file stays");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_install_fetches_no_further_file() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let fetch = |_: DownloadRequest| async { Err(DownloadError::Status(500)) };
+        let outcome = install_files(&[shared_vae()], temp.path(), &cancel, fetch, |_| {}).await;
+        assert_eq!(outcome, Err(InstallError::Cancelled));
     }
 
     #[test]
