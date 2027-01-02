@@ -29,7 +29,7 @@ import { useTypeAnywhere } from "./typeAnywhere";
 import { FILL_EVENT, RESTORE_EVENT, insertMention, mentionAt, restoreToComposer, useMentionHits, type Mention } from "./mentions";
 import type { MicState } from "./useChatSession";
 import { ImagePreview } from "../ui/ImagePreview";
-import { Chip, Fuse, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
+import { Chip, Icon, IconButton, Menu, Popover, type MenuEntry } from "../ui";
 import { QueueCard, type SendMode } from "./QueueCard";
 import { ComposerQueueContext, typedLine } from "./composerQueue";
 import { canSee } from "../modelKinds";
@@ -814,12 +814,6 @@ export function Composer({
                 >
                     <EffortBackdrop level={settings.effort} quiet={thinkingUnavailable} />
                     <div className="flex flex-col">
-                        {chat.isGenerating && (
-                            <div className="absolute inset-x-4 top-0 pointer-events-none">
-                                <Fuse label={t("working")} />
-                            </div>
-                        )}
-
                         <div className="overflow-hidden rounded-t-lg flex-shrink-0">
                             <RemoteFilesNotice
                                 model={model}
