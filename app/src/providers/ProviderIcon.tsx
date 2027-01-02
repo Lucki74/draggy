@@ -15,7 +15,7 @@ const MONO = new Set([
 const TILE = new Set(["localai", "textgen"]);
 
 /** Logos in a dark ink, painted lighter on a dark ground. */
-const DARK_INK = new Set(["baidu", "fireworks", "rwkv", "tii"]);
+const DARK_INK = new Set(["baidu", "fireworks", "rwkv", "siliconflow", "tii"]);
 
 /** A provider's logo, or its first letter on a tile when it has none (the server types without a brand mark). */
 export function ProviderIcon({ type, name, size = "w-5 h-5" }: { type: string | undefined; name: string; size?: string }) {
