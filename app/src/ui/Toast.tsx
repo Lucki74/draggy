@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { collectErrorDetails } from "../errorDetails";
 import { uiText } from "../i18n";
 import { logRendererEvent, logSwallow, newCorrelationId } from "../logger";
+import { noticePlace } from "./notices";
+import { registerNotice } from "./overlays";
 import { Button } from "./Button";
 import { IconButton } from "./IconButton";
 
@@ -19,9 +22,11 @@ export interface ToastProps {
   tone?: "neutral" | "danger" | "ok";
   duration?: number;
   className?: string;
+  /** What the log calls an error whose title names files or quotes a reason: neither belongs in the log. */
+  logAs?: string;
 }
 
-/** Non-modal status message at the window's end edge, one at a time.
+/** Non-modal status message in the place all notices share.
  * Automatically clears after duration if specified, and accepts an action. */
 export function Toast({
   open,
@@ -34,7 +39,11 @@ export function Toast({
   tone = "neutral",
   duration,
   className = "",
+  logAs,
 }: ToastProps) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => (open ? registerNotice(() => box.current?.getBoundingClientRect() ?? null) : undefined), [open]);
+
   useEffect(() => {
     if (!open || !duration || !onClose) return;
     const timer = setTimeout(onClose, duration);
@@ -56,7 +65,7 @@ export function Toast({
       "renderer.ui",
       "WARN",
       "error shown",
-      { surface: "toast", text: typeof title === "string" ? title.slice(0, 160) : null },
+      { surface: "toast", text: logAs ?? (typeof title === "string" ? title.slice(0, 160) : null) },
       errorId.current,
     );
     // Only the moment it opens is a new error; a re-render with the same title is not.
@@ -87,14 +96,12 @@ export function Toast({
         ? "border-ok/30 text-text-primary"
         : "border-rule text-text-primary";
 
-  // An error stays until it is closed, so it sits under the title bar, away from the send button.
-  const place = tone === "danger" ? "top-14" : "bottom-4";
-
-  return (
+  return createPortal(
     <div
+      ref={box}
       role={tone === "danger" ? "alert" : "status"}
       aria-live="polite"
-      className={`fixed ${place} end-4 z-[100] flex max-w-md items-center gap-3 rounded-md bg-surface-base px-3.5 py-2.5 text-[0.8125rem] leading-5 shadow-elev-1 border float-in ${toneClass} ${className}`}
+      className={`pointer-events-auto flex max-w-md items-center gap-3 rounded-md bg-surface-base px-3.5 py-2.5 text-[0.8125rem] leading-5 shadow-elev-1 border float-in ${toneClass} ${className}`}
     >
       {icon && <span className="flex-shrink-0">{icon}</span>}
       <div className="min-w-0 flex-1">
@@ -113,6 +120,7 @@ export function Toast({
         </Button>
       )}
       {onClose && <IconButton name="x" label={uiText("dismiss")} size="sm" onClick={onClose} />}
-    </div>
+    </div>,
+    noticePlace(),
   );
 }

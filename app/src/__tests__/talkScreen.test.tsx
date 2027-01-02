@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { translations } from "../translations";
 import { hearthHeat, isMicBlocked } from "../voice/talkHeat";
 import { emptyConversationView, type ConversationConfig, type ConversationHooks } from "../voice/conversation";
+import { engineFailure } from "../ai/engineErrors";
+import type { MainColumnProps } from "../app/MainColumn";
 import type { AppSettings } from "../types";
 
 /** Talk opens on arrival, carries the chat into the conversation, files turns back into it, and
@@ -26,6 +28,7 @@ vi.mock("../voice/conversation", async (importOriginal) => ({
 }));
 
 const { default: TalkScreen } = await import("../TalkScreen");
+const { MainColumn } = await import("../app/MainColumn");
 
 const t = (key: string) => translations.en[key] || key;
 const settings = { language: "en", voiceEngine: "system", webMode: "off" } as unknown as AppSettings;
@@ -78,6 +81,63 @@ describe("TalkScreen", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onLeave).toHaveBeenCalledOnce();
     expect(opened[0].config.signal?.aborted).toBe(true);
+  });
+});
+
+describe("a cloud voice that ends", () => {
+  const last = Date.UTC(2027, 0, 6);
+  const openai = { ...settings, voiceEngine: "cloud", cloudProvider: "openai", cloudModel: "gpt-4o-mini-tts", cloudVoice: "nova" } as AppSettings;
+
+  async function talkOn(now: number, saved: AppSettings) {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const onUpdateSettings = vi.fn();
+    const talk = (current: AppSettings) => <TalkScreen settings={current} seed={[]} onTurn={() => {}} onLeave={() => {}} onUpdateSettings={onUpdateSettings} />;
+    const { rerender } = render(talk(saved));
+    await act(async () => {});
+    return { onUpdateSettings, rerender: (current: AppSettings) => rerender(talk(current)) };
+  }
+
+  it("keeps speaking until its last day", async () => {
+    const { onUpdateSettings } = await talkOn(last - 1, openai);
+    expect(opened[0].config.engine).toBe("cloud");
+    expect(onUpdateSettings).not.toHaveBeenCalled();
+    expect(screen.queryByText(t("cloudVoiceEnded"))).toBeNull();
+  });
+
+  it("gives way to the app's own voice from that day on, and says so in that conversation only", async () => {
+    const { onUpdateSettings, rerender } = await talkOn(last, openai);
+    if (screen.queryByRole("dialog")) {
+      await act(async () => void fireEvent.click(screen.getByText(t("download"))));
+    }
+    expect(opened[0].config.engine).toBe("neural");
+    const moved = { ...openai, ...onUpdateSettings.mock.calls[0][0] };
+    expect(moved).toMatchObject({ voiceEngine: "neural", cloudProvider: "" });
+    rerender(moved);
+    expect(screen.getByText(t("cloudVoiceEnded"))).toBeTruthy();
+    expect(onUpdateSettings).toHaveBeenCalledOnce();
+
+    cleanup();
+    await talkOn(last, moved);
+    expect(screen.queryByText(t("cloudVoiceEnded"))).toBeNull();
+  });
+
+  it("leaves another provider's voice alone", async () => {
+    const { onUpdateSettings } = await talkOn(last, { ...openai, cloudProvider: "gemini" });
+    expect(opened[0].config.engine).toBe("cloud");
+    expect(onUpdateSettings).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Talk whose error names a place in the app", () => {
+  it("puts the button to the provider under the error", async () => {
+    const error = engineFailure({ kind: "provider-invalid-key", params: { provider: "Anthropic" } });
+    openResult = () => Promise.reject(new Error(error));
+    const onOpenSettings = vi.fn();
+    const column = { settings: { ...settings, modelName: "@anthropic/claude" }, t, viewMode: "talk", mode: "chat", currentChatId: "c1", projects: [], active: { id: "w1" }, onOpenSettings };
+    render(<MainColumn {...(column as unknown as MainColumnProps)} />);
+    await screen.findByText(error);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: t("errorOpenProvider") })));
+    expect(onOpenSettings).toHaveBeenCalledWith("providers", { provider: "anthropic" });
   });
 });
 

@@ -11,6 +11,7 @@ const t = (key: string) => translations.en[key] || key;
 function managerPulling(pull: PullState | null): ModelManager {
   return {
     installed: [],
+    incomplete: [],
     loaded: [],
     refresh: vi.fn(),
     pulls: pull ? [pull] : [],
@@ -76,5 +77,32 @@ describe("LibraryPanel adding a folder before any embedding model is installed",
     await waitFor(() => expect(index).toHaveBeenCalled());
     expect(manager.startPull).toHaveBeenCalledWith("ggml-org/embeddinggemma-2-GGUF:Q8_0", { immediate: true });
     expect(index).toHaveBeenCalledWith("/docs", "embeddinggemma-2-Q8_0.gguf", "chat");
+  });
+});
+
+describe("LibraryPanel after a run", () => {
+  it("says how many files could not be indexed, until the next run", async () => {
+    const results = [
+      { success: true, indexed: 9, failed: 3, files: 12 },
+      { success: true, skipped: 9, indexed: 3, failed: 0, files: 12 },
+    ];
+    (window as unknown as { draggy: unknown }).draggy = {
+      library: {
+        list: async () => ({ success: true, sources: [{ id: 1, path: "/docs", files: 9, chunks: 40 }] }),
+        onProgress: () => () => {},
+        index: async () => results.shift(),
+      },
+    };
+    const installed = [{ name: "nomic-embed-text" }] as ModelManager["installed"];
+    render(
+      <LibraryPanel workspaceId="p" manager={{ ...managerPulling(null), installed }} embedModel="nomic-embed-text" t={t} />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reindex" }));
+    expect((await screen.findByRole("status")).textContent).toContain("3 of 12 files could not be indexed");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reindex" }));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(results).toHaveLength(0);
   });
 });

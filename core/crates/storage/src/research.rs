@@ -58,6 +58,9 @@ pub(crate) const RESEARCH_SCHEMA: &str = r#"
     PRIMARY KEY (run_id, id)
   );
 
+  CREATE INDEX IF NOT EXISTS research_sources_by_snapshot
+    ON research_sources(snapshot_hash) WHERE snapshot_hash IS NOT NULL;
+
   CREATE INDEX IF NOT EXISTS research_runs_by_start ON research_runs(started_at DESC);
 
   CREATE VIRTUAL TABLE IF NOT EXISTS research_search
@@ -77,7 +80,7 @@ pub(crate) const RESEARCH_SCHEMA: &str = r#"
     ON research_events(snapshot_hash) WHERE snapshot_hash IS NOT NULL;
 "#;
 
-fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn ensure_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(RESEARCH_SCHEMA)
 }
 
@@ -244,7 +247,7 @@ fn remove_run_rows(conn: &Connection, id: &str) -> rusqlite::Result<()> {
 }
 
 /// Snapshots nothing points at any more, left behind by removed runs.
-fn prune_snapshots(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn prune_snapshots(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
         "DELETE FROM research_snapshots WHERE hash NOT IN (
            SELECT snapshot_hash FROM research_sources WHERE snapshot_hash IS NOT NULL
@@ -370,10 +373,14 @@ fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunSummary> {
 }
 
 impl Storage {
-    /// Saves a whole run in one transaction, replacing an earlier save of the same run.
+    /// Saves a whole run in one transaction, replacing an earlier save of the same run. Nothing is saved once the
+    /// run's chat was deleted, so a run still ending can't come back.
     pub fn save_research_run(&self, run: &RunSave) -> Result<(), StorageError> {
         self.write("saveResearchRun", |conn| {
             ensure_schema(conn)?;
+            if self.gone_chats.holds(conn, run.chat_id.as_deref())? {
+                return Ok(());
+            }
             let tx = conn.transaction()?;
             insert_run(&tx, run)?;
             tx.commit()?;
@@ -441,6 +448,9 @@ impl Storage {
     pub fn upsert_research_run_header(&self, header: &RunHeaderSave) -> Result<(), StorageError> {
         self.write("upsertResearchRunHeader", |conn| {
             ensure_schema(conn)?;
+            if self.gone_chats.holds(conn, header.chat_id.as_deref())? {
+                return Ok(());
+            }
             conn.execute(
                 "INSERT INTO research_runs (id, workspace_id, chat_id, question, depth, status, plan_json, started_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -778,6 +788,172 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    /// A chat in a project, whose reply shows the research runs named.
+    fn chat(storage: &Storage, id: &str, workspace: &str, shows: &[&str]) {
+        let steps: Vec<_> = shows
+            .iter()
+            .map(|run| serde_json::json!({"type": "research_run", "researchRun": {"id": run}}))
+            .collect();
+        let chat = serde_json::from_value(serde_json::json!({
+            "id": id, "title": id, "updatedAt": 1, "workspaceId": workspace,
+            "messages": [{"id": "m", "role": "assistant", "content": "Report", "steps": steps}],
+        }))
+        .expect("a chat");
+        storage.save_chat(&chat).expect("saves");
+    }
+
+    fn run_of(storage: &Storage, id: &str, chat_id: Option<&str>) {
+        run_at(storage, id, chat_id, 10);
+    }
+
+    /// A run started since the database was opened.
+    fn run_now(storage: &Storage, id: &str, chat_id: &str) {
+        run_at(storage, id, Some(chat_id), i64::MAX);
+    }
+
+    fn run_at(storage: &Storage, id: &str, chat_id: Option<&str>, started: i64) {
+        let saved = RunSave {
+            chat_id: chat_id.map(Into::into),
+            ..run(id, started, &format!("page of {id}"))
+        };
+        storage.save_research_run(&saved).expect("saves");
+        storage
+            .append_research_event(
+                id,
+                11,
+                "pageRead",
+                "{}",
+                Some((&format!("raw {id}"), "{}")),
+                None,
+            )
+            .expect("appends");
+    }
+
+    /// Every run any research table still holds something of, with orphaned page texts by their text.
+    fn left(storage: &Storage) -> Vec<String> {
+        let conn = storage.lock().expect("open");
+        conn.prepare(
+            "SELECT id FROM research_runs UNION SELECT run_id FROM research_sources
+             UNION SELECT run_id FROM research_notes UNION SELECT run_id FROM research_events
+             UNION SELECT run_id FROM research_search
+             UNION SELECT replace(replace(markdown, 'page of ', ''), 'raw ', '') FROM research_snapshots
+             ORDER BY 1",
+        )
+        .expect("prepares")
+        .query_map([], |row| row.get(0))
+        .expect("reads")
+        .collect::<Result<_, _>>()
+        .expect("rows")
+    }
+
+    #[test]
+    fn deleting_a_chat_takes_its_research_and_leaves_the_rest() {
+        let (_dir, storage) = store();
+        chat(&storage, "a", "default", &["r-a"]);
+        chat(&storage, "b", "default", &["r-b"]);
+        run_of(&storage, "r-a", Some("a"));
+        run_of(&storage, "r-b", Some("b"));
+        run_of(&storage, "r-none", None);
+        storage.delete_chat("a").expect("deletes");
+        assert_eq!(left(&storage), ["r-b", "r-none"]);
+    }
+
+    #[test]
+    fn research_a_fork_still_shows_stays_until_the_fork_goes_too() {
+        let (_dir, storage) = store();
+        chat(&storage, "a", "default", &["r-1", "r-10"]);
+        chat(&storage, "fork", "default", &["r-10"]);
+        run_of(&storage, "r-1", Some("a"));
+        run_of(&storage, "r-10", Some("a"));
+        storage.delete_chat("a").expect("deletes");
+        assert_eq!(left(&storage), ["r-10"]);
+        storage.delete_chat("fork").expect("deletes");
+        assert!(left(&storage).is_empty());
+    }
+
+    #[test]
+    fn a_run_of_a_chat_not_on_disk_yet_survives_the_delete_of_another() {
+        let (_dir, storage) = store();
+        chat(&storage, "a", "default", &["r-a"]);
+        run_of(&storage, "r-a", Some("a"));
+        run_now(&storage, "r-new", "not-saved-yet");
+        storage.delete_chat("a").expect("deletes");
+        assert_eq!(left(&storage), ["r-new"]);
+        storage.delete_chat("not-saved-yet").expect("deletes");
+        assert!(left(&storage).is_empty());
+    }
+
+    #[test]
+    fn leftovers_of_chats_deleted_earlier_go_but_not_what_a_fork_shows() {
+        let (_dir, storage) = store();
+        chat(&storage, "fork", "default", &["r-shown"]);
+        chat(&storage, "b", "default", &["r-b"]);
+        run_of(&storage, "r-b", Some("b"));
+        run_of(&storage, "r-shown", Some("deleted-earlier"));
+        for n in 0..7 {
+            run_of(&storage, &format!("r-old-{n}"), Some("deleted-earlier"));
+        }
+        run_now(&storage, "r-new", "not-saved-yet");
+        storage.drop_research_leftovers().expect("sweeps");
+        assert_eq!(left(&storage), ["r-b", "r-new", "r-shown"]);
+        storage.delete_chat("fork").expect("deletes");
+        assert_eq!(left(&storage), ["r-b", "r-new"]);
+    }
+
+    #[test]
+    fn clearing_the_chats_clears_all_research() {
+        let (_dir, storage) = store();
+        chat(&storage, "a", "default", &["r-a"]);
+        run_of(&storage, "r-a", Some("a"));
+        run_of(&storage, "r-none", None);
+        run_now(&storage, "r-new", "not-saved-yet");
+        storage.clear_chats().expect("clears");
+        assert!(left(&storage).is_empty());
+    }
+
+    #[test]
+    fn deleting_a_project_takes_the_research_of_its_chats() {
+        let (_dir, storage) = store();
+        let project =
+            serde_json::from_value(serde_json::json!({"id": "p", "name": "P", "kind": "project"}))
+                .expect("a project");
+        storage.save_workspace(&project).expect("saves");
+        chat(&storage, "a", "p", &["r-a", "r-shared"]);
+        chat(&storage, "a-fork", "p", &["r-a"]);
+        chat(&storage, "b", "default", &["r-b", "r-shared"]);
+        run_of(&storage, "r-shared", Some("a"));
+        run_of(&storage, "r-a", Some("a"));
+        run_of(&storage, "r-b", Some("b"));
+        let unsaved = RunSave {
+            workspace_id: Some("p".into()),
+            chat_id: Some("not-saved-yet".into()),
+            ..run("r-new", i64::MAX, "page of r-new")
+        };
+        storage.save_research_run(&unsaved).expect("saves");
+        assert_eq!(storage.delete_workspace("p").expect("deletes"), 2);
+        assert_eq!(left(&storage), ["r-b", "r-shared"]);
+        storage.delete_chat("b").expect("deletes");
+        assert!(left(&storage).is_empty());
+    }
+
+    #[test]
+    fn a_delete_that_fails_on_the_research_keeps_the_chat() {
+        let (_dir, storage) = store();
+        chat(&storage, "a", "default", &["r-a"]);
+        run_of(&storage, "r-a", Some("a"));
+        storage
+            .lock()
+            .expect("open")
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE DELETE ON research_runs BEGIN SELECT RAISE(ABORT, 'no'); END;",
+            )
+            .expect("a trigger");
+        assert!(storage.delete_chat("a").is_err());
+        assert!(storage.clear_chats().is_err());
+        assert_eq!(storage.load_chat_summaries().expect("lists").len(), 1);
+        assert_eq!(left(&storage), ["r-a"]);
     }
 
     fn header(id: &str, status: &str, started: i64) -> RunHeaderSave {

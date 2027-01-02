@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   cachedKeys,
   canvasScale,
@@ -9,6 +10,23 @@ import {
   svgSize,
   svgWithBackground,
 } from "../chat/mermaid";
+import { uiText } from "../i18n";
+
+/** jsdom measures no text, and the library cannot place a label without its size. */
+Object.assign(SVGElement.prototype, {
+  getBBox: () => ({ x: 0, y: 0, width: 40, height: 16 }),
+  getComputedTextLength: () => 40,
+});
+
+/** The drawing of a source the library must accept. A refused one would leave nothing to look at. */
+async function drawn(source: string): Promise<string> {
+  const result = await renderMermaid(source);
+  if (!result.ok) throw new Error(result.error);
+  return result.svg;
+}
+
+/** What the first drawing loads. A busy computer needs longer for it than a test waits. */
+beforeAll(() => import("mermaid"), 60_000);
 
 describe("mermaid", () => {
   it("adds a background rect over the viewBox for SVG export", () => {
@@ -26,7 +44,7 @@ describe("mermaid", () => {
 
   it("reports a syntax error without throwing", async () => {
     const result = await renderMermaid("not a real diagram @@@");
-    expect(result.ok).toBe(false);
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("No diagram type detected") });
   });
 
   it("rejects an oversized diagram source before rendering", async () => {
@@ -39,30 +57,27 @@ describe("mermaid", () => {
       Array.from({ length: 12 }, (_, i) => renderMermaid(`flowchart TD\nA${i}-->B${i}`)),
     );
     expect(results).toHaveLength(12);
-    expect(results.every((r) => typeof r.ok === "boolean")).toBe(true);
+    expect(results.filter((result) => !result.ok)).toEqual([]);
   });
 
   it("never returns script or event handler markup from labels", async () => {
-    const hostile = [
-      'flowchart TD\nA["<script>alert(1)</script>"]-->B',
-      'flowchart TD\nA["<img src=x onerror=alert(1)>"]-->B',
-      'flowchart TD\nA["<a href=javascript:alert(1)>x</a>"]-->B',
-    ];
-    for (const source of hostile) {
-      const result = await renderMermaid(source);
-      if (result.ok) expect(result.svg).not.toMatch(/<script|\son[a-z]+\s*=|javascript:/i);
+    const svg = await drawn('flowchart TD\nA["<script>alert(1)</script>"]-->B["<b onclick=alert(1)>x</b>"]');
+    expect(svg).not.toMatch(/<script|\son[a-z]+\s*=|javascript:/i);
+    for (const label of ["<img src=x onerror=alert(1)>", "<a href=javascript:alert(1)>x</a>"]) {
+      const refused = { ok: false, error: uiText("mermaidLoadsFromWeb") };
+      expect(await renderMermaid(`flowchart TD\nA["${label}"]-->B`)).toEqual(refused);
     }
   });
 
   it("keeps strict security when the source sets a loose init directive", async () => {
-    const result = await renderMermaid('%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\nA-->B');
-    if (result.ok) expect(result.svg).not.toMatch(/<script|foreignObject|javascript:/i);
+    const loose = '%%{init: {"securityLevel":"loose","htmlLabels":true,"flowchart":{"htmlLabels":true}}}%%';
+    const svg = await drawn(`${loose}\nflowchart TD\nA["<b>t</b>"]-->B\nclick A href "javascript:alert(1)"`);
+    expect(svg).not.toMatch(/<script|foreignObject|javascript:/i);
   });
 
   it("drops click href javascript links and foreignObject labels", async () => {
     const source = 'flowchart TD\nA["<b onclick=x>t</b>"]-->B\nclick A href "javascript:alert(1)"';
-    const result = await renderMermaid(source);
-    if (result.ok) expect(result.svg).not.toMatch(/foreignObject|javascript:|\son[a-z]+\s*=/i);
+    expect(await drawn(source)).not.toMatch(/foreignObject|javascript:|\son[a-z]+\s*=/i);
   });
 
   it("removes the temp render node without throwing when none exists", () => {

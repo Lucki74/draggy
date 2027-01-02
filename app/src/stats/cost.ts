@@ -202,18 +202,21 @@ export interface MoneyOptions {
   /** Units of `currency` per dollar. */
   rate?: number;
   locale?: string;
+  /** Leaves the cents off a whole amount: "$2", but "$2.50". */
+  short?: boolean;
 }
 
 const formatters = new Map<string, Intl.NumberFormat>();
 
-function formatter(locale: string | undefined, currency: string, small: boolean): Intl.NumberFormat {
-  const key = `${locale ?? ""}|${currency}|${small}`;
+function formatter(locale: string | undefined, currency: string, small: boolean, short = false): Intl.NumberFormat {
+  const key = `${locale ?? ""}|${currency}|${small}|${short}`;
+  const digits: Intl.NumberFormatOptions = small ? { minimumFractionDigits: 2, maximumFractionDigits: 4 } : { trailingZeroDisplay: short ? "stripIfInteger" : "auto" };
   let format = formatters.get(key);
   if (!format) {
     try {
-      format = new Intl.NumberFormat(locale, small ? { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 4 } : { style: "currency", currency });
+      format = new Intl.NumberFormat(locale, { style: "currency", currency, ...digits });
     } catch {
-      format = new Intl.NumberFormat(locale, small ? { style: "currency", currency: CURRENCY_FALLBACK, minimumFractionDigits: 2, maximumFractionDigits: 4 } : { style: "currency", currency: CURRENCY_FALLBACK });
+      format = new Intl.NumberFormat(locale, { style: "currency", currency: CURRENCY_FALLBACK, ...digits });
     }
     formatters.set(key, format);
   }
@@ -224,9 +227,9 @@ function formatter(locale: string | undefined, currency: string, small: boolean)
 export function formatMoney(micros: number, currency = CURRENCY_FALLBACK, options: MoneyOptions = {}): string {
   const amount = (micros / 1e6) * (options.rate ?? 1);
   const mark = options.estimated ? "~" : "";
-  if (amount <= 0) return `${mark}${formatter(options.locale, currency, false).format(0)}`;
+  if (amount <= 0) return `${mark}${formatter(options.locale, currency, false, options.short).format(0)}`;
   if (amount < 0.0001) return `${mark}<${formatter(options.locale, currency, true).format(0.0001)}`;
-  return `${mark}${formatter(options.locale, currency, amount < 0.01).format(amount)}`;
+  return `${mark}${formatter(options.locale, currency, amount < 0.01, options.short).format(amount)}`;
 }
 
 /** A per-million rate for the tooltip: "$3 / M" with no trailing zeros. */

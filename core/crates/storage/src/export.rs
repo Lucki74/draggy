@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
-use crate::blobs::blob_path;
+use crate::blobs::read_bytes;
 use crate::chats::{chat_messages, read_payload};
 use crate::checkpoints::{COLUMNS, checkpoint_from_row};
 use crate::columns::{number_in, text_in};
@@ -43,6 +43,7 @@ const MESSAGE_KEYS: &[&str] = &[
     "errorKind",
     "stopped",
     "cut",
+    "ending",
     "interrupted",
     "notice",
     "skillDraft",
@@ -63,6 +64,7 @@ const VERSION_KEYS: &[&str] = &[
     "errorKind",
     "stopped",
     "cut",
+    "ending",
     "attachments",
     "tail",
 ];
@@ -134,12 +136,13 @@ fn clean_tail(fields: &mut Map<String, Value>) {
     }
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+/// SHA-256 in lowercase hex, as the app writes a digest.
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// The archive's `chat.json` document, the attachment blobs it names and the counts for the log.
-type SessionChat = (Value, Vec<String>, SessionExport);
+/// The archive's `chat.json` document, the attachment blobs with the name of each, and the counts for the log.
+type SessionChat = (Value, Vec<(String, String)>, SessionExport);
 
 impl Storage {
     /// Writes the chat `chat_id` as a session archive. None when no such chat is stored.
@@ -164,9 +167,12 @@ impl Storage {
             Ok(())
         };
         add(&mut zip, CHAT_FILE.to_owned(), &serde_json::to_vec(&chat)?)?;
-        for hash in &blobs {
+        for (hash, name) in &blobs {
             // A blob file lost from disk loads as empty in the app, so the archive carries it as empty too.
-            let bytes = std::fs::read(blob_path(&self.blob_dir, hash)).unwrap_or_default();
+            let bytes = read_bytes(&self.blob_dir, hash).map_err(|error| {
+                let name = name.clone();
+                StorageError::AttachmentUnread { name, error }
+            })?;
             add(&mut zip, format!("blobs/{hash}"), &bytes)?;
         }
         let manifest = json!({
@@ -213,7 +219,7 @@ impl Storage {
         };
 
         let stored = chat_messages(&conn, Some(chat_id), read_payload)?;
-        let mut blobs: Vec<String> = Vec::new();
+        let mut blobs: Vec<(String, String)> = Vec::new();
         let mut messages = Vec::with_capacity(stored.len());
         for (row_id, payload) in stored {
             let mut message = clean_message(&payload);
@@ -230,8 +236,8 @@ impl Storage {
                 let refs: Vec<Value> = files
                     .into_iter()
                     .map(|(name, kind, hash)| {
-                        if !blobs.contains(&hash) {
-                            blobs.push(hash.clone());
+                        if !blobs.iter().any(|(known, _)| *known == hash) {
+                            blobs.push((hash.clone(), name.clone()));
                         }
                         json!({ "name": name, "type": kind, "blob": hash })
                     })
@@ -329,9 +335,9 @@ mod tests {
                  "attachments": [{"name": "a.txt", "type": "text/plain", "content": "attached text"}],
                  "versions": [{"content": "old ask", "provider_state": state,
                    "tail": [{"id": "t1", "role": "assistant", "content": "old reply", "provider_state": state,
-                     "versions": [{"content": "older reply", "provider_state": state, "cut": true}]}]}],
+                     "versions": [{"content": "older reply", "provider_state": state, "cut": true, "ending": "contextFull"}]}]}],
                  "currentVersionIndex": 1},
-                {"role": "assistant", "id": "a1", "content": "done", "cut": true, "provider_state": state, "future_field": SECRET,
+                {"role": "assistant", "id": "a1", "content": "done", "cut": true, "ending": "outputLimit", "provider_state": state, "future_field": SECRET,
                  "steps": [{"id": "s1", "type": "edit_file", "content": ".env", "checkpointId": 1,
                    "before": "DATABASE_PASSWORD=old", "after": "DATABASE_PASSWORD=new"}],
                  "toolResults": [{"name": "run_command", "stdout": "token printed by a command"}]},
@@ -408,7 +414,9 @@ mod tests {
         let chat: Value = serde_json::from_slice(&files[0].1).unwrap();
         let first = &chat["messages"][0];
         assert_eq!(first["versions"][0]["tail"][0]["content"], "old reply");
-        assert_eq!(first["versions"][0]["tail"][0]["versions"][0]["cut"], true);
+        let older = &first["versions"][0]["tail"][0]["versions"][0];
+        assert_eq!(older["cut"], true);
+        assert_eq!(older["ending"], "contextFull");
         let blob = first["attachments"][0]["blob"].as_str().unwrap();
         assert!(
             files
@@ -417,6 +425,7 @@ mod tests {
         );
         let reply = &chat["messages"][1];
         assert_eq!(reply["cut"], true);
+        assert_eq!(reply["ending"], "outputLimit");
         assert_eq!(reply["steps"][0]["checkpointId"], 1);
         assert_eq!(reply["steps"][0]["after"], "DATABASE_PASSWORD=new");
         assert_eq!(

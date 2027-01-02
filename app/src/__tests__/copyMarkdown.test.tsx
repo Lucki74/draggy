@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { MARKDOWN_COMPONENTS, REHYPE_PLUGINS, REMARK_PLUGINS } from "../chat/markdown";
 import { copyAsMarkdown, toMarkdown } from "../chat/copyMarkdown";
@@ -46,6 +46,14 @@ describe("toMarkdown", () => {
   });
 });
 
+describe("text that shows only on hover", () => {
+  it("is not copied with a source mark", () => {
+    const root = render(<p>Rain is likely<span role="tooltip">Weather site, 3 May</span>.</p>).container;
+
+    expect(toMarkdown(root)).toBe("Rain is likely.");
+  });
+});
+
 describe("copying a selection", () => {
   const copy = (root: HTMLElement, from: Node, to: Node) => {
     const range = document.createRange();
@@ -74,5 +82,23 @@ describe("copying a selection", () => {
     const data = copy(root, text, text);
 
     expect(data).toEqual({});
+  });
+
+  it("leaves the code block's label, buttons and colours out of the HTML", () => {
+    const root = rendered("Run this:\n\n```ts\nconst a = 1;\n```");
+    const data = copy(root, root.querySelector("p")!, root.querySelector("[data-code]")!);
+
+    expect(data["text/html"].replace(/\n/g, "")).toBe("<p>Run this:</p><pre><code>const a = 1;</code></pre>");
+  });
+
+  it("keeps the line breaks of lines selected inside a code block", async () => {
+    const root = rendered("```ts\nconst a = 1;\n\nconst b = 2;\n```");
+    // The colours load on their own and split the code into one element for each word.
+    await waitFor(() => expect(root.querySelectorAll("[data-code] code span").length).toBeGreaterThan(3));
+    const words = root.querySelector("[data-code] code")!;
+    const data = copy(root, words.firstChild!, words.lastChild!);
+
+    expect(data["text/plain"]).toBe("const a = 1;\n\nconst b = 2;");
+    expect(data["text/html"]).toBe("<pre><code>const a = 1;\n\nconst b = 2;</code></pre>");
   });
 });

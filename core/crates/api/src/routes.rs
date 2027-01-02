@@ -292,6 +292,69 @@ async fn all_entries<B: Backend, E: Env>(shared: &Shared<B, E>) -> Option<Vec<Mo
     Some(entries)
 }
 
+/// Whether a name is one that clients send when they have no model in mind: a stand-in, or their own default for a
+/// cloud API. These get the model in use.
+fn names_no_model(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if matches!(
+        name.as_str(),
+        "" | AGENT_MODEL | "default" | "default_model" | "local-model"
+    ) {
+        return true;
+    }
+    // The open gpt-oss models are real local ones, so only the numbered cloud models count.
+    let is_cloud_gpt = name
+        .strip_prefix("gpt-")
+        .is_some_and(|rest| rest.starts_with(|first: char| first.is_ascii_digit()));
+    let family = name.split('-').next().unwrap_or_default();
+    is_cloud_gpt
+        || matches!(
+            family,
+            "chatgpt" | "claude" | "davinci" | "o1" | "o3" | "o4"
+        )
+}
+
+/// The 404 for a request that names a model Draggy does not have, or `None` when the request can go on.
+pub(crate) async fn unknown_model<B: Backend, E: Env>(
+    shared: &Shared<B, E>,
+    name: &str,
+    dialect: Option<Dialect>,
+) -> Option<Response> {
+    let name = name.trim();
+    // A provider's model is looked up by its provider, and is listed only when the settings say so.
+    if names_no_model(name) || name.starts_with('@') {
+        return None;
+    }
+    let entries = shared.backend.list_models().await.ok()?;
+    if entries.is_empty() || entries.iter().any(|entry| entry.id == name) {
+        return None;
+    }
+    tracing::debug!(target: "net.api", "unknown model");
+    if dialect.is_some_and(Dialect::is_ollama) {
+        // Ollama clients look for these words to offer a download.
+        let message = format!("model '{name}' not found");
+        return Some(shaped_error(
+            dialect,
+            StatusCode::NOT_FOUND,
+            &message,
+            "invalid_request_error",
+        ));
+    }
+    let message = format!(
+        "Draggy has no model named '{name}'. /v1/models lists the ones it has, and an alias in its settings can stand for one."
+    );
+    Some(if dialect == Some(Dialect::Messages) {
+        shaped_error(
+            dialect,
+            StatusCode::NOT_FOUND,
+            &message,
+            "invalid_request_error",
+        )
+    } else {
+        not_found(&message, "model", "model_not_found")
+    })
+}
+
 /// The read-only Ollama routes, or `None` when the path is not one of them.
 pub(crate) async fn ollama_get<B: Backend, E: Env>(
     shared: &Shared<B, E>,
@@ -327,8 +390,7 @@ pub(crate) async fn ollama_show<B: Backend, E: Env>(
         .or_else(|| body.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    let wanted = settings::resolve_alias(name, &settings.aliases).unwrap_or(name);
-    let wanted = ollama::plain_name(wanted);
+    let wanted = ollama::wanted_model(name, &settings.aliases);
     let Some(entries) = all_entries(shared).await else {
         return shaped_error(
             ollama_shape(),

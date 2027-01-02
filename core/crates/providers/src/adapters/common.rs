@@ -42,12 +42,23 @@ pub fn think_of(req: &ChatRequest) -> Option<bool> {
     })
 }
 
-/// The thinking effort the pill asked for. Max sends high, the most every hosted API accepts; anything else reads as medium.
+/// The thinking effort the pill asked for. Max sends high, the most every hosted API accepts; a level above that is
+/// asked for by name only where the model's list has it. Anything else reads as medium.
 pub fn level_of(req: &ChatRequest) -> &'static str {
     match req.thinking_level.as_deref() {
         Some("low") => "low",
         Some("high") | Some("max") => "high",
+        Some("xhigh") => "xhigh",
         _ => "medium",
+    }
+}
+
+/// The reasoning tokens a level stands for, for a model that takes a budget and no level.
+pub fn budget_of(level: &str) -> i64 {
+    match level {
+        "low" => 4_096,
+        "high" | "xhigh" => 24_576,
+        _ => 8_192,
     }
 }
 
@@ -162,6 +173,18 @@ pub fn refusal(message: &str) -> ProviderError {
     }
 }
 
+/// The failure of an answer the provider ended for a reason of its own, which is named.
+pub fn ended_early(reason: &str) -> ProviderError {
+    let message = format!("The reply ended early ({reason}).");
+    ProviderError {
+        kind: ErrorKind::UnknownError,
+        status: Some(200),
+        message: Some(message.clone()),
+        provider_message: Some(message),
+        retry_after: None,
+    }
+}
+
 /// The failure of a hosted tool the model ran on its own: Draggy never offered one, so the turn ends. The reference
 /// names the tool in the message and leaves the status at 0 with an empty provider message.
 pub fn hosted(tool: &str) -> ProviderError {
@@ -219,8 +242,27 @@ pub struct ListedModel {
     pub input_modalities: Option<Vec<String>>,
     /// The flags a listing states outright, such as LM Studio's capability names.
     pub capabilities: Option<Vec<String>>,
+    /// Whether the model reasons, where the listing says so.
+    pub thinks: Option<bool>,
+    /// The effort levels the listing says the model takes, `none` among them when reasoning can be switched off.
+    pub efforts: Option<Vec<String>>,
+    /// The level it runs at when none is asked for, where the listing names it.
+    pub default_effort: Option<String>,
     /// Served from the provider's cloud rather than this computer.
     pub cloud: bool,
+}
+
+/// The level a listing names as its default. Off has several names; a plain "on" is no level.
+pub fn effort_named(value: &Value) -> Option<String> {
+    match value {
+        Value::Bool(false) => Some("none".to_owned()),
+        Value::String(name) => match name.as_str() {
+            "off" => Some("none".to_owned()),
+            "" | "on" => None,
+            name => Some(name.to_owned()),
+        },
+        _ => None,
+    }
 }
 
 /// `first` when it has words, else `fallback()`.

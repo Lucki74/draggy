@@ -1,17 +1,11 @@
-//! Markdown or HTML to a complete printable page. The Markdown reader is a line
-//! walker: the fixtures pin its output byte for byte, and a CommonMark parser would not reproduce it.
+//! Markdown to HTML for the PDF export. The reader is a line walker: the fixtures pin its output byte for byte, and a
+//! CommonMark parser would not reproduce it.
 
 use std::sync::LazyLock;
 
-use crate::html::is_html;
 use crate::js::{
     JS_DOT, Pattern, captures, ci, compile, is_match, replace_all, replace_first, trim,
 };
-
-/// The stylesheet a document is laid out with, extracted byte for byte from the reference.
-pub const PRINT_STYLES: &str = include_str!("templates/print_styles.css");
-
-const CSP: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;" />"#;
 
 /// Escapes the five characters that would change the markup. Nothing gives the empty string.
 pub fn escape_html(value: Option<&str>) -> String {
@@ -34,6 +28,7 @@ static STRONG_EM: Pattern = LazyLock::new(|| compile(r"\*\*\*([^*]+)\*\*\*"));
 static STRONG: Pattern = LazyLock::new(|| compile(r"\*\*([^*]+)\*\*"));
 static EM: Pattern = LazyLock::new(|| compile(r"(^|[^*])\*([^*]+)\*"));
 static DEL: Pattern = LazyLock::new(|| compile("~~([^~]+)~~"));
+static IMAGE: Pattern = LazyLock::new(|| compile(r"!\[([^\]]*)\]\(([^){S}]+)\)"));
 static LINK: Pattern = LazyLock::new(|| compile(r"\[([^\]]+)\]\(([^){S}]+)\)"));
 static HTTP_HREF: Pattern = LazyLock::new(|| compile(&format!("^{}{}?://", ci("http"), ci("s"))));
 static PLACEHOLDER: Pattern = LazyLock::new(|| compile(r"\x00([0-9]+)\x00"));
@@ -58,6 +53,14 @@ pub fn inline_html(text: &str) -> String {
         format!("{}<em>{}</em>", &caps[1], &caps[2])
     });
     let working = replace_all(&DEL, &working, |caps| format!("<del>{}</del>", &caps[1]));
+    // The page may not load a picture from elsewhere, so its description stands in for it.
+    let working = replace_all(&IMAGE, &working, |caps| {
+        if caps[1].is_empty() {
+            String::new()
+        } else {
+            format!("[{}]({})", &caps[1], &caps[2])
+        }
+    });
     let working = replace_all(&LINK, &working, |caps| {
         let label = &caps[1];
         let href = &caps[2];
@@ -88,7 +91,7 @@ static ALIGNMENT_ROW: Pattern =
 static PIPE_LEAD: Pattern = LazyLock::new(|| compile(r"^[{S}]*\|"));
 static PIPE_TRAIL: Pattern = LazyLock::new(|| compile(r"\|[{S}]*$"));
 static QUOTE: Pattern = LazyLock::new(|| compile(&format!(r"^>[{{S}}]?({JS_DOT}*)$")));
-static ORDERED: Pattern = LazyLock::new(|| compile(&format!(r"^[0-9]+[.)][{{S}}]+({JS_DOT}*)$")));
+static ORDERED: Pattern = LazyLock::new(|| compile(&format!(r"^([0-9]+)[.)][{{S}}]+({JS_DOT}*)$")));
 static BULLET: Pattern = LazyLock::new(|| compile(&format!(r"^[-*+][{{S}}]+({JS_DOT}*)$")));
 
 /// Whether a line can be a table row: it has a pipe and some text.
@@ -103,38 +106,145 @@ fn table_row_cells(line: &str) -> Vec<String> {
     inner.split('|').map(|cell| trim(cell).to_owned()).collect()
 }
 
-fn close_list(out: &mut Vec<String>, list_tag: &mut Option<&'static str>) {
-    if let Some(tag) = list_tag.take() {
-        out.push(format!("</{tag}>"));
+/// How many columns further in a line must start to belong to a list item above it.
+const ITEM_INDENT: usize = 2;
+/// The most lists inside each other. Deeper items join the last one.
+const MAX_LISTS: usize = 16;
+
+/// A list that is still open, with its last item.
+struct List {
+    tag: &'static str,
+    /// The column its markers start at.
+    indent: usize,
+    /// How many blocks were written when the last item had only its own text.
+    blocks: usize,
+}
+
+/// The HTML written so far and the lists that are still open, the innermost last.
+#[derive(Default)]
+struct Page {
+    blocks: Vec<String>,
+    lists: Vec<List>,
+}
+
+impl Page {
+    fn close_item(&mut self, blocks: usize) {
+        let only_text = self.blocks.len() == blocks;
+        match self.blocks.last_mut().filter(|_| only_text) {
+            Some(item) => item.push_str("</li>"),
+            None => self.blocks.push("</li>".to_owned()),
+        }
+    }
+
+    fn close_list(&mut self) {
+        if let Some(list) = self.lists.pop() {
+            self.close_item(list.blocks);
+            self.blocks.push(format!("</{}>", list.tag));
+        }
+    }
+
+    /// Closes the lists that a line starting at `indent` is not inside of.
+    fn close_lists_beside(&mut self, indent: usize) {
+        let is_beside = |list: &List| indent < list.indent + ITEM_INDENT;
+        while self.lists.last().is_some_and(is_beside) {
+            self.close_list();
+        }
+    }
+
+    /// Adds a block, which belongs to the item above it when it is indented.
+    fn block(&mut self, indent: usize, html: String) {
+        self.close_lists_beside(indent);
+        self.blocks.push(html);
+    }
+
+    /// Adds an item. A list that starts late, after text between its items, goes on counting.
+    fn item(&mut self, indent: usize, number: Option<&str>, html: &str) {
+        // The outermost list goes on even when this item starts further left than the ones before.
+        while self.lists.len() > 1 && self.lists.last().is_some_and(|list| indent < list.indent) {
+            self.close_list();
+        }
+        let tag = if number.is_some() { "ol" } else { "ul" };
+        let is_inside = |list: &List| indent >= list.indent + ITEM_INDENT;
+        let nests = self.lists.last().is_none_or(is_inside) && self.lists.len() < MAX_LISTS;
+        let mut goes_on = None;
+        if !nests {
+            goes_on = self.lists.last_mut().filter(|list| list.tag == tag);
+        }
+        if let Some(list) = goes_on {
+            list.indent = indent;
+            let blocks = list.blocks;
+            self.close_item(blocks);
+        } else {
+            // The other kind of list, at the same place, takes over from the one before.
+            if !nests {
+                self.close_list();
+            }
+            let start = number.and_then(|number| number.parse::<i32>().ok());
+            let start = start.filter(|start| *start != 1);
+            let start = start.map_or(String::new(), |start| format!(" start=\"{start}\""));
+            self.blocks.push(format!("<{tag}{start}>"));
+            self.lists.push(List {
+                tag,
+                indent,
+                blocks: 0,
+            });
+        }
+        self.blocks.push(format!("<li>{html}"));
+        if let Some(list) = self.lists.last_mut() {
+            list.blocks = self.blocks.len();
+        }
+    }
+
+    /// Adds a line of text. Right after an item it goes on with that item, wherever it starts.
+    fn text(&mut self, indent: usize, after_blank: bool, html: &str) {
+        let is_open = |list: &List| list.blocks == self.blocks.len();
+        if !after_blank && self.lists.last().is_some_and(is_open) {
+            if let Some(item) = self.blocks.last_mut() {
+                item.push_str("<br />");
+                item.push_str(html);
+            }
+            return;
+        }
+        self.block(indent, format!("<p>{html}</p>"));
     }
 }
 
-fn open_list(out: &mut Vec<String>, list_tag: &mut Option<&'static str>, tag: &'static str) {
-    if *list_tag != Some(tag) {
-        close_list(out, list_tag);
-        out.push(format!("<{tag}>"));
-        *list_tag = Some(tag);
+/// The column a line starts at, with a tab stop every four.
+fn indent_of(line: &str) -> usize {
+    let mut column = 0;
+    for ch in line.chars() {
+        match ch {
+            ' ' => column += 1,
+            '\t' => column += 4 - column % 4,
+            _ => break,
+        }
     }
+    column
 }
 
-/// Converts a Markdown document one block at a time. The only state carried is whether a list or a fence is open.
+/// A line of code without the spaces in front of its fence.
+fn without_indent(line: &str, indent: usize) -> &str {
+    let blanks = line.bytes().take(indent).take_while(|byte| *byte == b' ');
+    &line[blanks.count()..]
+}
+
+/// Converts a Markdown document one block at a time. The only state carried is which lists are open.
 pub fn markdown_to_html(markdown: Option<&str>) -> String {
     let text = markdown.unwrap_or("").replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut list_tag: Option<&'static str> = None;
+    let mut page = Page::default();
     let mut index = 0;
 
     while index < lines.len() {
         let line = trim(lines[index]);
+        let indent = indent_of(lines[index]);
 
         if let Some(fence) = captures(&FENCE, line) {
-            close_list(&mut out, &mut list_tag);
             let language = &fence[1];
             let mut body: Vec<&str> = Vec::new();
             index += 1;
             while index < lines.len() && !is_match(&FENCE_CLOSE, trim(lines[index])) {
-                body.push(lines[index]);
+                body.push(without_indent(lines[index], indent));
                 index += 1;
             }
             index += 1;
@@ -143,30 +253,29 @@ pub fn markdown_to_html(markdown: Option<&str>) -> String {
             } else {
                 format!(" data-language=\"{}\"", escape_html(Some(language)))
             };
-            out.push(format!(
-                "<pre{language_attr}><code>{}</code></pre>",
-                escape_html(Some(&body.join("\n")))
-            ));
+            let code = escape_html(Some(&body.join("\n")));
+            page.block(
+                indent,
+                format!("<pre{language_attr}><code>{code}</code></pre>"),
+            );
             continue;
         }
 
         if line.is_empty() {
-            close_list(&mut out, &mut list_tag);
             index += 1;
             continue;
         }
 
         if is_match(&RULE, line) {
-            close_list(&mut out, &mut list_tag);
-            out.push("<hr />".to_owned());
+            page.block(indent, "<hr />".to_owned());
             index += 1;
             continue;
         }
 
         if let Some(heading) = captures(&HEADING, line) {
-            close_list(&mut out, &mut list_tag);
             let level = heading[1].len();
-            out.push(format!("<h{level}>{}</h{level}>", inline_html(&heading[2])));
+            let text = inline_html(&heading[2]);
+            page.block(indent, format!("<h{level}>{text}</h{level}>"));
             index += 1;
             continue;
         }
@@ -177,7 +286,6 @@ pub fn markdown_to_html(markdown: Option<&str>) -> String {
             && is_match(&ALIGNMENT_ROW, lines[index + 1])
             && lines[index + 1].contains('-')
         {
-            close_list(&mut out, &mut list_tag);
             let header = table_row_cells(line);
             index += 2;
             let mut body: Vec<Vec<String>> = Vec::new();
@@ -202,160 +310,31 @@ pub fn markdown_to_html(markdown: Option<&str>) -> String {
                     format!("<tr>{tds}</tr>")
                 })
                 .collect();
-            out.push(format!(
-                "<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"
-            ));
+            page.block(
+                indent,
+                format!("<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>"),
+            );
             continue;
         }
 
         if let Some(quote) = captures(&QUOTE, line) {
-            close_list(&mut out, &mut list_tag);
-            out.push(format!(
-                "<blockquote>{}</blockquote>",
-                inline_html(&quote[1])
-            ));
-            index += 1;
-            continue;
+            let text = inline_html(&quote[1]);
+            page.block(indent, format!("<blockquote>{text}</blockquote>"));
+        } else if let Some(item) = captures(&ORDERED, line) {
+            page.item(indent, Some(&item[1]), &inline_html(&item[2]));
+        } else if let Some(item) = captures(&BULLET, line) {
+            page.item(indent, None, &inline_html(&item[1]));
+        } else {
+            let after_blank = index > 0 && trim(lines[index - 1]).is_empty();
+            page.text(indent, after_blank, &inline_html(line));
         }
-
-        if let Some(item) = captures(&ORDERED, line) {
-            open_list(&mut out, &mut list_tag, "ol");
-            out.push(format!("<li>{}</li>", inline_html(&item[1])));
-            index += 1;
-            continue;
-        }
-
-        if let Some(item) = captures(&BULLET, line) {
-            open_list(&mut out, &mut list_tag, "ul");
-            out.push(format!("<li>{}</li>", inline_html(&item[1])));
-            index += 1;
-            continue;
-        }
-
-        close_list(&mut out, &mut list_tag);
-        out.push(format!("<p>{}</p>", inline_html(line)));
         index += 1;
     }
 
-    close_list(&mut out, &mut list_tag);
-    out.join("\n")
-}
-
-static DOCTYPE_TAG: Pattern = LazyLock::new(|| compile(&format!("<!{}(?-u:\\b)", ci("doctype"))));
-static HTML_OPEN: Pattern = LazyLock::new(|| compile(&format!("<{}(?-u:\\b)", ci("html"))));
-static HEAD_OPEN: Pattern = LazyLock::new(|| compile(&format!("<{}(?-u:\\b)", ci("head"))));
-static HEAD_TAG: Pattern = LazyLock::new(|| compile(&format!("<{}(?-u:\\b)[^>]*>", ci("head"))));
-static SCRIPT_TAG_NAME: Pattern =
-    LazyLock::new(|| compile(&format!("<(/?{})(?-u:\\b)", ci("script"))));
-
-/// Whether the text at `at` starts with `word`, ignoring ASCII case.
-fn ascii_word_at(bytes: &[u8], at: usize, word: &str) -> bool {
-    bytes
-        .get(at..at + word.len())
-        .is_some_and(|found| found.eq_ignore_ascii_case(word.as_bytes()))
-}
-
-/// Whether a byte continues a word, which is what a `\b` after a tag name must not see.
-fn continues_word(byte: Option<&u8>) -> bool {
-    byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-}
-
-/// The first `<script` at or after `from` whose name ends at a word boundary.
-fn find_script_open(bytes: &[u8], from: usize) -> Option<usize> {
-    (from..bytes.len()).find(|&i| {
-        bytes[i] == b'<'
-            && ascii_word_at(bytes, i + 1, "script")
-            && !continues_word(bytes.get(i + 7))
-    })
-}
-
-/// The first `</script` at or after `from` whose name ends at a word boundary.
-fn find_script_close(bytes: &[u8], from: usize) -> Option<usize> {
-    (from..bytes.len()).find(|&i| {
-        bytes[i] == b'<'
-            && bytes.get(i + 1) == Some(&b'/')
-            && ascii_word_at(bytes, i + 2, "script")
-            && !continues_word(bytes.get(i + 8))
-    })
-}
-
-/// The end, exclusive, of the script element that opens at `start`, if one closes. The closing tag is the first
-/// `</script` after the open tag, and it ends at the next `>`, whatever junk comes between.
-fn script_element_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let close = find_script_close(bytes, start + 7)?;
-    let gt = bytes.get(close + 8..)?.iter().position(|&b| b == b'>')?;
-    Some(close + 8 + gt + 1)
-}
-
-/// One pass over the text: each script element becomes a space, which keeps the text either side apart.
-fn remove_script_elements(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    let mut search = 0;
-    while let Some(start) = find_script_open(bytes, search) {
-        match script_element_end(bytes, start) {
-            Some(end) => {
-                out.push_str(&text[copied..start]);
-                out.push(' ');
-                copied = end;
-                search = end;
-            }
-            None => search = start + 1,
-        }
+    while !page.lists.is_empty() {
+        page.close_list();
     }
-    out.push_str(&text[copied..]);
-    out
-}
-
-/// Takes every script element out of `html`, repeating until nothing changes, then escapes any `<script` left
-/// over so a browser cannot run to the end of the page on it.
-fn strip_scripts(html: &str) -> String {
-    let mut current = html.to_owned();
-    loop {
-        let next = remove_script_elements(&current);
-        if next == current {
-            break;
-        }
-        current = next;
-    }
-    replace_all(&SCRIPT_TAG_NAME, &current, |caps| {
-        format!("&lt;{}", &caps[1])
-    })
-}
-
-/// The page handed to the PDF step. HTML is framed with the policy and print styles, Markdown is converted block by
-/// block, and the policy forbids any fetch from the page.
-pub fn build_document(content: Option<&str>, title: Option<&str>) -> String {
-    let safe_title = escape_html(Some(title.filter(|t| !t.is_empty()).unwrap_or("Document")));
-
-    if is_html(content) {
-        let raw = strip_scripts(content.unwrap_or(""));
-        if is_match(&DOCTYPE_TAG, &raw) || is_match(&HTML_OPEN, &raw) {
-            if is_match(&HEAD_OPEN, &raw) {
-                return replace_first(&HEAD_TAG, &raw, |caps| {
-                    format!("{}\n{CSP}\n<style>{PRINT_STYLES}</style>", &caps[0])
-                });
-            }
-            return format!("{CSP}\n<style>{PRINT_STYLES}</style>\n{raw}");
-        }
-        return page(&safe_title, &raw);
-    }
-
-    page(&safe_title, &markdown_to_html(content))
-}
-
-fn page(safe_title: &str, body: &str) -> String {
-    let mut out = String::from("<!doctype html>\n<html>\n<head>\n<meta charset=\"utf-8\" />\n");
-    out.push_str(CSP);
-    out.push_str("\n<title>");
-    out.push_str(safe_title);
-    out.push_str("</title>\n<style>");
-    out.push_str(PRINT_STYLES);
-    out.push_str("</style>\n</head>\n<body>\n");
-    out.push_str(body);
-    out.push_str("\n</body>\n</html>");
-    out
+    page.blocks.join("\n")
 }
 
 #[cfg(test)]
@@ -481,6 +460,18 @@ mod tests {
     }
 
     #[test]
+    fn very_deep_lists_stay_within_bounds() {
+        let deep: String = (0..200)
+            .map(|level| format!("{}- x\n", " ".repeat(level * 2)))
+            .collect();
+        let html = markdown_to_html(Some(&deep));
+        assert_eq!(html.matches("<ul>").count(), MAX_LISTS);
+        assert_eq!(html.matches("</ul>").count(), MAX_LISTS);
+        assert_eq!(html.matches("<li>x").count(), 200);
+        assert_eq!(html.matches("</li>").count(), 200);
+    }
+
+    #[test]
     fn closes_an_unterminated_fence_at_the_end() {
         assert!(
             markdown_to_html(Some("```\nstill code"))
@@ -511,86 +502,5 @@ mod tests {
             markdown_to_html(Some("# A\r\n\r\nB")),
             "<h1>A</h1>\n<p>B</p>"
         );
-    }
-
-    #[test]
-    fn the_printable_document_is_a_complete_page_that_carries_the_content() {
-        let html = build_document(Some("# Title\n\nBody text."), Some("report"));
-        assert!(html.starts_with("<!doctype html>"));
-        assert!(html.contains("</html>"));
-        assert!(html.contains("<h1>Title</h1>"));
-        assert!(html.contains("<p>Body text.</p>"));
-        assert!(html.contains("<title>report</title>"));
-        assert!(html.contains("default-src 'none'"));
-        assert!(html.contains("@page"));
-        assert!(html.contains("A4"));
-    }
-
-    #[test]
-    fn escapes_a_title_that_contains_markup() {
-        assert!(
-            build_document(Some("x"), Some("<script>")).contains("<title>&lt;script&gt;</title>")
-        );
-    }
-
-    #[test]
-    fn frames_an_html_fragment_inside_the_body() {
-        let fragment = r#"<h1 style="color: blue;">Direct HTML</h1><p>Styled text</p>"#;
-        let doc = build_document(Some(fragment), Some("styled"));
-        assert!(doc.contains(r#"<h1 style="color: blue;">Direct HTML</h1>"#));
-        assert!(doc.contains("<p>Styled text</p>"));
-        assert!(doc.contains("default-src 'none'"));
-    }
-
-    #[test]
-    fn strips_script_tags_from_html_content() {
-        let doc = build_document(
-            Some(r#"<h1>Hello</h1><script>alert("hack")</script>"#),
-            Some("safe"),
-        );
-        assert!(doc.contains("<h1>Hello</h1>"));
-        assert!(!doc.contains("alert"));
-        assert!(!doc.contains("<script>"));
-    }
-
-    #[test]
-    fn removing_one_script_does_not_join_the_text_around_it_into_another() {
-        let joined = [
-            "<scr<script></script>ipt>alert(1)</script>",
-            "<scr<script></script><script></script>ipt>alert(1)</script>",
-            "<<script></script>script>alert(1)</script>",
-            "<scr<script>x</script>ipt>alert(1)</scr<script>x</script>ipt>",
-        ];
-        for html in joined {
-            let doc = build_document(Some(&format!("<h1>Hi</h1>{html}")), Some("t"));
-            assert!(!doc.to_lowercase().contains("<script"), "{html}");
-            assert!(!doc.to_lowercase().contains("</script"), "{html}");
-        }
-    }
-
-    #[test]
-    fn an_unclosed_script_is_escaped_not_run_to_the_end() {
-        let doc = build_document(Some(r#"<h1>Hi</h1><script>alert("hack")"#), Some("t"));
-        assert!(!doc.to_lowercase().contains("<script"));
-        assert!(doc.contains("&lt;script"));
-        assert!(doc.contains("<h1>Hi</h1>"));
-    }
-
-    #[test]
-    fn a_closing_tag_with_junk_or_a_newline_still_ends_the_script() {
-        for dangerous in [
-            "<h1>Hello</h1><script>alert(\"hack\")</script foo>",
-            "<h1>Hello</h1><script>alert(\"hack\")</script\n>",
-        ] {
-            let doc = build_document(Some(dangerous), Some("safe"));
-            assert!(doc.contains("<h1>Hello</h1>"));
-            assert!(!doc.contains("alert"));
-            assert!(!doc.contains("<script"));
-        }
-    }
-
-    #[test]
-    fn the_print_stylesheet_is_the_reference_one() {
-        assert!(PRINT_STYLES.starts_with("\n  @page { size: A4;"));
     }
 }

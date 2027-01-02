@@ -24,7 +24,7 @@ npm run tauri:dev
 npm run check
 ```
 
-Typage, lint et les tests (`tsc -b`, `eslint .`, `vitest run`). La CI lance la même commande, plus `cargo fmt --check`, `cargo clippy` et `cargo test` dans `app/src-tauri/`. Sous Windows, `npm run tauri:build` écrit le programme d'installation NSIS dans `src-tauri/target/release/bundle/nsis/`. Sous macOS et Linux, utilisez `npx tauri build`.
+Typage, lint et les tests (`tsc`, `eslint .`, `vitest run`). La CI lance la même commande, plus `cargo fmt --check`, `cargo clippy` et `cargo test` dans `app/src-tauri/`. Sous Windows, `npm run tauri:build` écrit le programme d'installation NSIS dans `src-tauri/target/release/bundle/nsis/`. Sous macOS et Linux, utilisez `npx tauri build`.
 
 ## Comment c'est organisé
 

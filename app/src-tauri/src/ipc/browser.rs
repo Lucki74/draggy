@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use regex::Regex;
 use serde_json::{Value, json};
 use tauri::webview::{NewWindowResponse, PermissionKind, PermissionResponse, WebviewBuilder};
 use tauri::{
@@ -39,18 +38,23 @@ use crate::browser::elements;
 use crate::browser::guard;
 #[cfg(windows)]
 use crate::browser::input_watch::{self, AgentInput, Input};
+#[cfg(target_os = "macos")]
+use crate::browser::load_watch;
 use crate::browser::observe::{self, Fail, Observer};
+#[cfg(target_os = "macos")]
+use crate::browser::page_load::{LoadStep, PageLoad};
 use crate::browser::pages;
 use crate::browser::pane::{self, Bounds, MAX_TABS, OwnedTabs, TabOwner};
 use crate::browser::policy;
-use crate::browser::safety::{Grants, RateLimit, Standing};
+use crate::browser::running_steps::RunningSteps;
+use crate::browser::safety::{RateLimit, Reason};
 use crate::browser::session_state::{
     AgentMode, AgentSession, ControlSignal, HandoffInfo, HandoffKind, StopCause,
 };
 use crate::browser::trace::Trace;
 use crate::browser::{act, overlay, safety};
 
-const PANE_LABEL: &str = "browser-pane-";
+pub(crate) const PANE_LABEL: &str = "browser-pane-";
 const MAIN_WINDOW: &str = "main";
 const BLANK: &str = "about:blank";
 /// How long a request waits for the renderer to open the pane before it gives up.
@@ -60,8 +64,6 @@ const NAVIGATE_PACE: Duration = Duration::from_secs(2);
 const HISTORY_PACE: Duration = Duration::from_millis(300);
 const TABS_ACTION: &str = "The tabs action is list, new, select or close.";
 const HISTORY_ACTION: &str = "The history action is back, forward or reload.";
-/// The saved trusted sites, under the key the Electron build used.
-const TRUSTED_SITES_KEY: &str = "browserTrustedSites";
 /// A consent the user does not answer within this long is a no.
 const CONSENT_WAIT: Duration = Duration::from_secs(120);
 const DENY: &str = "deny";
@@ -91,10 +93,10 @@ pub struct Panes {
     labels: AtomicU64,
     observer: Arc<Observer>,
     actions: Arc<RateLimit>,
-    grants: Mutex<Option<Grants>>,
     action_sessions: Mutex<Vec<String>>,
     consents: Mutex<HashMap<String, oneshot::Sender<String>>>,
     consent_seq: AtomicU64,
+    steps: RunningSteps,
     #[cfg(windows)]
     dialogs: Mutex<HashMap<String, Arc<DialogState>>>,
     /// The agent's browsing as the pane's controls see it; steps wait on its changes.
@@ -107,31 +109,43 @@ pub struct Panes {
     watched: Mutex<HashSet<String>>,
     /// The tabs sent to an address. Without CDP a tab with no address yet is empty only if it was never sent anywhere.
     sent: Mutex<HashSet<String>>,
+    /// Where each tab's load stands. A tab whose loads cannot be watched has no entry and shows its plain address.
+    #[cfg(target_os = "macos")]
+    loads: Mutex<HashMap<String, PageLoad>>,
+    /// Held while the bar's state or the strip's rows are read and sent, so that of two reports the later one is also
+    /// sent last. The main thread never takes it, because sending may wait for that thread.
+    #[cfg(target_os = "macos")]
+    send_order: tokio::sync::Mutex<()>,
 }
 
 impl Panes {
     pub fn new(data_dir: &Path) -> Self {
+        let agent = watch::Sender::new(AgentSession::new(cfg!(not(windows))));
         Self {
             data_dir: data_dir.to_path_buf(),
             installer: Arc::default(),
             #[cfg(not(windows))]
-            chrome: Arc::new(ChromeSession::new(data_dir)),
+            chrome: Arc::new(ChromeSession::new(data_dir, agent.subscribe())),
             tabs: Mutex::default(),
             labels: AtomicU64::default(),
             observer: Arc::default(),
             actions: Arc::default(),
-            grants: Mutex::default(),
             action_sessions: Mutex::default(),
             consents: Mutex::default(),
             consent_seq: AtomicU64::default(),
+            steps: RunningSteps::default(),
             #[cfg(windows)]
             dialogs: Mutex::default(),
-            agent: watch::Sender::new(AgentSession::new(cfg!(not(windows)))),
+            agent,
             traces: Mutex::default(),
             halted_until: Mutex::default(),
             #[cfg(windows)]
             watched: Mutex::default(),
             sent: Mutex::default(),
+            #[cfg(target_os = "macos")]
+            loads: Mutex::default(),
+            #[cfg(target_os = "macos")]
+            send_order: tokio::sync::Mutex::default(),
         }
     }
 
@@ -166,10 +180,9 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "browser-select-option" => select_option);
     register!(registry, "browser-wait" => wait);
     register!(registry, "browser-consent:answer" => consent_answer);
-    register!(registry, "browser-grants:list" => grants_list);
-    register!(registry, "browser-grants:revoke" => grants_revoke);
     register!(registry, "browser-dialog" => answer_dialog);
     register!(registry, "browser-agent:stop" => agent_stop);
+    register!(registry, "browser-agent:stop-step" => agent_stop_step);
     register!(registry, "browser-agent:release" => agent_release);
     register!(registry, "browser-agent:pause" => agent_pause);
     register!(registry, "browser-agent:resume" => agent_resume);
@@ -283,9 +296,17 @@ pub(crate) async fn tabs(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let reply = match action {
         "list" => json!({ "ok": true, "tabs": tab_rows(&app).await }),
-        "new" => agent_step(&app, "navigating", None, |_| new_tab(&app, &options)).await,
-        "select" => agent_step(&app, "navigating", None, |_| select_tab(&app, &options)).await,
-        "close" => agent_step(&app, "navigating", None, |_| close_tab(&app, &options)).await,
+        "new" | "select" | "close" => {
+            agent_step(&app, "navigating", None, |_| async {
+                let done = match action {
+                    "new" => new_tab(&app, &options).await,
+                    "select" => select_tab(&app, &options).await,
+                    _ => close_tab(&app, &options).await,
+                };
+                pane::tabs_after(done, tab_rows(&app)).await
+            })
+            .await
+        }
         _ => pages::failure("invalid_input", Some(TABS_ACTION)),
     };
     Ok(reply)
@@ -344,41 +365,34 @@ fn chrome(app: &AppHandle) -> Arc<ChromeSession> {
 }
 
 #[cfg(not(windows))]
-async fn new_tab(app: &AppHandle, options: &Value) -> Value {
+async fn new_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     let target = match options.get("url") {
         Some(raw) => match policy::check(raw.as_str().unwrap_or("")) {
             Ok(url) => Some(url),
-            Err(message) => return pages::failure("refused_url", Some(message)),
+            Err(message) => return Err(pages::failure("refused_url", Some(message))),
         },
         None => None,
     };
-    let page = match chrome(app).new_tab().await {
-        Ok(page) => page,
-        Err(failed) => return failed,
-    };
+    let page = chrome(app).new_tab().await?;
     if let Some(url) = target {
         let _ = pages::navigate(&page, url.as_str(), NAVIGATE_PACE).await;
     }
-    json!({ "ok": true })
+    Ok(())
 }
 
 #[cfg(not(windows))]
-async fn select_tab(app: &AppHandle, options: &Value) -> Value {
+async fn select_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     match index_of(options.get("index")) {
-        Some(at) if chrome(app).select_tab(at) => json!({ "ok": true }),
-        _ => pages::failure("invalid_tab", None),
+        Some(at) if chrome(app).select_tab(at) => Ok(()),
+        _ => Err(pages::failure("invalid_tab", None)),
     }
 }
 
 #[cfg(not(windows))]
-async fn close_tab(app: &AppHandle, options: &Value) -> Value {
-    let Some(at) = index_of(options.get("index")) else {
-        return pages::failure("invalid_tab", None);
-    };
-    if chrome(app).close_tab(at).await {
-        json!({ "ok": true })
-    } else {
-        pages::failure("invalid_tab", None)
+async fn close_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
+    match index_of(options.get("index")) {
+        Some(at) if chrome(app).close_tab(at).await => Ok(()),
+        _ => Err(pages::failure("invalid_tab", None)),
     }
 }
 
@@ -388,33 +402,27 @@ async fn tab_rows(app: &AppHandle) -> Vec<Value> {
 }
 
 #[cfg(windows)]
-async fn new_tab(app: &AppHandle, options: &Value) -> Value {
+async fn new_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     let target = match options.get("url") {
         Some(raw) => match policy::check(raw.as_str().unwrap_or("")) {
             Ok(url) => Some(url),
-            Err(message) => return pages::failure("refused_url", Some(message)),
+            Err(message) => return Err(pages::failure("refused_url", Some(message))),
         },
         None => None,
     };
-    if let Err(failed) = add_tab(app, TabOwner::Agent) {
-        return failed;
-    }
-    if let Err(failed) = show(app, TabOwner::Agent).await {
-        return failed;
-    }
+    add_tab(app, TabOwner::Agent)?;
+    show(app, TabOwner::Agent).await?;
     if let (Some(url), Some(webview)) = (target, front_webview(app, TabOwner::Agent)) {
-        if let Err(failed) = guarded(&webview).await {
-            return failed;
-        }
+        guarded(&webview).await?;
         let _ = load(&webview, &url).await;
     }
-    json!({ "ok": true })
+    Ok(())
 }
 
 #[cfg(windows)]
-async fn select_tab(app: &AppHandle, options: &Value) -> Value {
+async fn select_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     let Some(at) = index_of(options.get("index")) else {
-        return pages::failure("invalid_tab", None);
+        return Err(pages::failure("invalid_tab", None));
     };
     let selected = app
         .state::<Panes>()
@@ -422,21 +430,25 @@ async fn select_tab(app: &AppHandle, options: &Value) -> Value {
         .of_mut(TabOwner::Agent)
         .select(at);
     if !selected {
-        return pages::failure("invalid_tab", None);
+        return Err(pages::failure("invalid_tab", None));
     }
     apply_layout(&app.state::<Panes>());
-    match show(app, TabOwner::Agent).await {
-        Ok(()) => json!({ "ok": true }),
-        Err(failed) => failed,
-    }
+    show(app, TabOwner::Agent).await
 }
 
 #[cfg(windows)]
-async fn close_tab(app: &AppHandle, options: &Value) -> Value {
+async fn close_tab(app: &AppHandle, options: &Value) -> Result<(), Value> {
     match index_of(options.get("index")) {
-        Some(at) if close_pane_tab(app, TabOwner::Agent, at) => json!({ "ok": true }),
-        _ => pages::failure("invalid_tab", None),
+        Some(at) if close_pane_tab(app, TabOwner::Agent, at) => Ok(()),
+        _ => Err(pages::failure("invalid_tab", None)),
     }
+}
+
+/// Closes a tab's page and what listens to it.
+fn close_page(webview: &Webview) {
+    let _ = webview.close();
+    #[cfg(windows)]
+    crate::browser::cdp_webview2::forget(webview);
 }
 
 /// Closes one of an owner's tabs and forgets what was tracked for it. The owner's last tab stays.
@@ -453,7 +465,9 @@ fn close_pane_tab(app: &AppHandle, owner: TabOwner, at: usize) -> bool {
     }
     locked(&panes.traces).remove(gone.label());
     locked(&panes.sent).remove(gone.label());
-    let _ = gone.close();
+    #[cfg(target_os = "macos")]
+    locked(&panes.loads).remove(gone.label());
+    close_page(&gone);
     apply_layout(&panes);
     true
 }
@@ -468,7 +482,7 @@ fn close_agent_tabs(app: &AppHandle) {
         locked(&panes.watched).remove(webview.label());
         locked(&panes.traces).remove(webview.label());
         locked(&panes.sent).remove(webview.label());
-        let _ = webview.close();
+        close_page(&webview);
     }
     apply_layout(&panes);
 }
@@ -495,7 +509,7 @@ async fn owner_rows(app: &AppHandle, owner: TabOwner) -> Vec<Value> {
     };
     let mut rows = Vec::with_capacity(snapshot.len());
     for (at, (webview, active)) in snapshot.into_iter().enumerate() {
-        let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
+        let url = tab_address(&webview);
         let title = page_title(&webview).await;
         rows.push(json!({ "index": at, "active": active, "title": title, "url": url }));
     }
@@ -548,7 +562,11 @@ async fn show(app: &AppHandle, owner: TabOwner) -> Result<(), Value> {
         {
             let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
             let blank = url.is_empty() || url == BLANK;
-            emit_load_state(app, &webview, &url, blank, None).await;
+            if blank || !cfg!(target_os = "macos") {
+                emit_load_state(app, &webview, &url, blank, None).await;
+            } else {
+                broadcast_state(app, &webview).await;
+            }
         }
         if Instant::now() >= deadline {
             return Err(pages::failure("pane_unavailable", None));
@@ -588,7 +606,7 @@ fn add_tab_at(app: &AppHandle, owner: TabOwner, at: Option<usize>) -> Result<Web
     let webview = match opened {
         Ok(webview) => webview,
         Err((extra, failed)) => {
-            let _ = extra.close();
+            close_page(&extra);
             return Err(failed);
         }
     };
@@ -622,6 +640,8 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     // Set only on Windows, the first time the hook that reads WebView2's click flag runs in the person's tab.
     let hook_ran = Arc::new(AtomicBool::new(false));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
+        // Tauri's own drop handler would keep a file from a page that takes uploads.
+        .disable_drag_drop_handler()
         .on_navigation(move |url: &Url| may_navigate(url, agent_owned))
         .on_permission_request(|_, kind| page_permission(kind))
         .on_new_window({
@@ -649,6 +669,18 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
         let watcher = app.clone();
         builder.on_page_load(move |webview, payload| {
             let loading = matches!(payload.event(), tauri::webview::PageLoadEvent::Started);
+            #[cfg(target_os = "macos")]
+            {
+                let url = payload.url().to_string();
+                let step = if loading {
+                    LoadStep::Shown { url }
+                } else {
+                    LoadStep::Finished
+                };
+                if follow_load(&watcher, &webview, step) {
+                    return;
+                }
+            }
             emit_bar_state(
                 &watcher,
                 &webview,
@@ -668,6 +700,8 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     webview.hide().map_err(|error| error.to_string())?;
     #[cfg(windows)]
     crate::browser::adblock::install(&webview);
+    #[cfg(not(windows))]
+    crate::browser::content_rules::apply(&webview);
     #[cfg(windows)]
     if owner == TabOwner::User {
         watch_new_windows(app, &webview, hook_ran);
@@ -675,6 +709,25 @@ fn create_tab(app: &AppHandle, panes: &Panes, owner: TabOwner) -> Result<Webview
     #[cfg(windows)]
     if agent_owned {
         guard::guard_pane(WebView2Cdp::new(webview.clone()));
+    }
+    #[cfg(target_os = "linux")]
+    crate::reload_key::watch(&webview);
+    #[cfg(target_os = "macos")]
+    {
+        locked(&panes.loads).insert(label.clone(), PageLoad::default());
+        let (follower, tab) = (app.clone(), webview.clone());
+        let refused = app.clone();
+        load_watch::watch(
+            &webview,
+            move |step| {
+                follow_load(&follower, &tab, step);
+            },
+            move || {
+                tracing::warn!(target: "window.browser.pane", "failed page loads are not reported");
+                locked(&refused.state::<Panes>().loads).remove(&label);
+            },
+        )
+        .map_err(|error| error.to_string())?;
     }
     // The trace starts with the tab, as Electron's does, so early console lines are kept.
     trace_of(app, &webview);
@@ -791,6 +844,71 @@ async fn install_pre_script(cdp: &WebView2Cdp, label: &str, url: &str) {
 
 #[cfg(not(windows))]
 fn watch_tab(_app: &AppHandle, _webview: &Webview) {}
+
+/// Notes what WebKit reported about a tab's page, and shows it in the bar and the strip. False if the tab's loads are
+/// not watched.
+#[cfg(target_os = "macos")]
+fn follow_load(app: &AppHandle, webview: &Webview, step: LoadStep) -> bool {
+    if with_load(webview, |load| load.step(step)).is_none() {
+        return false;
+    }
+    send_load(app, webview);
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn send_load(app: &AppHandle, webview: &Webview) {
+    let app = app.clone();
+    let webview = webview.clone();
+    tauri::async_runtime::spawn(async move {
+        broadcast_state(&app, &webview).await;
+        emit_user_tabs(&app).await;
+    });
+}
+
+/// Runs `act` on the state of a tab's load, if the tab is open and its loads are watched.
+#[cfg(target_os = "macos")]
+fn with_load<T>(webview: &Webview, act: impl FnOnce(&mut PageLoad) -> T) -> Option<T> {
+    let panes = webview.try_state::<Panes>()?;
+    locked(&panes.loads).get_mut(webview.label()).map(act)
+}
+
+/// The process behind a page ended, and with it any load, about which WebKit then reports nothing more. Reloading would
+/// bring back the page before the address that the tab still waits for, so that address is asked for again.
+#[cfg(target_os = "macos")]
+pub(crate) fn load_again(webview: &Webview) {
+    let repeat = with_load(webview, PageLoad::repeat).flatten();
+    let done = match repeat.and_then(|address| Url::parse(&address).ok()) {
+        Some(url) => begin_load(webview, &url),
+        None => {
+            // A failure shown over the page goes with it, as if the person had gone back.
+            if with_load(webview, PageLoad::leave).is_some() {
+                send_load(webview.app_handle(), webview);
+            }
+            webview.reload()
+        }
+    };
+    if let Err(error) = done {
+        tracing::warn!(target: "window.browser.pane", %error, "a page whose process ended did not load again");
+    }
+}
+
+/// The address a tab was sent to and does not show, because its page is not there yet or failed.
+#[cfg(target_os = "macos")]
+fn missing_address(webview: &Webview) -> Option<Url> {
+    let address = with_load(webview, |load| load.missing_address().map(str::to_owned))??;
+    Url::parse(&address).ok()
+}
+
+/// The address of a tab, as its row in the strip shows it.
+fn tab_address(webview: &Webview) -> String {
+    let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    if let Some(address) = with_load(webview, |load| load.address(&url).to_owned()) {
+        return address;
+    }
+    url
+}
 
 /// The user's front tab, the one whose state the bar shows.
 fn front_label(app: &AppHandle) -> Option<String> {
@@ -914,7 +1032,7 @@ async fn load(webview: &Webview, url: &Url) -> Value {
 #[cfg(not(windows))]
 async fn load(webview: &Webview, url: &Url) -> Value {
     locked(&webview.state::<Panes>().sent).insert(webview.label().to_owned());
-    match webview.navigate(url.clone()) {
+    match begin_load(webview, url) {
         Ok(()) => json!({ "ok": true, "title": "", "url": url.as_str() }),
         Err(error) => pages::failure("navigation_failed", Some(&error.to_string())),
     }
@@ -932,6 +1050,25 @@ async fn guarded(webview: &Webview) -> Result<(), Value> {
     ))
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
+fn begin_load(webview: &Webview, url: &Url) -> tauri::Result<()> {
+    webview.navigate(url.clone())
+}
+
+#[cfg(target_os = "macos")]
+fn begin_load(webview: &Webview, url: &Url) -> tauri::Result<()> {
+    let Some(request) = with_load(webview, |load| load.ask(url.as_str())) else {
+        return webview.navigate(url.clone());
+    };
+    load_watch::load(webview, url, request)?;
+    let webview = webview.clone();
+    tauri::async_runtime::spawn(async move {
+        let awaits = || with_load(&webview, |load| load.awaits(request)) == Some(true);
+        load_watch::end_dropped(&webview, request, awaits).await;
+    });
+    Ok(())
+}
+
 #[cfg(windows)]
 async fn step(webview: &Webview, action: &str) -> Value {
     pages::history(&WebView2Cdp::new(webview.clone()), action, HISTORY_PACE).await
@@ -939,6 +1076,10 @@ async fn step(webview: &Webview, action: &str) -> Value {
 
 #[cfg(not(windows))]
 async fn step(webview: &Webview, action: &str) -> Value {
+    #[cfg(target_os = "macos")]
+    if let Some(done) = step_off_history(webview, action).await {
+        return done;
+    }
     let done = match history_script(action) {
         Some(script) => webview.eval(script),
         None if action == "reload" => webview.reload(),
@@ -952,6 +1093,20 @@ async fn step(webview: &Webview, action: &str) -> Value {
     match done {
         Ok(()) => json!({ "ok": true }),
         Err(error) => pages::failure("navigation_failed", Some(&error.to_string())),
+    }
+}
+
+/// A page that failed or is not there yet is not in WebKit's history: the page before it still is, under the error
+/// panel. So reload asks for the missing address again, and back only uncovers that page.
+#[cfg(target_os = "macos")]
+async fn step_off_history(webview: &Webview, action: &str) -> Option<Value> {
+    match action {
+        "reload" => Some(load(webview, &missing_address(webview)?).await),
+        "back" if with_load(webview, |load| load.failure().is_some())? => {
+            with_load(webview, PageLoad::leave);
+            Some(json!({ "ok": true }))
+        }
+        _ => None,
     }
 }
 
@@ -978,7 +1133,7 @@ async fn page_title(_webview: &Webview) -> String {
 }
 
 // The agent's page steps. Reads run straight; acting steps go through `acting`, which applies the
-// rate limit, the site gate and the after-check for a verification page.
+// rate limit and the after-check for a verification page.
 
 /// The page driver on this platform: the WebView2 pane on Windows, the agent's own Chrome elsewhere.
 #[cfg(windows)]
@@ -1147,9 +1302,34 @@ fn panes_parts(app: &AppHandle) -> (Arc<Observer>, Arc<RateLimit>) {
     (panes.observer.clone(), panes.actions.clone())
 }
 
-/// Runs one acting step: the rate limit, the site gate, then the step and a check for a verification page.
+tokio::task_local! {
+    /// The chat whose model runs the acting step, so a question the step asks can say which chat it is.
+    static ASKING_CHAT: String;
+}
+
+/// Who runs an acting step: the chat, and an id for the step that a stop can name.
+struct Caller {
+    chat: String,
+    step: String,
+}
+
+impl Caller {
+    fn of(arg: Option<&Value>) -> Self {
+        let text = |key: &str| {
+            let value = arg.and_then(|arg| arg.get(key)).and_then(Value::as_str);
+            value.unwrap_or_default().to_owned()
+        };
+        Self {
+            chat: text("chatId"),
+            step: text("stepId"),
+        }
+    }
+}
+
+/// Runs one acting step for `caller`: the rate limit, then the step and a check for a verification page.
 async fn acting<F, Fut>(
     app: &AppHandle,
+    caller: Caller,
     step: &'static str,
     target_ref: Option<String>,
     f: F,
@@ -1166,35 +1346,32 @@ where
         return pages::failure("rate_limited", None);
     }
     let gate = app.clone();
-    agent_step(app, step, target_ref, |since| {
-        with_page(app, move |cdp| async move {
+    let panes = app.state::<Panes>();
+    let running = panes.steps.begin(&caller.step);
+    let run = agent_step(app, step, target_ref, |since| async move {
+        let work = with_page(app, move |cdp| async move {
             let before = pages::evaluate(&*cdp, SIGNATURE)
                 .await
                 .unwrap_or(Value::Null);
-            let url = before
-                .get("url")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !site_gate(&gate, url).await {
-                return pages::failure("site_denied", None);
-            }
             let Some(dialogs) = dialogs_of(&gate) else {
                 return pages::failure("pane_unavailable", None);
             };
             paint(&*cdp, None, false, accent(app)).await;
             // A click that raises an alert never returns until the alert is answered.
             let mut out = tokio::select! {
-                result = f(cdp.clone()) => match result {
-                    Ok(out) => out,
-                    Err(failure) => return failure.reply(),
-                },
-                () = dialogs.opened() => json!({}),
+                // First, so a stop or take-over that is there already comes before the action's first call.
+                biased;
                 signal = interrupted(&gate, since) => {
                     if signal == ControlSignal::Takeover {
                         return wait_takeover(&gate, since, &cdp).await;
                     }
                     return stop_failure(signal);
                 }
+                result = f(cdp.clone()) => match result {
+                    Ok(out) => out,
+                    Err(failure) => return failure.reply(),
+                },
+                () = dialogs.opened() => json!({}),
             };
             sleep(Duration::from_millis(500)).await;
             if let Some(open) = dialogs.pending() {
@@ -1241,9 +1418,11 @@ where
                 map.insert("changed".into(), json!(changed));
             }
             out
-        })
-    })
-    .await
+        });
+        let done = running.run(work).await;
+        done.unwrap_or_else(|| pages::failure(StopCause::User.failure_code(), None))
+    });
+    ASKING_CHAT.scope(caller.chat, run).await
 }
 
 /// Where a pane page may go. A page in the agent's tab cannot send it to a loopback or private address,
@@ -1569,6 +1748,15 @@ async fn agent_stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError
     Ok(json!({ "success": true }))
 }
 
+/// The turn behind one step was stopped. Its open question goes, and an answer to it does nothing any more.
+async fn agent_stop_step(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!({ "success": stop_step(&app, &text_arg(&args, 0)) }))
+}
+
+pub(crate) fn stop_step(app: &AppHandle, id: &str) -> bool {
+    app.state::<Panes>().steps.stop(id)
+}
+
 /// The user closed the Browser pane: a running step ends at once and the agent's browser quits.
 pub(crate) async fn pane_closed(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     end_session(&app, AgentSession::close).await;
@@ -1712,13 +1900,13 @@ fn text_arg(args: &[Value], at: usize) -> String {
         .to_owned()
 }
 
-pub(crate) async fn snapshot(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+pub(crate) async fn snapshot(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let options = observe::SnapshotOptions::from_value(args.first());
     let (observer, _) = panes_parts(&app);
     Ok(agent_step(&app, "reading", None, |_| {
-        with_page(
-            &app,
-            |cdp| async move { settle(observer.snapshot(&*cdp).await) },
-        )
+        with_page(&app, |cdp| async move {
+            settle(observer.snapshot(&*cdp, options).await)
+        })
     })
     .await)
 }
@@ -1870,6 +2058,7 @@ pub(crate) async fn get_text(app: AppHandle, args: Vec<Value>) -> Result<Value, 
 }
 
 pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(2));
     let target = args.first().cloned().unwrap_or(Value::Null);
     let options = args.get(1).cloned().unwrap_or(Value::Null);
     let by_ref = target
@@ -1890,70 +2079,78 @@ pub(crate) async fn click(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let gate = app.clone();
     let color = accent(&app);
     let shown_ref = by_ref.clone();
-    Ok(acting(&app, "clicking", shown_ref, move |cdp| async move {
-        let point = match (&by_ref, by_index) {
-            (Some(reference), _) => {
-                let entry = observer.resolve(&*cdp, reference).await?;
-                update_session(&gate, |session| session.label_target(&entry.name));
-                if let Some(why) = safety::risky_action(&entry.role, &entry.name, "") {
-                    confirm(&gate, &cdp, &why).await?;
+    Ok(
+        acting(&app, caller, "clicking", shown_ref, move |cdp| async move {
+            let point = match (&by_ref, by_index) {
+                (Some(reference), _) => {
+                    let entry = observer.resolve(&*cdp, reference).await?;
+                    update_session(&gate, |session| session.label_target(&entry.name));
+                    if let Some(why) = safety::risky_action(&entry.role, &entry.name, "") {
+                        confirm(&gate, &cdp, &why).await?;
+                    }
+                    observer.point_of(&*cdp, reference).await?
                 }
-                observer.point_of(&*cdp, reference).await?
-            }
-            (None, Some(index)) => {
-                let spot = read_json(&cdp, &elements::click_target_script(index)).await?;
-                let point = point_of(&spot).ok_or_else(no_such_element)?;
-                let info = read_json(&cdp, &elements::index_info_script(index)).await?;
-                if let Some(why) = risky_index(&info) {
-                    confirm(&gate, &cdp, &why).await?;
+                (None, Some(index)) => {
+                    let spot = read_json(&cdp, &elements::click_target_script(index)).await?;
+                    let point = point_of(&spot).ok_or_else(no_such_element)?;
+                    let info = read_json(&cdp, &elements::index_info_script(index)).await?;
+                    let why = match risky_index(&info) {
+                        // The number alone does not say whether the form is a search. What lies at the point does.
+                        Some(why) if why.only_submits() => act::click_why(&*cdp, point).await?,
+                        why => why,
+                    };
+                    if let Some(why) = why {
+                        confirm(&gate, &cdp, &why).await?;
+                    }
+                    point
                 }
-                point
-            }
-            (None, None) => {
-                let point = observer.shot_point(
-                    options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-                    options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-                )?;
-                if let Some(why) = act::click_why(&*cdp, point).await? {
-                    confirm(&gate, &cdp, &why).await?;
+                (None, None) => {
+                    let point = observer.shot_point(
+                        options.get("x").and_then(Value::as_f64).unwrap_or(0.0),
+                        options.get("y").and_then(Value::as_f64).unwrap_or(0.0),
+                    )?;
+                    if let Some(why) = act::click_why(&*cdp, point).await? {
+                        confirm(&gate, &cdp, &why).await?;
+                    }
+                    point
                 }
-                point
-            }
-        };
-        let button = options
-            .get("button")
-            .and_then(Value::as_str)
-            .unwrap_or("left");
-        let modifiers: Vec<&str> = options
-            .get("modifiers")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default();
-        point_at(&*cdp, point, color).await;
-        act::click_at(
-            &*cdp,
-            point.0,
-            point.1,
-            button,
-            options.get("count"),
-            &modifiers,
-        )
-        .await?;
-        Ok(json!({}))
-    })
-    .await)
+            };
+            let button = options
+                .get("button")
+                .and_then(Value::as_str)
+                .unwrap_or("left");
+            let modifiers: Vec<&str> = options
+                .get("modifiers")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            point_at(&*cdp, point, color).await;
+            act::click_at(
+                &*cdp,
+                point.0,
+                point.1,
+                button,
+                options.get("count"),
+                &modifiers,
+            )
+            .await?;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let target_value = args.first().cloned().unwrap_or(Value::Null);
     let text = text_arg(&args, 1);
+    let caller = Caller::of(args.get(3));
     let Some(target) = target_value
         .as_str()
         .filter(|t| observe::is_ref(t))
         .map(str::to_owned)
     else {
         return Ok(match elements::parse_index(&target_value) {
-            Some(index) => type_by_index(&app, index, &text).await,
+            Some(index) => type_by_index(&app, caller, index, &text).await,
             None => pages::failure("invalid_index", None),
         });
     };
@@ -1966,10 +2163,15 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
         .get("submit")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let slowly = options
+        .get("slowly")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
     Ok(acting(
         &app,
+        caller,
         "typing",
         Some(target.clone()),
         move |cdp| async move {
@@ -1985,11 +2187,11 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
                     ),
                 ));
             }
-            if submit {
-                let why = act::enter_why(&*cdp, &object).await?;
+            if submit && let Some(why) = act::enter_why(&*cdp, &object).await? {
                 confirm(&gate, &cdp, &why).await?;
             }
-            let (value, landed) = act::type_into(&*cdp, &object, &text, clear, submit).await?;
+            let (value, landed) =
+                act::type_into(&*cdp, &object, &text, clear, submit, slowly).await?;
             Ok(json!({ "value": value, "landed": landed }))
         },
     )
@@ -1997,22 +2199,26 @@ pub(crate) async fn type_text(app: AppHandle, args: Vec<Value>) -> Result<Value,
 }
 
 pub(crate) async fn press_key(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(2));
     let key = text_arg(&args, 0);
     let repeat = args.get(1).and_then(|o| o.get("repeat")).cloned();
     let gate = app.clone();
-    Ok(acting(&app, "pressing", None, move |cdp| async move {
-        let ask = |why: String| {
-            let (gate, cdp) = (&gate, &cdp);
-            async move { confirm(gate, cdp, &why).await }
-        };
-        act::press_key_asking(&*cdp, &key, repeat.as_ref(), ask).await?;
-        sleep(Duration::from_millis(300)).await;
-        Ok(json!({}))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "pressing", None, move |cdp| async move {
+            let ask = |why: Reason| {
+                let (gate, cdp) = (&gate, &cdp);
+                async move { confirm(gate, cdp, &why).await }
+            };
+            act::press_key_asking(&*cdp, &key, repeat.as_ref(), ask).await?;
+            sleep(Duration::from_millis(300)).await;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(1));
     let target = args.first().cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let color = accent(&app);
@@ -2020,34 +2226,40 @@ pub(crate) async fn hover(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         .as_str()
         .filter(|value| observe::is_ref(value))
         .map(str::to_owned);
-    Ok(acting(&app, "hovering", shown_ref, move |cdp| async move {
-        let (x, y) = locate(&observer, &cdp, &target).await?;
-        act::hover(&*cdp, x, y).await?;
-        paint(&*cdp, Some((x, y)), false, color).await;
-        Ok(json!({}))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "hovering", shown_ref, move |cdp| async move {
+            let (x, y) = locate(&observer, &cdp, &target).await?;
+            act::hover(&*cdp, x, y).await?;
+            paint(&*cdp, Some((x, y)), false, color).await;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn drag(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(2));
     let from = args.first().cloned().unwrap_or(Value::Null);
     let to = args.get(1).cloned().unwrap_or(Value::Null);
     let (observer, _) = panes_parts(&app);
     let gate = app.clone();
-    Ok(acting(&app, "dragging", None, move |cdp| async move {
-        let a = locate(&observer, &cdp, &from).await?;
-        let b = locate(&observer, &cdp, &to).await?;
-        // A drag that ends where it began is a click, and one onto a button may do what the button does.
-        if let Some(why) = act::click_why(&*cdp, b).await? {
-            confirm(&gate, &cdp, &why).await?;
-        }
-        act::drag(&*cdp, a, b).await?;
-        Ok(json!({}))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "dragging", None, move |cdp| async move {
+            let a = locate(&observer, &cdp, &from).await?;
+            let b = locate(&observer, &cdp, &to).await?;
+            // A drag that ends where it began is a click, and one onto a button may do what the button does.
+            if let Some(why) = act::click_why(&*cdp, b).await? {
+                confirm(&gate, &cdp, &why).await?;
+            }
+            act::drag(&*cdp, a, b).await?;
+            Ok(json!({}))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(1));
     let options = args.first().cloned().unwrap_or(Value::Null);
     let reference = options
         .get("ref")
@@ -2058,20 +2270,23 @@ pub(crate) async fn scroll(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     let dy = options.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
     let to = options.get("to").and_then(Value::as_str).map(str::to_owned);
     let (observer, _) = panes_parts(&app);
-    Ok(acting(&app, "scrolling", None, move |cdp| async move {
-        let position = match reference {
-            Some(reference) => {
-                observer.point_of(&*cdp, &reference).await?;
-                act::position(&*cdp).await
-            }
-            None => act::scroll(&*cdp, dx, dy, to.as_deref()).await?,
-        };
-        Ok(json!({ "scroll": position }))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "scrolling", None, move |cdp| async move {
+            let position = match reference {
+                Some(reference) => {
+                    observer.point_of(&*cdp, &reference).await?;
+                    act::position(&*cdp).await
+                }
+                None => act::scroll(&*cdp, dx, dy, to.as_deref()).await?,
+            };
+            Ok(json!({ "scroll": position }))
+        })
+        .await,
+    )
 }
 
 pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(2));
     let reference = args
         .first()
         .and_then(Value::as_str)
@@ -2095,6 +2310,7 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
     let (observer, _) = panes_parts(&app);
     Ok(acting(
         &app,
+        caller,
         "selecting",
         Some(reference.clone()),
         move |cdp| async move {
@@ -2107,6 +2323,7 @@ pub(crate) async fn select_option(app: AppHandle, args: Vec<Value>) -> Result<Va
 }
 
 pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let caller = Caller::of(args.get(1));
     let options = args.first().cloned().unwrap_or(Value::Null);
     let text = options
         .get("text")
@@ -2120,18 +2337,20 @@ pub(crate) async fn wait(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
         .map(str::to_owned);
     let ms = options.get("ms").cloned();
     let timeout = options.get("timeoutMs").cloned();
-    Ok(acting(&app, "waiting", None, move |cdp| async move {
-        let spent = act::wait(
-            &*cdp,
-            text.as_deref(),
-            url.as_deref(),
-            ms.as_ref(),
-            timeout.as_ref(),
-        )
-        .await?;
-        Ok(json!({ "waited": spent }))
-    })
-    .await)
+    Ok(
+        acting(&app, caller, "waiting", None, move |cdp| async move {
+            let spent = act::wait(
+                &*cdp,
+                text.as_deref(),
+                url.as_deref(),
+                ms.as_ref(),
+                timeout.as_ref(),
+            )
+            .await?;
+            Ok(json!({ "waited": spent }))
+        })
+        .await,
+    )
 }
 
 /// Locks a slot, reading through a poisoned lock.
@@ -2139,115 +2358,69 @@ fn locked<T>(slot: &Mutex<T>) -> MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The saved trusted sites, read from the app store.
-fn saved_trusted(app: &AppHandle) -> Vec<String> {
-    let raw = app
-        .state::<AppState>()
-        .storage
-        .handle()
-        .and_then(|store| store.get_value(TRUSTED_SITES_KEY).ok().flatten());
-    safety::parse_trusted(raw.as_deref())
-}
-
-fn save_trusted(app: &AppHandle, trusted: &[String]) {
-    let Some(store) = app.state::<AppState>().storage.handle() else {
-        return;
-    };
-    if let Ok(text) = serde_json::to_string(trusted) {
-        let _ = store.set_value(TRUSTED_SITES_KEY, &text);
-    }
-}
-
-/// Reads or changes the grants; the saved trusted sites follow any change to them.
-fn with_grants<T>(app: &AppHandle, f: impl FnOnce(&mut Grants) -> T) -> T {
-    let panes = app.state::<Panes>();
-    let mut slot = locked(&panes.grants);
-    let grants = slot.get_or_insert_with(|| Grants::new(saved_trusted(app)));
-    let before = grants.list().to_vec();
-    let out = f(&mut *grants);
-    if grants.list() != before.as_slice() {
-        save_trusted(app, grants.list());
-    }
-    out
-}
-
-/// The first thing the agent does on a site needs the user's word. Returns whether it may go on.
-async fn site_gate(app: &AppHandle, url: &str) -> bool {
-    let Some(origin) = safety::origin_of(url) else {
-        return true;
-    };
-    if with_grants(app, |g| g.standing(&origin)) != Standing::Unknown {
-        return true;
-    }
-    let host = safety::host_of(&origin);
-    match ask_consent(app, "site", &host, "").await.as_str() {
-        "always" => with_grants(app, |g| g.trust(&origin)),
-        "session" => with_grants(app, |g| g.allow_session(&origin)),
-        "once" => {}
-        _ => return false,
-    }
-    true
-}
-
-/// A click or submit that pays, deletes or sends needs the user's word unless they trust the site.
-async fn action_gate(app: &AppHandle, url: &str, why: &str) -> bool {
+/// A click or submit that pays, deletes or sends needs the user's word, once or for the session.
+async fn action_gate(app: &AppHandle, url: &str, why: &Reason) -> bool {
     let origin = safety::origin_of(url);
-    // A search box is asked about too, so a yes to sending a form for the session does not cover paying or deleting.
-    let granted = |origin: &str| match safety::only_submits(why) {
+    // Many harmless forms are asked about, so a yes to sending a form for the session does not cover paying or deleting.
+    let granted = |origin: &str| match why.only_submits() {
         true => format!("submit {origin}"),
         false => origin.to_owned(),
     };
     if let Some(origin) = origin.as_deref() {
-        let trusted = with_grants(app, |g| g.standing(origin) == Standing::Trusted);
         let session = locked(&app.state::<Panes>().action_sessions)
             .iter()
             .any(|o| o == origin || *o == granted(origin));
-        if trusted || session {
+        if session {
             return true;
         }
     }
     let host = safety::host_of(origin.as_deref().unwrap_or(""));
-    let choice = ask_consent(app, "action", &host, why).await;
-    if let Some(origin) = origin.as_deref() {
-        match choice.as_str() {
-            "always" => with_grants(app, |g| g.trust(origin)),
-            "session" => {
-                let panes = app.state::<Panes>();
-                locked(&panes.action_sessions).push(granted(origin));
-            }
-            _ => {}
-        }
+    let choice = ask_consent(app, &host, why).await;
+    if choice == "session"
+        && let Some(origin) = origin.as_deref()
+    {
+        locked(&app.state::<Panes>().action_sessions).push(granted(origin));
     }
-    matches!(choice.as_str(), "once" | "always" | "session")
+    matches!(choice.as_str(), "once" | "session")
 }
 
 /// Asks the user through the main window and waits for the answer. No answer in time is a deny.
-async fn ask_consent(app: &AppHandle, kind: &str, host: &str, detail: &str) -> String {
+async fn ask_consent(app: &AppHandle, host: &str, reason: &Reason) -> String {
     let panes = app.state::<Panes>().inner();
     let seq = panes.consent_seq.fetch_add(1, Ordering::Relaxed) + 1;
-    let (asked, waiting) = PendingConsent::ask(panes, format!("consent-{seq}"), || {
-        emit(app, "browser-consent", Value::Null);
+    let (asked, waiting) = PendingConsent::ask(panes, format!("consent-{seq}"), |id| {
+        emit(app, "browser-consent", consent_settled(id));
     });
+    let chat = ASKING_CHAT.try_with(Clone::clone).unwrap_or_default();
     emit(
         app,
         "browser-consent",
-        json!({ "id": asked.id, "kind": kind, "host": host, "detail": detail }),
+        json!({ "id": asked.id, "chatId": chat, "host": host, "reason": reason }),
     );
+    answer_or_deny(waiting).await
+}
+
+async fn answer_or_deny(waiting: oneshot::Receiver<String>) -> String {
     match tokio::time::timeout(CONSENT_WAIT, waiting).await {
         Ok(Ok(choice)) => choice,
         _ => DENY.to_owned(),
     }
 }
 
+/// Takes one question's card down. Another chat's question stays open.
+fn consent_settled(id: &str) -> Value {
+    json!({ "id": id, "settled": true })
+}
+
 /// A consent the user has not answered yet. Dropping it, when the wait times out or the step is cut off by the pane
 /// closing, takes the card down.
-struct PendingConsent<'a, F: FnMut()> {
+struct PendingConsent<'a, F: FnMut(&str)> {
     panes: &'a Panes,
     id: String,
     withdraw: F,
 }
 
-impl<'a, F: FnMut()> PendingConsent<'a, F> {
+impl<'a, F: FnMut(&str)> PendingConsent<'a, F> {
     fn ask(panes: &'a Panes, id: String, withdraw: F) -> (Self, oneshot::Receiver<String>) {
         let (tx, rx) = oneshot::channel();
         locked(&panes.consents).insert(id.clone(), tx);
@@ -2260,10 +2433,10 @@ impl<'a, F: FnMut()> PendingConsent<'a, F> {
     }
 }
 
-impl<F: FnMut()> Drop for PendingConsent<'_, F> {
+impl<F: FnMut(&str)> Drop for PendingConsent<'_, F> {
     fn drop(&mut self) {
         if locked(&self.panes.consents).remove(&self.id).is_some() {
-            (self.withdraw)();
+            (self.withdraw)(&self.id);
         }
     }
 }
@@ -2272,7 +2445,7 @@ async fn consent_answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
     let id = text_arg(&args, 0);
     let success = answer_consent(&app.state::<Panes>(), &id, &text_arg(&args, 1));
     if success {
-        emit(&app, "browser-consent", Value::Null);
+        emit(&app, "browser-consent", consent_settled(&id));
     }
     Ok(json!({ "success": success }))
 }
@@ -2280,25 +2453,13 @@ async fn consent_answer(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
 /// Settles the consent a step is waiting on. Anything but a known choice is a deny; an unknown id is not
 /// an answer at all.
 fn answer_consent(panes: &Panes, id: &str, choice: &str) -> bool {
-    let choice = if matches!(choice, "session" | "once" | "always") {
+    let choice = if matches!(choice, "session" | "once") {
         choice
     } else {
         DENY
     };
     let sender = locked(&panes.consents).remove(id);
     sender.is_some_and(|tx| tx.send(choice.to_owned()).is_ok())
-}
-
-async fn grants_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    Ok(json!(with_grants(&app, |g| g.list().to_vec())))
-}
-
-async fn grants_revoke(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let Some(origin) = args.first().and_then(Value::as_str).map(str::to_owned) else {
-        return Ok(json!({ "success": false }));
-    };
-    with_grants(&app, |g| g.revoke(&origin));
-    Ok(json!({ "success": true }))
 }
 
 pub(crate) async fn answer_dialog(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -2390,7 +2551,7 @@ fn no_such_element() -> Fail {
     Fail::new("element_not_found", "No element has that index.")
 }
 
-fn risky_index(info: &Value) -> Option<String> {
+fn risky_index(info: &Value) -> Option<Reason> {
     let role = info.get("role").and_then(Value::as_str).unwrap_or_default();
     let name = info.get("name").and_then(Value::as_str).unwrap_or_default();
     let input = info
@@ -2401,7 +2562,7 @@ fn risky_index(info: &Value) -> Option<String> {
 }
 
 /// Asks before an action that pays, deletes, sends, posts or submits. A refusal is `needs_confirmation`.
-async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> {
+async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &Reason) -> Result<(), Fail> {
     let url = page_url(cdp).await;
     if action_gate(app, &url, why).await {
         return Ok(());
@@ -2410,9 +2571,9 @@ async fn confirm(app: &AppHandle, cdp: &PageCdp, why: &str) -> Result<(), Fail> 
 }
 
 /// Types into a numbered field. A password or payment field is left to the user.
-async fn type_by_index(app: &AppHandle, index: i64, text: &str) -> Value {
+async fn type_by_index(app: &AppHandle, caller: Caller, index: i64, text: &str) -> Value {
     let text = text.to_owned();
-    acting(app, "typing", None, move |cdp| async move {
+    acting(app, caller, "typing", None, move |cdp| async move {
         type_at(&*cdp, index, &text).await
     })
     .await
@@ -2435,51 +2596,10 @@ async fn type_at(cdp: &impl Cdp, index: i64, text: &str) -> Result<Value, Fail> 
     Ok(json!({ "ok": true }))
 }
 
-/// What the user typed in the address bar: an address, a bare host, or else a search.
-fn typed_url(raw: &str) -> Option<Url> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let has_scheme = Regex::new(r"(?i)^[a-z][a-z0-9+.-]*://").is_ok_and(|re| re.is_match(value));
-    if has_scheme {
-        return policy::check_typed(value).ok();
-    }
-    let bare_host = Regex::new(r"^[^\s/]+\.[^\s/]{2,}(/|$|\?)").is_ok_and(|re| re.is_match(value));
-    if bare_host {
-        return policy::check_typed(&format!("https://{value}")).ok();
-    }
-    policy::check_typed(&format!(
-        "https://duckduckgo.com/?q={}",
-        encode_query(value)
-    ))
-    .ok()
-}
-
-/// `encodeURIComponent`, for the search fallback.
-fn encode_query(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 /// The toolbar's buttons. The Tauri bar lives in the window, so it needs nothing from the pane.
 /// The bar's height in the popout, as Electron's toolbar.
 const BAR_HEIGHT: f64 = 48.0;
+const POPOUT_WINDOW_PREFIX: &str = "browser-popout-window-";
 const POPOUT_BAR_PREFIX: &str = "browser-popout-bar-";
 const POPOUT_PAGE_PREFIX: &str = "browser-pane-popout-";
 
@@ -2487,6 +2607,20 @@ const POPOUT_PAGE_PREFIX: &str = "browser-pane-popout-";
 pub fn popout_page_of(bar: &str) -> Option<String> {
     let number = bar.strip_prefix(POPOUT_BAR_PREFIX)?;
     is_number(number).then(|| format!("{POPOUT_PAGE_PREFIX}{number}"))
+}
+
+/// The page in a popout window, from the window's label. `None` for any other window.
+pub(crate) fn popout_page_in(window: &str) -> Option<String> {
+    let number = window.strip_prefix(POPOUT_WINDOW_PREFIX)?;
+    is_number(number).then(|| format!("{POPOUT_PAGE_PREFIX}{number}"))
+}
+
+/// Reloads one page as the bar's button does.
+pub(crate) fn reload_page(app: &AppHandle, page: &str) {
+    let Some(webview) = app.get_webview(page) else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move { step(&webview, "reload").await });
 }
 
 /// The bar that belongs to a popout page, from the page's label. `None` for any other label.
@@ -2555,14 +2689,12 @@ async fn bar_action_on(
                 Some(cdp) => {
                     let _ = cdp.call("Page.stopLoading", json!({})).await;
                 }
-                None => {
-                    let _ = webview.eval("window.stop()");
-                }
+                None => stop_loading(&webview),
             }
             true
         }
         "navigate" => {
-            if let Some(url) = typed_url(&value) {
+            if let Some(url) = policy::typed_url(&value) {
                 load(&webview, &url).await;
             }
             true
@@ -2581,6 +2713,18 @@ async fn bar_action_on(
         broadcast_state(app, &webview).await;
     }
     Ok(json!({ "success": done }))
+}
+
+#[cfg(target_os = "macos")]
+fn stop_loading(webview: &Webview) {
+    let _ = load_watch::stop(webview);
+    // The bar does not wait for WebKit to report it.
+    with_load(webview, PageLoad::leave);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stop_loading(webview: &Webview) {
+    let _ = webview.eval("window.stop()");
 }
 
 /// Opens the page in a window of its own. Only web addresses qualify, as in the bar's pop-out.
@@ -2640,7 +2784,7 @@ fn web_address(href: String) -> Option<String> {
 /// rules: http, https and about pages only.
 fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     let number = app.state::<Panes>().labels.fetch_add(1, Ordering::Relaxed);
-    let window_label = format!("browser-popout-window-{number}");
+    let window_label = format!("{POPOUT_WINDOW_PREFIX}{number}");
     let page_label = format!("{POPOUT_PAGE_PREFIX}{number}");
     let bar_label = format!("{POPOUT_BAR_PREFIX}{number}");
     let window = tauri::window::WindowBuilder::new(app, &window_label)
@@ -2661,6 +2805,7 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let opener = app.clone();
     let page = WebviewBuilder::new(&page_label, WebviewUrl::External(url))
+        .disable_drag_drop_handler()
         .on_navigation(|url: &Url| matches!(url.scheme(), "http" | "https" | "about"))
         .on_permission_request(|_, kind| page_permission(kind))
         .on_new_window(move |url: Url, _features| {
@@ -2678,9 +2823,12 @@ fn open_popout(app: &AppHandle, url: Url) -> Result<(), String> {
     {
         crate::browser::adblock::install(&page);
         watch_tab(app, &page);
+        crate::unseen_menu::keep_shut(&window);
     }
     #[cfg(not(windows))]
-    drop(page);
+    crate::browser::content_rules::apply(&page);
+    #[cfg(target_os = "linux")]
+    crate::reload_key::watch(&page);
     let resize_app = app.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Resized(size) = event {
@@ -2951,6 +3099,10 @@ fn show_owner(app: &AppHandle, owner: TabOwner) {
 
 /// Sends the user's tabs to the strip. The agent's tabs never appear in it.
 async fn emit_user_tabs(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let panes = app.state::<Panes>();
+    #[cfg(target_os = "macos")]
+    let _order = panes.send_order.lock().await;
     let rows = owner_rows(app, TabOwner::User).await;
     let _ = app.emit_to(EventTarget::webview(MAIN_WINDOW), "browser-pane-tabs", rows);
 }
@@ -2986,10 +3138,14 @@ async fn pane_tab(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 /// Pushes one page's state to the bar that belongs to it: the main window's bar, or a popout's.
 async fn broadcast_state(app: &AppHandle, webview: &Webview) {
     let Some(cdp) = cdp_of(webview) else {
+        #[cfg(target_os = "macos")]
+        let panes = app.state::<Panes>();
+        #[cfg(target_os = "macos")]
+        let _order = panes.send_order.lock().await;
         // No CDP: the address the pane is on, and the page-load handler fills in the rest.
         let url = webview.url().map(|url| url.to_string()).unwrap_or_default();
         let sent = locked(&app.state::<Panes>().sent).contains(webview.label());
-        if let Some(state) = plain_state(&url, sent) {
+        if let Some(state) = followed_state(webview, &url).or_else(|| plain_state(&url, sent)) {
             emit_bar_state(app, webview, state);
         }
         return;
@@ -3007,6 +3163,20 @@ async fn broadcast_state(app: &AppHandle, webview: &Webview) {
         history,
     );
     emit_bar_state(app, webview, state);
+}
+
+/// The bar's state of a tab whose loads are watched, which only macOS needs.
+#[cfg(target_os = "macos")]
+fn followed_state(webview: &Webview, url: &str) -> Option<Value> {
+    with_load(webview, |load| {
+        let address = load.address(url);
+        bar_state(address, "", load.loading(), load.failure(), [true, true])
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn followed_state(_webview: &Webview, _url: &str) -> Option<Value> {
+    None
 }
 
 /// The bar's state from the address a tab without CDP gives. A tab sent to its first page may have no address yet,
@@ -3156,6 +3326,8 @@ async fn set_adblock(
     if on {
         crate::browser::adblock::start(app);
     }
+    #[cfg(not(windows))]
+    crate::browser::content_rules::apply_all(app);
     // The filters apply to requests as they are made, so the page shows the change after a reload.
     if let Some(webview) = target {
         step(&webview, "reload").await;
@@ -3244,7 +3416,7 @@ mod tests {
         let opens = |raw: &str| user_opens(&Url::parse(raw).unwrap());
         for web in ["https://example.com/a", "http://192.168.1.4:8080/"] {
             assert!(opens(web), "{web}");
-            assert!(typed_url(web).is_some(), "{web}");
+            assert!(policy::typed_url(web).is_some(), "{web}");
         }
         for refused in [
             "file:///etc/passwd",
@@ -3257,8 +3429,8 @@ mod tests {
         ] {
             assert!(!opens(refused), "{refused}");
         }
-        assert!(typed_url("file:///etc/passwd").is_none());
-        assert!(typed_url("ftp://example.com/").is_none());
+        assert!(policy::typed_url("file:///etc/passwd").is_none());
+        assert!(policy::typed_url("ftp://example.com/").is_none());
     }
 
     /// A request through Tauri's closure before any Windows hook has run, which is every request before this change.
@@ -3509,16 +3681,16 @@ mod tests {
         let panes = Panes::new(&std::env::temp_dir());
         let (tx, mut rx) = oneshot::channel();
         locked(&panes.consents).insert("consent-1".to_owned(), tx);
-        assert!(answer_consent(&panes, "consent-1", "bogus"));
+        assert!(answer_consent(&panes, "consent-1", "always"));
         assert_eq!(rx.try_recv().ok().as_deref(), Some(DENY));
-        assert!(!answer_consent(&panes, "consent-1", "always"));
+        assert!(!answer_consent(&panes, "consent-1", "once"));
     }
 
     #[test]
     fn a_consent_left_unanswered_takes_its_card_down_once() {
         let panes = Panes::new(&std::env::temp_dir());
         let withdrawn = std::cell::Cell::new(0);
-        let withdraw = || withdrawn.set(withdrawn.get() + 1);
+        let withdraw = |_: &str| withdrawn.set(withdrawn.get() + 1);
         let (cut_off, _waiting) = PendingConsent::ask(&panes, "consent-1".to_owned(), withdraw);
         drop(cut_off);
         assert!(locked(&panes.consents).is_empty());
@@ -3528,8 +3700,8 @@ mod tests {
             "a step cut off mid-question clears its card"
         );
         assert!(
-            !answer_consent(&panes, "consent-1", "always"),
-            "a late Always records nothing"
+            !answer_consent(&panes, "consent-1", "session"),
+            "a late answer allows nothing"
         );
 
         let (answered, mut waiting) = PendingConsent::ask(&panes, "consent-2".to_owned(), withdraw);
@@ -3541,6 +3713,35 @@ mod tests {
             1,
             "an answered card was already taken down"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_question_nobody_answers_is_a_no() {
+        let (_open, waiting) = oneshot::channel();
+        let asked = tokio::time::Instant::now();
+        assert_eq!(answer_or_deny(waiting).await, DENY);
+        assert_eq!(asked.elapsed(), CONSENT_WAIT);
+    }
+
+    #[test]
+    fn two_consents_at_once_are_settled_one_by_one() {
+        let panes = Panes::new(&std::env::temp_dir());
+        let settled = std::cell::RefCell::new(Vec::new());
+        let withdraw = |id: &str| settled.borrow_mut().push(consent_settled(id));
+        let (first, mut first_waits) =
+            PendingConsent::ask(&panes, "consent-1".to_owned(), withdraw);
+        let (second, _) = PendingConsent::ask(&panes, "consent-2".to_owned(), withdraw);
+        drop(second);
+        assert_eq!(
+            *settled.borrow(),
+            [json!({ "id": "consent-2", "settled": true })],
+            "only the question that ended loses its card"
+        );
+        assert!(first_waits.try_recv().is_err(), "the other one still waits");
+        assert!(answer_consent(&panes, "consent-1", "once"));
+        assert_eq!(first_waits.try_recv().ok().as_deref(), Some("once"));
+        drop(first);
+        assert_eq!(settled.borrow().len(), 1);
     }
 
     #[test]
@@ -3619,6 +3820,16 @@ mod tests {
             Some("news.test")
         );
         assert_eq!(host_of("not a url"), None);
+    }
+
+    #[test]
+    fn a_caller_names_its_chat_and_its_step() {
+        let caller = Caller::of(Some(&json!({ "chatId": "trip", "stepId": "s1" })));
+        assert_eq!((caller.chat.as_str(), caller.step.as_str()), ("trip", "s1"));
+        for nobody in [None, Some(&Value::Null), Some(&json!({ "chatId": 4 }))] {
+            let caller = Caller::of(nobody);
+            assert_eq!((caller.chat.as_str(), caller.step.as_str()), ("", ""));
+        }
     }
 
     #[test]
@@ -3850,25 +4061,6 @@ mod tests {
         assert!(!session.snapshot().vision_captioner);
         assert_eq!(session.snapshot().isolated, cfg!(not(windows)));
     }
-
-    #[test]
-    fn typed_text_is_an_address_a_host_or_a_search() {
-        assert_eq!(
-            typed_url("http://localhost:3000/")
-                .map(|u| u.to_string())
-                .as_deref(),
-            Some("http://localhost:3000/")
-        );
-        assert_eq!(
-            typed_url("example.com/a").map(|u| u.to_string()).as_deref(),
-            Some("https://example.com/a")
-        );
-        let search = typed_url("how tall is everest")
-            .map(|u| u.to_string())
-            .unwrap_or_default();
-        assert!(search.starts_with("https://duckduckgo.com/?q=how%20tall%20is%20everest"));
-        assert!(typed_url("file:///etc/passwd").is_none());
-    }
 }
 
 #[cfg(test)]
@@ -3891,6 +4083,11 @@ mod popout_routing_tests {
     fn malformed_labels_pair_with_nothing() {
         assert_eq!(popout_page_of("browser-popout-bar-"), None);
         assert_eq!(popout_page_of("browser-popout-bar-3x"), None);
+        assert_eq!(
+            popout_page_in("browser-popout-window-3").as_deref(),
+            Some("browser-pane-popout-3")
+        );
+        assert_eq!(popout_page_in("main"), None);
         assert_eq!(popout_page_of("main"), None);
         assert_eq!(popout_bar_of("browser-pane-popout-"), None);
         assert_eq!(popout_bar_of("browser-pane-1"), None);

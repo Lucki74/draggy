@@ -23,6 +23,9 @@ use crate::office_style::{
 /// The list definitions the writer adds. Ids 1 belongs to docx-rs's own list.
 pub(crate) const BULLET_LIST: usize = 2;
 pub(crate) const ORDERED_LIST: usize = 3;
+/// How many levels a list has, and how far each stands in, in twips.
+pub(crate) const LIST_LEVELS: usize = 9;
+pub(crate) const LIST_INDENT: i32 = 720;
 
 /// What the writer reports back, as the reference does: the paragraphs it wrote.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,9 +169,9 @@ pub(crate) fn styled_document() -> Docx {
     };
     // docx-rs always writes its own list 1 first, so the lists here start at 2.
     docx = docx
-        .add_abstract_numbering(list_level(BULLET_LIST, "bullet", "●", left, hanging))
+        .add_abstract_numbering(list_levels(BULLET_LIST, "bullet", "●", left, hanging))
         .add_numbering(Numbering::new(BULLET_LIST, BULLET_LIST))
-        .add_abstract_numbering(list_level(ORDERED_LIST, format, text, left, hanging))
+        .add_abstract_numbering(list_levels(ORDERED_LIST, format, text, left, hanging))
         .add_numbering(Numbering::new(ORDERED_LIST, ORDERED_LIST));
     docx
 }
@@ -190,24 +193,38 @@ fn named_style(id: &str, name: &str, def: &StyleDef) -> Style {
     style
 }
 
-/// One list level at indent 720 with a 360 hanging indent, as the reference lays lists out.
-fn list_level(id: usize, format: &str, text: &str, left: f64, hanging: f64) -> AbstractNumbering {
-    AbstractNumbering::new(id).add_level(
-        Level::new(
-            0,
-            Start::new(1),
-            NumberFormat::new(format),
-            LevelText::new(text),
-            // The numbered list is aligned to the start, as the reference's numbering says. Bullets keep the library's left.
-            LevelJc::new(if format == "bullet" { "left" } else { "start" }),
+/// A list whose first level has the given indent, as the reference lays lists out. Each deeper one stands further in.
+fn list_levels(id: usize, format: &str, text: &str, left: f64, hanging: f64) -> AbstractNumbering {
+    (0..LIST_LEVELS).fold(AbstractNumbering::new(id), |list, level| {
+        let (format, text) = match (format, level % 3) {
+            ("bullet", 1) => (format, "○".to_owned()),
+            ("bullet", 2) => (format, "■".to_owned()),
+            ("bullet", _) => (format, text.to_owned()),
+            (_, 1) => (
+                "lowerLetter",
+                text.replace("%1", &format!("%{}", level + 1)),
+            ),
+            (_, 2) => ("lowerRoman", text.replace("%1", &format!("%{}", level + 1))),
+            _ => (format, text.replace("%1", &format!("%{}", level + 1))),
+        };
+        list.add_level(
+            Level::new(
+                level,
+                Start::new(1),
+                NumberFormat::new(format),
+                LevelText::new(text),
+                // The numbered list is aligned to the start, as the reference's numbering says. Bullets keep the
+                // library's left.
+                LevelJc::new(if format == "bullet" { "left" } else { "start" }),
+            )
+            .indent(
+                Some(left as i32 + LIST_INDENT * level as i32),
+                Some(SpecialIndentType::Hanging(hanging as i32)),
+                None,
+                None,
+            ),
         )
-        .indent(
-            Some(left as i32),
-            Some(SpecialIndentType::Hanging(hanging as i32)),
-            None,
-            None,
-        ),
-    )
+    })
 }
 
 /// Points to docx's half points, which is what run sizes are stored in.

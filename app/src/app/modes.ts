@@ -1,4 +1,5 @@
 import { DEFAULT_WORKSPACE_ID } from "../workspaces";
+import type { SmartState } from "./riskModel";
 import { NO_SANDBOX } from "./sandbox";
 import type { AppSettings, ChatSession, PermissionMode, SandboxStatus, Workspace } from "../types";
 
@@ -13,23 +14,43 @@ export const LAST_PROJECT_KEY = "draggy_last_project";
 /** A Mac until its sandbox VM is ready, which an Intel Mac never is: every command asks and runs on the computer. */
 export const commandsOnTheMac = (status: SandboxStatus) => NO_SANDBOX && status.state !== "ready";
 
+/** Smart says it lacks its model only once it is chosen: before that, choosing it offers the download. */
+const smartHint = (smart: SmartState, chosen: boolean) =>
+  ({ ready: "permissionSmartHint", missing: chosen ? "permissionSmartHintMissing" : "permissionSmartHint", loading: "permissionSmartHintLoading", off: "permissionSmartHintOff" })[smart];
+
 /** How much a project may do on its own, most careful first. Labels and hints are translation keys. With commands on
  * the Mac, every command asks and runs on the computer, and the hints say so. */
-export function permissionModes(onTheMac: boolean): { id: PermissionMode; label: string; hint: string }[] {
+export function permissionModes(
+  onTheMac: boolean,
+  smart: SmartState = onTheMac ? "off" : "ready",
+  chosen?: PermissionMode,
+): { id: PermissionMode; label: string; hint: string }[] {
   return [
     { id: "plan", label: "permissionPlan", hint: "permissionPlanHint" },
     { id: "ask", label: "permissionAsk", hint: onTheMac ? "permissionAskHintMac" : "permissionAskHint" },
-    { id: "acceptEdits", label: "permissionAcceptEdits", hint: onTheMac ? "permissionAcceptEditsHintMac" : "permissionAcceptEditsHint" },
+    { id: "smart", label: "permissionSmart", hint: smartHint(smart, chosen === "smart") },
     { id: "turbo", label: "permissionTurbo", hint: onTheMac ? "permissionTurboHintMac" : "permissionTurboHint" },
     { id: "auto", label: "permissionAuto", hint: onTheMac ? "permissionAutoHintMac" : "permissionAutoHint" },
   ];
 }
+
+/** The row a mode shows as. Accept edits has none, and Smart is what it becomes. */
+export const shownMode = (mode: PermissionMode): PermissionMode => (mode === "acceptEdits" ? "smart" : mode);
 
 /** The question before switching to YOLO. */
 export const yoloConfirm = (onTheMac: boolean) => (onTheMac ? "permissionYoloConfirmMac" : "permissionYoloConfirm");
 
 export function isProject(workspace: Workspace | null | undefined): boolean {
   return Boolean(workspace && workspace.kind === "project" && workspace.rootPath);
+}
+
+/** A project in Chat, which has a name and no folder. Very old builds could leave an unnamed row, which is none. */
+export function isChatProject(workspace: Workspace | null | undefined): boolean {
+  return workspace?.kind === "chat" && workspace.id !== DEFAULT_WORKSPACE_ID && workspace.name.trim() !== "";
+}
+
+export function chatProjectsOf(workspaces: Workspace[]): Workspace[] {
+  return workspaces.filter(isChatProject);
 }
 
 export function modeOf(workspace: Workspace | null | undefined): AppMode {
@@ -46,18 +67,19 @@ export function initialMode(stored: string | null, activeId: string | null): App
   return activeId && activeId !== DEFAULT_WORKSPACE_ID ? "code" : "chat";
 }
 
-/** Where switching to a mode lands: the chat workspace, or the last project (else the first). */
+/** Where switching to a mode lands: the chat workspace, or the last project (else the first). Until the projects are
+ * `listed`, the last one is taken at its word. */
 export function workspaceForMode(
   mode: AppMode,
   workspaces: Workspace[],
   lastProjectId: string | null,
+  listed: boolean,
 ): string | null {
   if (mode === "chat") return DEFAULT_WORKSPACE_ID;
+  if (!listed) return lastProjectId;
 
   const projects = projectsOf(workspaces);
-  if (projects.length === 0) return null;
-
-  return projects.find((one) => one.id === lastProjectId)?.id ?? projects[0].id;
+  return projects.find((one) => one.id === lastProjectId)?.id ?? projects[0]?.id ?? null;
 }
 
 /** The workspace a conversation lives in, for opening it from outside its own list. */
@@ -70,6 +92,7 @@ const CODE_KEYS = {
   modelName: "codeModel",
   customInstructions: "codeInstructions",
   effort: "codeEffort",
+  defaultEffort: "codeDefaultEffort",
   webMode: "codeWebMode",
 } as const satisfies Partial<Record<keyof AppSettings, keyof AppSettings>>;
 
@@ -83,6 +106,7 @@ export function settingsForMode(settings: AppSettings, mode: AppMode): AppSettin
     modelName: settings.codeModel || settings.modelName,
     customInstructions: settings.codeInstructions ?? [],
     effort: settings.codeEffort ?? settings.effort,
+    defaultEffort: settings.codeDefaultEffort ?? settings.defaultEffort,
     webMode: settings.codeWebMode ?? settings.webMode,
   };
 }

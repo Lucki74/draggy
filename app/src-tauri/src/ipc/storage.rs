@@ -1,6 +1,7 @@
 //! Handlers for the storage channels: chats, workspaces, key-value settings, metrics, checkpoints and
 //! first-run setup. They answer in the Electron-era shapes, since the renderer is unchanged.
 
+pub(crate) use draggy_js::truthy;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::agent_tasks::{chat_owner, deleting, unless_held};
+use super::aside::{self, API_SERVER, List, MCP_ENABLED, MCP_SERVERS, PROVIDERS, SETTINGS, SKILLS};
 use super::{IpcError, Registry};
 use crate::AppState;
 use crate::storage::checkpoints::{RecycleBin, Store};
@@ -31,10 +33,12 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "db:load-chats" => db_load_chats);
     register!(registry, "db:load-chat" => db_load_chat);
     register!(registry, "db:open-notice" => db_open_notice);
+    register!(registry, "db:set-aside" => db_set_aside);
     register!(registry, "db:save-chat" => db_save_chat);
     register!(registry, "db:save-messages" => db_save_messages);
     register!(registry, "db:search-chats" => db_search_chats);
     register!(registry, "db:delete-chat" => db_delete_chat);
+    register!(registry, "db:delete-chats" => db_delete_chats);
     register!(registry, "db:clear-chats" => db_clear_chats);
     register!(registry, "chats:folder" => chats_folder);
     register!(registry, "checkpoint:list" => checkpoint_list);
@@ -61,16 +65,6 @@ pub(crate) fn refused(message: &str) -> Value {
 
 pub(crate) fn closed() -> Value {
     refused(CLOSED)
-}
-
-pub(crate) fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
-        Value::String(text) => !text.is_empty(),
-        _ => true,
-    }
 }
 
 /// JavaScript's `String(value)` for what a renderer call can send.
@@ -124,15 +118,20 @@ where
 
 async fn db_get(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let key = js_string(args.first());
-    let empty = json!({ "success": true, "value": null });
-    with_storage(&app, "db", empty, move |storage| {
-        Ok(json!({ "success": true, "value": storage.get_value(&key)? }))
+    // A closed database is reported, not read as an empty one, or the window would save its defaults.
+    with_storage(&app, "db", closed(), move |storage| {
+        let value = if key == SETTINGS_KEY {
+            SETTINGS.read(storage)?
+        } else {
+            storage.get_value(&key)?
+        };
+        Ok(json!({ "success": true, "value": value }))
     })
     .await
 }
 
 /// Keys whose old and new value may appear in the log. Every other setting is named and nothing more.
-const HARMLESS: [&str; 29] = [
+const HARMLESS: [&str; 28] = [
     "theme",
     "accent",
     "fontSize",
@@ -145,7 +144,6 @@ const HARMLESS: [&str; 29] = [
     "allowMaxInChat",
     "codeEffort",
     "slowModelThinking",
-    "smartApprovals",
     "colibriLossy",
     "webMode",
     "browserActions",
@@ -267,6 +265,9 @@ async fn db_set(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
                 Some(json!({ "changed": changed })),
             );
         }
+        if changed.contains_key("language") {
+            crate::tray::follow_language(&app, &value);
+        }
         apply_theme(&app, &value);
     } else if result["success"] == true {
         diag.info(
@@ -317,6 +318,31 @@ async fn db_open_notice(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcE
         .storage
         .notice()
         .unwrap_or(Value::Null))
+}
+
+/// Where the damaged lists are kept that were set aside, for the page of each list to say.
+async fn db_set_aside(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    let folder = app.state::<AppState>().storage.data_dir().to_path_buf();
+    blocking(move || {
+        let shown = |file: PathBuf| file.display().to_string();
+        let kept = |lists: &[&List]| -> Vec<String> {
+            let files = lists.iter().filter_map(|list| list.kept(&folder));
+            files.map(shown).collect()
+        };
+        let projects: Vec<String> = aside::kept_projects(&folder)
+            .into_iter()
+            .map(shown)
+            .collect();
+        json!({
+            "providers": kept(&[&PROVIDERS]),
+            "mcp": kept(&[&MCP_SERVERS, &MCP_ENABLED]),
+            "settings": kept(&[&SETTINGS]),
+            "apiServer": kept(&[&API_SERVER]),
+            "skills": kept(&[&SKILLS]),
+            "projects": projects,
+        })
+    })
+    .await
 }
 
 /// Every chat without its messages. The window asks for a transcript when it needs one.
@@ -395,34 +421,81 @@ async fn db_search_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcE
     .await
 }
 
+/// Removes research that chats deleted by an older build left behind, and the old copy in library.db of all that is
+/// gone, after the answer, since it can take seconds.
+pub(super) fn sweep_research(app: &AppHandle) {
+    let app = app.clone();
+    let dir = app.state::<AppState>().storage.data_dir().to_path_buf();
+    tauri::async_runtime::spawn(async move {
+        let _ = with_storage(&app, "research", closed(), move |storage| {
+            storage.drop_research_leftovers()?;
+            storage.drop_deleted_library_research(&dir)?;
+            Ok(Value::Null)
+        })
+        .await;
+    });
+}
+
 async fn db_delete_chat(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
-    let id = js_string(args.first());
-    let dir = app.state::<AppState>().storage.chat_dir(&id);
+    delete_chats(app, vec![js_string(args.first())]).await
+}
+
+/// Deletes the chats of one side in one step: all of them, or none.
+async fn db_delete_chats(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    match args.into_iter().next().map(serde_json::from_value) {
+        Some(Ok(ids)) => delete_chats(app, ids).await,
+        _ => Ok(refused("The chats to delete are not a list of ids.")),
+    }
+}
+
+async fn delete_chats(app: AppHandle, ids: Vec<String>) -> Result<Value, IpcError> {
+    let dirs: Vec<_> = {
+        let state = app.state::<AppState>();
+        ids.iter()
+            .filter_map(|id| state.storage.chat_dir(id))
+            .collect()
+    };
     let owner = chat_owner(&app);
-    with_storage(&app, "db", closed(), move |storage| {
+    let answer = with_storage(&app, "db", closed(), move |storage| {
         deleting(
             owner.as_deref(),
-            |session| session.id == id,
-            || storage.delete_chat(&id),
+            |session| ids.contains(&session.id),
+            || storage.delete_chats(&ids),
         )?;
-        if let Some(dir) = dir {
+        for dir in dirs {
             // A folder that will not go costs disk space, not the deletion the user asked for.
             let _ = std::fs::remove_dir_all(dir);
         }
         Ok(json!({ "success": true }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
+}
+
+/// Clears the database file of chats that were cleared just before the app closed, or while the disk was full.
+pub(crate) fn finish_clearing(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = with_storage(&app, "db", closed(), |storage| {
+            storage.finish_clearing()?;
+            Ok(Value::Null)
+        })
+        .await;
+    });
 }
 
 async fn db_clear_chats(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let root = app.state::<AppState>().storage.chats_root();
     let owner = chat_owner(&app);
-    with_storage(&app, "db", closed(), move |storage| {
+    let answer = with_storage(&app, "db", closed(), move |storage| {
         deleting(owner.as_deref(), |_| true, || storage.clear_chats())?;
         let _ = std::fs::remove_dir_all(root);
         Ok(json!({ "success": true }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    answer
 }
 
 async fn chats_folder(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -450,7 +523,7 @@ async fn chats_folder(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
 async fn checkpoint_list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let workspace = args
         .first()
-        .filter(|value| truthy(value))
+        .filter(|value| truthy(*value))
         .map(|value| js_string(Some(value)))
         .unwrap_or_default();
     let empty = json!({ "success": true, "checkpoints": [] });
@@ -662,8 +735,9 @@ async fn metrics_clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcEr
 }
 
 async fn workspace_list(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let empty = json!({ "success": true, "workspaces": [] });
-    with_storage(&app, "workspace", empty, |storage| {
+    // A closed database is reported, not read as an empty one, or a stand-in would be saved over the projects.
+    with_storage(&app, "workspace", closed(), |storage| {
+        aside::projects(storage)?;
         Ok(json!({ "success": true, "workspaces": storage.list_workspaces()? }))
     })
     .await
@@ -685,7 +759,9 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     let id = js_string(args.first());
     super::files::close_workspace_watcher(&id);
     let owner = chat_owner(&app);
-    with_storage(&app, "workspace", closed(), move |storage| {
+    let project = id.clone();
+    super::project_files::about_to_delete(&app, &project).await;
+    let answer = with_storage(&app, "workspace", closed(), move |storage| {
         let in_project =
             |session: &ChatSession| session.workspace_id.as_deref() == Some(id.as_str());
         let deleted = deleting(owner.as_deref(), in_project, || {
@@ -693,7 +769,13 @@ async fn workspace_delete(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
         })?;
         Ok(json!({ "success": true, "deleted": deleted }))
     })
-    .await
+    .await;
+    sweep_research(&app);
+    let deleted = matches!(&answer, Ok(answer) if answer["success"] == true);
+    tauri::async_runtime::spawn(async move {
+        super::project_files::settle(&app, project, deleted).await;
+    });
+    answer
 }
 
 async fn workspace_pick_folder(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {

@@ -25,10 +25,16 @@ describe.each(COLOR_THEMES)("the $id theme", (theme) => {
     for (const surface of surfaces) {
       expect(ratio(vars["--text-primary"], surface)).toBeGreaterThanOrEqual(7);
       expect(ratio(vars["--text-secondary"], surface)).toBeGreaterThanOrEqual(4.5);
-      expect(ratio(vars["--text-tertiary"], surface)).toBeGreaterThanOrEqual(3);
+      expect(ratio(vars["--text-tertiary"], surface)).toBeGreaterThanOrEqual(4.5);
       for (const name of ["ok", "warn", "danger"]) {
         expect(ratio(vars[`--${name}`] ?? status(name, theme.dark), surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5);
       }
+    }
+  });
+
+  it("keeps labels a visible step quieter than the text beside them", () => {
+    for (const surface of surfaces) {
+      expect(ratio(vars["--text-secondary"], surface) / ratio(vars["--text-tertiary"], surface)).toBeGreaterThan(1.15);
     }
   });
 
@@ -38,6 +44,12 @@ describe.each(COLOR_THEMES)("the $id theme", (theme) => {
       for (const surface of surfaces) expect(ratio(ink, surface), id).toBeGreaterThanOrEqual(4.5);
     }
   });
+});
+
+it.each([false, true])("keeps the label colour of Light and Dark readable (dark: %s)", (dark) => {
+  for (const surface of ["surface-canvas", "surface-base", "surface-raised"]) {
+    for (const name of ["text-tertiary", "syn-comment"]) expect(ratio(status(name, dark), status(surface, dark)), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  }
 });
 
 describe("applying a theme", () => {

@@ -63,67 +63,11 @@ fn number_value(x: f64) -> Value {
     Number::from_f64(x).map_or(Value::Null, Value::Number)
 }
 
-/// `Number.prototype.toString` for a finite double, or `null` for the rest, as `JSON.stringify` writes them.
-fn js_number(x: f64) -> String {
-    if !x.is_finite() {
-        return "null".to_string();
-    }
-    if x == 0.0 {
-        return "0".to_string();
-    }
-    let sign = if x < 0.0 { "-" } else { "" };
-    // The shortest digits that round-trip. Where the exact value sits halfway between two of them, JavaScript takes
-    // the even one, which the correctly rounded digits of the same length give.
-    let shortest = format!("{:e}", x.abs());
-    let width = shortest.split('e').next().map_or(0, |mantissa| {
-        mantissa.bytes().filter(u8::is_ascii_digit).count()
-    });
-    let rounded = format!("{:.*e}", width.saturating_sub(1), x.abs());
-    let scientific = if rounded.parse::<f64>() == Ok(x.abs()) {
-        rounded
-    } else {
-        shortest
-    };
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return "null".to_string();
-    };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return "null".to_string();
-    };
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let count = i32::try_from(digits.len()).unwrap_or(i32::MAX);
-    let point = exponent + 1;
-
-    let body = if count <= point && point <= 21 {
-        format!(
-            "{digits}{}",
-            "0".repeat(usize::try_from(point - count).unwrap_or(0))
-        )
-    } else if 0 < point && point <= 21 {
-        let (whole, fraction) = digits.split_at(usize::try_from(point).unwrap_or(0));
-        format!("{whole}.{fraction}")
-    } else if -6 < point && point <= 0 {
-        format!(
-            "0.{}{digits}",
-            "0".repeat(usize::try_from(-point).unwrap_or(0))
-        )
-    } else {
-        let power = point - 1;
-        let power_sign = if power < 0 { '-' } else { '+' };
-        let (lead, rest) = digits.split_at(1);
-        if rest.is_empty() {
-            format!("{lead}e{power_sign}{}", power.abs())
-        } else {
-            format!("{lead}.{rest}e{power_sign}{}", power.abs())
-        }
-    };
-    format!("{sign}{body}")
-}
-
 fn number_text(number: &Number) -> String {
     number
         .as_f64()
-        .map_or_else(|| "null".to_string(), js_number)
+        .filter(|x| x.is_finite())
+        .map_or_else(|| "null".to_string(), draggy_js::number_to_string)
 }
 
 fn write_value(value: &Value, out: &mut String) {
@@ -396,46 +340,6 @@ impl Parser<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn whole_numbers_print_without_a_fraction() {
-        assert_eq!(js_number(3.0), "3");
-        assert_eq!(js_number(-0.0), "0");
-        assert_eq!(js_number(100.0), "100");
-        assert_eq!(js_number(0.5), "0.5");
-    }
-
-    #[test]
-    fn exponents_follow_the_javascript_thresholds() {
-        assert_eq!(js_number(1e20), "100000000000000000000");
-        assert_eq!(js_number(1e21), "1e+21");
-        assert_eq!(js_number(1e-6), "0.000001");
-        assert_eq!(js_number(1e-7), "1e-7");
-        assert_eq!(js_number(2.5e-7), "2.5e-7");
-    }
-
-    #[test]
-    fn integers_above_two_to_the_53_keep_the_shortest_digits() {
-        assert_eq!(
-            js_number(12_345_678_901_234_567_890.0),
-            "12345678901234567000"
-        );
-        assert_eq!(js_number(9_007_199_254_740_993.0), "9007199254740992");
-    }
-
-    #[test]
-    fn a_tie_between_shortest_digits_takes_the_even_digit() {
-        assert_eq!(
-            js_number(-(1_247_398_011_445_376.0 + 0.25)),
-            "-1247398011445376.2"
-        );
-    }
-
-    #[test]
-    fn infinity_and_nan_print_as_null() {
-        assert_eq!(js_number(f64::INFINITY), "null");
-        assert_eq!(js_number(f64::NAN), "null");
-    }
 
     #[test]
     fn parse_reads_numbers_as_doubles() {

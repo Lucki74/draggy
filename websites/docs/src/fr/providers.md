@@ -12,7 +12,7 @@ Appuyez sur **Ajouter un fournisseur** et choisissez-en un : OpenAI, Anthropic,
 
 La page a deux volets : les fournisseurs à gauche, celui que vous avez choisi à droite. Un fournisseur peut avoir plusieurs clés. **Ajouter une autre clé** en ajoute une, avec un nom facultatif, et **Utiliser** choisit la clé que Draggy envoie.
 
-La clé est chiffrée avant d'être enregistrée. Windows protège la clé de chiffrement avec votre compte utilisateur ; sur macOS et Linux, elle se trouve dans `secrets.key`, dans le dossier de données de Draggy, et ne fonctionne que sur la même machine.
+La clé est chiffrée avant d'être enregistrée. Windows protège la clé de chiffrement avec votre compte utilisateur ; sur macOS, elle se trouve dans `secrets.key`, dans le dossier de données de Draggy, et sur Linux dans le [trousseau du système](doc:privacy#the-key-on-linux). Dans les deux cas, elle ne fonctionne que sur la même machine.
 
 ## Comptes
 

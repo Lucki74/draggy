@@ -16,6 +16,7 @@ import { Icon } from "../icons/Icon";
 import { ComposerPreview } from "./ComposerPreview";
 import { QueueComposer, QueueTranscript } from "./QueuePreview";
 import { LongTranscriptPreview, TranscriptPreview } from "./TranscriptPreview";
+import { StepsPreview } from "./StepsPreview";
 import { SidebarPreview } from "./SidebarPreview";
 import { DockPreview } from "./DockPreview";
 import { PlanPreview } from "./PlanPreview";
@@ -351,7 +352,7 @@ function Gallery() {
             <QueueComposer initial={[]} />
           </div>
           <div className="rounded-lg bg-surface-canvas pt-4" data-shot="queue-one">
-            <QueueComposer initial={[{ id: "a", content: "Also add a test for the empty case" }]} />
+            <QueueComposer initial={[{ id: "a", content: "Also add a test for the empty case" }]} notes={["Use tabs, not spaces"]} />
           </div>
           <div className="rounded-lg bg-surface-canvas pt-4" data-shot="queue-fr">
             <QueueComposer language="fr" />
@@ -383,6 +384,9 @@ function Gallery() {
           <h2 className="text-sm font-semibold text-text-secondary">Transcript</h2>
           <div className="rounded-lg bg-surface-canvas">
             <TranscriptPreview />
+          </div>
+          <div className="rounded-lg bg-surface-canvas" data-gallery="steps">
+            <StepsPreview />
           </div>
           <div className="rounded-lg bg-surface-canvas" data-gallery="transcript-long">
             <LongTranscriptPreview />

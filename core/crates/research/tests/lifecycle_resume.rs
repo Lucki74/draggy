@@ -10,7 +10,7 @@ use draggy_research::ResearchError;
 use draggy_research::machine::{AddNoteRejection, NoteInput};
 use draggy_research::normalize::read_plan;
 use draggy_research::ports::{
-    ManualClock, ModelAction, ResearchModel, ResearchStore, ResearchWeb, WebHit, WebPage,
+    Clock, ManualClock, ModelAction, ResearchModel, ResearchStore, ResearchWeb, WebHit, WebPage,
 };
 use draggy_research::session::{FinishOutcome, PageRead, ResearchSession, drive_run};
 use draggy_research::store::{MemoryResearchStore, OwnedSqliteResearchStore, SqliteResearchStore};
@@ -529,4 +529,164 @@ fn a_rescued_source_and_a_contradiction_survive_a_resume_into_the_view() {
     let wire = serde_json::to_value(&view).expect("view json");
     assert_eq!(wire["sources"][0]["oaProvider"], "arxiv");
     assert_eq!(wire["contradictions"][0]["noteIds"], json!(["n1", "n2"]));
+}
+
+const MINUTE: i64 = 60_000;
+const DAY: i64 = 24 * 60 * MINUTE;
+
+fn quick_run<'a>(
+    store: &'a MemoryResearchStore,
+    clock: &ManualClock,
+) -> ResearchSession<&'a MemoryResearchStore, ManualClock> {
+    let mut session =
+        ResearchSession::start(store, clock.clone(), "run-t", plan(), None, None).expect("start");
+    clock.advance(5 * MINUTE);
+    session.approve_plan(None).expect("approve");
+    session
+}
+
+/// Quick has two minutes. The app is killed after one, so nothing marks the end but the last step.
+#[test]
+fn a_run_resumed_the_next_day_has_the_time_it_had_left() {
+    let clock = ManualClock::new(T0);
+    let store = MemoryResearchStore::default();
+    let mut session = quick_run(&store, &clock);
+    clock.advance(MINUTE);
+    assert!(!session.spend_call().expect("spend"));
+    drop(session);
+
+    clock.advance(DAY);
+    let mut session = ResearchSession::resume(&store, clock.clone(), "run-t").expect("resume");
+    let shown = session.run_view();
+    assert_eq!(
+        clock.now_ms() - shown.started_at,
+        MINUTE,
+        "the card's clock"
+    );
+    clock.advance(MINUTE / 2);
+    assert!(
+        !session.spend_call().expect("spend"),
+        "half a minute is left"
+    );
+    drop(session);
+
+    clock.advance(DAY);
+    let mut session = ResearchSession::resume(&store, clock.clone(), "run-t").expect("resume");
+    clock.advance(MINUTE / 2);
+    assert!(
+        session.spend_call().expect("spend"),
+        "two minutes were used"
+    );
+    assert_eq!(session.run().stop_reason, Some(StopReason::Budget));
+}
+
+#[test]
+fn the_time_a_computer_sleeps_does_not_count() {
+    let clock = ManualClock::new(T0);
+    let store = MemoryResearchStore::default();
+    let mut session = quick_run(&store, &clock);
+    clock.advance(MINUTE);
+    clock.set(clock.now_ms() + DAY);
+    assert!(!session.spend_call().expect("spend"));
+    clock.advance(MINUTE);
+    assert!(session.spend_call().expect("spend"));
+}
+
+#[test]
+fn a_clock_set_back_neither_stops_nor_stretches_a_run() {
+    let clock = ManualClock::new(T0);
+    let store = MemoryResearchStore::default();
+    let mut session = quick_run(&store, &clock);
+    clock.advance(MINUTE);
+    session.spend_call().expect("spend");
+    clock.set(T0 - DAY);
+    drop(session);
+
+    let mut session = ResearchSession::resume(&store, clock.clone(), "run-t").expect("resume");
+    assert_eq!(clock.now_ms() - session.run_view().started_at, MINUTE);
+    assert!(!session.spend_call().expect("spend"));
+    clock.advance(MINUTE);
+    assert!(session.spend_call().expect("spend"));
+}
+
+#[test]
+fn a_settled_run_keeps_the_time_it_took() {
+    let clock = ManualClock::new(T0);
+    let store = MemoryResearchStore::default();
+    let mut session = quick_run(&store, &clock);
+    clock.advance(MINUTE);
+    session.spend_call().expect("spend");
+    drop(session);
+    clock.advance(DAY);
+    let mut session = ResearchSession::resume(&store, clock.clone(), "run-t").expect("resume");
+    session.cancel().expect("cancel");
+    let ended = clock.now_ms();
+    clock.advance(DAY);
+    let shown = session.run_view();
+    assert_eq!(shown.ended_at, Some(ended));
+    assert_eq!(ended - shown.started_at, MINUTE);
+    let saved = store.saved_run("run-t").expect("saved");
+    assert_eq!(saved.started_at, T0 + 5 * MINUTE, "the date it began");
+    assert!(
+        (saved.budget_used - 0.5).abs() < 1e-9,
+        "{}",
+        saved.budget_used
+    );
+}
+
+/// Runs written before the ledger kept the open time are counted up to their last step.
+#[test]
+fn an_older_ledger_counts_up_to_its_last_step() {
+    let clock = ManualClock::new(T0);
+    let store = MemoryResearchStore::default();
+    let plan = serde_json::to_value(plan()).expect("plan");
+    let rows = [
+        (
+            T0,
+            json!({ "kind": "runStarted", "runId": "run-t", "plan": plan }),
+        ),
+        (T0, json!({ "kind": "planApproved", "plan": plan })),
+        (T0 + MINUTE, json!({ "kind": "toolCallTicked" })),
+    ];
+    for (at, payload) in rows {
+        let kind = payload["kind"].as_str().expect("kind");
+        store
+            .append_event("run-t", at, kind, &payload.to_string(), None, None)
+            .expect("append");
+    }
+    clock.advance(DAY);
+    let mut session = ResearchSession::resume(&store, clock.clone(), "run-t").expect("resume");
+    assert!(!session.spend_call().expect("spend"));
+    clock.advance(MINUTE);
+    assert!(session.spend_call().expect("spend"));
+}
+
+#[test]
+fn the_writing_brief_names_the_note_that_replaced_another() {
+    let clock = ManualClock::new(T0);
+    let store = MemoryResearchStore::default();
+    let mut session = quick_run(&store, &clock);
+    session.record_read(page(HOME)).expect("read");
+    session.record_read(page(CHANGELOG)).expect("read");
+    for (input, supersedes) in [
+        (note("1", "The latest stable release is 3.4", "s1"), None),
+        (
+            note("2", "All releases from 3.0.0 onward are MPL-2.0", "s2"),
+            Some("n1"),
+        ),
+    ] {
+        let input = NoteInput {
+            supersedes: supersedes.map(str::to_owned),
+            ..input
+        };
+        session.add_note(&input).expect("note").expect("kept");
+    }
+    let FinishOutcome::Ready { brief, .. } = session.request_finish().expect("finish") else {
+        panic!("the run should finish");
+    };
+    assert!(
+        brief.contains("release is 3.4 (replaced by n2, write what n2 says)\nn2 "),
+        "{brief}"
+    );
+    assert!(brief.contains("onward are MPL-2.0\n"), "{brief}");
 }

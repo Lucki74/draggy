@@ -4,22 +4,26 @@ import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
-const invoke = vi.hoisted(() => vi.fn(async (_command: string, _args?: unknown) => undefined));
-vi.mock("@tauri-apps/api/core", () => ({ invoke }));
-
 import { ExternalLink } from "../ui/ExternalLink";
 import { sendModifierClicksOut } from "../platform/externalLinks";
 
-/** The opener plugin's link script is off, so the main window sends its system-browser links out itself. */
+/** No script sends links to the system browser, so the main window does it itself. */
 
 const SRC = join(__dirname, "..");
-const opened = () => invoke.mock.calls.filter(([command]) => command === "plugin:opener|open_url").map(([, args]) => (args as { url: string }).url);
+const openLink = vi.fn(async (_url: string) => undefined);
+const opened = () => openLink.mock.calls.map(([url]) => url);
 
-beforeEach(() => invoke.mockClear());
-afterEach(cleanup);
+beforeEach(() => {
+  openLink.mockClear();
+  vi.stubGlobal("draggy", { openLink });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("links to the system browser", () => {
-  it("opens an external link through the opener and not in the window", () => {
+  it("opens an external link outside the app and not in the window", () => {
     const clicked = vi.fn();
     render(<ExternalLink href="https://example.com/key" onClick={clicked}>Get a key</ExternalLink>);
     const link = screen.getByRole("link", { name: "Get a key" });

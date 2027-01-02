@@ -27,6 +27,11 @@ function providersChanged() {
   for (const listener of listeners) listener();
 }
 
+/** The keys can be read after all, so lists and menus ask again. */
+export function savedKeysOpened(): void {
+  providersChanged();
+}
+
 type Api = NonNullable<NonNullable<Window["draggy"]>["providers"]>;
 const api = (): Api | undefined => (typeof window === "undefined" ? undefined : window.draggy?.providers);
 
@@ -48,21 +53,35 @@ export async function setRoutingMode(instanceId: string, model: string, mode: Ro
 export type ScanState =
   | { phase: "idle" }
   | { phase: "scanning"; progress: ScanProgress | null }
-  | { phase: "done"; checked: number; found: number }
+  | { phase: "done"; checked: number; found: number; silent: number[] }
   | { phase: "failed" };
 
 export type ChangeResult = { ok: true; instance?: ProviderInstance } | { ok: false; error: ProviderFailure };
 
+/** No model of it was ever ticked or unticked, and it is a server, not a service whose list runs into the hundreds. */
+const neverTicked = (instance: ProviderInstance) =>
+  instance.kind !== "account" && !instance.needsKey && instance.pinnedModels.length === 0 && !instance.seenModels;
+
+/** Asks the servers for their models in the background, so one added to a server since is in the menus by itself. */
+export function refreshModels(): void {
+  void api()?.refresh?.().catch(swallowed("providers", "the menus keep the models they know"));
+}
+
 /** The providers the user set up, the catalog to add from, and the servers found on this computer.
- * `scanOnOpen` probes loopback once, when the page opens: never in the background. */
+ * `scanOnOpen` asks this computer's ports once, when the page opens: never in the background. */
 export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {}) {
   const [instances, setInstances] = useState<ProviderInstance[]>([]);
+  /** The saved providers could not be read, so nothing is known about them. */
+  const [unread, setUnread] = useState(false);
   const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
   const [servers, setServers] = useState<DiscoveredServer[]>([]);
   const [scanState, setScanState] = useState<ScanState>({ phase: "idle" });
 
   const reload = useCallback(async () => {
-    const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
+    const providers = api();
+    if (!providers) return;
+    const list = await providers.list().catch(swallowed("providers", "the main process already logged this call", null));
+    setUnread(!list);
     if (list) setInstances(list);
   }, []);
 
@@ -78,21 +97,27 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     stop?.();
     if (answer?.success) {
       setServers(answer.servers);
-      setScanState({ phase: "done", checked: answer.checked, found: answer.servers.length });
+      setScanState({ phase: "done", checked: answer.checked, found: answer.servers.length, silent: answer.silent ?? [] });
     } else {
       setScanState({ phase: "failed" });
     }
   }, []);
 
   useEffect(() => {
+    // The catalog says which providers can be switched on, which changes when the saved keys open.
+    const loadCatalog = () =>
+      void api()
+        ?.catalog()
+        .then(setCatalog)
+        .catch(swallowed("providers", "the main process already logged this call"));
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch populates instances on mount
     void reload();
-    void api()
-      ?.catalog()
-      .then(setCatalog)
-      .catch(swallowed("providers", "the main process already logged this call"));
+    loadCatalog();
     if (scanOnOpen) void scan();
-    return onProvidersChange(() => void reload());
+    return onProvidersChange(() => {
+      void reload();
+      loadCatalog();
+    });
   }, [reload, scan, scanOnOpen]);
 
   /** Runs one change, then lists again, so the page shows what main kept rather than what was asked. */
@@ -116,17 +141,61 @@ export function useProviders({ scanOnOpen = true }: { scanOnOpen?: boolean } = {
     [reload],
   );
 
+  /** Ticks the models a server lists while nobody has chosen any, and switches it on with them if it is still off, so
+   * they reach the menus by themselves. Every way of adding one ends here. */
+  const tickListed = async (server: ProviderInstance) => {
+    if (!neverTicked(server)) return;
+    const answer = await api()?.models(server.id).catch(swallowed("providers", "the main process already logged this call", null));
+    const listed = answer?.success ? answer.models : [];
+    const pinnedModels = listed.filter((model) => !model.noise).map((model) => model.id);
+    if (pinnedModels.length === 0) return;
+    // Read again: the user may have switched it, ticked a model or changed its address while it answered.
+    const list = await api()?.list().catch(swallowed("providers", "the main process already logged this call", null));
+    const kept = list?.find((instance) => instance.id === server.id);
+    if (!kept || !neverTicked(kept) || kept.enabled !== server.enabled || kept.baseUrl !== server.baseUrl) return;
+    // With what it listed, so the background refresh can tell a model added later from one left out here.
+    const ticks = { pinnedModels, seenModels: listed.map((model) => model.id) };
+    await change((p) => p.update(server.id, server.enabled ? ticks : { enabled: true, ...ticks }));
+  };
+  const thenTick = async (changing: Promise<ChangeResult>) => {
+    const result = await changing;
+    if (result.ok && result.instance) void tickListed(result.instance);
+    return result;
+  };
+
   return {
     instances,
+    unread,
+    reload,
     catalog,
     servers,
     scanState,
     scanning: scanState.phase === "scanning",
     scan,
-    add: (input: Parameters<Api["add"]>[0]) => change((p) => p.add(input)),
-    update: (id: string, patch: Parameters<Api["update"]>[1]) => change((p) => p.update(id, patch)),
-    remove: (id: string) => change((p) => p.remove(id)),
-    setKey: (id: string, key: string) => change((p) => p.setKey(id, key)),
+    /** Adds a provider, off until it lists models. */
+    add: (input: Parameters<Api["add"]>[0]) => thenTick(change((p) => p.add(input))),
+    /** Adds a found server, with its key if it wants one, and switches it on, in one change: the list is read again only
+     * once all of it is done. A key that can't be saved takes the server back out. */
+    addFound: (input: Parameters<Api["add"]>[0], key?: string) =>
+      thenTick(change(async (p) => {
+        const added = await p.add(input);
+        if (!added.success) return added;
+        const { id } = added.instance;
+        if (!key) return p.update(id, { enabled: true });
+        const stored = await p.setKey(id, key).catch((error: unknown) => ({ success: false as const, error: { kind: "provider-unknown-error" as const, message: String(error) } }));
+        if (stored.success) return p.update(id, { enabled: true });
+        await p.remove(id);
+        return stored;
+      })),
+    update: (id: string, patch: Parameters<Api["update"]>[1]) => {
+      const changing = change((p) => p.update(id, patch));
+      return patch.enabled ? thenTick(changing) : changing;
+    },
+    remove: (id: string, anyway = false) => change((p) => p.remove(id, anyway)),
+    setKey: (id: string, key: string) => {
+      const changing = change((p) => p.setKey(id, key));
+      return key ? thenTick(changing) : changing;
+    },
     addKey: (id: string, label: string, key: string) => change((p) => p.addKey(id, label, key)),
     removeKey: (id: string, slot: string) => change((p) => p.removeKey(id, slot)),
   };

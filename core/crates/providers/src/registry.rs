@@ -2,6 +2,7 @@
 //! never reaches the renderer, which sees whether one is set and its last four characters.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,11 +11,20 @@ use url::Url;
 
 use crate::adapters::common::Connection;
 use crate::catalog::{Catalog, CatalogEntry};
+use crate::facts::{self, FactBook, Learned, ModelFacts};
 use crate::js::{slice_units, to_string};
 use crate::models::ConnectionSource;
-use crate::routing::{self, RoutingRules};
+use crate::remote_catalog::InstanceUse;
+use crate::routing::{self, RoutingRules, StoredRules};
 
-const KEY: &str = "providers";
+/// The key the list of providers is kept under.
+pub const LIST_KEY: &str = "providers";
+pub const LIST_UNREAD: &str = "Draggy could not read your providers. Try again.";
+pub const LIST_UNSAVED: &str = "Draggy could not save your providers.";
+/// Said when a key that was to be removed is still stored.
+pub const KEY_NOT_REMOVED: &str = "Draggy could not remove the saved key. Try again.";
+/// A fingerprint of each listed model, by address, which tells a changed entry even after a restart.
+const LISTINGS_KEY: &str = "providerListings";
 const PROFILES: [&str; 3] = ["auto", "compact", "full"];
 const FLAG_NAMES: [&str; 3] = ["tools", "vision", "thinking"];
 const MAX_PINNED: usize = 500;
@@ -23,10 +33,16 @@ const MAX_KEYS: usize = 20;
 /// The slot of the key every provider had before it could hold more than one.
 const FIRST_KEY: &str = "default";
 
+/// The store could not be read, so nothing is known about what it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unread;
+
 /// Where the records are kept. A write replaces the whole value.
 pub trait KvStore {
-    fn get(&self, key: &str) -> Option<String>;
-    fn set(&mut self, key: &str, value: &str);
+    /// The saved value, and `None` only when none is saved.
+    fn get(&self, key: &str) -> Result<Option<String>, Unread>;
+    /// False when the value was not saved.
+    fn set(&mut self, key: &str, value: &str) -> bool;
 }
 
 /// The keystore: one key per owner, never handed back to the renderer.
@@ -35,7 +51,8 @@ pub trait Keystore {
     fn get(&self, owner: &str) -> Option<String>;
     /// Stores the key, or clears it when `None`. False when the keystore refused the write.
     fn set(&mut self, owner: &str, key: Option<&str>) -> bool;
-    fn remove(&mut self, owner: &str);
+    /// Forgets the key. False when it is still stored.
+    fn remove(&mut self, owner: &str) -> bool;
 }
 
 /// A user-visible refusal. Its text is the reference's message, shown to the user as it is.
@@ -68,7 +85,7 @@ pub struct Instance {
     pub pinned_models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_models: Option<Vec<String>>,
-    /// Ids the background refresh has seen, so an unticked one is not pinned again.
+    /// Ids seen before, by the background refresh or by a user who unticked them all, so none is pinned again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_models: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,12 +106,8 @@ pub struct Instance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_key: Option<String>,
     /// Which hosts serve an OpenRouter request, and in what order.
-    #[serde(
-        default,
-        deserialize_with = "routing::read_stored",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub routing: Option<RoutingRules>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<StoredRules>,
 }
 
 /// A key after the first: its slot id and the name the user gave it.
@@ -146,6 +159,9 @@ pub struct ProviderView {
     pub keys: Vec<KeyView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing: Option<RoutingRules>,
+    /// Rules are stored that this version cannot read.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub routing_unread: bool,
 }
 
 /// What `add` takes: the type, and optionally a label, an address and headers.
@@ -168,7 +184,7 @@ pub struct Patch {
     pub headers: Option<BTreeMap<String, Value>>,
     pub prompt_profile: Option<String>,
     pub pinned_models: Option<Vec<String>>,
-    /// Written by the background refresh only.
+    /// Written by the background refresh, and by the page with the first ticks.
     pub seen_models: Option<Vec<String>>,
     pub model_overrides: Option<BTreeMap<String, Value>>,
     pub enabled: Option<bool>,
@@ -188,6 +204,13 @@ pub struct InstanceConnection {
 }
 
 impl InstanceConnection {
+    /// A server the user runs, rather than a service with a key or an account, whose list runs into the hundreds.
+    pub fn is_server(&self) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|entry| entry.auth == "none" || entry.key_optional == Some(true))
+    }
+
     /// The connection the adapters take.
     pub fn adapter(&self) -> Connection {
         Connection {
@@ -196,7 +219,7 @@ impl InstanceConnection {
             api_key: self.api_key.clone(),
             headers: self.headers.clone(),
             entry: self.entry.clone(),
-            routing: self.instance.routing.clone(),
+            routing: self.instance.routing.as_ref().map(StoredRules::in_force),
         }
     }
 }
@@ -207,6 +230,34 @@ pub struct Registry<K: KvStore, S: Keystore> {
     secrets: S,
     catalog: Catalog,
     bundled: Catalog,
+}
+
+/// Held from reading a saved value until it is saved again. Each change has a registry of its own, so without it two
+/// at the same moment would both start from the same list and the later save would drop the other's change.
+static CHANGES: Mutex<()> = Mutex::new(());
+
+fn in_turn() -> MutexGuard<'static, ()> {
+    CHANGES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The records in the saved list. `None` when it is damaged.
+fn saved_records(text: Option<&str>) -> Option<Vec<Value>> {
+    let Some(text) = text else {
+        return Some(Vec::new());
+    };
+    match serde_json::from_str(text).ok()? {
+        Value::Object(mut list) => match list.remove("instances") {
+            Some(Value::Array(records)) => Some(records),
+            Some(_) => None,
+            None => Some(Vec::new()),
+        },
+        _ => None,
+    }
+}
+
+/// Whether the saved list can be read and still holds no list.
+pub fn is_damaged(text: &str) -> bool {
+    saved_records(Some(text)).is_none()
 }
 
 impl<K: KvStore, S: Keystore> Registry<K, S> {
@@ -224,26 +275,46 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         self.catalog = catalog;
     }
 
-    /// Every instance as the renderer sees it.
-    pub fn list(&self) -> Vec<ProviderView> {
-        self.load()
+    /// Every instance as the renderer sees it. An error when there may be some that could not be read.
+    pub fn list(&self) -> Result<Vec<ProviderView>, RegistryError> {
+        let instances = self.load()?;
+        Ok(instances
             .iter()
             .map(|instance| self.view(instance))
+            .collect())
+    }
+
+    /// What the catalog needs to know of each provider. No key is read, so this never waits for the keystore.
+    pub fn uses(&self) -> Vec<InstanceUse> {
+        self.known()
+            .into_iter()
+            .map(|instance| InstanceUse {
+                kind: self.kind_of(&instance),
+                provider_type: instance.provider_type,
+                enabled: instance.enabled,
+            })
             .collect()
     }
 
+    fn kind_of(&self, instance: &Instance) -> String {
+        self.catalog
+            .find(&instance.provider_type)
+            .map_or_else(|| "cloud".to_owned(), |entry| entry.kind.clone())
+    }
+
     pub fn get(&self, id: &str) -> Option<Instance> {
-        self.load().into_iter().find(|instance| instance.id == id)
+        self.known().into_iter().find(|instance| instance.id == id)
     }
 
     /// Adds an instance, switched off, with the catalog's curated models ticked.
     pub fn add(&mut self, args: AddArgs) -> Result<ProviderView, RegistryError> {
+        let _turn = in_turn();
         let entry = self
             .catalog
             .find(&args.provider_type)
             .cloned()
             .ok_or_else(|| err(format!("Unknown provider type: {}", args.provider_type)))?;
-        let mut instances = self.load();
+        let mut instances = self.load()?;
         // One provider per service: a second account's key goes in the same provider's key list. Custom and local
         // servers differ by address, so they may repeat.
         if entry.id != "custom"
@@ -257,9 +328,13 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
                 entry.name
             )));
         }
+        // A key may outlive its provider, and must not go to another address under the same id.
+        let own_address = args.base_url.is_some() || args.provider_type == "custom";
         let mut id = args.provider_type.clone();
         let mut n = 2;
-        while instances.iter().any(|instance| instance.id == id) {
+        while instances.iter().any(|instance| instance.id == id)
+            || (own_address && !self.key_of_owner(&owner_of(&id)).is_empty())
+        {
             id = format!("{}-{n}", args.provider_type);
             n += 1;
         }
@@ -286,21 +361,41 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             active_key: None,
             routing: None,
         };
-        if args.base_url.is_some() || args.provider_type == "custom" {
+        if own_address {
             instance.base_url = Some(check_base_url(Some(&entry), args.base_url.as_deref())?);
         }
         if let Some(headers) = &args.headers {
             instance.headers = Some(check_headers(headers)?);
         }
         instances.push(instance.clone());
-        self.save(&instances);
+        self.save(&instances)?;
         info!(target: "providers.registry", id = %instance.id, provider_type = %instance.provider_type, "provider added");
         Ok(self.view(&instance))
     }
 
     /// Changes an instance. A switch on needs a key, and a keyless provider needs a keystore to hold one.
     pub fn update(&mut self, id: &str, patch: Patch) -> Result<ProviderView, RegistryError> {
-        let mut instances = self.load();
+        let _turn = in_turn();
+        self.change(id, patch)
+    }
+
+    /// Changes an instance by what `plan` makes of it as it is saved now. Nothing is changed when that is `None`.
+    pub fn update_with(
+        &mut self,
+        id: &str,
+        plan: impl FnOnce(&Instance) -> Option<Patch>,
+    ) -> Result<(), RegistryError> {
+        let _turn = in_turn();
+        let instances = self.load()?;
+        let instance = instances.iter().find(|instance| instance.id == id);
+        match instance.and_then(plan) {
+            Some(patch) => self.change(id, patch).map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
+    fn change(&mut self, id: &str, patch: Patch) -> Result<ProviderView, RegistryError> {
+        let mut instances = self.load()?;
         let index = instances
             .iter()
             .position(|instance| instance.id == id)
@@ -330,10 +425,18 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             instance.prompt_profile = Some(profile);
         }
         if let Some(pinned) = patch.pinned_models {
+            let before = std::mem::take(&mut instance.pinned_models);
             instance.pinned_models = unique(pinned.into_iter())
                 .into_iter()
                 .take(MAX_PINNED)
                 .collect();
+            // One taken off the menu counts as seen, so the background refresh never puts it back.
+            if let Some(seen) = &mut instance.seen_models {
+                let taken_off = before
+                    .into_iter()
+                    .filter(|id| !instance.pinned_models.contains(id));
+                *seen = unique(std::mem::take(seen).into_iter().chain(taken_off));
+            }
             let mut known = self.known_of(&instance);
             known.extend(self.default_models_of(&instance.provider_type));
             instance.known_models = Some(unique(known.into_iter()));
@@ -354,7 +457,14 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             if instance.provider_type != routing::PROVIDER {
                 return Err(err("This provider has no routing rules.".to_owned()));
             }
-            instance.routing = Some(RoutingRules::checked(rules).map_err(err)?);
+            if matches!(instance.routing, Some(StoredRules::Unread(_))) {
+                return Err(err(
+                    "The stored routing rules could not be read, so they were kept.".to_owned(),
+                ));
+            }
+            instance.routing = Some(StoredRules::Read(
+                RoutingRules::checked(rules).map_err(err)?,
+            ));
         }
         if let Some(slot) = patch.active_key {
             if !self.slots_of(&instance).iter().any(|(id, _)| *id == slot) {
@@ -370,49 +480,82 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
                 return Err(err(if self.secrets.available() {
                     "Add a key first."
                 } else {
-                    "No keystore on this system."
+                    "Draggy could not open the keystore."
                 }
                 .to_owned()));
             }
             instance.enabled = enabled;
         }
         instances[index] = instance.clone();
-        self.save(&instances);
+        self.save(&instances)?;
         info!(target: "providers.registry", id, enabled = instance.enabled, pinned = instance.pinned_models.len(), "provider updated");
         Ok(self.view(&instance))
     }
 
-    /// Removes an instance and its keys.
-    pub fn remove(&mut self, id: &str) {
+    /// Whether a key may be stored for an instance. Surely none is when its type takes no key and it shows no trace.
+    pub fn may_have_key(&self, id: &str) -> bool {
+        self.get(id).is_none_or(|instance| {
+            let entry = self.catalog.find(&instance.provider_type);
+            let takes_none =
+                entry.is_some_and(|entry| matches!(entry.auth.as_str(), "none" | "account"));
+            let traces = instance.key_label.is_some()
+                || instance.active_key.is_some()
+                || !instance.extra_keys.is_empty();
+            !takes_none || traces
+        })
+    }
+
+    /// Removes an instance and its keys. The keys go first, so an instance whose key is still stored stays listed and
+    /// can be removed again, unless `leave` agrees to go without removing the key of that owner.
+    pub fn remove(&mut self, id: &str, leave: impl Fn(&str) -> bool) -> Result<(), RegistryError> {
+        let _turn = in_turn();
+        let may_have_key = self.may_have_key(id);
         let (gone, kept): (Vec<Instance>, Vec<Instance>) = self
-            .load()
+            .load()?
             .into_iter()
             .partition(|instance| instance.id == id);
-        self.save(&kept);
-        self.secrets.remove(&owner_of(id));
-        for slot in gone.iter().flat_map(|instance| &instance.extra_keys) {
-            self.secrets.remove(&slot_owner(id, &slot.id));
+        let extra = gone.iter().flat_map(|instance| &instance.extra_keys);
+        let owners: Vec<String> = std::iter::once(owner_of(id))
+            .chain(extra.map(|slot| slot_owner(id, &slot.id)))
+            .collect();
+        for owner in owners {
+            let forgotten = self.forget_key(&owner);
+            if may_have_key && forgotten.is_err() && !leave(&owner) {
+                return forgotten;
+            }
         }
+        self.save(&kept)?;
         info!(target: "providers.registry", id, "provider removed");
+        Ok(())
+    }
+
+    fn forget_key(&mut self, owner: &str) -> Result<(), RegistryError> {
+        if self.secrets.remove(owner) {
+            return Ok(());
+        }
+        Err(err(KEY_NOT_REMOVED.to_owned()))
     }
 
     /// Stores a key, or clears it. A cleared key switches its provider off. The result never carries the key.
     pub fn set_key(&mut self, id: &str, key: &str) -> Result<ProviderView, RegistryError> {
-        if self.get(id).is_none() {
-            return Err(err(format!("No provider {id}")));
-        }
-        if !self.secrets.available() {
-            return Err(err("No keystore on this system.".to_owned()));
-        }
+        let _turn = in_turn();
+        let instances = self.load()?;
+        let instance = instances
+            .iter()
+            .find(|instance| instance.id == id)
+            .ok_or_else(|| err(format!("No provider {id}")))?;
+        let owner = active_owner(instance);
         let key = key.trim();
-        let owner = self
-            .get(id)
-            .map_or_else(|| owner_of(id), |instance| active_owner(&instance));
-        if !self.secrets.set(&owner, (!key.is_empty()).then_some(key)) {
+        if !key.is_empty() && !self.secrets.available() {
+            return Err(err("Draggy could not open the keystore.".to_owned()));
+        }
+        if key.is_empty() {
+            self.forget_key(&owner)?;
+        } else if !self.secrets.set(&owner, Some(key)) {
             return Err(err("The key could not be stored.".to_owned()));
         }
         if key.is_empty() {
-            self.update(
+            self.change(
                 id,
                 Patch {
                     enabled: Some(false),
@@ -434,13 +577,14 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         label: &str,
         key: &str,
     ) -> Result<ProviderView, RegistryError> {
-        let mut instances = self.load();
+        let _turn = in_turn();
+        let mut instances = self.load()?;
         let index = instances
             .iter()
             .position(|instance| instance.id == id)
             .ok_or_else(|| err(format!("No provider {id}")))?;
         if !self.secrets.available() {
-            return Err(err("No keystore on this system.".to_owned()));
+            return Err(err("Draggy could not open the keystore.".to_owned()));
         }
         let key = key.trim();
         if key.is_empty() {
@@ -482,7 +626,11 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             instance.active_key = Some(slot);
         }
         instances[index] = instance.clone();
-        self.save(&instances);
+        if let Err(error) = self.save(&instances) {
+            // No provider would name the key, so nobody could remove it.
+            self.secrets.remove(&owner);
+            return Err(error);
+        }
         info!(target: "providers.registry", id, keys = self.slots_of(&instance).len(), "key added");
         Ok(self.view(&instance))
     }
@@ -490,7 +638,8 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
     /// Deletes one stored key. When it was the one in use the next one takes over, and the last one gone switches
     /// the provider off.
     pub fn remove_key(&mut self, id: &str, slot: &str) -> Result<ProviderView, RegistryError> {
-        let mut instances = self.load();
+        let _turn = in_turn();
+        let mut instances = self.load()?;
         let index = instances
             .iter()
             .position(|instance| instance.id == id)
@@ -499,7 +648,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         if !self.slots_of(&instance).iter().any(|(id, _)| id == slot) {
             return Err(err("No such key.".to_owned()));
         }
-        self.secrets.remove(&slot_owner(id, slot));
+        self.forget_key(&slot_owner(id, slot))?;
         if slot == FIRST_KEY {
             instance.key_label = None;
         } else {
@@ -520,7 +669,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             instance.enabled = false;
         }
         instances[index] = instance.clone();
-        self.save(&instances);
+        self.save(&instances)?;
         info!(target: "providers.registry", id, "key removed");
         Ok(self.view(&instance))
     }
@@ -537,9 +686,50 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         })
     }
 
+    /// What a model's own answers have taught about it.
+    pub fn facts_of(&self, base_url: &str, model: &str) -> ModelFacts {
+        self.fact_book().of(base_url, model)
+    }
+
+    pub fn learn(&mut self, learned: Vec<Learned>, now: u64) {
+        let _turn = in_turn();
+        let Ok(mut book) = self.known_facts() else {
+            return;
+        };
+        for lesson in learned {
+            book.learn(lesson, now);
+        }
+        self.save_facts(&book);
+    }
+
+    /// The user picked a level for a model, so it is tried even if the model refused it lately.
+    pub fn level_picked(&mut self, base_url: &str, model: &str, level: &str) {
+        // Auto wishes for nothing but to see the thoughts.
+        let wish = if level == "auto" { "see" } else { level };
+        let _turn = in_turn();
+        let Ok(mut book) = self.known_facts() else {
+            return;
+        };
+        if book.allow(base_url, model, wish) {
+            self.save_facts(&book);
+        }
+    }
+
+    /// An error when they could not be read, so that nothing is saved over them.
+    fn known_facts(&self) -> Result<FactBook, Unread> {
+        let known = self.storage.get(facts::KEY)?;
+        Ok(FactBook::read(known.as_deref()))
+    }
+
+    fn save_facts(&mut self, book: &FactBook) {
+        if let Ok(text) = serde_json::to_string(book) {
+            self.storage.set(facts::KEY, &text);
+        }
+    }
+
     /// The addresses of the switched-on instances, for the gateway.
     pub fn enabled_base_urls(&self) -> Vec<String> {
-        self.load()
+        self.known()
             .iter()
             .filter(|instance| instance.enabled)
             .map(|instance| self.base_url_of(instance))
@@ -560,33 +750,34 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
         raw.trim_end_matches('/').to_owned()
     }
 
-    fn load(&self) -> Vec<Instance> {
-        let Some(text) = self.storage.get(KEY) else {
-            return Vec::new();
-        };
-        let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-            return Vec::new();
-        };
-        let Some(items) = parsed.get("instances").and_then(Value::as_array) else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            // TS quirk: the reference keeps a stored record that is not a complete instance; the port skips it.
-            .filter_map(|item| serde_json::from_value::<Instance>(item.clone()).ok())
-            .map(without_default)
-            .collect()
+    /// Every record as it is saved. An error when there may be some that could not be read.
+    fn records(&self) -> Result<Vec<Value>, RegistryError> {
+        let saved = self.storage.get(LIST_KEY).ok();
+        saved
+            .and_then(|text| saved_records(text.as_deref()))
+            .ok_or_else(|| err(LIST_UNREAD.to_owned()))
     }
 
-    fn save(&mut self, instances: &[Instance]) {
+    fn load(&self) -> Result<Vec<Instance>, RegistryError> {
+        let records = self.records()?;
+        Ok(records
+            .into_iter()
+            // TS quirk: the reference keeps a stored record that is not a complete instance; the port skips it.
+            .filter_map(|item| serde_json::from_value::<Instance>(item).ok())
+            .map(without_default)
+            .collect())
+    }
+
+    /// `load`, for callers that change nothing when the list cannot be read.
+    fn known(&self) -> Vec<Instance> {
+        self.load().unwrap_or_default()
+    }
+
+    fn save(&mut self, instances: &[Instance]) -> Result<(), RegistryError> {
         // Records this build cannot read are written back untouched, so a newer or damaged entry is not lost the
         // first time something else is added, changed or removed.
         let unread: Vec<Value> = self
-            .storage
-            .get(KEY)
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|parsed| parsed.get("instances").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
+            .records()?
             .into_iter()
             .filter(|item| serde_json::from_value::<Instance>(item.clone()).is_err())
             .collect();
@@ -596,7 +787,10 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             .collect();
         all.extend(unread);
         let text = serde_json::json!({ "instances": all }).to_string();
-        self.storage.set(KEY, &text);
+        if self.storage.set(LIST_KEY, &text) {
+            return Ok(());
+        }
+        Err(err(LIST_UNSAVED.to_owned()))
     }
 
     fn key_of_owner(&self, owner: &str) -> String {
@@ -704,7 +898,7 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             model_overrides: instance.model_overrides.clone(),
             headers: instance.headers.clone(),
             name: entry.map_or_else(|| instance.provider_type.clone(), |e| e.name.clone()),
-            kind: entry.map_or_else(|| "cloud".to_owned(), |e| e.kind.clone()),
+            kind: self.kind_of(instance),
             protocol: entry.map_or_else(|| "openai".to_owned(), |e| e.protocol.clone()),
             base_url: self.base_url_of(instance),
             has_key: !key.is_empty(),
@@ -712,7 +906,11 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
             needs_key: self.needs_key(instance),
             new_models,
             keys,
-            routing: instance.routing.clone(),
+            routing: match &instance.routing {
+                Some(StoredRules::Read(rules)) => Some(rules.clone()),
+                _ => None,
+            },
+            routing_unread: matches!(instance.routing, Some(StoredRules::Unread(_))),
         }
     }
 }
@@ -720,6 +918,37 @@ impl<K: KvStore, S: Keystore> Registry<K, S> {
 impl<K: KvStore, S: Keystore> ConnectionSource for Registry<K, S> {
     fn connection_for(&self, instance_id: &str) -> Option<InstanceConnection> {
         Registry::connection_for(self, instance_id)
+    }
+
+    fn fact_book(&self) -> FactBook {
+        self.known_facts().unwrap_or_default()
+    }
+
+    fn note_listing(&mut self, base_url: &str, prints: BTreeMap<String, String>) {
+        let _turn = in_turn();
+        // What could not be read now is compared at the next listing.
+        let (Ok(seen), Ok(mut book)) = (self.storage.get(LISTINGS_KEY), self.known_facts()) else {
+            return;
+        };
+        let mut listings: BTreeMap<String, BTreeMap<String, String>> = seen
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let known = listings.entry(base_url.to_owned()).or_default();
+        let changed: Vec<String> = prints
+            .iter()
+            .filter(|(model, print)| known.get(*model).is_some_and(|before| before != *print))
+            .map(|(model, _)| model.clone())
+            .collect();
+        let news = !changed.is_empty() || prints.keys().any(|model| !known.contains_key(model));
+        // A model missing from this listing keeps its print, for when it comes back as another one.
+        known.extend(prints);
+        if !changed.is_empty() {
+            book.forget(base_url, &changed);
+            self.save_facts(&book);
+        }
+        if news && let Ok(text) = serde_json::to_string(&listings) {
+            self.storage.set(LISTINGS_KEY, &text);
+        }
     }
 }
 
@@ -764,12 +993,17 @@ fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
     items.filter(|item| seen.insert(item.clone())).collect()
 }
 
-/// Models an earlier sign-in ticked that the listing no longer offers: Claude's `default` named `opus`, and the
-/// ChatGPT backend refuses gpt-5.5 to plan accounts.
+/// Ticked models the provider no longer offers, and what took their place: Claude's `default` named `opus`, the
+/// ChatGPT backend refuses gpt-5.5 to plan accounts, and OpenAI and DeepSeek shut theirs down.
 fn retired_for(provider_type: &str) -> &'static [(&'static str, Option<&'static str>)] {
     match provider_type {
         "claude" => &[("default", Some("opus"))],
         "chatgpt" => &[("gpt-5.5", None)],
+        "openai" => &[("gpt-5-mini", Some("gpt-6-luna"))],
+        "deepseek" => &[
+            ("deepseek-chat", Some("deepseek-flash")),
+            ("deepseek-reasoner", Some("deepseek-flash")),
+        ],
         _ => &[],
     }
 }

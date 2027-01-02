@@ -34,7 +34,7 @@ Each conversation in Chat has its own folder. Files the model creates are saved 
 
 ## Your own documents
 
-Point `Settings → Chat → Library` at a folder and its contents are indexed on your machine, then searched by meaning.
+Point `Settings → Documents` at a folder and its contents are indexed on your machine, then searched by meaning. A [project in Chat](doc:chat-projects) can hold files of its own.
 
 **Documents**, in a project's settings, adds folders that only that project's chats search. Chat and other projects never see them, and answers cite the sources they used. Embeddings run on Draggy's engine by default, or through an OpenAI-compatible API, and the index can live in Qdrant or Chroma.
 

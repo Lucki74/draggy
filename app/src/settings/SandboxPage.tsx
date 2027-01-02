@@ -42,7 +42,7 @@ export default function SandboxPage({ settings, onUpdate, t }: SandboxPageProps)
   const sandbox = useSandbox();
   const own = ownSandbox(sandbox.status).state;
   useEffect(() => {
-    void refreshSandbox();
+    void refreshSandbox(false, true);
   }, []);
   const canExist = own !== "loading" && own !== "macos" && own !== "unavailable";
   return (
@@ -108,6 +108,10 @@ function statusView({ sandbox, language, t }: PartProps): StatusView {
       if (backend === "docker" || backend === "ssh") {
         const place = t(backend === "docker" ? "sandboxBackendDocker" : "sandboxBackendSsh");
         return { icon: "check-circle", tone: "text-ok", label: t("onbPartReady"), text: fill(t("sandboxElsewhere"), { place }) };
+      }
+      if (sandbox.bootGitAway !== null) {
+        const text = fill(t("sandboxBootGitAway"), { path: sandbox.bootGitAway });
+        return { icon: "warning-circle", tone: "text-warn", label: t("sandboxStateNotStarted"), text };
       }
       if (sandbox.bootFailure !== null) return warning("sandboxStateNotStarted", sandbox.bootFailure);
       return { icon: "check-circle", tone: "text-ok", label: t("onbPartReady"), text: t("sandboxReadyHint") };

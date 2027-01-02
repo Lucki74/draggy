@@ -190,6 +190,10 @@ impl TurnObserver for Watched<'_> {
     fn on_tool_result(&mut self, call: &ToolCall, result: &str) {
         self.inner.on_tool_result(call, result);
     }
+
+    fn on_result_kept(&mut self, result: &str) {
+        self.inner.on_result_kept(result);
+    }
 }
 
 /// Runs a turn, and runs it again up to `QUIET_RETRIES` times after an engine, network or rate-limit failure that

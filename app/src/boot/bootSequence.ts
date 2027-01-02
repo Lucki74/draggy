@@ -2,6 +2,7 @@ import type { SystemSpecs } from "../types";
 import { getRecommendedModel, ggufLadder, rungFits, type ModelRecommendation, type RuntimeTarget } from "../modelRecommendations";
 import { selectableModels } from "../modelKinds";
 import { describeInstalled, pullModel } from "../llama";
+import { engineInstallKey } from "../ai/engineErrors";
 import { isRemote } from "../ai/providers";
 import { describeFit, describeMemoryLoad, type ModelFit } from "../vram";
 import { logSwallow } from "../logger";
@@ -55,6 +56,8 @@ export interface EngineResult {
   ready: boolean;
   /** True when it had to be set up during this call. */
   installed: boolean;
+  /** Why it could not be set up, as the installer names it. */
+  cause?: string;
 }
 
 export async function ensureEngine(
@@ -67,10 +70,10 @@ export async function ensureEngine(
 
   onStatus?.("installingService");
   onProgress({ percent: 0, completed: 0, total: 100, label: "AI Engine" });
-  await api.gguf?.setupEngine?.();
+  const setup = await api.gguf?.setupEngine?.();
 
   status = await api.gguf?.status();
-  if (!status?.hasBinary || !status?.ready) return { ready: false, installed: false };
+  if (!status?.hasBinary || !status?.ready) return { ready: false, installed: false, cause: setup?.cause };
   onProgress(null);
   return { ready: true, installed: true };
 }
@@ -213,7 +216,7 @@ export async function autoSetup(
   onStatus("checkingService");
   // Installed even for a provider's model: the Library's embeddings still run on the local engine.
   const engine = await ensureEngine(api, onProgress, onStatus);
-  if (!engine.ready) throw new BootError("missingGgufEngine");
+  if (!engine.ready) throw new BootError(engineInstallKey(engine.cause));
 
   // A provider's model is its provider's to check, so no local file is adopted or downloaded in its place.
   if (isRemote(preferred)) {

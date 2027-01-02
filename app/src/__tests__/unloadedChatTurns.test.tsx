@@ -56,7 +56,8 @@ vi.mock("../agent/agentLoop", () => ({
 
 const { useSessions } = await import("../app/useSessions");
 const { useAgentRuns } = await import("../app/useAgentRuns");
-const { createRemoteHost } = await import("../remote/host");
+const { chatStatus, createRemoteHost } = await import("../remote/host");
+const { withoutMessages } = await import("../storage");
 
 const environment = { webMode: "off", codeExecution: false, libraryReady: false } as unknown as ToolEnvironment;
 const settings = { customInstructions: [], routines: [], permissionRules: [] } as unknown as AppSettings;
@@ -171,8 +172,10 @@ describe("a paired device writing to a chat still on disk", () => {
       environment,
       indexedWorkspaces: [],
       settings,
+      settingsUnread: false,
       model: "qwen3:8b",
       commandsOutside: false,
+      smart: "ready",
       setPermissionMode: () => {},
       updateSettings: () => {},
       selectChatModel: () => {},
@@ -200,5 +203,74 @@ describe("a paired device writing to a chat still on disk", () => {
     disk.fails = false;
     await send();
     await waitFor(() => expect(pending).toHaveLength(1));
+  });
+});
+
+describe("a paired device's message still waiting for its chat", () => {
+  function hostOf(result: Awaited<ReturnType<typeof opened>>, runs: object) {
+    const host = createRemoteHost(() => ({
+      store: result.current.store,
+      runs: { ...result.current.runs, ...runs },
+      workspaces,
+      environment,
+      indexedWorkspaces: [],
+      settings,
+      settingsUnread: false,
+      model: "qwen3:8b",
+      commandsOutside: false,
+      smart: "ready",
+      setPermissionMode: () => {},
+      updateSettings: () => {},
+      selectChatModel: () => {},
+    }));
+    let id = 0;
+    const send = (deviceId: string, text: string) =>
+      host.handle({ deviceId, id: ++id, name: "chats.send", args: { chatId: "old", text, attachments: [] } } as RemoteCall);
+    return { host, send };
+  }
+
+  it("is refused and leaves nothing on the chat when the chat is stopped", async () => {
+    const result = await opened();
+    const release = holdReads();
+    const setChatContext = vi.fn(result.current.runs.setChatContext);
+    const { send } = hostOf(result, { setChatContext });
+    let sent: unknown;
+    act(() => {
+      sent = send("phone", "next");
+      result.current.runs.stop("old");
+    });
+    await release();
+    await act(async () => void (await sent));
+    expect(pending).toHaveLength(0);
+    expect(disk.replies.at(-1)).toMatchObject({ error: "stopped" });
+    expect(setChatContext).toHaveBeenLastCalledWith("old", null);
+  });
+
+  it("stays its own device's when another one was sent first and the runtime keeps no devices", async () => {
+    const result = await opened();
+    const release = holdReads();
+    const removeQueued = vi.fn();
+    const queued = [{ id: "q1", content: "second" }];
+    const { host, send } = hostOf(result, { keepDevices: undefined, send: vi.fn(), getQueues: () => ({ old: queued }), removeQueued });
+    let sent: unknown[] = [];
+    act(() => {
+      sent = [send("phone", "first"), send("tablet", "second")];
+    });
+    await release();
+    await act(async () => void (await Promise.all(sent)));
+    act(() => host.keep(["phone"], ["phone"]));
+    expect(removeQueued).toHaveBeenCalledWith("old", "q1");
+  });
+});
+
+describe("a failed chat left on disk", () => {
+  const session = (failed: boolean) =>
+    ({ id: "c", title: "c", updatedAt: 1, isGenerating: false, messages: [{ id: "a", role: "assistant", content: "", failed }] }) as ChatSession;
+
+  it("still shows as failed, when unloaded here and when listed after a restart", () => {
+    const unloaded = withoutMessages(session(true), 1);
+    expect(chatStatus(unloaded, false)).toBe("failed");
+    expect(chatStatus(withoutMessages({ ...unloaded, messages: null as never }, 1), false)).toBe("failed");
+    expect(chatStatus(withoutMessages(session(false), 1), false)).toBe("done");
   });
 });

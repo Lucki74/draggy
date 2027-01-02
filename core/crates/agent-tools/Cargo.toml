@@ -10,6 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+draggy-js = { path = "../js" }
 base64 = "0.22"
 draggy-agent = { path = "../agent" }
 draggy-documents = { path = "../documents" }
@@ -26,6 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["fs", "rt", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 tempfile = "3"

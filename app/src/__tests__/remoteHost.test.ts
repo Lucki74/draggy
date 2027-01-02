@@ -76,6 +76,7 @@ function setup(sessions: ChatSession[] = [], settings = {}) {
     model: "gemma",
     selectChatModel: vi.fn(),
     commandsOutside: false,
+    smart: "ready",
   } as unknown as HostDeps;
   const host = createRemoteHost(() => deps);
   let id = 0;
@@ -97,6 +98,25 @@ describe("requests from a paired device", () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
 
+  it("remembers a level picked on the phone as the last pick, for its own side only", async () => {
+    const { call, deps } = setup();
+    await call("composer.set", { mode: "chat", effort: "auto" });
+    await call("composer.set", { mode: "code", effort: "low" });
+    expect(vi.mocked(deps.updateSettings).mock.calls).toEqual([
+      [{ effort: "auto", defaultEffort: "auto" }],
+      [{ codeEffort: "low", codeDefaultEffort: "low" }],
+    ]);
+  });
+
+  it("has a level picked on the phone tried again, for the model of that side", async () => {
+    const picked = vi.fn(async () => ({ success: true }));
+    const { call } = setup([], { codeModel: "@openai/gpt-5.5" });
+    Object.assign(window.draggy!, { providers: { levelPicked: picked } });
+    await call("composer.set", { mode: "code", effort: "high" });
+    await call("composer.set", { mode: "chat", effort: "high" });
+    expect(picked.mock.calls).toEqual([["@openai/gpt-5.5", "high"]]);
+  });
+
   it("refuses anything it does not name", async () => {
     const { call } = setup();
     for (const name of ["settings.set", "constructor", "__proto__", "toString", "keys.get"])
@@ -116,6 +136,14 @@ describe("requests from a paired device", () => {
     expect(runs.answerApproval).not.toHaveBeenCalled();
     await call("chats.approve", { approvalId: "a1", answer: "task" });
     expect(runs.answerApproval).toHaveBeenCalledWith("a1", "task");
+  });
+
+  it("lists a chat of a project in Chat with the other chats", async () => {
+    const { call, deps } = setup([chat({ workspaceId: "thesis" })]);
+    deps.workspaces = [deps.workspaces[0], { ...deps.workspaces[0], id: "thesis", name: "Thesis", kind: "chat" }, ...deps.workspaces.slice(1)];
+    const started = (await call("start")).value as { state: { defaultWorkspaceId: string; projects: { id: string }[] }; chats: { workspaceId: string }[] };
+    expect(started.chats.map((one) => one.workspaceId)).toEqual([started.state.defaultWorkspaceId]);
+    expect(started.state.projects.map((one) => one.id)).not.toContain("thesis");
   });
 
   it("stays inside the projects registered here", async () => {
@@ -140,6 +168,8 @@ describe("requests from a paired device", () => {
     );
     const context = runs.setChatContext.mock.calls[0][1];
     expect(context.permission).toBeUndefined();
+    // A drawing on the phone is a still picture, so the model must not count on its scripts.
+    expect(context.environment.drawingScripts).toBe(false);
     expect(context.getPermission().mode).toBe("ask");
     expect(runs.send).toHaveBeenCalledWith("c1", "Run it", [], undefined, undefined, "phone");
   });
@@ -171,6 +201,19 @@ describe("requests from a paired device", () => {
     const reply = await call("chats.approve", { approvalId: "a1", answer: "once" }, "second-device");
     expect(reply.error).toBeUndefined();
     expect(runs.answerApproval).toHaveBeenCalledWith("a1", "once");
+  });
+
+  it("lets a device approve or turn down a research plan, and marks its chat as waiting", async () => {
+    const plan = { question: "Q?", subQuestions: ["One"], depth: "quick", sources: ["web"] } as const;
+    const step = { id: "p1", type: "research_plan", content: "", isComplete: false, question: { id: "p1", text: "", options: ["approve"], multiple: false }, researchPlan: plan };
+    const { call, runs } = setup([chat({ messages: [message({ steps: [step as never] })] })]);
+    runs.running = ["c1"];
+    expect((await call("start")).value).toMatchObject({ chats: [{ id: "c1", status: "waiting" }] });
+    const reply = { choices: ["approve"], text: JSON.stringify({ ...plan, depth: "standard" }) };
+    expect((await call("chats.answer", { questionId: "p1", reply })).error).toBeUndefined();
+    expect(runs.answerQuestion).toHaveBeenLastCalledWith("p1", reply);
+    expect((await call("chats.answer", { questionId: "p1", reply: null })).error).toBeUndefined();
+    expect(runs.answerQuestion).toHaveBeenLastCalledWith("p1", null);
   });
 
   it("keeps running chats when offline but stops only the revoked device's turn", async () => {
@@ -209,6 +252,13 @@ describe("requests from a paired device", () => {
     Object.assign(runs, { setProjectMode });
     await call("projects.permission", { workspaceId: "p1", mode: "ask" });
     expect(setProjectMode).toHaveBeenCalledWith("p1", "ask");
+    await call("projects.permission", { workspaceId: "p1", mode: "smart" });
+    expect(setProjectMode).toHaveBeenLastCalledWith("p1", "smart");
+    // A phone still on an older page. It holds as the rule it was, and smartMove.ts moves what is saved.
+    await call("projects.permission", { workspaceId: "p1", mode: "acceptEdits" });
+    expect(setProjectMode).toHaveBeenLastCalledWith("p1", "acceptEdits");
+    expect((await call("projects.permission", { workspaceId: "p1", mode: "newer" })).error).toBe("invalid");
+    expect(setProjectMode).toHaveBeenCalledTimes(3);
   });
 
   it("tells the phone when a second start closes its terminals", async () => {
@@ -285,6 +335,15 @@ describe("requests from a paired device", () => {
     expect((await call("extensions.set", { kind: "mcp", id: "unknown", on: true })).error).toBe("not_found");
   });
 
+  it("switches no server from a device while the saved servers cannot be read", async () => {
+    const { call, mcp } = setup();
+    const unread = "Draggy could not read the MCP settings. Try again.";
+    mcp.config = async () => ({ success: false, error: unread, config: {} }) as unknown as Awaited<ReturnType<typeof mcp.config>>;
+    expect((await call("extensions.list", {})).error).toBe(unread);
+    expect((await call("extensions.set", { kind: "mcp", id: "github", on: true })).error).toBe(unread);
+    expect(mcp.save).not.toHaveBeenCalled();
+  });
+
   it("sends only the messages that changed", async () => {
     const first = message({ id: "m1", role: "user", content: "Hi" });
     const sessions = [chat({ messages: [first, message({ id: "m2", content: "He" })] })];
@@ -341,6 +400,22 @@ describe("turning on what a model was detected without", () => {
 
     const off = (await call("models.force", { model: model.ref, capability: "tools", on: false })).value as RemoteModelGroup[];
     expect(off[0].models[0]).toMatchObject({ tools: false, forced: [] });
+  });
+
+  it("is not needed for what nobody knows about a provider's model", async () => {
+    const { call } = setup();
+    const model = (id: string, unknown: string[]) => ({ id, ref: `@c1/${id}`, name: id, capabilities: ["completion"], unknown, cloud: true, pinned: true, noise: false, override: null });
+    Object.assign(window.draggy!, {
+      providers: {
+        list: async () => [{ id: "c1", label: "Mine", kind: "cloud", type: "custom", enabled: true, pinnedModels: ["unlisted", "plain"] }],
+        models: async () => ({ success: true, models: [model("unlisted", ["tools", "thinking"]), model("plain", [])] }),
+      },
+    });
+    const groups = (await call("models.list")).value as RemoteModelGroup[];
+    expect(groups.flatMap((group) => group.models)).toMatchObject([
+      { name: "unlisted", tools: true, thinking: true },
+      { name: "plain", tools: false, thinking: false },
+    ]);
   });
 
   it("refuses a model that is not listed and anything but tools and thinking", async () => {

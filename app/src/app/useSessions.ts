@@ -1,32 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forgetChatTasks } from "../tasks/taskStore";
+import { forgetOpenEdits } from "../chat/openEdits";
 import type { ChatSession, MessageVersion } from "../types";
 import {
   cancelSessionSave,
   clearStoredSessions,
   deleteStoredSession,
+  deleteStoredSessions,
   flushSessionSaves,
   markSessionsSaved,
   migrateFromLocalStorage,
   queueSessionSave,
   storageBackend,
 } from "../storage";
+import { backendError } from "../backendErrors";
 import { workspaceIdOf } from "../workspaces";
 import { logRendererError, logRendererEvent, swallowed } from "../logger";
-import { chatWritesSettled, inChatOrder } from "../agent/coreTaskManager";
+import { chatWritesSettled, inChatOrder, inOrderOfChats } from "../agent/coreTaskManager";
 import type { CoreAgentEvent } from "../agent/coreBridge";
 import type { ChatStateEvent } from "../types";
 import { useChatLoading, type ChatLoading } from "./chatLoading";
 import { onlyGrew, setLiveSession, settleLiveSessions } from "./liveSessions";
+import { chatsDeleted } from "../routines/history";
 
 /** What is wrong with the saved conversations, said once per launch: the translation key and its values. */
 export interface ChatStorageProblem {
-  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotRead" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
+  key: "chatsNotLoaded" | "chatNotSaved" | "chatNotDeleted" | "chatsNotDeleted" | "chatNotRead" | "chatsSetAside" | "chatsSetAsideLost" | "chatsLocked" | "chatsNewerVersion" | "chatsNoAccess" | "chatsDiskFull";
   values: Record<string, string>;
 }
 
 export function storageProblemText({ key, values }: ChatStorageProblem, t: (key: string) => string): string {
-  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, value), t(key));
+  return Object.entries(values).reduce((text, [name, value]) => text.replaceAll(`{${name}}`, () => backendError(value)), t(key));
 }
 
 /** The setup shows the database's notice before its first step, so the app does not say it again after. */
@@ -41,7 +45,7 @@ export interface SessionStore {
   sessions: ChatSession[];
   hydrated: boolean;
   storageWarning: string | null;
-  setStorageWarning: (warning: string | null) => void;
+  setStorageWarning: React.Dispatch<React.SetStateAction<string | null>>;
   chatStorageProblem: ChatStorageProblem | null;
   dismissChatStorageProblem: () => void;
   getSession: (chatId: string) => ChatSession | undefined;
@@ -58,10 +62,12 @@ export interface SessionStore {
   ) => void;
   deleteSession: (chatId: string) => void;
   clearSessions: () => void;
-  /** Deletes the conversations that match, and keeps the rest. */
+  /** Deletes the conversations that match in one step, and keeps the rest. */
   deleteSessionsWhere: (matches: (session: ChatSession) => boolean) => void;
   /** Before a project is removed: hides its sessions and waits for their saves under way. Returns them. */
   forgetWorkspace: (workspaceId: string) => Promise<ChatSession[]>;
+  /** Resolves once every change made so far is written. */
+  saved: () => Promise<void>;
   /** A chat as Rust stored it under the "core" runtime, shown without being saved again. */
   applyStored: (event: ChatStateEvent) => void;
   /** What a turn Rust runs wrote into its reply, shown without being saved again. */
@@ -105,6 +111,8 @@ function patched(session: ChatSession, event: CoreAgentEvent): ChatSession {
       return reply({ steps: event.steps }, session.updatedAt);
     case "metrics":
       return reply({ metrics: event.metrics }, session.updatedAt);
+    case "startContext":
+      return reply({ startContext: event.context }, session.updatedAt);
     case "outOfContext":
       return { ...session, isOutOfContext: event.value, outOfContextInfo: undefined };
     case "plan":
@@ -132,15 +140,26 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
 
   const sessionsRef = useRef(sessions);
   const publishedAt = useRef(0);
+  const heldBack = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dropHeldBack = useCallback(() => {
+    clearTimeout(heldBack.current);
+    heldBack.current = undefined;
+  }, []);
+  useEffect(() => dropHeldBack, [dropHeldBack]);
   /** Puts a changed chat in the list. Text a stream adds goes to its own row, and to the whole window once a second. */
   const replaceSession = useCallback((before: ChatSession, after: ChatSession, grew = onlyGrew(before, after)) => {
     sessionsRef.current = sessionsRef.current.map((session) => (session.id === after.id ? after : session));
     setLiveSession(after);
-    const now = performance.now();
-    if (now - publishedAt.current < PUBLISH_MAX_MS && grew) return;
-    publishedAt.current = now;
-    setSessions(sessionsRef.current);
-  }, []);
+    const publish = () => {
+      dropHeldBack();
+      publishedAt.current = performance.now();
+      setSessions(sessionsRef.current);
+    };
+    const wait = publishedAt.current + PUBLISH_MAX_MS - performance.now();
+    if (!grew || wait <= 0) return publish();
+    // A command can print its last line and go quiet, so no later change would bring that line to the window.
+    heldBack.current ??= setTimeout(publish, wait);
+  }, [dropHeldBack]);
   useEffect(() => settleLiveSessions(sessions), [sessions]);
   /** The revision of each chat Rust last sent, so an older write that arrives late is dropped. */
   const revisions = useRef(new Map<string, number>());
@@ -223,19 +242,20 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     [noteNotRead, noteSaveFailed],
   );
 
+  // Under "core" only Rust writes a transcript, so the window waits for its own field writes and saves no chat.
+  const saved = useCallback(() => (core ? chatWritesSettled() : flushSessionSaves(sessionsRef.current)), [core]);
+
   useEffect(() => {
-    // Under "core" only Rust writes a transcript, so the window waits for its own field writes and saves no chat.
-    const flush = core ? chatWritesSettled : () => flushSessionSaves(sessionsRef.current);
-    const onUnload = () => void flush();
+    const onUnload = () => void saved();
 
     // Main waits for this before it closes storage; beforeunload alone is not waited for.
-    const stopQuit = window.draggy?.onBeforeQuit?.(flush);
+    const stopQuit = window.draggy?.onBeforeQuit?.(saved);
     window.addEventListener("beforeunload", onUnload);
     return () => {
       stopQuit?.();
       window.removeEventListener("beforeunload", onUnload);
     };
-  }, [core]);
+  }, [saved]);
 
   const getSession = useCallback(
     (chatId: string) => sessionsRef.current.find((s) => s.id === chatId),
@@ -356,29 +376,55 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     [getSession, loadChat, updateSession],
   );
 
+  /** The user asked for the delete, so each failure is said, not only the first. */
+  const noteNotDeleted = useCallback((key: "chatNotDeleted" | "chatsNotDeleted", error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    logRendererEvent("storage", "ERROR", "delete failed", { reason });
+    setChatStorageProblem({ key, values: { reason } });
+  }, []);
+
   const deleteSession = useCallback((chatId: string) => {
     forgetChatTasks(chatId);
+    forgetOpenEdits(chatId);
     deletedIds.current.add(chatId);
     const removed = sessionsRef.current.find((s) => s.id === chatId);
     sessionsRef.current = sessionsRef.current.filter((s) => s.id !== chatId);
     setSessions(sessionsRef.current);
     // Under "core" the delete follows the chat's commands to Rust, so a create or a turn sent before cannot land after.
     (core ? inChatOrder(chatId, () => deleteStoredSession(chatId)) : deleteStoredSession(chatId))
-      .catch((error: unknown) => {
-        // The chat is still on disk and would come back on the next launch, so it comes back now instead.
-        swallowed("app", "the chat stays listed when its file could not be removed")(error);
-        if (!removed || sessionsRef.current.some((s) => s.id === chatId)) return;
-        sessionsRef.current = [removed, ...sessionsRef.current];
-        setSessions(sessionsRef.current);
-      });
-  }, [core]);
+      .then(
+        () => chatsDeleted([chatId]),
+        (error: unknown) => {
+          // The chat is still on disk and would come back on the next launch, so it comes back now instead.
+          noteNotDeleted("chatNotDeleted", error);
+          if (!removed || sessionsRef.current.some((session) => session.id === chatId)) return;
+          sessionsRef.current = [removed, ...sessionsRef.current];
+          setSessions(sessionsRef.current);
+        },
+      );
+  }, [core, noteNotDeleted]);
+
+  /** Lists several chats again that are still on disk. */
+  const putBack = useCallback((removed: ChatSession[], error: unknown) => {
+    noteNotDeleted("chatsNotDeleted", error);
+    const listed = new Set(sessionsRef.current.map((session) => session.id));
+    sessionsRef.current = [...sessionsRef.current, ...removed.filter((session) => !listed.has(session.id))];
+    setSessions(sessionsRef.current);
+  }, [noteNotDeleted]);
 
   const clearSessions = useCallback(() => {
-    for (const session of sessionsRef.current) forgetChatTasks(session.id);
+    const removed = sessionsRef.current;
+    for (const session of sessionsRef.current) {
+      forgetChatTasks(session.id);
+      forgetOpenEdits(session.id);
+    }
     sessionsRef.current = [];
     setSessions(sessionsRef.current);
-    clearStoredSessions().catch(swallowed("app", "best effort, the screen works without it"));
-  }, []);
+    clearStoredSessions().then(
+      () => chatsDeleted(removed.map((session) => session.id)),
+      (error: unknown) => putBack(removed, error),
+    );
+  }, [putBack]);
 
   const deleteSessionsWhere = useCallback(
     (matches: (session: ChatSession) => boolean) => {
@@ -390,9 +436,21 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
         return;
       }
 
-      for (const session of doomed) deleteSession(session.id);
+      const ids = doomed.map((session) => session.id);
+      for (const id of ids) {
+        forgetChatTasks(id);
+        forgetOpenEdits(id);
+        deletedIds.current.add(id);
+      }
+      sessionsRef.current = sessionsRef.current.filter((session) => !doomed.includes(session));
+      setSessions(sessionsRef.current);
+      const remove = () => deleteStoredSessions(ids);
+      (core ? inOrderOfChats(ids, remove) : remove()).then(
+        () => chatsDeleted(ids),
+        (error: unknown) => putBack(doomed, error),
+      );
     },
-    [clearSessions, deleteSession],
+    [clearSessions, core, putBack],
   );
 
   const forgetWorkspace = useCallback(async (workspaceId: string) => {
@@ -420,6 +478,7 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     clearSessions,
     deleteSessionsWhere,
     forgetWorkspace,
+    saved,
     applyStored,
     applyTurnPatch,
     noteSaveFailed,
@@ -430,6 +489,6 @@ export function useSessions(runtime: "web" | "core" = "web"): SessionStore {
     previews,
   }), [
     sessions, hydrated, storageWarning, chatStorageProblem, dismissChatStorageProblem, getSession, addSession, updateSession, patchActiveMessage,
-    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, showChat, holdChat, previews,
+    deleteSession, clearSessions, deleteSessionsWhere, forgetWorkspace, saved, applyStored, applyTurnPatch, noteSaveFailed, noteNotRead, loadChat, showChat, holdChat, previews,
   ]);
 }

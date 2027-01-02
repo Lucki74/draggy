@@ -12,7 +12,9 @@ const SHAPES =
 
 const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "agent/coreTaskManager.ts", reason: "the fold's answer to Rust, which shows only that the fold failed", literals: ['"fold failed"'] },
+  { file: "storage.ts", reason: "damaged settings, which are only logged and read again", literals: ['"the stored settings are damaged"'] },
   { file: "agent/taskManager.ts", reason: "an AbortError, which is never shown", literals: ['"aborted"'] },
+  { file: "agent/smart.ts", reason: "a missing risk model, which only turns into an approval card", literals: ['"missing"'] },
   {
     file: "agent/riskModel.ts",
     reason: "a failed rating, which only turns into an approval card",
@@ -35,11 +37,16 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   },
   { file: "chat/RewindDialog.tsx", reason: "logged; the screen shows the check failure", literals: ['"checkpoint status unavailable"'] },
   { file: "chat/transcriptExport.ts", reason: "inside the exported transcript, which is English throughout", literals: ['"unknown error"'] },
-  { file: "chat/useChatSession.ts", reason: "caught; the screen shows unsupportedFile", literals: ['"Could not read file"'] },
+  { file: "chat/sendablePicture.ts", reason: "caught; the screen shows unreadableImage", literals: ['"Could not read file"', '"no canvas"'] },
   {
     file: "chat/widget.ts",
     reason: "the answer to a widget's call, not the screen",
-    literals: ['"A widget may only call its own server."', '"A widget may only call tools that read."', '"That server is not running."'],
+    literals: [
+      '"A widget may only call its own server."',
+      '"A widget may only call tools that read."',
+      '"The Permissions settings of Draggy block this call."',
+      '"That server is not running."',
+    ],
   },
   {
     file: "images/imageJob.ts",
@@ -54,13 +61,19 @@ const NOT_SHOWN: { file: string; reason: string; literals: string[] }[] = [
   { file: "llama.ts", reason: "the desktop app always has the bridge", literals: ['"Downloading a model requires the desktop app."'] },
   { file: "speechWorker.ts", reason: "a file name and an HTTP status, no words", literals: ["`${file}: HTTP ${response.status}`"] },
   {
+    file: "tools/github.ts",
+    reason: "the tool's result, which the model reads",
+    literals: ["`TOOL ERROR (${name}): ${NO_BRIDGE}`"],
+  },
+  {
     file: "storage.ts",
     reason: "logged",
     literals: ["`${due.length - imported} of ${due.length} chats were not written`", '"no result"'],
   },
-  { file: "tools/builtin.ts", reason: "tool results for the model", literals: ['"No data"', '"the index is unavailable"'] },
+  { file: "tools/builtin.ts", reason: "tool results for the model", literals: ['"the index is unavailable"'] },
+  { file: "tools/webTools.ts", reason: "a tool result for the model", literals: ['"No data"'] },
   { file: "tools/git.ts", reason: "a tool result for the model", literals: ['"unknown error"'] },
-  { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"', "`${key} must be JSON (${kind})`"] },
+  { file: "tools/mcp.ts", reason: "tool results for the model", literals: ['"unknown error"'] },
   { file: "tools/memory.ts", reason: "a tool result for the model", literals: ['"Use action add with a title and text, or replace and remove with an id."'] },
   {
     file: "remote/host.ts",

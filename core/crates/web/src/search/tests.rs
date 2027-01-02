@@ -447,3 +447,274 @@ fn every_engine_page_is_public_and_policed_on_each_hop() {
             .any(|(name, value)| name == "Cookie" && value.contains("_EDGE_S=mkt=en-us"))
     );
 }
+
+/// Tokio's paused clock: waits take no real time, yet requests and sleeps still finish in the order they would.
+#[derive(Clone)]
+struct Paused(tokio::time::Instant);
+
+impl Clock for Paused {
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.0.elapsed().as_millis()).unwrap()
+    }
+
+    fn sleep(&self, ms: u64) -> impl Future<Output = ()> + Send {
+        tokio::time::sleep(Duration::from_millis(ms))
+    }
+}
+
+/// How one engine behaves in a timed search.
+#[derive(Clone, Copy)]
+enum Pace {
+    After(u64),
+    EmptyAfter(u64),
+    RefusedAfter(u64),
+    Stalled,
+}
+
+/// Lets each engine answer at its own pace and counts the requests that are open.
+struct Timed<F> {
+    pace: F,
+    open: AtomicUsize,
+}
+
+/// Counts a request as closed when it finishes or is dropped.
+struct OpenRequest<'a>(&'a AtomicUsize);
+
+impl Drop for OpenRequest<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl<F: Fn(Provider) -> Pace + Send + Sync> HttpClient for Timed<F> {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.open.fetch_add(1, Ordering::SeqCst);
+        let _open = OpenRequest(&self.open);
+        let engine = engine_of(&request.url);
+        let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
+        match (self.pace)(engine) {
+            Pace::After(ms) => {
+                pause(ms).await;
+                let link = format!("https://{}.test/", engine.id());
+                page(&page_of(engine, &[&link]), request.url)
+            }
+            Pace::EmptyAfter(ms) => {
+                pause(ms).await;
+                page(EMPTY, request.url)
+            }
+            Pace::RefusedAfter(ms) => {
+                pause(ms).await;
+                Err(HttpError::Failed("connection refused".to_owned()))
+            }
+            Pace::Stalled => {
+                tokio::time::sleep(request.timeout).await;
+                Err(HttpError::Timeout)
+            }
+        }
+    }
+}
+
+/// A search over engines that answer at the pace `pace` gives them. Call it inside a paused runtime.
+fn timed<F: Fn(Provider) -> Pace + Send + Sync>(pace: F) -> Search<Timed<F>, Paused> {
+    let http = Timed {
+        pace,
+        open: AtomicUsize::new(0),
+    };
+    Search::new(http, Paused(tokio::time::Instant::now()))
+}
+
+/// Runs one search and says how long it took. No request may outlive it.
+async fn time_search<F: Fn(Provider) -> Pace + Send + Sync>(
+    search: &Search<Timed<F>, Paused>,
+    query: &str,
+) -> (Outcome, u64) {
+    let started = search.clock.now_ms();
+    let outcome = search.run(query, &auto()).await;
+    assert_eq!(search.http.open.load(Ordering::SeqCst), 0);
+    (outcome, search.clock.now_ms() - started)
+}
+
+const FIRST_WAVE: [Provider; FAN_OUT] = [
+    Provider::DuckDuckGo,
+    Provider::Startpage,
+    Provider::DuckDuckGoLite,
+];
+
+#[tokio::test(start_paused = true)]
+async fn healthy_engines_are_all_waited_for_and_fused_in_wave_order() {
+    // The last engine of the wave answers first, which must not move its results or its name up.
+    let search = timed(|provider| match provider {
+        Provider::DuckDuckGo => Pace::After(900),
+        Provider::Startpage => Pace::After(500),
+        _ => Pace::After(100),
+    });
+    let (outcome, took_ms) = time_search(&search, "term").await;
+    assert_eq!(outcome.answered, FIRST_WAVE);
+    let urls: Vec<&str> = outcome.results.iter().map(|row| row.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://duckduckgo.test/",
+            "https://startpage.test/",
+            "https://duckduckgo-lite.test/",
+        ]
+    );
+    assert!((900..950).contains(&took_ms), "{took_ms} ms");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_engine_is_dropped_after_the_grace_and_not_asked_next_time() {
+    let search = timed(|provider| match provider {
+        Provider::Startpage => Pace::Stalled,
+        _ => Pace::After(200),
+    });
+    let (first, took_ms) = time_search(&search, "one").await;
+    assert_eq!(first.status, Status::Ok);
+    assert_eq!(first.tried, FIRST_WAVE);
+    assert_eq!(
+        first.answered,
+        [Provider::DuckDuckGo, Provider::DuckDuckGoLite]
+    );
+    assert!(
+        (200 + GRACE_MS..250 + GRACE_MS).contains(&took_ms),
+        "{took_ms} ms"
+    );
+    assert!(search.health().get(Provider::Startpage).score() < 0.0);
+
+    let (second, _) = time_search(&search, "two").await;
+    assert_eq!(second.answered.len(), FAN_OUT);
+    assert!(!second.tried.contains(&Provider::Startpage));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_empty_page_or_a_refusal_does_not_start_the_grace() {
+    let search = timed(|provider| match provider {
+        Provider::DuckDuckGo => Pace::EmptyAfter(50),
+        Provider::Startpage => Pace::RefusedAfter(50),
+        _ => Pace::After(5_000),
+    });
+    let (outcome, took_ms) = time_search(&search, "term").await;
+    assert_eq!(outcome.answered, [Provider::DuckDuckGoLite]);
+    assert!((5_000..5_050).contains(&took_ms), "{took_ms} ms");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_connection_costs_no_grace_and_keeps_its_rank() {
+    let search = timed(|provider| match provider {
+        Provider::Startpage => Pace::RefusedAfter(10),
+        _ => Pace::After(200),
+    });
+    let (outcome, took_ms) = time_search(&search, "term").await;
+    assert_eq!(
+        outcome.answered,
+        [Provider::DuckDuckGo, Provider::DuckDuckGoLite]
+    );
+    assert!((200..250).contains(&took_ms), "{took_ms} ms");
+    assert!(search.health().get(Provider::Startpage).score() >= 0.0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wave_of_stalled_engines_times_out_and_the_next_wave_answers() {
+    let search = timed(|provider| {
+        if FIRST_WAVE.contains(&provider) {
+            Pace::Stalled
+        } else {
+            Pace::After(200)
+        }
+    });
+    let (first, took_ms) = time_search(&search, "one").await;
+    assert_eq!(first.status, Status::Ok);
+    assert_eq!(first.tried.len(), 2 * FAN_OUT);
+    assert!((30_200..30_300).contains(&took_ms), "{took_ms} ms");
+
+    let (second, took_ms) = time_search(&search, "two").await;
+    assert!(
+        !second
+            .tried
+            .iter()
+            .any(|provider| FIRST_WAVE.contains(provider))
+    );
+    assert!(took_ms < 1_500, "{took_ms} ms");
+}
+
+#[tokio::test(start_paused = true)]
+async fn engines_that_all_stall_end_as_unavailable() {
+    let search = timed(|_provider| Pace::Stalled);
+    let (outcome, took_ms) = time_search(&search, "term").await;
+    assert_eq!(outcome.status, Status::Unavailable);
+    assert_eq!(outcome.tried, Provider::ALL);
+    assert!((90_000..90_100).contains(&took_ms), "{took_ms} ms");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_dropped_while_queued_for_its_turn_is_not_marked_down() {
+    let search = timed(|_provider| Pace::After(200));
+    // As if other searches had booked the engine for the next five seconds.
+    locked(&search.pacing).insert(Provider::Startpage, 5_000);
+    let (outcome, took_ms) = time_search(&search, "term").await;
+    assert_eq!(
+        outcome.answered,
+        [Provider::DuckDuckGo, Provider::DuckDuckGoLite]
+    );
+    assert!(took_ms < 250 + GRACE_MS, "{took_ms} ms");
+    assert_eq!(
+        search.health().get(Provider::Startpage),
+        health::EngineHealth::default()
+    );
+}
+
+/// Sends Startpage's requests to a local server. The other engines answer once that server has sent half its page.
+struct HalfPage {
+    http: crate::http::ReqwestClient,
+    server: String,
+    half_sent: tokio::sync::Semaphore,
+}
+
+impl HttpClient for HalfPage {
+    async fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        let engine = engine_of(&request.url);
+        if engine == Provider::Startpage {
+            request.url.clone_from(&self.server);
+            request.follow_redirects = false;
+            return self.http.send(request).await;
+        }
+        let _sent = self.half_sent.acquire().await.unwrap();
+        page(&page_of(engine, &["https://a.test/"]), request.url)
+    }
+}
+
+#[tokio::test]
+async fn an_engine_that_stalls_half_way_through_its_page_is_dropped_and_disconnected() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let search = Search::new(
+        HalfPage {
+            http: crate::http::ReqwestClient::new().unwrap(),
+            server: format!("http://{}/", listener.local_addr().unwrap()),
+            half_sent: tokio::sync::Semaphore::new(0),
+        },
+        Virtual::default(),
+    );
+    let serve = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buffer = [0; 4096];
+        assert!(socket.read(&mut buffer).await.unwrap() > 0);
+        let half = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n<html><body>";
+        socket.write_all(half.as_bytes()).await.unwrap();
+        search.http.half_sent.add_permits(FAN_OUT);
+        // The client hanging up ends the read, with nothing or with a reset.
+        matches!(socket.read(&mut buffer).await, Ok(0) | Err(_))
+    };
+    let config = auto();
+    let both = async { tokio::join!(search.run("term", &config), serve) };
+    let (outcome, hung_up) = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the stalled page was dropped");
+    assert!(hung_up);
+    assert_eq!(
+        outcome.answered,
+        [Provider::DuckDuckGo, Provider::DuckDuckGoLite]
+    );
+    assert!(search.health().get(Provider::Startpage).score() < 0.0);
+}

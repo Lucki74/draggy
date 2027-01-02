@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import CreatedFiles from "../CreatedFiles";
 import { defaultSettings } from "../app/settings";
 
@@ -49,6 +49,26 @@ describe("CreatedFiles picture preview", () => {
 
     expect(screen.queryByAltText("a dragon.png")).toBeNull();
     expect(screen.getByText("This file cannot be shown as text.")).toBeTruthy();
+  });
+
+  it("does not show a file that is read slowly under the name of the one opened after it", async () => {
+    const answers = new Map<string, (text: string) => void>();
+    readMock.mockImplementation(
+      (path: string) =>
+        new Promise((resolve) => {
+          answers.set(path, (text) => resolve({ success: true, text, truncated: false, binary: false }));
+        }),
+    );
+    vi.mocked(window.draggy!.listCreatedFiles).mockResolvedValue({ success: true, files: [file("big.log", "log"), file("small.log", "log")] });
+    render(<CreatedFiles settings={defaultSettings} />);
+    fireEvent.click(await screen.findByText("big.log"));
+    fireEvent.click(screen.getByText("small.log"));
+
+    await act(async () => answers.get("/created/small.log")?.("the small text"));
+    await screen.findByText("the small text");
+    await act(async () => answers.get("/created/big.log")?.("the big text"));
+    expect(screen.queryByText("the big text")).toBeNull();
+    expect(screen.getByText("the small text")).toBeTruthy();
   });
 
   it("still reads other files as text", async () => {

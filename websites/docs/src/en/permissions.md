@@ -10,18 +10,24 @@ Every tool call goes through one check before it runs, built-in tools and extens
 | --- | --- | --- | --- | --- |
 | Plan only | Yes | No | No | No |
 | Ask first | Yes | Asks | Asks | Read-only ones run, others ask |
-| Accept edits | Yes | Yes | Asks | Read-only ones run, others ask |
+| Smart | Yes | Yes | Asks | Read-only and low-risk ones run, others ask |
 | Turbo | Yes | Yes, in the project | Yes, in the project | In the sandbox |
 | [YOLO](doc:glossary#auto) | Yes | Yes | Yes | Yes |
 
-![The permission mode menu open in a project, listing Plan only, Ask first, Accept edits, Turbo and YOLO, with Accept edits chosen.](shot:app-permission-modes)
+![The permission mode menu open in a project, listing Plan only, Ask first, Smart, Turbo and YOLO, with Smart chosen.](shot:app-permission-modes)
 
 > [!WARNING]
 > **YOLO** has no sandbox and reaches the whole computer. Use it for machines you can restore.
 
-**Accept edits** is the default. Every edit shows as a diff and can be undone. Chat, which has no project folder, runs in **Turbo** without prompts, so its commands stay in the sandbox and ask first where there is none. In Code, `Settings → Code → Preferences → New projects start in` sets the mode a new project begins with.
+**Smart** is the default. Every edit shows as a diff and can be undone. Chat, which has no project folder, runs in **Turbo** without prompts, so its commands stay in the sandbox and ask first where there is none. In Code, `Settings → Permissions → New projects start in` sets the mode a new project begins with.
 
-The browser pane asks before the agent acts on a site: **Allow once** or **Allow for this session**.
+In the browser pane the agent clicks and types on any site without asking, in every mode but **Plan only**. Draggy still asks before the agent:
+
+- presses a button that looks like it pays, sends, posts, deletes or changes who may do what
+- sends a form with Enter, and in some cases with its button. A plain search needs no question
+- presses something Draggy cannot read, such as a button without a name
+
+You can answer **Allow once**, **Allow for this session** or **Deny**. No answer within two minutes counts as no. Passwords, card numbers and one-time codes are yours to type. Draggy can miss such a button or field, so watch the agent on sites where you are signed in.
 
 ## The sandbox {#sandbox}
 
@@ -39,11 +45,11 @@ On Linux and on Apple silicon Macs, commands run in a Debian virtual machine tha
 | Standard | Minimal plus pandoc, ffmpeg, ImageMagick, text recognition, SQLite and Python libraries for data, charts and documents | About 470 MB |
 | Full | Standard plus LibreOffice, Graphviz and more fonts | About 590 MB |
 
-The **Sandbox** page of Settings, for Chat and Code alike, shows whether the sandbox is ready and why not, sets it up or tries again, and changes its tools. It also shows the disk space the sandbox takes: **Remove sandbox** deletes it and leaves your chats and project files. **Run commands in**, on the same page, picks where commands run: **Draggy's sandbox**, **Docker** or an **SSH host**. Docker downloads the image you name once, after you agree, then runs each command in a container with the project folder mounted. An SSH host comes from `~/.ssh/config`; files changed there sync back to the project, and each change can be undone. When the choice cannot run a command, it runs in Draggy's own sandbox instead.
+The **Sandbox** page of Settings, for Chat and Code alike, shows whether the sandbox is ready and why not, sets it up or tries again, and changes its tools. It also shows the disk space the sandbox takes: **Remove sandbox** deletes it and leaves your chats and project files. **Run commands in**, on the same page, picks where commands run: **Draggy's sandbox**, **Docker** or an **SSH host**. Docker downloads the image you name once, after you agree, then runs each command in a container with the project folder mounted. An SSH host comes from `~/.ssh/config`; files changed there sync back to the project, and each change can be undone. When a command removes most of the project there, Draggy keeps the files on this computer and says so in the command's output. When the choice cannot run a command, it runs in Draggy's own sandbox instead.
 
 On macOS, Draggy supports Apple silicon only. Macs with an Intel processor are not supported. On one, commands run directly on your computer and each asks you first, except in **YOLO**.
 
-Hooks are not sandboxed. The ones you add in **Settings > Code > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later.
+Hooks are not sandboxed. The ones you add in **Settings > Hooks**, and the ones in a project's `.draggy/hooks.json` once you trust that file, run on this computer with your rights in every mode, on Windows, macOS and Linux. Trust is tied to the exact text of the file, but a hook can run a script in the project, and that script can change later.
 
 A PreToolUse hook that gives no answer stops the tool call it checks, in every mode. The model is told why each time, and the chat shows the cause and where to fix or turn off the hook once per chat. These block:
 
@@ -59,11 +65,11 @@ These do not block:
 
 ## Reading never asks
 
-In any mode, plan mode included: reading and listing files, searching them, git status and diffs, web search, your document library, loading a skill, writing the plan. In **Ask first** and **Accept edits**, a git command that prints file contents, such as `git diff`, asks once a Never allow rule for a path holds in the project, because it could show the blocked file.
+In any mode, plan mode included: reading and listing files, searching them, git status and diffs, web search, your document library, loading a skill, writing the plan. In **Ask first** and **Smart**, a git command that prints file contents, such as `git diff`, asks once a Never allow rule for a path holds in the project, because it could show the blocked file.
 
 ## The card
 
-![A project in Accept edits, with a card asking for approval to run npm test and the buttons to answer it.](shot:app-settings-code)
+![A project in Smart, with a card asking for approval to run npm test and the buttons to answer it.](shot:app-settings-code)
 
 | Button | Covers |
 | --- | --- |
@@ -74,10 +80,14 @@ In any mode, plan mode included: reading and listing files, searching them, git 
 
 When no sandbox is ready, macOS included, a command that would run on your computer asks you each time, in every mode but **YOLO**. The card then offers only **Run once on this computer** and **Don't**: an earlier **Always allow here** and an Always allow rule do not cover it, and a Never allow rule still blocks it. Where the sandbox is not set up, the card also offers **Set up the sandbox**, or **Set up WSL** on Windows without WSL, and the command then runs in the sandbox. While a setup runs, the line above the message box says so and commands wait for it. If it fails, that line shows the error and **Try again**.
 
-`Settings → Code → Projects` lists everything you have allowed, each with **Remove**.
+`Settings → Permissions` lists everything you have allowed, each with **Remove**.
 
-## Smart approvals
+## Smart {#smart}
 
-**Smart approvals**, in `Settings → Code → Permissions`, lets a small risk model on this computer run low-risk commands in the sandbox without asking. Anything it flags or cannot rate still asks. It is off until you turn it on, and turning it on asks before downloading the model and ONNX Runtime, which run on this computer only. **Remove the risk model** deletes them.
+**Smart** edits project files without asking and asks before deletes. Commands that only read run on their own. A small risk model on this computer rates every other command, and one it rates low runs in the sandbox without asking. A command it flags or cannot rate asks first. So does every command on a fixed list, such as deleting outside the project, installing packages or sending data to a site. A Never allow rule still blocks.
 
-`Settings → Code → Permissions` holds rules that apply in every mode. Pick **Always allow** or **Never allow**, a kind (command, path, tool or website), the rule itself and where it holds: all projects or one. A Never allow rule wins over every mode and every Always allow, so a blocked command stays blocked even in **YOLO**. A blocked path also stops a command that names the file, one with a wildcard that fits it, and one that deletes or moves the folder it is in. For a rule with a wildcard, Draggy does not look inside folders of installed packages and builds, such as `node_modules`, `.venv` and `target`, before one is deleted. In a path, `*` and `?` stand for parts of a name: `*.pem` covers such files in every folder of the project, `src/*.pem` only those in `src`. A name without a wildcard, such as `.env`, covers the one in the project folder, and `**/.env` covers it in every folder. An Always allow path does not cover a link that leads out of it. A task that works in its own worktree follows the rules of the project it was started from, and [`draggy acp`](doc:acp) follows only the Never allow rules for all projects. A command rule covers the words it names, so `git push --force` does not cover `git push --force-with-lease` or `git push origin +main`. A command that sets the whole project back, such as `git reset --hard`, can still change a blocked file. A program the command starts can still open the file in another way, so keep what must stay private out of the project folder.
+The model is a separate download. Until it is there, **Smart** asks before every command that does more than read. Pick **Smart** in the menu to get it. Draggy asks before it downloads the model and ONNX Runtime. Both run on this computer only, and every project in **Smart** uses them. `Settings → Permissions → Remove the risk model` deletes both. Where no sandbox is ready, **Smart** asks before every command and offers no download.
+
+**Smart** replaced the mode **Accept edits**, and projects and routines moved over. If the risk model was already downloaded while Smart approvals were off, they moved to **Ask first**.
+
+`Settings → Permissions` holds rules that apply in every mode. Pick **Always allow** or **Never allow**, a kind (command, path, tool or website), the rule itself and where it holds: all projects or one. A Never allow rule wins over every mode and every Always allow, so a blocked command stays blocked even in **YOLO**. A blocked path also stops a command that names the file, one with a wildcard that fits it, and one that deletes or moves the folder it is in. For a rule with a wildcard, Draggy does not look inside folders of installed packages and builds, such as `node_modules`, `.venv` and `target`, before one is deleted. In a path, `*` and `?` stand for parts of a name: `*.pem` covers such files in every folder of the project, `src/*.pem` only those in `src`. A name without a wildcard, such as `.env`, covers the one in the project folder, and `**/.env` covers it in every folder. An Always allow path does not cover a link that leads out of it. A task that works in its own worktree follows the rules of the project it was started from, and [`draggy acp`](doc:acp) follows only the Never allow rules for all projects. A command rule covers the words it names, so `git push --force` does not cover `git push --force-with-lease` or `git push origin +main`. A command that sets the whole project back, such as `git reset --hard`, can still change a blocked file. A program the command starts can still open the file in another way, so keep what must stay private out of the project folder.

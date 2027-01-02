@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use draggy_tools::spawn::CancelToken;
+use draggy_tools::task_match::OutputSearch;
 use draggy_tools::task_text::{clean_output, clip_with_pointer, grep_lines, tail_lines};
 use regex::RegexBuilder;
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ const SNAPSHOT_CHARS: usize = 100_000;
 const INBOX_TAIL_LINES: f64 = 20.0;
 pub const MAX_WAIT_SECONDS: f64 = 120.0;
 const MAX_COMMAND_CHARS: usize = 8_000;
+/// How often a wait for a pattern looks again without new output.
+const SEARCH_LOOK: Duration = Duration::from_millis(100);
 const WRITE_FAILED: &str = "Nothing could be sent: ";
 
 /// The manager for the app's background tasks. Set once at startup; see `ipc::terminals`.
@@ -127,12 +130,16 @@ struct Task {
     signal: Option<String>,
     error: Option<String>,
     stop_requested: bool,
+    /// Its chat was deleted: it is stopped, and dropped once it has ended.
+    forgotten: bool,
     started_at: u64,
     ended_at: Option<u64>,
     ring: String,
     ring_chars: usize,
     /// Characters dropped from the front of the ring, so `total` offsets stay valid.
     base: usize,
+    /// The same in bytes.
+    base_bytes: usize,
     total: usize,
     log_path: Option<PathBuf>,
     logged: usize,
@@ -155,6 +162,7 @@ impl Task {
             self.ring.drain(..cut);
             self.ring_chars -= drop;
             self.base += drop;
+            self.base_bytes += cut;
         }
         if let Some(path) = self.log_path.clone()
             && self.logged < LOG_CAP_CHARS
@@ -365,6 +373,7 @@ impl Manager {
         command: &str,
         shell: &str,
         mode: Mode,
+        handle: Handle,
     ) -> Result<String, String> {
         let mut guard = self.lock();
         let state = &mut *guard;
@@ -385,17 +394,19 @@ impl Manager {
             command: command.to_owned(),
             shell: shell.to_owned(),
             mode,
-            handle: Handle::None,
+            handle,
             status: Status::Running,
             exit_code: None,
             signal: None,
             error: None,
             stop_requested: false,
+            forgotten: false,
             started_at: now_ms(),
             ended_at: None,
             ring: String::new(),
             ring_chars: 0,
             base: 0,
+            base_bytes: 0,
             total: 0,
             log_path,
             logged: 0,
@@ -419,12 +430,21 @@ impl Manager {
         Some(path)
     }
 
+    /// Gives a task that has just started its handle, and ends it when a stop came before there was one.
     fn set_handle(&self, uid: &str, handle: Handle) {
-        let mut state = self.lock();
-        if let Some(task) = state.tasks.get_mut(uid)
-            && task.status == Status::Running
-        {
-            task.handle = handle;
+        let stopped = {
+            let mut state = self.lock();
+            let Some(task) = state.tasks.get_mut(uid) else {
+                return;
+            };
+            if task.status != Status::Running {
+                return;
+            }
+            task.handle = handle.clone();
+            task.stop_requested
+        };
+        if stopped {
+            self.kill(&handle);
         }
     }
 
@@ -432,15 +452,21 @@ impl Manager {
         if chunk.is_empty() {
             return;
         }
-        let chat_id = {
+        let event = {
             let mut state = self.lock();
             let Some(task) = state.tasks.get_mut(uid) else {
                 return;
             };
             task.push(chunk);
-            task.chat_id.clone()
+            json!({
+                "type": "output",
+                "chatId": task.chat_id,
+                "uid": uid,
+                "chunk": chunk,
+                "total": task.total,
+            })
         };
-        self.emit(json!({ "type": "output", "chatId": chat_id, "uid": uid, "chunk": chunk }));
+        self.emit(event);
         self.notify();
     }
 
@@ -452,6 +478,10 @@ impl Manager {
                 return;
             };
             if task.status != Status::Running {
+                return;
+            }
+            if task.forgotten {
+                Self::drop_task(state, uid);
                 return;
             }
             task.exit_code = exit.code;
@@ -515,7 +545,13 @@ impl Manager {
 
         let invocation =
             shells::invocation(&Env::system(), line, options.shell, options.default_shell)?;
-        let uid = self.register(options.chat_id, line, &invocation.shell, Mode::Pty)?;
+        let uid = self.register(
+            options.chat_id,
+            line,
+            &invocation.shell,
+            Mode::Pty,
+            Handle::None,
+        )?;
 
         let mut pty_extra = invocation.env.clone();
         pty_extra.push(("TERM".into(), "xterm-256color".into()));
@@ -580,7 +616,8 @@ impl Manager {
         };
 
         let task = self.summary_of(&uid);
-        if !spawn_failed {
+        // Null when its chat was deleted meanwhile.
+        if !spawn_failed && !task.is_null() {
             self.emit(json!({ "type": "started", "chatId": options.chat_id, "task": task }));
         }
         Ok(Started {
@@ -655,8 +692,9 @@ impl Manager {
         output: &str,
         kill: impl Fn() + Send + Sync + 'static,
     ) -> Result<Adopted, String> {
-        let uid = self.register(chat_id, command, shell, Mode::Adopted)?;
-        self.set_handle(&uid, Handle::Adopted(Arc::new(kill)));
+        // Listed with its handle, since the caller may hold a lock that `kill` takes.
+        let handle = Handle::Adopted(Arc::new(kill));
+        let uid = self.register(chat_id, command, shell, Mode::Adopted, handle)?;
         self.append(&uid, output);
         let task = self.summary_of(&uid);
         self.emit(json!({ "type": "started", "chatId": chat_id, "task": task }));
@@ -689,7 +727,7 @@ impl Manager {
         let mut tasks: Vec<&Task> = state
             .tasks
             .values()
-            .filter(|task| task.chat_id == chat_id)
+            .filter(|task| task.chat_id == chat_id && !task.forgotten)
             .collect();
         tasks.sort_by_key(|task| task.seq);
         tasks.into_iter().map(Task::summary).collect()
@@ -775,19 +813,21 @@ impl Manager {
         until: Option<&str>,
         abort: &CancelToken,
     ) -> Result<Waited, String> {
-        let (uid, start_total) = {
+        let (uid, start) = {
             let state = self.lock();
             let uid = Self::find(&state, chat_id, id).ok_or_else(|| unknown(id))?;
-            let total = state.tasks[&uid].total;
-            (uid, total)
+            let task = &state.tasks[&uid];
+            let start = task.base_bytes + task.ring.len();
+            (uid, start)
         };
-        let pattern = match until.filter(|pattern| !pattern.is_empty()) {
-            Some(pattern) => Some(
-                RegexBuilder::new(pattern)
+        let mut search = match until.filter(|pattern| !pattern.is_empty()) {
+            Some(pattern) => {
+                let regex = RegexBuilder::new(pattern)
                     .case_insensitive(true)
                     .build()
-                    .map_err(|_| "That pattern is not a valid regular expression.".to_owned())?,
-            ),
+                    .map_err(|_| "That pattern is not a valid regular expression.".to_owned())?;
+                Some(OutputSearch::new(regex, pattern))
+            }
             None => None,
         };
         let seconds = if seconds.is_finite() && seconds != 0.0 {
@@ -804,13 +844,24 @@ impl Manager {
         let mut changed = self.inner.changed.subscribe();
         let deadline = tokio::time::Instant::now() + limit;
         loop {
-            if let Some(reason) = self.check_wait(&uid, start_total, pattern.as_ref()) {
+            let now = tokio::time::Instant::now();
+            let over = if abort.is_cancelled() {
+                Some("aborted")
+            } else {
+                (now >= deadline).then_some("timeout")
+            };
+            let found = self.check_wait(&uid, start, search.as_mut(), over.is_some());
+            if let Some(reason) = found.or(over) {
                 return Ok(self.waited(reason, &uid));
             }
+            // The search leaves some of its work for a later look, so one has to come without new output too.
+            let next = search
+                .as_ref()
+                .map_or(deadline, |_| deadline.min(now + SEARCH_LOOK));
             tokio::select! {
                 _ = changed.changed() => {}
-                () = tokio::time::sleep_until(deadline) => return Ok(self.waited("timeout", &uid)),
-                () = abort.cancelled() => return Ok(self.waited("aborted", &uid)),
+                () = tokio::time::sleep_until(next) => {}
+                () = abort.cancelled() => {}
             }
         }
     }
@@ -818,17 +869,24 @@ impl Manager {
     fn check_wait(
         &self,
         uid: &str,
-        start_total: usize,
-        pattern: Option<&regex::Regex>,
+        start: usize,
+        search: Option<&mut OutputSearch>,
+        last: bool,
     ) -> Option<&'static str> {
         let state = self.lock();
-        let task = state.tasks.get(uid)?;
+        // A task whose chat was deleted is off the list once it has ended.
+        let Some(task) = state.tasks.get(uid) else {
+            return Some("ended");
+        };
         if task.status != Status::Running {
             return Some("ended");
         }
-        let pattern = pattern?;
-        let (raw, _) = task.raw_from(start_total.max(task.base));
-        pattern.is_match(&clean_output(&raw)).then_some("matched")
+        // Only what came after `start`, less what the ring has dropped of it since.
+        let from = start.max(task.base_bytes);
+        let raw = &task.ring[from - task.base_bytes..];
+        search?
+            .matches(raw, from - start, last)
+            .then_some("matched")
     }
 
     fn waited(&self, reason: &'static str, uid: &str) -> Waited {
@@ -899,7 +957,8 @@ impl Manager {
         self.inner.host.resize(&pty_id, cols.max(2), rows.max(2))
     }
 
-    /// The recent output as the terminal printed it, for a pane attaching to a running task.
+    /// The recent output as the terminal printed it, for a pane attaching to a running task. An output event whose
+    /// `total` is not above the one here is part of it already.
     pub fn snapshot(&self, uid: &str) -> Option<Value> {
         let state = self.lock();
         let task = state.tasks.get(uid)?;
@@ -907,7 +966,7 @@ impl Manager {
             let skip = task.ring_chars.saturating_sub(SNAPSHOT_CHARS);
             task.ring.chars().skip(skip).collect()
         };
-        Some(json!({ "task": task.summary(), "data": data }))
+        Some(json!({ "task": task.summary(), "data": data, "total": task.total }))
     }
 
     /// What ended since the model last looked, each reported once.
@@ -941,312 +1000,44 @@ impl Manager {
         }
     }
 
-    /// Forgets the finished tasks of a chat that was deleted.
+    /// Forgets the tasks of a chat that was deleted. One that still runs is stopped, and dropped once it has ended.
     pub fn forget(&self, chat_id: &str) {
-        let mut state = self.lock();
-        let doomed: Vec<String> = state
-            .tasks
-            .values()
-            .filter(|task| task.chat_id == chat_id && task.status != Status::Running)
-            .map(|task| task.uid.clone())
-            .collect();
-        for uid in doomed {
-            if let Some(task) = state.tasks.remove(&uid)
-                && let Some(path) = task.log_path
+        let mut handles = Vec::new();
+        {
+            let mut guard = self.lock();
+            let state = &mut *guard;
+            let mut ended = Vec::new();
+            for task in state
+                .tasks
+                .values_mut()
+                .filter(|task| task.chat_id == chat_id)
             {
-                let _ = fs::remove_file(path);
+                if task.status == Status::Running {
+                    task.stop_requested = true;
+                    task.forgotten = true;
+                    handles.push(task.handle.clone());
+                } else {
+                    ended.push(task.uid.clone());
+                }
             }
+            for uid in ended {
+                Self::drop_task(state, &uid);
+            }
+            state.inboxes.remove(chat_id);
         }
-        state.inboxes.remove(chat_id);
+        for handle in &handles {
+            self.kill(handle);
+        }
+    }
+
+    fn drop_task(state: &mut State, uid: &str) {
+        if let Some(task) = state.tasks.remove(uid)
+            && let Some(path) = task.log_path
+        {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-
-    /// A manager whose log folder is removed when the test ends.
-    struct TestManager {
-        manager: Manager,
-        _logs: tempfile::TempDir,
-    }
-
-    impl std::ops::Deref for TestManager {
-        type Target = Manager;
-        fn deref(&self) -> &Manager {
-            &self.manager
-        }
-    }
-
-    fn manager(tag: &str) -> (TestManager, mpsc::Receiver<Value>) {
-        let (tx, rx) = mpsc::channel();
-        let logs = tempfile::Builder::new()
-            .prefix(&format!("draggy-tasks-{tag}-"))
-            .tempdir()
-            .expect("a temp folder");
-        let manager = Manager::new(Some(logs.path().to_path_buf()), move |event| {
-            let _ = tx.send(event);
-        });
-        (
-            TestManager {
-                manager,
-                _logs: logs,
-            },
-            rx,
-        )
-    }
-
-    fn start(manager: &Manager, chat: &str, command: &str) -> Result<Started, String> {
-        manager.start(&StartOptions {
-            chat_id: chat,
-            cwd: &std::env::temp_dir(),
-            command,
-            shell: Some("cmd"),
-            default_shell: None,
-            cols: 120,
-            rows: 30,
-        })
-    }
-
-    #[cfg(windows)]
-    fn wait_status(manager: &Manager, chat: &str, id: &str) -> Value {
-        for _ in 0..600 {
-            let task = manager
-                .output(chat, id, &OutputOptions::default())
-                .expect("output")["task"]
-                .clone();
-            if task["status"] != "running" {
-                return task;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        panic!("task did not end");
-    }
-
-    #[test]
-    fn rejects_empty_and_oversized_commands() {
-        let (manager, _rx) = manager("reject");
-        assert_eq!(
-            start(&manager, "c", "   ").err().as_deref(),
-            Some("No command was given.")
-        );
-        let long = "x".repeat(MAX_COMMAND_CHARS + 1);
-        assert_eq!(
-            start(&manager, "c", &long).err().as_deref(),
-            Some("That command is too long to run.")
-        );
-    }
-
-    #[test]
-    fn a_missing_folder_is_reported() {
-        let (manager, _rx) = manager("folder");
-        let missing = std::env::temp_dir().join("draggy-tasks-no-such-folder-xyz");
-        let error = manager
-            .start(&StartOptions {
-                chat_id: "c",
-                cwd: &missing,
-                command: "echo hi",
-                shell: None,
-                default_shell: None,
-                cols: 120,
-                rows: 30,
-            })
-            .err();
-        assert_eq!(
-            error.as_deref(),
-            Some("The project folder is not available.")
-        );
-    }
-
-    #[test]
-    fn unknown_tasks_name_the_list_tool() {
-        let (manager, _rx) = manager("unknown");
-        let error = manager.stop("c", "t9").expect_err("unknown");
-        assert_eq!(
-            error,
-            "There is no task t9 in this chat. Use task_list to see them."
-        );
-        assert!(manager.list("c").is_empty());
-        assert!(!manager.has_running("c"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_real_command_reports_its_output_and_exit_code() {
-        let (manager, rx) = manager("exit");
-        let started = start(&manager, "c", "echo hi & exit 2").expect("start");
-        assert_eq!(started.task["id"], "t1");
-        let task = wait_status(&manager, "c", "t1");
-        assert_eq!(task["status"], "failed");
-        assert_eq!(task["exitCode"], 2);
-        let read = manager
-            .output(
-                "c",
-                "t1",
-                &OutputOptions {
-                    since: Some(0.0),
-                    ..OutputOptions::default()
-                },
-            )
-            .expect("output");
-        assert!(read["output"].as_str().unwrap_or_default().contains("hi"));
-        let inbox = manager.take_inbox("c");
-        assert_eq!(inbox.len(), 1);
-        assert!(manager.take_inbox("c").is_empty());
-        assert!(rx.try_iter().any(|event| event["type"] == "ended"));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_chat_cap_is_enforced_per_chat() {
-        let (manager, _rx) = manager("cap");
-        for _ in 0..MAX_RUNNING_PER_CHAT {
-            start(&manager, "cap", "ping -n 30 127.0.0.1 > nul").expect("start");
-        }
-        let error = start(&manager, "cap", "echo no").err().expect("capped");
-        assert!(error.starts_with("This chat already has 5 background tasks running:"));
-        start(&manager, "other", "echo yes").expect("another chat is not capped");
-        manager.stop_all();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn stop_ends_a_long_command_as_stopped() {
-        let (manager, _rx) = manager("stop");
-        start(&manager, "c", "ping -n 30 127.0.0.1 > nul").expect("start");
-        manager.stop("c", "t1").expect("stop");
-        let task = wait_status(&manager, "c", "t1");
-        assert_eq!(task["status"], "stopped");
-        assert!(manager.take_inbox("c").is_empty());
-        let again = manager.stop("c", "t1").expect("stop again");
-        assert_eq!(again["alreadyEnded"], true);
-    }
-
-    #[test]
-    fn grep_and_tail_read_from_the_start() {
-        let (manager, _rx) = manager("grep");
-        let adopted = manager
-            .adopt("c", "build", "cmd", "one\ntwo error\nthree\n", || {})
-            .expect("adopt");
-        adopted.push("four error\n");
-        let grep = manager
-            .output(
-                "c",
-                "t1",
-                &OutputOptions {
-                    grep: Some("error".into()),
-                    ..OutputOptions::default()
-                },
-            )
-            .expect("grep");
-        let text = grep["output"].as_str().unwrap_or_default();
-        assert!(
-            text.contains("2: two error") && text.contains("4: four error"),
-            "{text}"
-        );
-        let tail = manager
-            .output(
-                "c",
-                "t1",
-                &OutputOptions {
-                    tail: Some(1.0),
-                    ..OutputOptions::default()
-                },
-            )
-            .expect("tail");
-        assert_eq!(tail["output"], "four error");
-        adopted.exit(Exit {
-            code: Some(0),
-            ..Exit::default()
-        });
-        assert_eq!(manager.list("c")[0]["status"], "exited");
-    }
-
-    #[test]
-    fn an_invalid_pattern_is_an_error() {
-        let (manager, _rx) = manager("pattern");
-        let adopted = manager.adopt("c", "x", "cmd", "", || {}).expect("adopt");
-        let error = manager
-            .output(
-                "c",
-                "t1",
-                &OutputOptions {
-                    grep: Some("(".into()),
-                    ..OutputOptions::default()
-                },
-            )
-            .expect_err("invalid");
-        assert_eq!(error, "That pattern is not a valid regular expression.");
-        adopted.exit(Exit::default());
-    }
-
-    #[test]
-    fn wait_returns_on_timeout_or_a_match() {
-        let (manager, _rx) = manager("wait");
-        let adopted = manager.adopt("c", "x", "cmd", "", || {}).expect("adopt");
-        let abort = CancelToken::new();
-        let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            adopted.push("ready\n");
-            adopted
-        });
-        let matched =
-            tauri::async_runtime::block_on(manager.wait("c", "t1", 5.0, Some("READY"), &abort))
-                .expect("wait");
-        assert_eq!(matched.reason, "matched");
-        let adopted = writer.join().expect("writer");
-        let timed = tauri::async_runtime::block_on(manager.wait("c", "t1", 1.0, None, &abort))
-            .expect("wait");
-        assert_eq!(timed.reason, "timeout");
-        adopted.exit(Exit::default());
-        let ended = tauri::async_runtime::block_on(manager.wait("c", "t1", 5.0, None, &abort))
-            .expect("wait");
-        assert_eq!(ended.reason, "ended");
-    }
-
-    #[test]
-    fn forget_drops_finished_tasks_and_their_logs() {
-        let (manager, _rx) = manager("forget");
-        let adopted = manager
-            .adopt("c", "x", "cmd", "hello\n", || {})
-            .expect("adopt");
-        adopted.exit(Exit::default());
-        manager.forget("c");
-        assert!(manager.list("c").is_empty());
-    }
-
-    #[test]
-    fn stop_all_removes_the_log_folder() {
-        let (manager, _rx) = manager("stopall");
-        let adopted = manager
-            .adopt("c", "x", "cmd", "hello\n", || {})
-            .expect("adopt");
-        let dir = manager.inner.log_dir.clone().expect("dir");
-        assert!(dir.exists());
-        manager.stop_all();
-        assert!(!dir.exists());
-        adopted.exit(Exit::default());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn pty_runs_a_quoted_cmd_line() {
-        let (manager, _rx) = manager("pty-quotes");
-        let started = start(&manager, "c", "echo \"a b\" & exit 0").expect("start");
-        let id = started.task["id"].as_str().expect("id").to_owned();
-        let task = wait_status(&manager, "c", &id);
-        assert_eq!(task["exitCode"], 0);
-        let read = manager
-            .output(
-                "c",
-                &id,
-                &OutputOptions {
-                    since: Some(0.0),
-                    ..OutputOptions::default()
-                },
-            )
-            .expect("output");
-        assert!(read["output"].as_str().unwrap_or_default().contains("a b"));
-    }
-}
+mod tests;

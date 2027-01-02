@@ -1,16 +1,21 @@
+import { personaOf, talkSettings } from "../chat/personas";
 import React from "react";
 import ChatScreen from "../ChatScreen";
 import TalkScreen from "../TalkScreen";
 import Explorer from "../files/Explorer";
 import { OpenFileContext, ProjectRootContext } from "../chat/openFileContext";
 import { OpenDiffContext } from "../chat/openDiffContext";
+import { ErrorHelpContext } from "../chat/errorHelp";
 import { relativePaths } from "../chat/mentions";
 import { ComposerQueueContext, type ComposerQueue } from "../chat/composerQueue";
 import { folderName, permissionModeOf } from "../workspaces";
 import { shouldShowStrip } from "../project/gitView";
 import CodeHome from "./CodeHome";
+import type { ProjectPage } from "./ProjectHome";
 import DownloadBar from "../onboarding/DownloadBar";
+import { noticesOver } from "../ui/notices";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
+import type { ChatPreview } from "./chatLoading";
 import type { AppMode } from "./modes";
 import type { ViewMode } from "./AppShell";
 import type {
@@ -18,7 +23,6 @@ import type {
     ApprovalAnswer,
     Attachment,
     ChatSession,
-    Message,
     GitStatus,
     InstalledSkill,
     PermissionMode,
@@ -27,7 +31,7 @@ import type {
 import type { ContextMeasurement } from "../agent/agentLoop";
 import type { CompactOutcome } from "../agent/taskManager";
 import type { Utterance } from "../voice/conversation";
-import type { SettingsTab } from "../settings/pages";
+import type { OpenSettings } from "../settings/pages";
 
 export interface MainColumnProps {
     arrivingModel?: FirstDownload;
@@ -40,10 +44,12 @@ export interface MainColumnProps {
     projects: Workspace[];
     active: Workspace;
     canvasPath: string | null;
+    /** Set inside a project in Chat, whose empty chat is the project's page. */
+    projectPage?: ProjectPage;
     currentChatId: string | null;
     currentSession?: ChatSession;
     /** Messages to show until those of the chat are read. */
-    preview?: Message[];
+    preview?: ChatPreview;
     openedAt: number;
     turnModel: string;
     skills: InstalledSkill[];
@@ -60,6 +66,8 @@ export interface MainColumnProps {
     agentErrors?: string[];
     /** A line above the composer, such as an interrupted research run in this chat. */
     chatNotice?: React.ReactNode;
+    /** The browser agent's open questions, whichever chat asks. */
+    siteQuestions?: React.ReactNode;
     onRegenerateChat: (idx: number) => void;
     onSwitchVersionChat: (mIdx: number, vIdx: number) => void;
     onEditMessageChat: (mIdx: number, content: string) => void;
@@ -79,9 +87,11 @@ export interface MainColumnProps {
         options: { signal: AbortSignal; allowLoad: boolean },
     ) => Promise<ContextMeasurement | null>;
     onSelectModel: (name: string) => void;
+    onPickPersona: (personaId: string) => void;
     /** Opens the compare view, which sends one prompt to several models. */
     onCompare?: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
+    onToggleTemporary?: () => void;
+    onOpenSettings: OpenSettings;
     onNewChat: () => void;
     /** Opens Talk from the empty chat's home. */
     onTalkTurn: (turn: Utterance) => void;
@@ -93,9 +103,13 @@ export interface MainColumnProps {
     noLimits?: boolean;
     imageReady?: boolean;
     onNoLimits?: (on: boolean) => void;
+    preset?: string;
+    onPreset?: (id: string | undefined) => void;
     onPermissionMode?: (next: PermissionMode, planReturn?: PermissionMode) => void;
     onOpenDiff?: (filePath?: string) => void;
     dockNode?: React.ReactNode;
+    /** Something lies over the chat, so notices stand in the middle of the window instead. */
+    covered?: boolean;
 }
 
 /* Primary workspace column presenting transcripts, file trees, home or explorer screens. */
@@ -110,6 +124,7 @@ export function MainColumn({
     projects,
     active,
     canvasPath,
+    projectPage,
     currentChatId,
     currentSession,
     preview,
@@ -128,6 +143,7 @@ export function MainColumn({
     onSendMessage,
     agentErrors,
     chatNotice,
+    siteQuestions,
     onRegenerateChat,
     onSwitchVersionChat,
     onEditMessageChat,
@@ -143,7 +159,9 @@ export function MainColumn({
     onOpenUsage,
     onMeasureContext,
     onSelectModel,
+    onPickPersona,
     onCompare,
+    onToggleTemporary,
     onOpenSettings,
     onNewChat,
     onTalkTurn,
@@ -154,9 +172,12 @@ export function MainColumn({
     noLimits,
     imageReady,
     onNoLimits,
+    preset,
+    onPreset,
     onPermissionMode,
     onOpenDiff,
     dockNode,
+    covered = false,
 }: MainColumnProps) {
     const workspaceId = active.id;
     const rootPath = active.rootPath;
@@ -173,9 +194,12 @@ export function MainColumn({
         // Rendered at top of main column
     }
 
+    // A chat shares this column with the dock, so notices keep to the chat's own part of it.
+    const showsChat = Boolean(currentChatId) && !codeHome && viewMode === "chat";
+
     return (
         <ComposerQueueContext.Provider value={composerQueue ?? null}>
-        <div className="flex-1 flex flex-col min-w-0 relative">
+        <div ref={covered || showsChat ? undefined : noticesOver} inert={viewMode === "settings"} className="flex-1 flex flex-col min-w-0 relative">
             {(arrivingModel ?? engineInstall) && viewMode !== "settings" && (
                 <DownloadBar download={(arrivingModel ?? engineInstall)!} placement="top" language={settings.language} t={t} />
             )}
@@ -193,17 +217,20 @@ export function MainColumn({
                     initialPath={canvasPath}
                 />
             ) : viewMode === "talk" && mode === "chat" ? (
+                <ErrorHelpContext.Provider value={{ model: settings.modelName, openSettings: onOpenSettings }}>
                 <TalkScreen
                     key={`${currentChatId ?? "talk"}${currentSession?.unloaded ? " unloaded" : ""}`}
-                    settings={settings}
+                    settings={talkSettings(settings, currentChatId ?? "", currentSession)}
+                    instructions={personaOf(settings, currentChatId ?? "", currentSession)?.instructions}
                     seed={talkSeed(currentSession)}
                     onTurn={onTalkTurn}
                     onLeave={onLeaveTalk}
                     onUpdateSettings={onUpdateSettings}
                 />
+                </ErrorHelpContext.Provider>
             ) : currentChatId ? (
                 <div ref={observeWorkArea} className="flex-1 flex min-h-0 min-w-0 relative">
-                    <div className="flex-1 min-w-[340px] flex">
+                    <div ref={covered ? undefined : noticesOver} className="flex-1 min-w-[340px] flex">
                         <OpenDiffContext.Provider value={onOpenDiff ?? null}>
                         <OpenFileContext.Provider value={active.rootPath ? onSelectFile : null}>
                         <ProjectRootContext.Provider value={active.rootPath ?? null}>
@@ -219,14 +246,17 @@ export function MainColumn({
                                     isGenerating: false,
                                 }
                             }
-                            preview={preview}
+                            preview={preview?.messages}
+                            projectPage={projectPage}
                             onSendMessage={onSendMessage}
                             agentErrors={agentErrors}
                             notice={chatNotice}
+                            siteQuestions={siteQuestions}
                             onRegenerate={onRegenerateChat}
                             onSwitchVersion={onSwitchVersionChat}
                             onEditMessage={onEditMessageChat}
-                            onFork={onForkChat}
+                            onFork={currentSession?.temporary ? undefined : onForkChat}
+                            onToggleTemporary={onToggleTemporary}
                             onRewind={onRewindChat}
                             onStopGeneration={onStopGeneration}
                             onContinueGeneration={onContinueGeneration}
@@ -238,12 +268,13 @@ export function MainColumn({
                             onOpenUsage={onOpenUsage}
                             onMeasureContext={onMeasureContext}
                             onSelectModel={onSelectModel}
-                            onCompare={onCompare}
+                            onPickPersona={onPickPersona}
+                            onCompare={currentSession?.temporary ? undefined : onCompare}
                             onOpenSettings={onOpenSettings}
                             onNewChat={onNewChat}
                             surface={mode}
                             skills={skills}
-                            unavailable={arrivingModel ? t("onbStillDownloading") : undefined}
+                            unavailable={preview?.problem ? t("composerChatUnread") : arrivingModel ? t("onbStillDownloading") : undefined}
                             seedDraft={mode === "chat" ? seedPrompt : undefined}
                             onSeedUsed={onSeedUsed}
                             settings={effectiveSettings}
@@ -251,6 +282,8 @@ export function MainColumn({
                             noLimits={noLimits}
                             imageReady={imageReady}
                             onNoLimits={onNoLimits}
+                            preset={preset}
+                            onPreset={onPreset}
                             permissionMode={mode === "code" ? permissionModeOf(active) : undefined}
                             planReturn={mode === "code" ? active.settings.planReturn : undefined}
                             onPermissionMode={onPermissionMode}

@@ -1,8 +1,21 @@
 import { logRendererEvent, logSwallow, swallowed } from "./logger";
 
-/** Puts text on the clipboard and says whether it got there, so a copy button only claims what
- * actually happened. */
-export async function copyText(text: string): Promise<boolean> {
+/** Puts text on the clipboard, with HTML beside it for editors that take formatting, and says whether
+ * it got there, so a copy button only claims what actually happened. */
+export async function copyText(text: string, html?: string): Promise<boolean> {
+  // WebKit allows the write only inside the click, so nothing may be awaited before it.
+  if (html && typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function") {
+    try {
+      const item = new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([html], { type: "text/html" }),
+      });
+      await navigator.clipboard.write([item]);
+      return true;
+    } catch (error) {
+      logSwallow("clipboard", error, "ClipboardItem write refused, writing the text alone");
+    }
+  }
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -10,6 +23,16 @@ export async function copyText(text: string): Promise<boolean> {
     logRendererEvent("clipboard", "WARN", "copy failed", { error: error instanceof Error ? error.message : String(error) });
     return false;
   }
+}
+
+/** Escapes everything that could open markup, quotes included, so no content can break out of the page. */
+export function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 /** Copies text still on its way, such as an IPC answer. WebKit allows a clipboard write only inside
@@ -67,20 +90,11 @@ export const decodeText = (bytes: Uint8Array): string => {
   return new TextDecoder(encoding).decode(bytes);
 };
 
-export function sanitizeContent(content: string): string {
-  if (isBinary(content)) {
-    return "[File content or binary data detected and hidden for clarity]";
-  }
-  return content;
-}
+// eslint-disable-next-line no-control-regex
+const INVISIBLE_CONTROL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g;
 
-export function normalizeMath(content: string): string {
-  return content
-    .replace(/\\\[/g, "$$")
-    .replace(/\\\]/g, "$$")
-    .replace(/\\\(/g, "$")
-    .replace(/\\\)/g, "$");
-}
+/** Text without its invisible control characters. U+FFFD stays: it is a visible sign the writer may have meant. */
+export const withoutControlChars = (text: string): string => text.replace(INVISIBLE_CONTROL_RE, "");
 
 export interface FileProgressEvent {
   file?: string;
@@ -211,3 +225,23 @@ export function titleFromContent(content: string, fallback: string): string {
 
   return head.trimEnd() + "...";
 }
+
+/** The bytes a call may spread onto the stack at once. */
+const BYTES_PER_CALL = 8192;
+
+export function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += BYTES_PER_CALL) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(start, start + BYTES_PER_CALL) as unknown as number[]);
+  }
+  return btoa(binary);
+}
+
+/** The day on the reader's clock, as 2026-09-06. `toISOString` would name the day in UTC. */
+export function localDay(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Case and accents out of the way, so "Réglages" and "reglages" are one word. */
+export const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/œ/g, "oe");

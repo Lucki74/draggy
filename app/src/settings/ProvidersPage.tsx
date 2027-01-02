@@ -2,18 +2,18 @@ import { useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Button as UiButton } from "../ui/Button";
 import type { InstalledModel } from "../llama";
-import { AccountRow, AddProvider, DiscoveredRow, EngineRow, InstanceRow, ScanStatus, type Pane } from "../providers/ProviderRows";
+import { AddProvider } from "../providers/AddProvider";
+import { AccountRow } from "../providers/ProviderAccountRow";
+import { DiscoveredRow, EngineRow, ScanStatus } from "../providers/ProviderLocalRows";
+import type { Pane } from "../providers/providerParts";
+import { InstanceRow } from "../providers/ProviderRows";
+import { serverOf } from "../providers/providerFacts";
 import { useProviders } from "../providers/useProviders";
+import type { SettingsRequest } from "./SettingsPage";
+import { ListUnread } from "./ListUnread";
+import { SetAsideNotice } from "./SetAsideNotice";
 
 type Translate = (key: string) => string;
-
-const hostOf = (baseUrl: string) => {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl;
-  }
-};
 
 const ENGINE = "engine";
 const ADD = "add";
@@ -30,9 +30,24 @@ function ListGroup({ title, children }: { title: string; children: React.ReactNo
 }
 
 /** Two panes: every provider in a list on the left, grouped by where it runs, and the picked one's details on the right. */
-export default function ProvidersPage({ engineModels, t }: { engineModels: InstalledModel[]; t: Translate }) {
+export default function ProvidersPage({
+  engineModels,
+  request,
+  t,
+}: {
+  engineModels: InstalledModel[];
+  /** What settings were last opened for: a failed reply names the provider to show. */
+  request?: Pick<SettingsRequest, "id" | "target">;
+  t: Translate;
+}) {
   const providers = useProviders();
-  const [picked, setPicked] = useState(ENGINE);
+  const asked = request?.target && "provider" in request.target ? request.target.provider : null;
+  const [picked, setPicked] = useState(asked ?? ENGINE);
+  const [seenRequest, setSeenRequest] = useState(request?.id);
+  if (request?.id !== seenRequest) {
+    setSeenRequest(request?.id);
+    if (asked) setPicked(asked);
+  }
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const plans = useRef(new Map<string, () => void>());
   const register = (id: string, begin: (() => void) | null) => (begin ? plans.current.set(id, begin) : plans.current.delete(id));
@@ -42,9 +57,9 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
   const local = instances.filter((instance) => instance.kind === "local");
   const keyed = instances.filter((instance) => instance.kind === "cloud");
   const accounts = catalog.filter((entry) => entry.kind === "account");
-  const addedHosts = new Set(local.map((instance) => hostOf(instance.baseUrl)));
-  const runningHosts = new Set(servers.map((server) => hostOf(server.baseUrl)));
-  const found = servers.filter((server) => !addedHosts.has(hostOf(server.baseUrl)));
+  const addedHosts = new Set(instances.map((instance) => serverOf(instance.baseUrl)));
+  const runningHosts = new Set(servers.map((server) => serverOf(server.baseUrl)));
+  const found = servers.filter((server) => !addedHosts.has(serverOf(server.baseUrl)));
 
   // A pick that is gone falls back: a found server once added becomes its provider, anything else the engine.
   const keys = new Set([
@@ -54,8 +69,10 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
     ...found.map((server) => FOUND + server.baseUrl),
     ...accounts.map((entry) => ACCOUNT + entry.id),
   ]);
-  const promoted = picked.startsWith(FOUND) ? local.find((instance) => hostOf(instance.baseUrl) === hostOf(picked.slice(FOUND.length)))?.id : undefined;
-  const selected = keys.has(picked) ? picked : (promoted ?? ENGINE);
+  const promoted = picked.startsWith(FOUND) ? instances.find((instance) => serverOf(instance.baseUrl) === serverOf(picked.slice(FOUND.length)))?.id : undefined;
+  // A plan is listed by its vendor, whether signed in or not.
+  const plan = instances.find((instance) => instance.id === picked && instance.kind === "account");
+  const selected = plan ? ACCOUNT + plan.type : keys.has(picked) ? picked : (promoted ?? ENGINE);
   const pane = (key: string): Pane => ({ selected: selected === key, select: () => setPicked(key), target });
 
   return (
@@ -64,6 +81,8 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
         <h2 className="text-[1.375rem] font-semibold leading-8 text-text-primary">{t("providers")}</h2>
         <p className="mt-1 text-[0.875rem] leading-5 text-text-secondary">{t("providersHint")}</p>
       </header>
+      <SetAsideNotice list="providers" after={instances} t={t} />
+      {providers.unread && <ListUnread problem={t("backendProvidersUnread")} onRetry={() => void providers.reload()} t={t} />}
       <div className="-mx-2 flex min-h-[32rem] flex-1 overflow-hidden">
         <nav aria-label={t("providers")} className="flex w-44 flex-shrink-0 flex-col border-e border-rule lg:w-[15.5rem]">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-2">
@@ -74,7 +93,7 @@ export default function ProvidersPage({ engineModels, t }: { engineModels: Insta
                   key={instance.id}
                   instance={instance}
                   entry={entryOf(instance.type)}
-                  running={scanning ? undefined : runningHosts.has(hostOf(instance.baseUrl))}
+                  running={scanning ? undefined : runningHosts.has(serverOf(instance.baseUrl))}
                   providers={providers}
                   pane={pane(instance.id)}
                   t={t}

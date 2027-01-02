@@ -7,8 +7,6 @@ use std::io::{Read, Seek, SeekFrom};
 
 use tracing::{debug, warn};
 
-use crate::js;
-
 /// "GGUF" read as a little-endian u32.
 pub const GGUF_MAGIC: u32 = 0x4655_4747;
 /// How much of the file the header read takes: enough for metadata, never the weights.
@@ -395,7 +393,7 @@ fn to_number(value: Option<&Value>) -> f64 {
         None => f64::NAN,
         Some(Value::Number(number)) => *number,
         Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
-        Some(Value::String(text)) => js::string_to_number(text),
+        Some(Value::String(text)) => draggy_js::string_to_number(text),
         Some(Value::Null) => 0.0,
     }
 }
@@ -634,7 +632,8 @@ pub fn capabilities_from_template(template: Option<&str>) -> Vec<&'static str> {
     if let Some(text) = template
         && (text.contains("<think>")
             || text.contains("enable_thinking")
-            || text.contains("reasoning_effort"))
+            || text.contains("reasoning_effort")
+            || text.contains("[THINK]"))
     {
         capabilities.push("thinking");
     }
@@ -818,6 +817,10 @@ mod tests {
         assert_eq!(capabilities_from_template(Some("")), ["completion"]);
         assert_eq!(
             capabilities_from_template(Some("<think>")),
+            ["completion", "thinking"]
+        );
+        assert_eq!(
+            capabilities_from_template(Some("[THINK]{{ thinking }}[/THINK]")),
             ["completion", "thinking"]
         );
     }

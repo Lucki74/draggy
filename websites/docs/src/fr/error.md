@@ -213,7 +213,8 @@ Le moteur d'image est un programme distinct du moteur de discussion. Draggy n'a 
 #### Que faire
 
 - Réessayez. Redémarrez Draggy si l'échec se répète.
-- Si le message nomme une bibliothèque manquante, réinstallez le moteur d'image dans `Paramètres → Modèles`.
+- Si le message nomme une bibliothèque comme `libgomp.so.1` sous Linux, installez-la et redémarrez Draggy. Le paquet s'appelle `libgomp1` sous Debian et Ubuntu, et `libgomp` sous Fedora.
+- Si le message dit qu'il manque une bibliothèque sans la nommer, réinstallez le moteur d'image dans `Paramètres → Modèles`.
 - Vérifiez qu'un logiciel de sécurité n'a pas mis le moteur en quarantaine. Autorisez-le, puis réessayez.
 
 ### Ce processeur ne peut pas exécuter le moteur d'image {#image-engine-unsupported-cpu}
@@ -378,6 +379,20 @@ La connexion peut aussi être coupée pendant l'écriture de la réponse. Le tex
 - Pour un serveur personnalisé, vérifiez son **Adresse** sous **Avancé** dans la ligne du fournisseur.
 - Un VPN, un proxy ou un pare-feu peut bloquer un fournisseur et pas les autres. Essayez sans.
 
+### Le fournisseur n'a rien envoyé pendant longtemps {#provider-silent}
+
+Pourquoi Draggy a cessé d'attendre une réponse, et que faire.
+
+#### Ce que cela veut dire
+
+La connexion au fournisseur était ouverte, mais rien n'arrivait. Draggy attend dix minutes pour un fournisseur cloud et une heure pour un serveur à une adresse à vous, comme Ollama ou LM Studio. Au moindre signe de vie, l'attente repart de zéro : un modèle qui réfléchit longtemps n'est donc pas coupé tant que son fournisseur donne des nouvelles. Le texte déjà reçu reste dans le chat.
+
+#### Que faire
+
+- Renvoyez le message. Si cela se reproduit, le fournisseur a peut-être un problème : essayez un autre modèle.
+- Pour un serveur à vous, cherchez une erreur dans sa fenêtre ou son journal, et relancez-le s'il est bloqué.
+- Une longue conversation prend plus de temps à lire sur un ordinateur lent. Un nouveau chat ou un modèle plus petit répond plus vite.
+
 ### Le fournisseur n'a pas accepté la clé d'API {#provider-invalid-key}
 
 Pourquoi un fournisseur refuse la clé envoyée par Draggy, et comment en mettre une qui marche.
@@ -447,6 +462,7 @@ Draggy a envoyé ses outils au modèle, comme la recherche web et l'exécution d
 - Si le serveur sait appeler des outils, activez cette option et renvoyez le message.
 - Sinon, ouvrez `Paramètres → Fournisseurs`, ouvrez le fournisseur et désactivez **Outils** à côté du modèle. Code fonctionne alors en **Plan seulement** avec ce modèle.
 - Ou choisissez un modèle qui sait utiliser des outils.
+- Si le message dit que le modèle n'accepte pas les outils avec un niveau de réflexion, réglez la réflexion sur **Désactivé** ou **Auto**.
 
 ### La conversation est trop longue pour ce modèle {#provider-context-too-long}
 

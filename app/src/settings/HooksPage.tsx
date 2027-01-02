@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Block, Button, FIELD, Group, NUMBER_FIELD, Page, Row, Select, Toggle } from "./Controls";
+import { Block, Button, ConfirmDialog, FIELD, Group, NUMBER_FIELD, Page, Row, Select, Toggle } from "./Controls";
 import { loadProjectHooks, type ProjectHooks } from "../agent/projectHooks";
 import { HOOK_EVENTS, type HookEntry, type HookEvent } from "../agent/hooks";
 import { workspaceLabel } from "../workspaces";
@@ -30,8 +30,22 @@ export default function HooksPage({ settings, onUpdate, projects, activeProjectI
 function UserHooks({ settings, onUpdate, t }: { settings: AppSettings; onUpdate: (patch: Partial<AppSettings>) => void; t: Translate }) {
   const hooks = settings.hooks;
   const setHooks = (next: HookEntry[]) => onUpdate({ hooks: next });
+  const [deleting, setDeleting] = useState<HookEntry | null>(null);
   return (
     <>
+      {deleting && (
+        <ConfirmDialog
+          title={t("hooksDeleteTitle")}
+          body={t("hooksDeleteBody").replace("{hook}", () => hookTitle(deleting))}
+          confirmLabel={t("hooksDelete")}
+          cancelLabel={t("cancel")}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => {
+            setHooks(hooks.filter((one) => one !== deleting));
+            setDeleting(null);
+          }}
+        />
+      )}
       <Group title={t("hooksUserGroup")}>
         {hooks.length === 0 ? (
           <Block>
@@ -46,7 +60,7 @@ function UserHooks({ settings, onUpdate, t }: { settings: AppSettings; onUpdate:
                   checked={hook.enabled}
                   onChange={(enabled) => setHooks(hooks.map((item, i) => (i === index ? { ...item, enabled } : item)))}
                 />
-                <Button onClick={() => setHooks(hooks.filter((_, i) => i !== index))}>{t("hooksDelete")}</Button>
+                <Button onClick={() => setDeleting(hook)}>{t("hooksDelete")}</Button>
               </div>
             </Row>
           ))

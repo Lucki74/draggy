@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { type CloudImageProvider, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
+import { type CloudImageList, cloudImageProblem, decodeImageChoice, encodeImageChoice, imageModelOptions } from "../images/cloudImageOptions";
 import { Button as UiButton } from "../ui/Button";
 import { CapabilityIcons } from "../providers/CapabilityIcons";
+import { ModelIcon } from "../providers/ModelIcon";
+import { downloadErrorText } from "../downloadErrors";
 import { formatBytes } from "../formatBytes";
 import { Icon } from "../ui/icons/Icon";
 import { fill } from "../onboarding/text";
@@ -9,8 +11,11 @@ import { Badge, Block, ConfirmDialog, Group, Page, Row, Select, Toggle } from ".
 import ModelSearch from "./ModelSearch";
 import CompactLimitField from "./CompactLimitField";
 import AuxModelRow from "./AuxModelRow";
+import SamplingPresets from "./SamplingPresets";
 import DownloadsMenu from "./DownloadsMenu";
 import { ImageModelRow } from "./ImageModelsSection";
+import { IncompleteModelRow } from "./IncompleteModelRow";
+import { imageFailure } from "../ai/engineErrors";
 import { useImageEngine } from "../images/useImageEngine";
 import { roleChoices, useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { isEmbeddingModel, isImageModel, selectableModels } from "../modelKinds";
@@ -62,10 +67,10 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   const codeModel = settings.codeModel || chatModel;
   const displayNames = installedModelDisplayNames(manager.installed);
   const providerGroups = useProviderGroups();
-  const roleOptions = (saved: string) =>
+  const roleOptions = (saved: string, local = selectableModels(manager.installed)) =>
     roleChoices(
       withProviderModels(
-        selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
+        local.map((entry) => ({ id: entry.name, label: entry.name, model: entry.name, hint: entry.parameterSize })),
         providerGroups,
         t("draggyEngine"),
       ),
@@ -74,13 +79,22 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
     );
   const imageEngine = useImageEngine();
   const imageModels = imageEngine.models.filter((entry) => entry.installed);
-  const [cloudImage, setCloudImage] = useState<CloudImageProvider[]>([]);
+  // Null until the list has answered, so a saved model is not called gone while it loads.
+  const [cloudListed, setCloudListed] = useState<CloudImageList | null>(null);
+  const cloudImage = cloudListed?.providers ?? [];
+  const imageProblem = cloudListed && cloudImageProblem(settings.imageModel, cloudListed);
+  const imageNote =
+    imageProblem === "gone"
+      ? fill(t("imageModelGone"), { model: settings.imageModel.model })
+      : imageProblem
+        ? fill(t("imageModelNoKey"), { provider: imageProblem.keyless, model: settings.imageModel.model })
+        : undefined;
   useEffect(() => {
     let live = true;
     void window.draggy?.images
       ?.cloudModels()
       .then((reply) => {
-        if (live) setCloudImage(reply?.providers ?? []);
+        if (live && reply) setCloudListed(reply);
       })
       .catch(swallowed("settings", "the main process already logged this call"));
     return () => {
@@ -108,8 +122,16 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
     }
   };
 
-  const pull = (reference: string, image: boolean) =>
+  // Said before gigabytes are fetched for an engine that cannot start on this Mac.
+  const needsMacos = imageEngine.needsMacos ? fill(t("imageNeedsMacos"), { version: String(imageEngine.needsMacos) }) : "";
+  const setupProblem = imageEngine.setupFailure ? imageFailure(imageEngine.setupFailure) : "";
+  const [imageRefused, setImageRefused] = useState(false);
+  const pull = (reference: string, image: boolean) => {
+    const refused = image && needsMacos !== "";
+    setImageRefused(refused);
+    if (refused) return;
     void manager.startPull(reference, { image }).then((installed) => installed && image && imageEngine.refresh());
+  };
 
   const contextSizeOptions = [
     { id: "", label: t("automatic") },
@@ -118,7 +140,7 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
   ];
 
   return (
-    <Page title={t("models")}>
+    <Page title={t("models")} description={t("modelsHint")}>
       <Group title={t("installed")}>
         {manager.installed.length === 0 && imageModels.length === 0 ? (
           <Row label={t("noModelsFound")} />
@@ -157,6 +179,10 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             t={t}
           />
         ))}
+
+        {manager.incomplete.map((entry) => (
+          <IncompleteModelRow key={entry.name} entry={entry} onRemove={() => void manager.remove(entry.name)} t={t} />
+        ))}
       </Group>
 
       <Group title={t("downloadModel")}>
@@ -178,7 +204,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
             t={t}
           />
 
-          {manager.error && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{manager.error}</p>}
+          {imageRefused && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{needsMacos}</p>}
+          {manager.error && <p role="alert" className="mt-3 text-[0.8125rem] text-danger">{downloadErrorText(manager.error, t)}</p>}
         </Block>
       </Group>
 
@@ -186,42 +213,30 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         <Row label={t("planModel")} description={t("planModelHint")}>
           <Select label={t("planModel")} value={settings.planModel} options={roleOptions(settings.planModel)} onChange={(planModel) => onUpdate({ planModel })} />
         </Row>
+        {/* resolveRole never swaps the loaded engine for a summary, so no local model is offered. */}
         <Row label={t("summaryModel")} description={t("summaryModelHint")}>
-          <Select label={t("summaryModel")} value={settings.summaryModel} options={roleOptions(settings.summaryModel)} onChange={(summaryModel) => onUpdate({ summaryModel })} />
+          <Select label={t("summaryModel")} value={settings.summaryModel} options={roleOptions(settings.summaryModel, [])} onChange={(summaryModel) => onUpdate({ summaryModel })} />
         </Row>
         <AuxModelRow value={settings.auxModel ?? ""} installed={manager.installed} chatModel={chatModel} onChange={(auxModel) => onUpdate({ auxModel })} t={t} />
       </Group>
 
-      <Group title={t("library")}>
-        <Row label={t("embeddingModel")} description={t("embeddingModelHint")}>
-          <Select
-            label={t("embeddingModel")}
-            value={settings.embedModel}
-            options={[
-              { id: "", label: t("automatic") },
-              ...manager.installed
-                .filter((entry) => isEmbeddingModel(entry.capabilities))
-                .map((entry) => ({ id: entry.name, label: displayNames.get(entry.name) || displayModelName(entry.name) })),
-            ]}
-            onChange={(embedModel) => onUpdate({ embedModel })}
-          />
-        </Row>
-      </Group>
-
       <Group title={t("capabilityImageGeneration")}>
-        <Row label={t("imageModel")}>
-          {imageModels.length === 0 && cloudImage.length === 0 ? (
+        <Row label={t("imageModel")} description={[imageNote, needsMacos || setupProblem].filter(Boolean).join(" ") || undefined}>
+          {imageModels.length === 0 && cloudImage.length === 0 && !imageNote ? (
             <p className="text-[0.8125rem] text-text-tertiary">{t("cloudImageEmpty")}</p>
           ) : (
             <Select
               label={t("imageModel")}
               value={encodeImageChoice(settings.imageModel)}
-              options={imageModelOptions({
-                localModels: imageModels.map((entry) => ({ id: entry.id, label: imageModelLabel(entry) })),
-                cloud: cloudImage,
-                automaticLabel: t("automatic"),
-                localLabel: t("draggyEngine"),
-              })}
+              options={[
+                ...imageModelOptions({
+                  localModels: imageModels.map((entry) => ({ id: entry.id, label: imageModelLabel(entry) })),
+                  cloud: cloudImage,
+                  automaticLabel: t("automatic"),
+                  localLabel: t("draggyEngine"),
+                }),
+                ...(imageProblem ? [{ id: encodeImageChoice(settings.imageModel), label: settings.imageModel.model, disabled: true }] : []),
+              ]}
               onChange={(value) => onUpdate({ imageModel: decodeImageChoice(value) })}
             />
           )}
@@ -251,7 +266,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
         </Row>
         <Block>
           <div data-setting={t("compactLimitSetting")}>
-            <p className="mb-3 text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
+            <p className="text-[0.875rem] text-text-primary">{t("compactLimitSetting")}</p>
+            <p className="mb-3 mt-0.5 max-w-[80ch] text-[0.8125rem] leading-5 text-text-secondary">{t("compactLimitHint")}</p>
             <CompactLimitField
               key={String(settings.compactLimit)}
               limit={settings.compactLimit ?? null}
@@ -261,6 +277,8 @@ export default function ModelsPage({ manager, settings, chatModel, onUpdate, onS
           </div>
         </Block>
       </Group>
+
+      <SamplingPresets presets={settings.samplingPresets ?? []} onUpdate={onUpdate} t={t} />
 
       <Group title={t("constrainedToolCalls")}>
         <Row label={t("constrainedToolCalls")} description={t("constrainedToolCallsHint")}>
@@ -311,24 +329,27 @@ function InstalledRow({
           aria-expanded={open}
           aria-controls={detailsId}
           aria-label={fill(t("showModelDetails"), { model: name })}
-          className="-mx-1 min-w-0 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          className="-mx-1 flex min-w-0 items-center gap-3 rounded-sm px-1 text-start outline-none focus-visible:ring-2 focus-visible:ring-focus"
         >
-          <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
-            <span className="truncate">{name}</span>
-            <CapabilityIcons capabilities={entry.capabilities} t={t} />
-            <Icon
-              name="caret-down"
-              size={12}
-              className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`}
-            />
-          </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
-            <span className="tabular-nums">{[formatBytes(entry.size), quantizationOf(entry.name)].filter(Boolean).join(" · ")}</span>
-            {usedBy.map((label) => (
-              <Badge key={label} strong>
-                {label}
-              </Badge>
-            ))}
+          <ModelIcon model={entry.name} name={name} size="w-5 h-5" />
+          <span className="min-w-0">
+            <span className="flex items-center gap-2 text-[0.875rem] leading-5 text-text-primary">
+              <span className="truncate">{name}</span>
+              <CapabilityIcons capabilities={entry.capabilities} t={t} />
+              <Icon
+                name="caret-down"
+                size={12}
+                className={`flex-shrink-0 text-text-tertiary transition-transform ${open ? "rotate-180" : ""}`}
+              />
+            </span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.75rem] leading-4 text-text-secondary">
+              <span className="tabular-nums">{[formatBytes(entry.size), quantizationOf(entry.name)].filter(Boolean).join(" · ")}</span>
+              {usedBy.map((label) => (
+                <Badge key={label} strong>
+                  {label}
+                </Badge>
+              ))}
+            </span>
           </span>
         </button>
 

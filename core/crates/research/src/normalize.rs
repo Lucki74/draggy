@@ -1,5 +1,7 @@
 //! Text and URL normalisation shared by the run and the citation checks, matching `run.ts` and `citations.ts`.
 
+use draggy_js::words::is_word_char;
+pub use draggy_js::{is_space as is_js_space, trim as js_trim};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 use url::Url;
@@ -19,21 +21,6 @@ pub const FILLER: [&str; 34] = [
     "were", "does", "do", "did", "can", "could", "should", "would", "will", "the", "a", "an", "of",
     "for", "to", "in", "on", "and", "or", "its", "their", "there",
 ];
-
-/// JavaScript's `\s`: Unicode White_Space without U+0085, plus the byte order mark.
-pub fn is_js_space(character: char) -> bool {
-    character == '\u{feff}' || (character.is_whitespace() && character != '\u{85}')
-}
-
-/// JavaScript's `[\p{L}\p{N}]`, close enough for text after NFKC.
-fn is_word_char(character: char) -> bool {
-    character.is_alphanumeric()
-}
-
-/// JavaScript's `trim`, which strips the same characters `\s` matches.
-pub fn js_trim(text: &str) -> &str {
-    text.trim_matches(is_js_space)
-}
 
 fn split_js_space(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_js_space).filter(|word| !word.is_empty())
@@ -60,12 +47,17 @@ fn is_double_quote(character: char) -> bool {
     )
 }
 
+/// Picks how the sign before it is drawn, as in an emoji. A quote often loses it.
+fn is_variation_selector(character: char) -> bool {
+    matches!(character, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
 /// Lowercase letters, digits and single spaces, so typography cannot break a quote match.
 pub fn normalise_for_match(text: &str) -> String {
     let lowered = text.nfkc().collect::<String>().to_lowercase();
     let spaced: String = lowered
         .chars()
-        .filter(|character| !is_single_quote(*character))
+        .filter(|character| !is_single_quote(*character) && !is_variation_selector(*character))
         .map(|character| {
             if is_double_quote(character)
                 || is_dash(character)
@@ -80,13 +72,13 @@ pub fn normalise_for_match(text: &str) -> String {
     split_js_space(&spaced).collect::<Vec<_>>().join(" ")
 }
 
-/// Word order, case, punctuation and filler words do not make a new query.
+/// Word order, case, punctuation and filler words do not make a new query. `+` and `#` do, as C++ and C# are not C.
 pub fn normalise_query(query: &str) -> String {
     let lowered = query.nfkc().collect::<String>().to_lowercase();
     let spaced: String = lowered
         .chars()
         .map(|character| {
-            if is_word_char(character) || is_js_space(character) {
+            if is_word_char(character) || matches!(character, '+' | '#') {
                 character
             } else {
                 ' '
@@ -94,7 +86,8 @@ pub fn normalise_query(query: &str) -> String {
         })
         .collect();
     let mut words: Vec<&str> = split_js_space(&spaced)
-        .filter(|word| !STOP_WORDS.contains(word))
+        .map(|word| word.trim_start_matches(['+', '#']))
+        .filter(|word| !word.is_empty() && !STOP_WORDS.contains(word))
         .collect();
     words.sort_unstable();
     words.dedup();
@@ -187,25 +180,18 @@ pub fn topic_of(text: &str) -> String {
     }
 }
 
-/// JavaScript's `String(value ?? "")` for the shapes a tool argument takes.
-fn js_string(value: Option<&Value>) -> String {
+/// `String(value ?? "")`.
+fn text_of(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => String::new(),
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| js_string(Some(item)))
-            .collect::<Vec<_>>()
-            .join(","),
-        Some(Value::Object(_)) => "[object Object]".to_owned(),
-        Some(other) => other.to_string(),
+        Some(value) => draggy_js::to_string(value),
     }
 }
 
 fn js_strings(value: Option<&Value>, split: impl Fn(&str) -> Vec<String>) -> Vec<String> {
     match value {
-        Some(Value::Array(items)) => items.iter().map(|item| js_string(Some(item))).collect(),
-        other => split(&js_string(other)),
+        Some(Value::Array(items)) => items.iter().map(|item| text_of(Some(item))).collect(),
+        other => split(&text_of(other)),
     }
 }
 
@@ -241,7 +227,7 @@ fn split_topic(bare: &str) -> Option<(&str, &str)> {
 
 /// Trims the plan to what the depth allows, so a model that drafts twelve questions still fits the budget.
 pub fn read_plan(raw: &Value) -> Option<ResearchPlan> {
-    let question = js_trim(&js_string(raw.get("question"))).to_owned();
+    let question = js_trim(&text_of(raw.get("question"))).to_owned();
     if question.is_empty() {
         return None;
     }

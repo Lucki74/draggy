@@ -58,6 +58,15 @@ export function useShellLayout({
         ? rightPaneWidth
         : Math.max(MIN_PANE_WIDTH, Math.min(rightPaneWidth, workAreaWidth - CHAT_MIN_WIDTH));
 
+    // The pane grows only into room the chat can give up, never past the window's edge.
+    const paneRoom = Math.min(typeof window === "undefined" ? Infinity : window.innerWidth, workAreaWidth) - CHAT_MIN_WIDTH;
+    const maxPaneWidth = Math.max(dockOverlay ? paneWidth : MIN_PANE_WIDTH, MIN_PANE_WIDTH, paneRoom);
+
+    const resizeRightPane = useCallback((width: number) => {
+        setRightPaneWidth(width);
+        onRightPaneWidthChange?.(width);
+    }, [onRightPaneWidthChange]);
+
     const startResizeRightPane = useCallback((e: React.PointerEvent) => {
         e.preventDefault();
         // Capture keeps the drag alive over the chat, a browser pane or anything else under the cursor.
@@ -67,12 +76,9 @@ export function useShellLayout({
         const startX = e.clientX;
         const startW = paneWidth;
         let lastWidth = startW;
-        // The pane grows only into room the chat can give up, never past the window's edge.
-        const room = Math.min(window.innerWidth, workAreaWidth) - CHAT_MIN_WIDTH;
-        const maxW = Math.max(dockOverlay ? startW : MIN_PANE_WIDTH, MIN_PANE_WIDTH, room);
         const onMouseMove = (moveEvent: PointerEvent) => {
             const delta = startX - moveEvent.clientX;
-            lastWidth = Math.max(MIN_PANE_WIDTH, Math.min(maxW, startW + delta));
+            lastWidth = Math.max(MIN_PANE_WIDTH, Math.min(maxPaneWidth, startW + delta));
             setRightPaneWidth(lastWidth);
         };
         const onMouseUp = () => {
@@ -86,7 +92,7 @@ export function useShellLayout({
         window.addEventListener("pointermove", onMouseMove);
         window.addEventListener("pointerup", onMouseUp);
         window.addEventListener("pointercancel", onMouseUp);
-    }, [paneWidth, dockOverlay, workAreaWidth, onRightPaneWidthChange]);
+    }, [paneWidth, maxPaneWidth, onRightPaneWidthChange]);
 
     return {
         treeOpen,
@@ -97,7 +103,7 @@ export function useShellLayout({
         dockOverlay,
         observeWorkArea,
         startResizeTree,
-        startResizeRightPane,
+        paneResize: { min: MIN_PANE_WIDTH, max: maxPaneWidth, onStart: startResizeRightPane, onResize: resizeRightPane },
     };
 }
 

@@ -10,10 +10,10 @@ use draggy_agent::agent_loop::{ContextBase, chars_per_token};
 use draggy_agent::compaction::{
     COMPACT_RESERVE_MAX, COMPACT_RESERVE_SHARE, CompactionPlan, CompactionState,
     FALLBACK_CHARS_PER_TOKEN, KEEP_RECENT_MESSAGES, MIN_FOLD_MESSAGES, PlanOptions,
-    SUMMARY_CHAR_BUDGET, append_summary, build_summary_messages, compaction_survives,
-    conversation_chars, folded_tokens, message_chars, plan_compaction, plan_manual_compaction,
-    render_compaction_block, render_transcript, summary_from_response, summary_request_body,
-    trim_summary,
+    SUMMARY_CHAR_BUDGET, SUMMARY_NUM_PREDICT, SummaryReply, append_summary,
+    build_condense_messages, build_summary_messages, compaction_survives, conversation_chars,
+    folded_tokens, message_chars, plan_compaction, plan_manual_compaction, read_summary_reply,
+    render_compaction_block, render_transcript, split_notes, summary_request_body, trim_summary,
 };
 use draggy_agent::context_breakdown::{
     ContextBreakdown, ContextDetails, ContextWindowInput, LoadedSkillName, MIN_COMPACT_LIMIT,
@@ -21,6 +21,7 @@ use draggy_agent::context_breakdown::{
     context_details, describe_context_window, format_token_count, max_limit_for, measure_breakdown,
     parse_token_count, tokens_of,
 };
+use draggy_agent::fold::{Fold, NoReply, run_compaction};
 use draggy_agent::hook_runner::{HookNotice, hook_notice_text};
 use draggy_agent::hooks::HookEvent;
 use draggy_agent::json::canonical;
@@ -29,6 +30,7 @@ use draggy_agent::permissions::Grant;
 use draggy_agent::prompts::{PromptSkill, describe_skills};
 use draggy_agent::resume::{
     RESUME_BUDGET, SearchStep, build_resume_message, describe_completed_work, join_continuation,
+    strip_work_recap,
 };
 use draggy_agent::settle::settle_session;
 use draggy_agent::skills::{
@@ -36,11 +38,12 @@ use draggy_agent::skills::{
     skill_invocation,
 };
 use draggy_agent::task_manager::{
-    Attachment, ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn,
-    TurnOutcome, TurnPatch, TurnResult,
+    ChatSession, ChildRunId, HostView, Message, Outgoing, TaskManager, Turn, TurnOutcome,
+    TurnPatch, TurnResult,
 };
 use draggy_agent::tool_channel::{
-    ToolDefinition, choose_channel, looks_like_call, read_repair, repair_prompt, repair_schema,
+    ToolDefinition, choose_channel, looks_like_call, read_arguments, read_repair, repair_prompt,
+    repair_schema,
 };
 use draggy_testkit::{cases, files, load};
 use serde::de::DeserializeOwned;
@@ -153,6 +156,7 @@ fn project_mode_case(input: &Value) -> Value {
                     PermissionMode::Plan => "plan",
                     PermissionMode::Ask => "ask",
                     PermissionMode::AcceptEdits => "acceptEdits",
+                    PermissionMode::Smart => "smart",
                     PermissionMode::Turbo => "turbo",
                     PermissionMode::Auto => "auto",
                 })
@@ -203,11 +207,23 @@ fn compaction(input: &Value) -> Value {
             plan_of(&input["plan"]),
             ratio_of(input)
         )),
-        "renderTranscript" => json!(render_transcript(&messages_of(&input["messages"]))),
+        "renderTranscript" => json!(render_transcript(
+            &messages_of(&input["messages"]),
+            usize_field(input, "roomChars")
+        )),
         "buildSummaryMessages" => to_value(&build_summary_messages(
             input["previous"].as_str(),
             &messages_of(&input["slice"]),
+            usize_field(input, "roomChars"),
         )),
+        "buildCondenseMessages" => to_value(&build_condense_messages(
+            input["older"].as_str().unwrap_or(""),
+            usize_field(input, "roomChars"),
+        )),
+        "splitNotes" => {
+            let (older, recent) = split_notes(input["summary"].as_str().unwrap_or(""));
+            json!({"older": older, "recent": recent})
+        }
         "appendSummary" => json!(append_summary(
             input["previous"].as_str(),
             input["addition"].as_str().unwrap_or("")
@@ -228,27 +244,62 @@ fn compaction(input: &Value) -> Value {
             let slice = &messages[plan.fold_from..plan.fold_through];
             summary_request_body(
                 input["model"].as_str().unwrap_or(""),
-                &build_summary_messages(None, slice),
+                &build_summary_messages(None, slice, None),
+                SUMMARY_NUM_PREDICT,
             )
         }
-        "foldResult" => {
-            let folded = summary_from_response(
-                &messages_of(&input["messages"]),
-                plan_of(&input["plan"]),
-                optional_state(&input["existing"]).as_ref(),
-                input["status"].as_u64().unwrap_or(200) as u16,
-                input["response"].as_str().unwrap_or(""),
-                0.0,
-            );
-            match folded {
-                None => Value::Null,
-                Some(state) => {
-                    json!({"throughIndex": state.through_index, "summary": state.summary})
-                }
-            }
-        }
+        "readSummaryReply" => match read_summary_reply(
+            input["ok"] != false,
+            input["response"].as_str().unwrap_or(""),
+        ) {
+            SummaryReply::Notes(notes) => json!({"notes": notes}),
+            SummaryReply::OnlyThoughts => json!({"refused": "onlyThoughts"}),
+            SummaryReply::Failed => json!({"refused": "failed"}),
+        },
+        "runCompaction" => fold_case(input),
         other => panic!("no compaction op {other}"),
     }
+}
+
+/// Runs a fold against scripted replies, as `foldCase` in the TypeScript runner does.
+fn fold_case(input: &Value) -> Value {
+    let mut replies: std::collections::VecDeque<Value> =
+        input["replies"].as_array().expect("replies").clone().into();
+    let mut requests = Vec::new();
+    let messages = messages_of(&input["messages"]);
+    let existing = optional_state(&input["existing"]);
+    let fold = Fold {
+        window_tokens: input["windowTokens"].as_i64(),
+        messages: &messages,
+        plan: plan_of(&input["plan"]),
+        existing: existing.as_ref(),
+        now: 0.0,
+    };
+    let state = run_compaction(&fold, &mut |asked, max_tokens| {
+        let asked: Vec<char> = asked[1].content.chars().collect();
+        let starts: String = asked.iter().take(40).collect();
+        let ends: String = asked[asked.len().saturating_sub(40)..].iter().collect();
+        requests.push(json!({
+            "maxTokens": max_tokens, "chars": asked.len(), "starts": starts, "ends": ends,
+        }));
+        let reply = replies.pop_front().expect("a scripted reply");
+        if reply["stops"] == true {
+            return Err(NoReply::Stopped);
+        }
+        if reply["breaks"] == true {
+            return Err(NoReply::Failed("fetch failed".to_string()));
+        }
+        let message = json!({"content": reply["content"], "reasoning_content": reply["reasoning"]});
+        let body = json!({"choices": [{"message": message}]}).to_string();
+        Ok(read_summary_reply(reply["status"].is_null(), &body))
+    });
+    json!({
+        "notes": state.map(|state| json!({
+            "throughIndex": state.through_index, "summary": state.summary,
+        })),
+        "requests": requests,
+        "unused": replies.len(),
+    })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -378,6 +429,7 @@ fn resume(input: &Value) -> Value {
             input["before"].as_str().unwrap_or(""),
             input["after"].as_str().unwrap_or("")
         )),
+        "stripWorkRecap" => json!(strip_work_recap(input["text"].as_str().unwrap_or(""))),
         "constants" => json!({"RESUME_BUDGET": RESUME_BUDGET}),
         other => panic!("no resume op {other}"),
     }
@@ -397,6 +449,7 @@ fn tool_channel(input: &Value) -> Value {
             let definitions: Vec<ToolDefinition> = typed(&input["definitions"], "definitions");
             repair_schema(&definitions)
         }
+        "readArguments" => read_arguments(input["text"].as_str().unwrap_or("")),
         "repairPrompt" => json!(repair_prompt(input["broken"].as_str().unwrap_or(""))),
         "readRepair" => to_value(&read_repair(input["raw"].as_str().unwrap_or(""))),
         "looksLikeCall" => {
@@ -495,6 +548,20 @@ fn project_session(session: &ChatSession, detail: bool) -> Value {
                     "label": steps.iter().find(|step| step.kind == "loading").and_then(|step| step.content.clone()),
                 });
                 extend(&mut projected, fields);
+                if let Some(ending) = &message.ending {
+                    projected["ending"] = json!(ending);
+                }
+                let unfinished: Vec<_> = steps
+                    .iter()
+                    .filter(|step| step.unfinished == Some(true))
+                    .map(|step| json!(step.id))
+                    .collect();
+                if !unfinished.is_empty() {
+                    projected["unfinished"] = json!(unfinished);
+                }
+                if let Some(context) = &message.start_context {
+                    projected["startContext"] = json!(context);
+                }
             }
             projected
         })
@@ -611,6 +678,7 @@ struct Outbox {
     answers: BTreeMap<String, String>,
     recorded: Vec<Value>,
     finished: Vec<String>,
+    endings: Vec<Value>,
     folds: Vec<Value>,
 }
 
@@ -643,11 +711,19 @@ impl Outbox {
                     "aborted": row.aborted,
                 }));
             }
+            self.endings.extend(effects.ended.iter().map(|ended| {
+                json!({
+                    "chatId": ended.chat_id,
+                    "aborted": ended.aborted,
+                    "failed": ended.failed,
+                    "continuing": ended.continuing,
+                })
+            }));
             self.finished.extend(
                 effects
                     .ended
                     .into_iter()
-                    .filter(|ended| !ended.aborted)
+                    .filter(|ended| !ended.aborted && !ended.continuing)
                     .map(|ended| ended.chat_id),
             );
             self.folds.extend(
@@ -700,10 +776,16 @@ fn patch_of(op: &Value) -> TurnPatch {
             steps: typed(&op["steps"], "steps"),
         },
         "steps" => TurnPatch::Steps(typed(&op["steps"], "steps")),
+        "toolResult" => {
+            TurnPatch::ToolResult(op["result"].as_str().unwrap_or_default().to_string())
+        }
         "outOfContext" => TurnPatch::OutOfContext {
             value: op["value"].as_bool().unwrap_or(false),
             info: optional(&op["info"]),
         },
+        "startContext" => {
+            TurnPatch::StartContext(op["context"].as_str().unwrap_or_default().to_string())
+        }
         "plan" => TurnPatch::Plan(op["items"].clone()),
         // The line the app writes when the fixture's one Stop hook exits with 1.
         "hookNotice" => {
@@ -861,18 +943,18 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             "stop" => manager.stop(chat, now, &mut ids),
             "stopAll" => manager.stop_all(),
             "forget" => manager.forget(chat, now, &mut ids),
-            "enqueue" => {
-                let attachments: Option<Vec<Attachment>> = optional(&op["attachments"]);
-                let content = op["content"].as_str().unwrap_or("");
-                manager.enqueue(chat, content, attachments, "title", now, &mut ids);
-            }
+            "enqueue" => manager.enqueue(chat, outgoing(op), now, &mut ids),
             "editQueued" => {
                 let id = queued_id(&manager, chat, op);
-                manager.edit_queued(chat, &id, op["content"].as_str().unwrap_or(""));
+                let send = outgoing(op);
+                manager.edit_queued(chat, &id, &send.content, send.typed_text, send.agent);
             }
             "removeQueued" => {
                 let id = queued_id(&manager, chat, op);
                 manager.remove_queued(chat, &id);
+            }
+            "restoreQueued" => {
+                manager.restore_queued(chat, optional(&op["items"]).unwrap_or_default())
             }
             "moveQueued" => {
                 let id = queued_id(&manager, chat, op);
@@ -967,6 +1049,10 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
             .collect();
         state["started"] = json!(started);
         state["finished"] = json!(out.finished);
+        // Every turn here ends a routine's or compare column's context, which is who the window tells.
+        if input["endings"] == true {
+            state["endings"] = json!(out.endings);
+        }
         state["folds"] = json!(out.folds);
     }
     state
@@ -976,8 +1062,8 @@ fn task_manager(input: &Value, with_queue: bool) -> Value {
 
 fn agent_loop(input: &Value) -> Value {
     use draggy_agent::agent_loop::{
-        WireMessage, describe_edit, describe_plan, estimate_chars, is_remote, parse_plan,
-        provider_of, same_plan, scope_to_target, to_wire_message,
+        SettledPlan, WireMessage, describe_edit, describe_plan, estimate_chars, is_remote,
+        parse_plan, provider_of, same_plan, scope_to_target, settle_plan, to_wire_message,
     };
 
     if let Some(message) = input.get("message") {
@@ -1007,6 +1093,17 @@ fn agent_loop(input: &Value) -> Value {
         )),
         "describePlan" => json!(describe_plan(&parse_plan(text("text")))),
         "describeEdit" => json!(describe_edit(&parse_plan(text("text")))),
+        "settlePlan" => {
+            let plan = |field: &str| input[field].as_str().map(parse_plan);
+            match settle_plan(
+                text("steps"),
+                plan("seen").as_deref(),
+                plan("live").as_deref(),
+            ) {
+                SettledPlan::Refused(refusal) => json!({ "refusal": refusal }),
+                SettledPlan::Taken { steps, note } => json!({ "steps": steps, "note": note }),
+            }
+        }
         "isRemote" => json!(is_remote(text("model"))),
         "providerOf" => json!(provider_of(text("model"))),
         "scopeToTarget" => {

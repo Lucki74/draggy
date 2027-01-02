@@ -29,6 +29,14 @@ In English, **Natural** uses a voice pack of about 630 MB. Talk asks before it d
 
 Listening runs on your machine. In English, the voice pack listens with Cohere Transcribe Nano, and the other voices use Moonshine base. Other languages use Whisper base. Your audio is not uploaded.
 
+## Read aloud
+
+Every reply has a **Read aloud** button and a **Save as audio** button. On the Created files page, the preview of a Markdown, text or Word file has them too. Code blocks are not read out.
+
+**Read aloud** uses the **Natural** voice if you picked it, and your operating system's voice otherwise, including when Talk is set to **Cloud**.
+
+**Save as audio** writes a WAV file with the Natural voice, so it is there when the app is in English, French, Spanish or Russian. A recording can be about 19 minutes long. The first use of the Natural voice here downloads it from Hugging Face. In English that is a separate download from the voice pack Talk uses.
+
 ## When it goes wrong
 
 - **It interrupts itself.** Its own voice is reaching the microphone. Use headphones. In English, Draggy notices this and finishes its reply. If it happens again, you can no longer talk over it until you open Talk again.

@@ -13,14 +13,18 @@ import { setLiveTurn } from "./liveTurn";
 import { createReplyReader } from "./replyDelta";
 import { SKILL_DRAFT_DONE_EVENT } from "./skillDraft";
 import { clearRemoteSubagents, syncRemoteSubagent } from "./subagentStop";
-import { summarizeFold } from "./taskManager";
+import { settingsForChat, summarizeFold, turnBase } from "./taskManager";
 import type { ChatContext, CompactOutcome, TaskHost, TaskManager } from "./taskManager";
-import { modelHistory } from "./turnHistory";
+import { DRAFT_ID, modelHistory } from "./turnHistory";
+import { readFiles, withFiles } from "./queuedFiles";
 import { loadQueues } from "./turnQueue";
 import type { ResearchPlan } from "../research/run";
 import type { Attachment, ChatStateEvent, Message, QueuedMessage } from "../types";
 import type { CommandSandbox } from "../tools/registry";
 import { noLimitsOf } from "../noLimits/chatFlag";
+import { applyPersona, applyPersonaToEnvironment, personaOf } from "../chat/personas";
+import { temporaryEnvironment, temporarySettings } from "../chat/temporaryChat";
+import { presetIdOf, samplingFor } from "../ai/sampling";
 
 /** How long a turn waits to learn where commands run before it goes on without them, as in `createTaskManager`. */
 const PLACE_WAIT_MS = 5000;
@@ -126,6 +130,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     send({ type: "configure", view });
   }
 
+  const chatPersona = (chatId: string) => personaOf(contexts.get(chatId)?.settings ?? host.getSettings(), chatId, host.getSession(chatId));
   /** The setup a turn asks for: what `createTaskManager` reads from the host as a turn starts. */
   async function setup(request: CoreSetupRequest, signal: AbortSignal) {
     const { chatId, model } = request;
@@ -135,7 +140,10 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     const permission = context?.permission ?? context?.getPermission?.() ?? host.getPermission();
     // A continuation after a cut loads the next window size up.
     if (request.growFrom) growContext(model, request.growFrom.modelMax, request.growFrom.loaded);
-    const base = context?.environment ?? host.getEnvironment();
+    const temporary = Boolean(host.getSession(chatId)?.temporary);
+    const persona = chatPersona(chatId);
+    const placed = applyPersonaToEnvironment(context?.environment ?? host.getEnvironment(), persona);
+    const base = temporary ? temporaryEnvironment(placed) : placed;
     // A file-defined agent never runs here yet, so the turn keeps the chat's own mode.
     const yolo = permission.mode === "auto";
     const place = host.commandPlace
@@ -152,7 +160,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     host.onTurnStart?.();
     return turnSetup({
       model,
-      settings: context?.settings ?? host.getSettings(),
+      settings: temporary ? temporarySettings(applyPersona(settingsForChat(host, chatId, context), persona)) : applyPersona(settingsForChat(host, chatId, context), persona),
       environment,
       permission,
       workspaceId: context?.workspaceId ?? host.getWorkspaceId(),
@@ -161,6 +169,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         !request.isContinuation && lastMeasurement?.chatId === chatId && lastMeasurement.key === request.measuredKey ? lastMeasurement.measurement : null,
       unattended: Boolean(context?.unattended),
       noLimits: noLimitsOf(chatId, host.getSession(chatId)).noLimits,
+      sampling: samplingFor((context?.settings ?? host.getSettings()).samplingPresets, presetIdOf(chatId, host.getSession(chatId))),
       t: host.t,
     });
   }
@@ -178,7 +187,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       session,
       active,
       model: host.getRoleModel?.("summary") || active,
-      settings: host.getSettings(),
+      settings: applyPersona(host.getSettings(), chatPersona(chatId)),
       manual,
       signal,
       onStarted: (tokens) => send({ type: "foldStarted", chatId, tokens }),
@@ -205,8 +214,8 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
         setRunning(event.chats);
         return;
       case "ended": {
-        contexts.get(event.chatId)?.onEnded?.(event.chatId, { aborted: event.aborted, failed: event.failed });
-        if (!event.aborted) host.onFinished?.(event.chatId);
+        contexts.get(event.chatId)?.onEnded?.(event.chatId, { aborted: event.aborted, failed: event.failed, continuing: event.continuing });
+        if (!event.aborted && !event.continuing) host.onFinished?.(event.chatId, event.failed);
         if (event.idle) host.onIdle?.();
         return;
       }
@@ -344,10 +353,10 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     run: async () => {},
     send: (chatId, content, attachments, typedText, agent) =>
       forward({ type: "send", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
-    sendNow: (chatId, content, attachments, typedText?: string, agent?: Parameters<TaskManager["send"]>[4]) =>
+    sendNow: (chatId, content, attachments, typedText, agent) =>
       forward({ type: "sendNow", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
-    enqueue: (chatId, content, attachments) =>
-      forward({ type: "enqueue", chatId, content, attachments, title: titleFor(content, attachments) }),
+    enqueue: (chatId, content, attachments, typedText, agent) =>
+      forward({ type: "enqueue", chatId, content, attachments, typedText, agent, title: titleFor(content, attachments, typedText) }),
     steer: (chatId, content) => forward({ type: "steer", chatId, content, title: titleFor(content) }),
     unsteer: (chatId, index) => {
       const notes = steers[chatId] ?? [];
@@ -357,8 +366,9 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       forward({ type: "unsteer", chatId, note: notes[index] });
       return true;
     },
-    editQueued: (chatId, id, content) => forward({ type: "editQueued", chatId, id, content }),
+    editQueued: (chatId, id, content, typedText, agent) => forward({ type: "editQueued", chatId, id, content, typedText, agent }),
     removeQueued: (chatId, id) => forward({ type: "removeQueued", chatId, id }),
+    restoreQueued: (chatId, items) => forward({ type: "restoreQueued", chatId, items }),
     moveQueued: (chatId, id, offset) => forward({ type: "moveQueued", chatId, id, offset }),
     sendQueuedNow: (chatId, id) => forward({ type: "sendQueuedNow", chatId, id }),
     stop: (chatId) => forward({ type: "stop", chatId }),
@@ -372,6 +382,7 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
     continueGeneration: (chatId) => forward({ type: "continue", chatId }),
     resumeResearch: (chatId, runId, content) => forward({ type: "resumeResearch", chatId, runId, content, title: titleFor(content) }),
     dismissOutOfContext: (chatId) => forward({ type: "dismissOutOfContext", chatId }),
+    turnBaseOf: (chatId) => turnBase(host, chatId, contexts.get(chatId)),
     setChatContext: (chatId, context) => {
       if (context) contexts.set(chatId, context);
       else contexts.delete(chatId);
@@ -404,15 +415,16 @@ export function createCoreTaskManager(initialHost: TaskHost, sessions: CoreSessi
       const session = host.getSession(chatId);
       if (!model || running.includes(chatId)) return null;
       const messages: Message[] = modelHistory(session?.messages ?? []);
-      if (draft.trim() || attachments.length > 0) messages.push({ id: "draft", role: "user", content: draft, attachments });
+      if (draft.trim() || attachments.length > 0) messages.push({ id: DRAFT_ID, role: "user", content: draft, attachments });
       const measurement = await measureTurn(
         {
           model,
-          settings: host.getSettings(),
-          environment: host.getEnvironment(),
+          settings: applyPersona(settingsForChat(host, chatId, contexts.get(chatId)), chatPersona(chatId)),
+          environment: applyPersonaToEnvironment(host.getEnvironment(), chatPersona(chatId)),
           messages,
           compaction: session?.compaction,
           workspaceId: session?.workspaceId ?? host.getWorkspaceId(),
+          noLimits: noLimitsOf(chatId, session).noLimits,
         },
         options,
       );
@@ -470,8 +482,12 @@ async function importWebQueues() {
     return;
   }
   const kept = loadQueues();
+  const files = await readFiles(kept);
   const stored = Object.fromEntries(
-    Object.entries(kept).map(([chatId, queue]) => [chatId, queue.map(({ id, content, typedText, agent }) => ({ id, content, typedText, agent }))]),
+    Object.entries(kept).map(([chatId, queue]) => [
+      chatId,
+      withFiles(queue, files).map(({ id, content, attachments, typedText, agent }) => ({ id, content, attachments, typedText, agent })),
+    ]),
   );
   const answer = await window.draggy?.chats?.importQueues(stored);
   if (!answer?.success) return;
@@ -501,6 +517,13 @@ export function inChatOrder<T>(chatId: string, step: () => Promise<T>): Promise<
   void settled.then(() => {
     if (chains.get(chatId) === settled) chains.delete(chatId);
   });
+  return run;
+}
+
+/** Runs `step` once, after the last write the window sent for any of these chats. */
+export function inOrderOfChats<T>(chatIds: string[], step: () => Promise<T>): Promise<T> {
+  const run = Promise.all(chatIds.map((id) => chains.get(id))).then(step);
+  for (const id of chatIds) void inChatOrder(id, () => run);
   return run;
 }
 

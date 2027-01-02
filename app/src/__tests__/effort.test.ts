@@ -12,7 +12,7 @@ import {
 import { loadSettings } from "../app/settings";
 import { SETTINGS_KEY } from "../storage";
 
-const ALL = ["off", "low", "medium", "high", "max"] as const;
+const ALL = ["auto", "off", "low", "medium", "high", "max"] as const;
 
 const base = {
   mode: "code" as const,
@@ -82,19 +82,19 @@ describe("effective effort", () => {
 });
 
 describe("cycling and clamping", () => {
-  it("cycles through every level and wraps back to off", () => {
-    let level: (typeof ALL)[number] = "off";
+  it("cycles through every level and wraps back to Auto", () => {
+    let level: (typeof ALL)[number] = "auto";
     const seen: string[] = [];
     for (let i = 0; i < ALL.length; i++) {
       level = nextEffort(level, { mode: "code", allowMaxInChat: false });
       seen.push(level);
     }
-    expect(seen).toEqual(["low", "medium", "high", "max", "off"]);
+    expect(seen).toEqual(["off", "low", "medium", "high", "max", "auto"]);
   });
 
   it("skips Max in Chat when it is not allowed", () => {
     expect(allowedEfforts("chat", false)).not.toContain("max");
-    expect(nextEffort("high", { mode: "chat", allowMaxInChat: false })).toBe("off");
+    expect(nextEffort("high", { mode: "chat", allowMaxInChat: false })).toBe("auto");
   });
 
   it("clamps down to the nearest supported level", () => {
@@ -104,8 +104,9 @@ describe("cycling and clamping", () => {
 });
 
 describe("local budget", () => {
-  it("is null for off", () => {
-    expect(localBudget("off", 8192)).toBeNull();
+  it("is nothing for off, and not set under Auto", () => {
+    expect(localBudget("off", 8192)).toBe(0);
+    expect(localBudget("auto", 8192)).toBeNull();
   });
 
   it("never exceeds a quarter of the context", () => {
@@ -124,7 +125,7 @@ describe("legacy values", () => {
   });
 
   it("reads an unknown value as the default level", () => {
-    expect(normalizeEffort("bogus")).toBe("max");
+    expect(normalizeEffort("bogus")).toBe("auto");
   });
 });
 
@@ -148,6 +149,51 @@ describe("settings migration", () => {
 
   it("resets an unknown saved value to the default level", () => {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify({ effort: "turbo" }));
-    expect(loadSettings().effort).toBe("max");
+    expect(loadSettings().effort).toBe("auto");
+  });
+
+  const load = (saved: object) => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
+    return loadSettings();
+  };
+
+  it("moves the old default Max to Auto, or to the level in use, and new chats to the last pick", () => {
+    expect(load({ effort: "max", defaultEffort: "max", codeEffort: "low", codeDefaultEffort: "max", newChatStart: "defaults" })).toMatchObject({
+      effort: "auto",
+      defaultEffort: "auto",
+      codeEffort: "low",
+      codeDefaultEffort: "low",
+      newChatStart: "last",
+    });
+  });
+
+  it("keeps a default the user had set", () => {
+    expect(load({ effort: "max", defaultEffort: "high", codeEffort: "off", codeDefaultEffort: "off" })).toMatchObject({
+      effort: "max",
+      defaultEffort: "high",
+      codeEffort: "off",
+      codeDefaultEffort: "off",
+    });
+  });
+
+  it("carries the level in use over for new chats that already followed the last pick", () => {
+    expect(load({ effort: "high", defaultEffort: "medium", codeEffort: "max", codeDefaultEffort: "low", newChatStart: "last" })).toMatchObject({
+      effort: "high",
+      defaultEffort: "high",
+      codeEffort: "max",
+      codeDefaultEffort: "max",
+    });
+    expect(load({ defaultEffort: "medium", newChatStart: "last" }).defaultEffort).toBe("medium");
+  });
+
+  it("does it once, so Max picked later stays", () => {
+    const moved = load({ defaultEffort: "max" });
+    expect(load({ ...moved, effort: "max", defaultEffort: "max", newChatStart: "defaults" })).toMatchObject({ defaultEffort: "max", newChatStart: "defaults" });
+  });
+
+  it("leaves Max alone on an install that began with Auto", () => {
+    const fresh = loadSettings();
+    expect(fresh.defaultEffort).toBe("auto");
+    expect(load({ ...fresh, effort: "max", defaultEffort: "max" })).toMatchObject({ effort: "max", defaultEffort: "max" });
   });
 });

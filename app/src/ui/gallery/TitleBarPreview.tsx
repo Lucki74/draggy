@@ -15,7 +15,7 @@ export function TitleBarPreview() {
             sidebarOpen
             onToggleSidebar={noop}
             onOpenUpdate={name === "update" ? noop : undefined}
-            onChangeViewMode={noop}
+            onToggleDock={noop}
           />
         </div>
       ))}

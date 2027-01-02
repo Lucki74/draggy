@@ -48,6 +48,7 @@ export default function CompactLimitField({ limit, onChange, t }: CompactLimitFi
         <Toggle
           checked={limit === null}
           onChange={(automatic) => onChange(automatic ? null : STARTING_LIMIT)}
+          label={`${t("compactLimitSetting")}: ${t("compactAutomatic")}`}
         />
         <span className="text-[0.875rem] text-text-primary">{t("compactAutomatic")}</span>
       </div>

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use serde::Serialize;
 
-use crate::js::{Pattern, captures, ci, compile, is_match, parse_float, round, trim};
+use crate::js::{Pattern, captures, ci, compile, parse_float, round, trim};
 
 /// A parsed node. Serialises to the shape the reference's AST uses, with `type` naming the variant.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -34,37 +34,44 @@ pub enum Width {
     Percent { value: f64 },
 }
 
-/// Alternatives for the tags `isHtml` looks for, with `h[1-6]` spelled out.
-fn html_tag_alternatives() -> String {
-    let words = [
-        "html", "body", "div", "p", "table", "section", "article", "ul", "ol", "style", "span",
-        "b", "strong", "em", "i",
-    ];
-    let mut parts: Vec<String> = Vec::new();
-    for word in words {
-        if word == "p" {
-            parts.push(ci("p"));
-            parts.push("[hH][1-6]".to_owned());
-        } else {
-            parts.push(ci(word));
-        }
-    }
-    parts.join("|")
-}
+/// Tags an HTML document starts with. Markdown can hold any other tag, or one of these further down.
+const FIRST_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "body",
+    "center",
+    "details",
+    "div",
+    "dl",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "link",
+    "main",
+    "meta",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "style",
+    "table",
+    "title",
+    "ul",
+];
 
-static DOCTYPE_START: Pattern = LazyLock::new(|| {
-    compile(&format!(
-        "^[{{S}}]*<!{}[{{S}}]+{}",
-        ci("doctype"),
-        ci("html")
-    ))
-});
-static HTML_TAG: Pattern = LazyLock::new(|| {
-    compile(&format!(
-        "<[{{S}}]*(?:{})(?-u:\\b)[^>]*>",
-        html_tag_alternatives()
-    ))
-});
 static STYLE_BLOCK: Pattern = LazyLock::new(|| {
     compile(&format!(
         "<{}(?-u:\\b)[^>]*>((?s:.)*?)</{}>",
@@ -75,7 +82,8 @@ static STYLE_BLOCK: Pattern = LazyLock::new(|| {
 static RULE: Pattern = LazyLock::new(|| compile(r"([^{}]+)\{([^}]+)\}"));
 static TAG: Pattern = LazyLock::new(|| {
     compile(
-        r#"(?s:<!--.*?-->)|<(/)?([a-zA-Z0-9:-]+)((?:[{S}]+[^'">{S}/=]+(?:[{S}]*=[{S}]*(?:"[^"]*"|'[^']*'|[^{S}>"']+))?)*)[{S}]*(/)?>|([^<]+)"#,
+        // A comment, a tag, text, a doctype, a tag whose attributes cannot be read, and a bare less-than sign.
+        r#"(?s:<!--.*?-->)|<(/)?([a-zA-Z][a-zA-Z0-9:-]*)((?:[{S}]+[^'">{S}/=]+(?:[{S}]*=[{S}]*(?:"[^"]*"|'[^']*'|[^{S}>"']+))?)*)[{S}]*(/)?>|([^<]+)|<[!?][^>]*>|<(/)?([a-zA-Z][a-zA-Z0-9:-]*)[^<>]*>|(<)"#,
     )
 });
 static ATTR: Pattern = LazyLock::new(|| {
@@ -375,13 +383,53 @@ pub fn node_text(node: &Node) -> String {
     out
 }
 
-/// Whether the content looks like HTML rather than Markdown or plain text: a doctype, or a tag the converters use.
+/// Whether the content is HTML rather than Markdown or plain text.
 pub fn is_html(content: Option<&str>) -> bool {
-    let Some(content) = content else {
-        return false;
-    };
-    let trimmed = trim(content);
-    is_match(&DOCTYPE_START, trimmed) || is_match(&HTML_TAG, trimmed)
+    content.and_then(html_document).is_some()
+}
+
+/// The HTML of a document that starts with a doctype or a block tag, without the code fence a model may put around it.
+/// None for Markdown, which may mention tags too.
+pub fn html_document(content: &str) -> Option<&str> {
+    let content = without_fence(trim(content));
+    let mut start = content;
+    loop {
+        let end = if start.starts_with("<!--") {
+            "-->"
+        } else if start.starts_with("<?xml") {
+            "?>"
+        } else {
+            break;
+        };
+        start = trim(&start[start.find(end)? + end.len()..]);
+    }
+    let doctype = start
+        .split(['>', '['])
+        .next()
+        .map(str::split_ascii_whitespace);
+    if let Some(mut words) = doctype
+        && let (Some(first), Some(second)) = (words.next(), words.next())
+        && first.eq_ignore_ascii_case("<!doctype")
+        && second.eq_ignore_ascii_case("html")
+    {
+        return Some(content);
+    }
+    let tag = start.strip_prefix('<')?;
+    let end = tag
+        .find(|ch: char| !ch.is_ascii_alphanumeric())
+        .filter(|end| !tag[*end..].starts_with(['-', ':', '_']))?;
+    let known = FIRST_TAGS.contains(&tag[..end].to_ascii_lowercase().as_str());
+    (known && tag.contains('>')).then_some(content)
+}
+
+fn without_fence(content: &str) -> &str {
+    let inside = content
+        .strip_prefix("```html")
+        .and_then(|rest| rest.strip_suffix("```"));
+    match inside {
+        Some(inside) if !inside.contains("```") => trim(inside),
+        _ => content,
+    }
 }
 
 /// Each `<style>` block's rules, keyed by lowercased selector. A selector seen twice merges, later declarations winning.
@@ -453,7 +501,7 @@ pub fn parse_html(html: &str) -> Node {
         if full.starts_with("<!--") {
             continue;
         }
-        if let Some(text) = caps.get(5) {
+        if let Some(text) = caps.get(5).or(caps.get(8)) {
             let decoded = decode_entities(Some(text.as_str()));
             let parent = stack.last().copied().unwrap_or(0);
             let parent_tag = tag_at(&slots, parent);
@@ -466,12 +514,13 @@ pub fn parse_html(html: &str) -> Node {
 
         let tag = caps
             .get(2)
+            .or(caps.get(7))
             .map_or_else(String::new, |m| m.as_str().to_ascii_lowercase());
         if tag.is_empty() {
             continue;
         }
 
-        if caps.get(1).is_some() {
+        if caps.get(1).or(caps.get(6)).is_some() {
             for i in (1..stack.len()).rev() {
                 if tag_at(&slots, stack[i]) == Some(tag.as_str()) {
                     stack.truncate(i);
@@ -677,8 +726,8 @@ mod tests {
             let attack = format!("<a {}", unit.repeat(400));
             let root = parse_html(&attack);
             let kids = children(&root);
-            assert_eq!(kids.len(), 1, "{unit:?}");
-            assert!(matches!(kids[0], Node::Text { .. }));
+            assert!(kids.iter().all(|kid| matches!(kid, Node::Text { .. })));
+            assert!(node_text(&root).starts_with("<a "), "{unit:?}");
         }
     }
 
@@ -746,9 +795,8 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_less_than_sign_splits_the_text() {
-        let root = parse_html("a < b");
-        assert_eq!(children(&root).len(), 2);
+    fn a_bare_less_than_sign_is_text() {
+        assert_eq!(node_text(&parse_html("a < b")), "a < b");
     }
 
     #[test]

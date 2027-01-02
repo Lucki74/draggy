@@ -13,17 +13,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Child;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 
 use super::cdp::Cdp;
 use super::cdp_ws::{WsConnection, WsSession};
 use super::chrome_install::{install_root, installed_binary, profile_dir};
 use super::chrome_sandbox;
 use super::dialogs::{self, DialogState};
-use super::guard::{HostCheck, guard_requests};
+use super::guard::{HostCheck, guard_requests, landed_private};
+use super::pages;
 use super::pane::Tabs;
+use super::session_state::AgentSession;
 use super::trace::{self, Trace};
-use super::{pages, policy};
 
 const PID_FILE: &str = "agent-chrome.pid";
 const STARTUP_WAIT: Duration = Duration::from_secs(15);
@@ -79,21 +80,15 @@ fn guard_responses(page: WsSession, conn: Arc<WsConnection>, target_id: String) 
     tokio::spawn(async move {
         loop {
             match responses.recv().await {
-                Ok(params) => {
-                    let remote = params["response"]["remoteIPAddress"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .trim();
-                    let bare = remote.trim_start_matches('[').trim_end_matches(']');
-                    if !bare.is_empty() && policy::is_private_host(bare) {
-                        tracing::warn!(target: SCOPE, "closing target after response from private IP");
-                        conn.forget_session(&page.session_id);
-                        let _ = conn
-                            .call_browser("Target.closeTarget", json!({ "targetId": target_id }))
-                            .await;
-                        break;
-                    }
+                Ok(params) if landed_private(&params) => {
+                    tracing::warn!(target: SCOPE, "closing target after response from private IP");
+                    conn.forget_session(&page.session_id);
+                    let _ = conn
+                        .call_browser("Target.closeTarget", json!({ "targetId": target_id }))
+                        .await;
+                    break;
                 }
+                Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(skipped)) => {
                     tracing::warn!(target: SCOPE, skipped, "network response events lagged");
                 }
@@ -132,16 +127,19 @@ pub struct ChromeSession {
     launching: tokio::sync::Mutex<()>,
     running: Mutex<Option<Running>>,
     last_used: Mutex<Instant>,
+    agent: watch::Receiver<AgentSession>,
     hosts: Arc<HostCheck>,
 }
 
 impl ChromeSession {
-    pub fn new(data_dir: &Path) -> Self {
+    /// `agent` is the agent's browsing as the pane shows it.
+    pub fn new(data_dir: &Path, agent: watch::Receiver<AgentSession>) -> Self {
         Self {
             data_dir: data_dir.to_path_buf(),
             launching: tokio::sync::Mutex::new(()),
             running: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
+            agent,
             hosts: Arc::new(HostCheck::default()),
         }
     }
@@ -435,6 +433,14 @@ impl ChromeSession {
         conn.forget_session(session_id);
     }
 
+    /// Whether the browser may quit. While the person holds it no step comes, so that time does not count.
+    fn is_idle(&self) -> bool {
+        if self.agent.borrow().held_by_person() {
+            self.touch();
+        }
+        lock(&self.last_used).elapsed() >= IDLE
+    }
+
     fn start_reaper(self: &Arc<Self>, conn: &Arc<WsConnection>) {
         let session = Arc::downgrade(self);
         let conn = Arc::downgrade(conn);
@@ -450,7 +456,7 @@ impl ChromeSession {
                 {
                     break;
                 }
-                if lock(&session.last_used).elapsed() >= IDLE {
+                if session.is_idle() {
                     tracing::info!(target: SCOPE, "agent browser idle, stopping");
                     session.shutdown().await;
                     break;
@@ -790,6 +796,7 @@ pub async fn sweep_stale_process(data_dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::session_state::{HandoffInfo, HandoffKind};
     use super::*;
 
     #[test]
@@ -885,10 +892,45 @@ mod tests {
         assert!(!is_our_chrome(&line, &foreign, data_dir));
     }
 
+    #[test]
+    fn the_browser_stays_while_the_person_has_it_or_is_asked_to() {
+        type Change = fn(&mut AgentSession) -> bool;
+        let held: [(&str, Change); 3] = [
+            ("paused", AgentSession::pause),
+            ("taken over", AgentSession::take_over),
+            ("asked to sign in", |agent| {
+                agent.needs_user(HandoffInfo {
+                    kind: HandoffKind::Login,
+                    host: "example.com".to_owned(),
+                })
+            }),
+        ];
+        let long_ago = Instant::now().checked_sub(IDLE * 3).unwrap();
+        for (name, hold) in held {
+            let (agent, watched) = watch::channel(AgentSession::new(true));
+            let session = ChromeSession::new(Path::new("/data"), watched);
+            agent.send_modify(|agent| {
+                agent.begin_step("reading", None);
+            });
+            *lock(&session.last_used) = long_ago;
+            assert!(session.is_idle(), "nobody holds it before it is {name}");
+            agent.send_if_modified(hold);
+            assert!(!session.is_idle(), "{name}");
+            agent.send_if_modified(AgentSession::resume);
+            assert!(
+                !session.is_idle(),
+                "the idle time starts over after it was {name}"
+            );
+            *lock(&session.last_used) = long_ago;
+            assert!(session.is_idle(), "left alone after it was {name}");
+        }
+    }
+
     #[tokio::test]
     async fn without_an_install_the_agent_hears_it_is_not_set_up() {
         let dir = tempfile::tempdir().unwrap();
-        let session = Arc::new(ChromeSession::new(dir.path()));
+        let (_agent, watched) = watch::channel(AgentSession::new(true));
+        let session = Arc::new(ChromeSession::new(dir.path(), watched));
         let failed = session.ensure_active_tab().await.err().unwrap();
         assert_eq!(failed["error"]["code"], "driver_not_installed");
         assert!(session.page().is_none());

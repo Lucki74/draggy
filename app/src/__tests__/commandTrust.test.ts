@@ -53,6 +53,13 @@ describe("project command trust", () => {
     expect(store.get("commandTrust:ws-1")).toBe("no");
   });
 
+  it("remembers nothing when the question itself failed", async () => {
+    setCommandTrustPrompt(async () => Promise.reject(new Error("no window")));
+    await loadCustomCommands("ws-5");
+    expect(getCustomCommands()).toEqual([]);
+    expect(store.has("commandTrust:ws-5")).toBe(false);
+  });
+
   it("loads the folder's agents after the user trusts it, and remembers that", async () => {
     const ask = vi.fn(async () => true);
     setCommandTrustPrompt(ask);

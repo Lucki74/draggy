@@ -1,0 +1,1731 @@
+{
+  "area": "tools",
+  "description": "The JSON schema of a connected tool's arguments as the model is told it: the parameters, the ones a call needs, what the tool's description adds when some were left out, the one-line form for a prompt that lists tools as text, and a call whose values came as text. A case with `arguments` builds a schema of that many arguments with that many fields each, and compares the counts and the first one.",
+  "cases": [
+    {
+      "name": "scalars stay as they are",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "q": {
+              "type": "string",
+              "description": "What to find."
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "draft": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "q",
+            "gone",
+            3
+          ]
+        },
+        "call": {
+          "q": "x",
+          "limit": "5",
+          "ratio": "0.5",
+          "draft": "true"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "q": {
+            "type": "string",
+            "description": "What to find."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "No description."
+          },
+          "ratio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "No description."
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "No description."
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "note": "",
+        "short": "{\"q\": string, \"limit\": integer (optional), \"ratio\": number (optional), \"draft\": boolean (optional)}",
+        "call": {
+          "args": {
+            "q": "x",
+            "limit": 5,
+            "ratio": 0.5,
+            "draft": true
+          }
+        }
+      }
+    },
+    {
+      "name": "a list of objects keeps its fields",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "comments": {
+              "type": "array",
+              "description": "What to say.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Where."
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "path"
+                ]
+              }
+            }
+          },
+          "required": [
+            "comments"
+          ]
+        },
+        "call": {
+          "comments": "[{\"path\":\"a\"}]"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Where."
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "description": "What to say."
+          }
+        },
+        "required": [
+          "comments"
+        ],
+        "note": "",
+        "short": "{\"comments\": [{\"path\": string, \"line\": integer (optional)}]}",
+        "call": {
+          "args": {
+            "comments": [
+              {
+                "path": "a"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "an object keeps its fields and the ones it needs",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "enum": [
+                    "open",
+                    "closed"
+                  ]
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "state",
+                "gone"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "call": {
+          "filter": "[1]"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "filter": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "closed"
+                ]
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"filter\": {\"state\": \"open\" | \"closed\", \"labels\": [string] (optional)} (optional)}",
+        "call": {
+          "error": "filter must be JSON (object)"
+        }
+      }
+    },
+    {
+      "name": "an optional value of a Python server is its one real kind",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "X",
+              "description": "How many."
+            },
+            "tags": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "X"
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "a",
+                    "b"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "X"
+            }
+          }
+        },
+        "call": {
+          "limit": "7",
+          "tags": "[\"a\"]",
+          "state": "a"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "limit": {
+            "type": "integer",
+            "description": "How many."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "No description."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "a",
+              "b"
+            ],
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"limit\": integer (optional), \"tags\": [string] (optional), \"state\": \"a\" | \"b\" (optional)}",
+        "call": {
+          "args": {
+            "limit": 7,
+            "tags": [
+              "a"
+            ],
+            "state": "a"
+          }
+        }
+      }
+    },
+    {
+      "name": "a list of types drops null",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "How many."
+            },
+            "either": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            "list": {
+              "type": [
+                "array",
+                "null",
+                "boolean"
+              ],
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "call": {
+          "limit": "7",
+          "either": "7",
+          "list": "[7]"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "limit": {
+            "type": "integer",
+            "description": "How many."
+          },
+          "either": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "No description."
+          },
+          "list": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"limit\": integer (optional), \"either\": string | integer (optional), \"list\": [integer] | boolean (optional)}",
+        "call": {
+          "args": {
+            "limit": 7,
+            "either": "7",
+            "list": [
+              7
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a choice of several shapes is kept",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "description": "Which one.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "when": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          }
+        },
+        "call": {
+          "target": "{\"id\":1}",
+          "when": "true"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Which one."
+          },
+          "when": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              }
+            ],
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"target\": {\"id\": integer} | string (optional), \"when\": integer | boolean (optional)}",
+        "call": {
+          "args": {
+            "target": "{\"id\":1}",
+            "when": true
+          }
+        }
+      }
+    },
+    {
+      "name": "a choice that only wants one of two fields does not hide them",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "who": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "integer"
+                }
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "name"
+                  ]
+                },
+                {
+                  "required": [
+                    "id"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "who": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              }
+            },
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"who\": {\"name\": string (optional), \"id\": integer (optional)} (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "a reference is followed and the outer words win",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "one": {
+              "$ref": "#/$defs/Item",
+              "description": "The first."
+            },
+            "two": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/a~1b"
+                }
+              ],
+              "description": "The second."
+            },
+            "far": {
+              "$ref": "https://example.com/x.json"
+            },
+            "none": {
+              "$ref": "#/$defs/None"
+            }
+          },
+          "$defs": {
+            "Item": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Where."
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "description": "An item."
+            }
+          },
+          "definitions": {
+            "a/b": {
+              "type": "integer"
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "one": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Where."
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "description": "The first."
+          },
+          "two": {
+            "type": "integer",
+            "description": "The second."
+          },
+          "far": {
+            "type": "string",
+            "description": "No description."
+          },
+          "none": {
+            "type": "string",
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"one\": {\"path\": string, \"line\": integer (optional)} (optional), \"two\": integer (optional), \"far\": string (optional), \"none\": string (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "the whole schema may be a reference",
+      "input": {
+        "schema": {
+          "$ref": "#/definitions/Input",
+          "definitions": {
+            "Input": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "id": {
+            "type": "string",
+            "description": "No description."
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "note": "",
+        "short": "{\"id\": string}",
+        "call": null
+      }
+    },
+    {
+      "name": "a form that holds itself ends and says so",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "node": {
+              "$ref": "#/$defs/Node"
+            }
+          },
+          "$defs": {
+            "Node": {
+              "type": "object",
+              "description": "One node.",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "children": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/Node"
+                  }
+                },
+                "next": {
+                  "$ref": "#/$defs/Node"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "node": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "description": "One node. Its form repeats the one around it."
+                }
+              },
+              "next": {
+                "type": "object",
+                "description": "One node. Its form repeats the one around it."
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "description": "One node."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"node\": {\"name\": string, \"children\": [object] (optional), \"next\": object (optional)} (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "a reference to itself is no shape at all",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "$ref": "#/$defs/A"
+            }
+          },
+          "$defs": {
+            "A": {
+              "$ref": "#/$defs/A"
+            }
+          }
+        },
+        "call": {
+          "a": "1"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "a": {
+            "type": "string",
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"a\": string (optional)}",
+        "call": {
+          "args": {
+            "a": "1"
+          }
+        }
+      }
+    },
+    {
+      "name": "fields four levels down are the last ones",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "a": {
+              "type": "object",
+              "properties": {
+                "b": {
+                  "type": "object",
+                  "properties": {
+                    "c": {
+                      "type": "object",
+                      "properties": {
+                        "d": {
+                          "type": "object",
+                          "properties": {
+                            "e": {
+                              "type": "object",
+                              "properties": {
+                                "f": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "a": {
+            "type": "object",
+            "properties": {
+              "b": {
+                "type": "object",
+                "properties": {
+                  "c": {
+                    "type": "object",
+                    "properties": {
+                      "d": {
+                        "type": "object",
+                        "properties": {
+                          "e": {
+                            "type": "object",
+                            "description": "Its fields are left out here."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"a\": {\"b\": {\"c\": {\"d\": object (optional)} (optional)} (optional)} (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "an object of named values tells their kind",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string",
+                "description": "A value."
+              }
+            },
+            "any": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "description": "A value."
+            },
+            "description": "No description."
+          },
+          "any": {
+            "type": "object",
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"env\": {\"...\": string} (optional), \"any\": object (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "a field that must be there but may be null says so",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "move": {
+              "type": "object",
+              "properties": {
+                "to": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Where to."
+                },
+                "from": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "to"
+              ]
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "move": {
+            "type": "object",
+            "properties": {
+              "to": {
+                "type": "string",
+                "description": "Where to. May be null."
+              },
+              "from": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "to"
+            ],
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"move\": {\"to\": string, \"from\": string (optional)} (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "a list without a word about what is in it",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array"
+            },
+            "pairs": {
+              "type": "array",
+              "items": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "call": {
+          "rows": "no list"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "rows": {
+            "type": "array",
+            "items": {},
+            "description": "No description."
+          },
+          "pairs": {
+            "type": "array",
+            "items": {},
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"rows\": array (optional), \"pairs\": array (optional)}",
+        "call": {
+          "error": "rows must be JSON (array)"
+        }
+      }
+    },
+    {
+      "name": "values of mixed kinds are words",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "fast",
+                2,
+                null
+              ]
+            },
+            "level": {
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            },
+            "fixed": {
+              "const": "x"
+            },
+            "wrong": {
+              "type": "integer",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        },
+        "call": {
+          "level": "2"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "mode": {
+            "description": "One of: fast, 2.",
+            "type": "string"
+          },
+          "level": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3
+            ],
+            "description": "No description."
+          },
+          "fixed": {
+            "type": "string",
+            "enum": [
+              "x"
+            ],
+            "description": "No description."
+          },
+          "wrong": {
+            "type": "integer",
+            "description": "One of: 1."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"mode\": string (optional), \"level\": 1 | 2 | 3 (optional), \"fixed\": \"x\" (optional), \"wrong\": integer (optional)}",
+        "call": {
+          "args": {
+            "level": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "a long list of values is cut and counted",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "zone": {
+              "type": "string",
+              "description": "Time zone.",
+              "enum": [
+                "Region/City-0",
+                "Region/City-1",
+                "Region/City-2",
+                "Region/City-3",
+                "Region/City-4",
+                "Region/City-5",
+                "Region/City-6",
+                "Region/City-7",
+                "Region/City-8",
+                "Region/City-9",
+                "Region/City-10",
+                "Region/City-11",
+                "Region/City-12",
+                "Region/City-13",
+                "Region/City-14",
+                "Region/City-15",
+                "Region/City-16",
+                "Region/City-17",
+                "Region/City-18",
+                "Region/City-19",
+                "Region/City-20",
+                "Region/City-21",
+                "Region/City-22",
+                "Region/City-23",
+                "Region/City-24",
+                "Region/City-25",
+                "Region/City-26",
+                "Region/City-27",
+                "Region/City-28",
+                "Region/City-29",
+                "Region/City-30",
+                "Region/City-31",
+                "Region/City-32",
+                "Region/City-33",
+                "Region/City-34",
+                "Region/City-35",
+                "Region/City-36",
+                "Region/City-37",
+                "Region/City-38",
+                "Region/City-39",
+                "Region/City-40",
+                "Region/City-41",
+                "Region/City-42",
+                "Region/City-43",
+                "Region/City-44",
+                "Region/City-45",
+                "Region/City-46",
+                "Region/City-47",
+                "Region/City-48",
+                "Region/City-49",
+                "Region/City-50",
+                "Region/City-51",
+                "Region/City-52",
+                "Region/City-53",
+                "Region/City-54",
+                "Region/City-55",
+                "Region/City-56",
+                "Region/City-57",
+                "Region/City-58",
+                "Region/City-59",
+                "Region/City-60",
+                "Region/City-61",
+                "Region/City-62",
+                "Region/City-63",
+                "Region/City-64",
+                "Region/City-65",
+                "Region/City-66",
+                "Region/City-67",
+                "Region/City-68",
+                "Region/City-69",
+                "Region/City-70",
+                "Region/City-71",
+                "Region/City-72",
+                "Region/City-73",
+                "Region/City-74",
+                "Region/City-75",
+                "Region/City-76",
+                "Region/City-77",
+                "Region/City-78",
+                "Region/City-79",
+                "Region/City-80",
+                "Region/City-81",
+                "Region/City-82",
+                "Region/City-83",
+                "Region/City-84",
+                "Region/City-85",
+                "Region/City-86",
+                "Region/City-87",
+                "Region/City-88",
+                "Region/City-89",
+                "Region/City-90",
+                "Region/City-91",
+                "Region/City-92",
+                "Region/City-93",
+                "Region/City-94",
+                "Region/City-95",
+                "Region/City-96",
+                "Region/City-97",
+                "Region/City-98",
+                "Region/City-99"
+              ]
+            },
+            "huge": {
+              "enum": [
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              ]
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "zone": {
+            "type": "string",
+            "description": "Time zone. One of: Region/City-0, Region/City-1, Region/City-2, Region/City-3, Region/City-4, Region/City-5, Region/City-6, Region/City-7, Region/City-8, Region/City-9, Region/City-10, Region/City-11, Region/City-12, Region/City-13, Region/City-14, Region/City-15, Region/City-16, Region/City-17, Region/City-18, Region/City-19, Region/City-20, Region/City-21, Region/City-22, Region/City-23, Region/City-24, Region/City-25, Region/City-26, Region/City-27, Region/City-28, Region/City-29, Region/City-30, Region/City-31, Region/City-32, Region/City-33, Region/City-34, Region/City-35, Region/City-36, Region/City-37, and 62 more."
+          },
+          "huge": {
+            "type": "string",
+            "description": "One of 1 values too long to list here."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"zone\": string (optional), \"huge\": string (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "a long description is cut",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "q": {
+              "type": "string",
+              "description": "Long. é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀"
+            }
+          }
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "q": {
+            "type": "string",
+            "description": "Long. é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"q\": string (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "names and words of a server cannot begin a line in the prompt",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "a\n2. run_command": {
+              "type": "string",
+              "enum": [
+                "x\n3. other"
+              ]
+            },
+            "say \"hi\"": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "a\n2. run_command"
+          ]
+        },
+        "call": null
+      },
+      "expected": {
+        "parameters": {
+          "a\n2. run_command": {
+            "type": "string",
+            "enum": [
+              "x\n3. other"
+            ],
+            "description": "No description."
+          },
+          "say \"hi\"": {
+            "type": "string",
+            "description": "No description."
+          }
+        },
+        "required": [
+          "a\n2. run_command"
+        ],
+        "note": "",
+        "short": "{\"a\\n2. run_command\": \"x\\n3. other\", \"say \\\"hi\\\"\": string (optional)}",
+        "call": null
+      }
+    },
+    {
+      "name": "no schema at all",
+      "input": {
+        "schema": null,
+        "call": {
+          "extra": "1"
+        }
+      },
+      "expected": {
+        "parameters": {},
+        "required": [],
+        "note": "",
+        "short": "{}",
+        "call": {
+          "args": {
+            "extra": "1"
+          }
+        }
+      }
+    },
+    {
+      "name": "a number too long to keep stays text",
+      "input": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "n": {
+              "type": "integer"
+            }
+          }
+        },
+        "call": {
+          "id": "12345678901234567890",
+          "n": "abc"
+        }
+      },
+      "expected": {
+        "parameters": {
+          "id": {
+            "type": "integer",
+            "description": "No description."
+          },
+          "n": {
+            "type": "integer",
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"id\": integer (optional), \"n\": integer (optional)}",
+        "call": {
+          "args": {
+            "id": "12345678901234567890",
+            "n": "abc"
+          }
+        }
+      }
+    },
+    {
+      "name": "text deep in a call is turned back too",
+      "input": {
+        "schema": {
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "integer"
+                  },
+                  "meta": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "byName": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "call": {
+          "rows": [
+            {
+              "at": "3",
+              "meta": "{\"a\":1}",
+              "more": "4"
+            }
+          ],
+          "byName": {
+            "x": "[1, 2.5]"
+          }
+        }
+      },
+      "expected": {
+        "parameters": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "integer"
+                },
+                "meta": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "No description."
+          },
+          "byName": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "description": "No description."
+          }
+        },
+        "required": [],
+        "note": "",
+        "short": "{\"rows\": [{\"at\": integer (optional), \"meta\": object (optional)}] (optional), \"byName\": {\"...\": [number]} (optional)}",
+        "call": {
+          "args": {
+            "rows": [
+              {
+                "at": 3,
+                "meta": {
+                  "a": 1
+                },
+                "more": "4"
+              }
+            ],
+            "byName": {
+              "x": [
+                1,
+                2.5
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "many arguments with many fields lose the fields",
+      "input": {
+        "arguments": 30,
+        "fields": 20
+      },
+      "expected": {
+        "count": 30,
+        "first": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "Its fields are left out here."
+          },
+          "description": "What this is for, in a sentence of usual length."
+        },
+        "chars": 4791,
+        "required": 1,
+        "note": "",
+        "short": "{\"a0\": [object], ...}"
+      }
+    },
+    {
+      "name": "words go before the names of fields",
+      "input": {
+        "arguments": 4,
+        "fields": 15
+      },
+      "expected": {
+        "count": 4,
+        "first": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "f0": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f1": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f2": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f3": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f4": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f5": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f6": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f7": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f8": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f9": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f10": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f11": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f12": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f13": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              },
+              "f14": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "description": "What this is for, in a sentence of usual length."
+        },
+        "chars": 4373,
+        "required": 1,
+        "note": "The words about the fields of its arguments, and the deepest fields, are left out here.",
+        "short": "{\"a0\": [object], \"a1\": [object] (optional), \"a2\": [object] (optional), \"a3\": [ob"
+      }
+    },
+    {
+      "name": "then the deeper fields go",
+      "input": {
+        "arguments": 4,
+        "fields": 30
+      },
+      "expected": {
+        "count": 4,
+        "first": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "f0": {
+                "type": "object"
+              },
+              "f1": {
+                "type": "object"
+              },
+              "f2": {
+                "type": "object"
+              },
+              "f3": {
+                "type": "object"
+              },
+              "f4": {
+                "type": "object"
+              },
+              "f5": {
+                "type": "object"
+              },
+              "f6": {
+                "type": "object"
+              },
+              "f7": {
+                "type": "object"
+              },
+              "f8": {
+                "type": "object"
+              },
+              "f9": {
+                "type": "object"
+              },
+              "f10": {
+                "type": "object"
+              },
+              "f11": {
+                "type": "object"
+              },
+              "f12": {
+                "type": "object"
+              },
+              "f13": {
+                "type": "object"
+              },
+              "f14": {
+                "type": "object"
+              },
+              "f15": {
+                "type": "object"
+              },
+              "f16": {
+                "type": "object"
+              },
+              "f17": {
+                "type": "object"
+              },
+              "f18": {
+                "type": "object"
+              },
+              "f19": {
+                "type": "object"
+              },
+              "f20": {
+                "type": "object"
+              },
+              "f21": {
+                "type": "object"
+              },
+              "f22": {
+                "type": "object"
+              },
+              "f23": {
+                "type": "object"
+              },
+              "f24": {
+                "type": "object"
+              },
+              "f25": {
+                "type": "object"
+              },
+              "f26": {
+                "type": "object"
+              },
+              "f27": {
+                "type": "object"
+              },
+              "f28": {
+                "type": "object"
+              },
+              "f29": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "What this is for, in a sentence of usual length."
+        },
+        "chars": 3353,
+        "required": 1,
+        "note": "The words about the fields of its arguments, and the deepest fields, are left out here.",
+        "short": "{\"a0\": [object], \"a1\": [object] (optional), \"a2\": [object] (optional), \"a3\": [ob"
+      }
+    },
+    {
+      "name": "even the names are too many",
+      "input": {
+        "arguments": 400,
+        "fields": 1
+      },
+      "expected": {
+        "count": 0,
+        "first": null,
+        "chars": 2,
+        "required": 0,
+        "note": "Its arguments are too many to list here.",
+        "short": "{}"
+      }
+    },
+    {
+      "name": "more fields than are ever looked at",
+      "input": {
+        "arguments": 1200,
+        "fields": 1
+      },
+      "expected": {
+        "count": 0,
+        "first": null,
+        "chars": 2,
+        "required": 0,
+        "note": "Its arguments are too many to list here.",
+        "short": "{}"
+      }
+    }
+  ]
+}

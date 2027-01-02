@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BELOW_TITLE_BAR } from "../app/windowChrome";
 import { uiText } from "../i18n";
 import { Icon } from "./icons/Icon";
-import { registerOverlay, wholeWindow } from "./overlays";
+import { useModal } from "./modal";
 import { clampPan, fitScale, wheelFactor, zoomAt, type Size, type View } from "./imageView";
 
 export interface LightboxProps {
@@ -21,6 +22,7 @@ const buttonClass =
 
 /** Full-screen viewer: wheel zooms toward the cursor, drag pans, double-click toggles fit and 100%. */
 export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
+  const boxRef = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ scale: 1, x: 0, y: 0 });
   const [natural, setNatural] = useState<Size>(STAGE_SIZE);
@@ -65,7 +67,7 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
     return { x: clientX - rect.left - rect.width / 2, y: clientY - rect.top - rect.height / 2 };
   }, []);
 
-  useEffect(() => (open ? registerOverlay(wholeWindow) : undefined), [open]);
+  useModal(open && Boolean(src), boxRef, onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -78,8 +80,7 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
         ArrowUp: [0, PAN_STEP],
         ArrowDown: [0, -PAN_STEP],
       };
-      if (e.key === "Escape") onClose();
-      else if (e.key === "+" || e.key === "=") zoomBy(KEY_STEP);
+      if (e.key === "+" || e.key === "=") zoomBy(KEY_STEP);
       else if (e.key === "-" || e.key === "_") zoomBy(1 / KEY_STEP);
       else if (e.key === "0") fit();
       else if (e.key === "1") actualSize();
@@ -116,15 +117,21 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
 
   if (!open || !src) return null;
 
+  const endDrag = () => {
+    drag.current = null;
+    setDragging(false);
+  };
   const percent = Math.round(view.scale * 1000) / 10;
 
   // In the body, so no transformed ancestor in the chat can shrink the full-screen box to its own size.
   return createPortal(
     <div
+      ref={boxRef}
       role="dialog"
       aria-modal="true"
-      aria-label={alt || "Image preview"}
-      className="fixed inset-x-0 bottom-0 top-10 z-[120] flex flex-col bg-black/85 backdrop-blur-xs fade-in select-none"
+      tabIndex={-1}
+      aria-label={alt || uiText("lightboxTitle")}
+      className={`fixed inset-x-0 bottom-0 ${BELOW_TITLE_BAR} z-[120] flex flex-col bg-black/85 backdrop-blur-xs fade-in select-none`}
     >
       <div
         ref={stage}
@@ -149,10 +156,8 @@ export function Lightbox({ open, src, alt, onClose }: LightboxProps) {
           if (Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) > 3) moved.current = true;
           setView(clampPan({ ...start.from, x: start.from.x + e.clientX - start.x, y: start.from.y + e.clientY - start.y }, natural, boxSize()));
         }}
-        onPointerUp={() => {
-          drag.current = null;
-          setDragging(false);
-        }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
       >
         <img
           src={src}

@@ -10,7 +10,7 @@ Nothing set on one side reaches the other. Code works inside one folder and show
 
 |  | Chat | Code |
 | --- | --- | --- |
-| Conversations | Chat history | Sessions, one list per project |
+| Conversations | Chat history, in [projects](doc:chat-projects) if you like | Sessions, one list per project |
 | Files | What it wrote for you | The project folder |
 | Model | Its own | Its own, or the same as Chat |
 | Tools | Web, browser, documents | Files, commands, code, git, plans |
@@ -46,7 +46,7 @@ A turn has no limit on tool calls. It runs until the model answers or you stop i
 
 The model can hand a task that stands on its own, such as a broad search, to a subagent. A subagent starts with an empty context and only the tools the model gives it. It cannot edit files or run commands unless the model allows it, and never in plan mode. It sends back a summary, not its steps. Each one shows as a card in the reply. **Stop subagent** on the card stops that subagent alone, and the reply carries on without it. **Open conversation** on the card shows what the subagent is doing. While it runs you can type a message to it there, and it reads the message after its current step. Once it ends, its conversation is read only.
 
-`Settings → Code → Preferences → Subagents` turns them off, and sets how many run at once and how many one reply may start, with no limit by default. One that may edit files runs alone. With a model on this computer they run one at a time.
+`Settings → Code → Subagents` turns them off, and sets how many run at once and how many one reply may start, with no limit by default. One that may edit files runs alone. With a model on this computer they run one at a time.
 
 Below it, **Subagent models** has three rows, **Weak**, **Medium** and **Strong**, each set to a provider model. The model picks a row for each subagent, a weak one for a simple lookup or a strong one for hard reasoning. A row left at **Same as active model** runs the chat's own model. Draggy runs one of its own models at a time, so only provider models are listed.
 
@@ -65,6 +65,12 @@ A file changed outside the chat since then is marked **Edited outside the chat**
 Saving an edit to a message you sent also rewinds to it: the file changes made after it are undone, then the edited message is sent. When there are changes to undo, the same preview opens first and nothing changes until you confirm it. The earlier wording and everything after it stay behind the message's version arrows. Editing is off while a reply is being written.
 
 **Fork chat from here** copies the chat up to a message into a new chat instead. Changes made in the original chat cannot be undone from the copy.
+
+## Drawings and 3D scenes {#drawings}
+
+Ask for a chart, a card, a page layout or a 3D scene, and the model can draw it right in the chat. A drawing runs apart from the rest of Draggy and loads nothing from the web.
+
+On Linux and macOS, buttons and moving parts in a drawing work. On Windows they are off for now: a 3D scene stands still there, and you can turn it by hand.
 
 ## Exporting chats
 

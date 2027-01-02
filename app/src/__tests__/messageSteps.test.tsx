@@ -19,7 +19,7 @@ const reply = (steps: SearchStep[]): Message => ({
   steps,
 });
 
-// A finished turn folds its steps under a summary row; these tests read the steps, so open it.
+// Several finished steps fold under a summary row; these tests read the steps, so open it.
 const show = (steps: SearchStep[], view: TranscriptView = "normal") => {
   const result = showFolded(steps, view);
   const fold = screen.queryByTestId("process-fold")?.querySelector("button");
@@ -44,6 +44,19 @@ const showFolded = (steps: SearchStep[], view: TranscriptView = "normal") =>
     />
     </TranscriptViewContext.Provider>,
   );
+
+describe("the direction of a reply", () => {
+  it("comes from what the model wrote, not from the app's words above it", () => {
+    show([
+      { id: "s1", type: "reading", content: "Read **notes.md**", isComplete: true },
+      { id: "s2", type: "text", content: "قرأت الملف.", isComplete: true },
+    ]);
+
+    for (const text of ["قرأت الملف.", "Done."]) {
+      expect(screen.getByText(text).closest("[dir=auto]")?.textContent).toBe(text);
+    }
+  });
+});
 
 describe("steps in a finished reply", () => {
   it("marks a step that failed as failed", () => {
@@ -73,26 +86,6 @@ describe("a provider being retried", () => {
     show([{ id: "r1", type: "loading", content: "", isComplete: false, retry: { attempt: 1, of: 2, until: Date.now() + 4000 } }]);
 
     expect(screen.getByText("Busy right now. Trying again in 4 s (1 of 2)...")).toBeTruthy();
-  });
-});
-
-/** Reasoning often arrives with indented lines, which Markdown turns into a code block that does
- * not wrap and ran off the edge of the reply. */
-describe("a thinking step with indented lines", () => {
-  it("wraps them instead of running off the edge", () => {
-    const { container } = show([
-      {
-        id: "t1",
-        type: "thinking",
-        content: "Plan:\n\n    *   A very long line that keeps going well past the width of the reply",
-        isComplete: true,
-        thoughtTime: 2,
-      },
-    ], "thinking");
-
-    const block = container.querySelector("details pre");
-    expect(block).not.toBeNull();
-    expect(block?.closest(".markdown-body")?.className).toContain("[&_pre]:whitespace-pre-wrap");
   });
 });
 
@@ -209,8 +202,6 @@ describe("an edited file step", () => {
       </OpenDiffContext.Provider>,
     );
 
-    // The turn folds under its summary; opening it shows the row.
-    fireEvent.click(screen.getByRole("button", { name: "Deleted 1 file" }));
     expect(screen.getByText("format.ts")).toBeTruthy();
     for (const name of ["Open changes", "Open", "Undo"]) {
       expect(screen.queryByRole("button", { name })).toBeNull();

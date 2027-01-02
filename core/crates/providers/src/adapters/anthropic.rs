@@ -6,9 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
-    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, stream_piece, text_of,
-    text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, budget_of, cut_off,
+    function_tools, hosted, level_of, non_empty, output_limit, parse_data_url, refusal,
+    stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::catalog::capabilities_for;
 use crate::errors::from_response_value;
@@ -24,6 +24,9 @@ use std::collections::BTreeMap;
 const VERSION: &str = "2023-06-01";
 const DEFAULT_MAX_TOKENS: i64 = 32_000;
 const MIN_BUDGET: i64 = 1024;
+/// No model caches a prompt under 512 tokens, and a token is seldom under two bytes. Some models ask for up to 4,096
+/// tokens, and there a mark on a shorter prompt changes neither the answer nor the price.
+const SHORTEST_CACHED: usize = 1024;
 /// Claude 4.5 and older only think between tool calls with this beta header.
 const INTERLEAVED: &str = "interleaved-thinking-2025-05-14";
 
@@ -70,27 +73,39 @@ pub fn thinking_style(model_id: &str) -> &'static str {
         return "adaptive-off-by-default";
     }
     if version >= 5.5 {
-        return if family == "sonnet" {
-            "between-tools"
-        } else {
-            "adaptive-only"
+        // Sonnet 5.5 alone takes "between_tools", and Haiku alone still takes "disabled".
+        return match family {
+            "sonnet" if version < 5.6 => "between-tools",
+            "haiku" => "adaptive",
+            _ => "adaptive-only",
         };
     }
     "adaptive"
 }
 
+/// Whether a model thinks when a request says nothing. An id that is not a full Claude name proves nothing.
+fn thinks_by_default(model: &str, style: &str) -> bool {
+    let named = model.starts_with("claude-") && model.contains(|c: char| c.is_ascii_digit());
+    named && !matches!(style, "budget" | "adaptive-off-by-default")
+}
+
 /// The thinking fields for a request, and whether the interleaved beta header goes with them.
 fn thinking_of(req: &ChatRequest, model: &str, max_tokens: i64) -> (Map<String, Value>, bool) {
-    let think = think_of(req);
-    let level = level_of(req);
-    let on = think == Some(true) && level != "low";
-    let style = thinking_style(model);
     let mut fields = Map::new();
+    let style = thinking_style(model);
+    let adaptive = json!({ "type": "adaptive", "display": "summarized" });
+    let Some(think) = think_of(req) else {
+        // Nothing is asked of a model that thinks by itself but to see it: these hide it unless told otherwise.
+        if !req.hide_thoughts && thinks_by_default(model, style) {
+            fields.insert("thinking".to_owned(), adaptive);
+        }
+        return (fields, false);
+    };
     if style == "budget" {
-        if !on || max_tokens <= 2 * MIN_BUDGET {
+        if !think || max_tokens <= 2 * MIN_BUDGET {
             return (fields, false);
         }
-        let asked = if level == "high" { 24_576 } else { 8_192 };
+        let asked = budget_of(level_of(req));
         let budget = asked.min(max_tokens - MIN_BUDGET).max(MIN_BUDGET);
         fields.insert(
             "thinking".to_owned(),
@@ -98,13 +113,14 @@ fn thinking_of(req: &ChatRequest, model: &str, max_tokens: i64) -> (Map<String, 
         );
         return (fields, true);
     }
-    let adaptive = json!({ "type": "adaptive", "display": "summarized" });
-    if on {
+    if think {
+        // These models take Max by its own name; the listing tells which levels each one has.
+        let level = match req.thinking_level.as_deref() {
+            Some("max") => "max",
+            _ => level_of(req),
+        };
         fields.insert("thinking".to_owned(), adaptive);
         fields.insert("output_config".to_owned(), json!({ "effort": level }));
-        return (fields, false);
-    }
-    if think.is_none() && style == "adaptive-off-by-default" {
         return (fields, false);
     }
     // Where "disabled" is refused, the least thinking the model allows is asked for instead.
@@ -130,6 +146,12 @@ pub fn can_disable_thinking(model_id: &str) -> bool {
     !matches!(thinking_style(model_id), "adaptive-only" | "between-tools")
 }
 
+/// Whether an answer with thinking off starts at once, so a limit of a few tokens can hold it.
+pub fn answers_at_once(model_id: &str) -> bool {
+    // Later Sonnets refuse "between_tools" and always think.
+    can_disable_thinking(model_id) || model_id.to_lowercase().starts_with("claude-sonnet-5-5")
+}
+
 /// The request for one chat turn of the given model.
 pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> HttpRequest {
     let asked = output_limit(req);
@@ -142,11 +164,10 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
             .filter(|limit| *limit > 0)
             .map_or(DEFAULT_MAX_TOKENS, |limit| limit as i64)
     };
-    let (system, messages) = to_messages(&req.messages, conn.instance_id.as_deref());
+    let (system, mut messages) = to_messages(&req.messages, conn.instance_id.as_deref());
     let mut payload = Map::new();
     payload.insert("model".to_owned(), json!(model_id));
     payload.insert("max_tokens".to_owned(), json!(max_tokens));
-    payload.insert("messages".to_owned(), Value::Array(messages));
     if !system.is_empty() {
         payload.insert(
             "system".to_owned(),
@@ -166,6 +187,13 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
     if let Some(last) = tools.last_mut().and_then(Value::as_object_mut) {
         last.insert("cache_control".to_owned(), json!({ "type": "ephemeral" }));
     }
+    let before = system.len()
+        + tools
+            .iter()
+            .map(|tool| json_text(tool).len())
+            .sum::<usize>();
+    mark_conversation(&mut messages, before);
+    payload.insert("messages".to_owned(), Value::Array(messages));
     if !tools.is_empty() {
         payload.insert("tools".to_owned(), Value::Array(tools));
     }
@@ -191,6 +219,38 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
+    }
+}
+
+/// Has the conversation cached up to its last message, and up to the last user message before it, where the previous
+/// step of a turn ended. With the system prompt and the tools these are four marks, the most Anthropic takes. `before`
+/// is the size of those two, which come first in the cached prompt.
+fn mark_conversation(messages: &mut [Value], before: usize) {
+    let Some(last) = messages.len().checked_sub(1) else {
+        return;
+    };
+    let earlier = messages[..last]
+        .iter()
+        .rposition(|message| message["role"] == "user");
+    let mut size = before;
+    for (index, message) in messages.iter_mut().enumerate() {
+        size += json_text(message).len();
+        if size < SHORTEST_CACHED || (index != last && Some(index) != earlier) {
+            continue;
+        }
+        // Anthropic refuses a mark on a thinking block.
+        let markable = message["content"].as_array_mut().and_then(|blocks| {
+            blocks.iter_mut().rev().find(|block| {
+                !matches!(
+                    block["type"].as_str(),
+                    Some("thinking" | "redacted_thinking")
+                )
+            })
+        });
+        if let Some(block) = markable {
+            block["cache_control"] = json!({ "type": "ephemeral" });
+        }
     }
 }
 
@@ -376,7 +436,7 @@ fn is_hosted(kind: &str) -> bool {
 fn finish_of(stop: Option<&str>) -> Result<FinishReason, ProviderError> {
     match stop {
         Some("refusal") => Err(refusal("refusal")),
-        Some("max_tokens") => Ok(FinishReason::Length),
+        Some("max_tokens" | "model_context_window_exceeded") => Ok(FinishReason::Length),
         Some("tool_use") => Ok(FinishReason::ToolCalls),
         _ => Ok(FinishReason::Stop),
     }
@@ -690,6 +750,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers,
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -701,13 +762,49 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
         .flatten()
         .filter_map(|model| {
             let id = text_or_empty(model.get("id"));
-            (!id.is_empty()).then(|| ListedModel {
-                id,
+            if id.is_empty() {
+                return None;
+            }
+            let capabilities = model.get("capabilities");
+            let says = |path: &str| {
+                capabilities
+                    .and_then(|all| all.pointer(path))
+                    .and_then(stated)
+            };
+            let mut efforts: Vec<String> = ["low", "medium", "high", "max"]
+                .into_iter()
+                .filter(|level| says(&format!("/effort/{level}")) == Some(true))
+                .map(str::to_owned)
+                .collect();
+            if !efforts.is_empty()
+                && says("/thinking/types/disabled").unwrap_or_else(|| can_disable_thinking(&id))
+            {
+                efforts.insert(0, "none".to_owned());
+            }
+            let thinks = says("/thinking").or_else(|| {
+                ["adaptive", "between_tools", "enabled"]
+                    .iter()
+                    .any(|kind| says(&format!("/thinking/types/{kind}")) == Some(true))
+                    .then_some(true)
+            });
+            Some(ListedModel {
                 context_length: crate::js::count_or_none(model.get("max_input_tokens")),
+                input_modalities: says("/image_input")
+                    .map(|sees| sees.then(|| "image".to_owned()).into_iter().collect()),
+                thinks,
+                efforts: (!efforts.is_empty()).then_some(efforts),
+                id,
                 ..ListedModel::default()
             })
         })
         .collect()
+}
+
+/// A capability as the listing states it: a plain yes or no, or an object with `supported`.
+fn stated(value: &Value) -> Option<bool> {
+    value
+        .as_bool()
+        .or_else(|| value.get("supported").and_then(Value::as_bool))
 }
 
 #[cfg(test)]
@@ -717,7 +814,66 @@ mod disable_tests {
     #[test]
     fn adaptive_only_models_cannot_switch_thinking_off() {
         assert!(can_disable_thinking("claude-sonnet-4-5"));
+        assert!(can_disable_thinking("claude-haiku-5-5"));
         assert!(!can_disable_thinking("claude-sonnet-5-5"));
+        assert!(!can_disable_thinking("claude-sonnet-5-6"));
         assert!(!can_disable_thinking("claude-fable-5"));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    /// The request's prompt in Anthropic's order, cut at each mark, without the marks themselves.
+    fn cached_prompts(messages: &[Value], tools: &[Value]) -> Vec<String> {
+        let req: ChatRequest =
+            serde_json::from_value(json!({ "messages": messages, "tools": tools }))
+                .expect("a request reads");
+        let sent = build_request(&req, &Connection::default(), "claude-sonnet-5-6");
+        let body: Value = serde_json::from_str(&sent.body.expect("a body")).expect("JSON");
+        let mut blocks: Vec<Value> = Vec::new();
+        blocks.extend(body["tools"].as_array().into_iter().flatten().cloned());
+        blocks.extend(body["system"].as_array().into_iter().flatten().cloned());
+        for message in body["messages"].as_array().into_iter().flatten() {
+            blocks.extend(message["content"].as_array().into_iter().flatten().cloned());
+        }
+        let (mut prompt, mut cut) = (String::new(), Vec::new());
+        for mut block in blocks {
+            let marked = block
+                .as_object_mut()
+                .and_then(|block| block.remove("cache_control"))
+                .is_some();
+            prompt.push_str(&block.to_string());
+            if marked {
+                cut.push(prompt.clone());
+            }
+        }
+        cut
+    }
+
+    #[test]
+    fn every_step_of_a_turn_reads_what_the_step_before_it_cached() {
+        let tools = [json!({ "type": "function", "function": { "name": "read_file" } })];
+        let mut messages = vec![
+            json!({ "role": "system", "content": "You are Draggy. ".repeat(100) }),
+            json!({ "role": "user", "content": "Read every file." }),
+        ];
+        let mut before = cached_prompts(&messages, &tools);
+        assert_eq!(before.len(), 3);
+        for step in 0..20 {
+            // More calls at once than the 20 blocks Anthropic looks back from a mark.
+            let calls: Vec<String> = (0..25).map(|call| format!("c{step}_{call}")).collect();
+            messages.push(json!({ "role": "assistant", "content": "Next.", "tool_calls": calls.iter().map(|id| json!({ "id": id, "type": "function", "function": { "name": "read_file", "arguments": "{}" } })).collect::<Vec<_>>() }));
+            messages.extend(
+                calls
+                    .iter()
+                    .map(|id| json!({ "role": "tool", "tool_call_id": id, "content": "a page" })),
+            );
+            let now = cached_prompts(&messages, &tools);
+            assert_eq!(now.len(), 4);
+            assert_eq!(now[2], before[before.len() - 1]);
+            before = now;
+        }
     }
 }

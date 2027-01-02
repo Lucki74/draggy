@@ -126,9 +126,15 @@ describe("sandbox files in a build release", () => {
     expect(checkAndCopy(pins(), from)).toEqual(["Image found 2 times, not once"]);
   });
 
-  it("checks when run through a symlinked path", () => {
+  it("checks when run through a symlinked path", ({ skip }) => {
     const link = path.join(temp(), "sandbox-files.mjs");
-    fs.symlinkSync(path.join(__dirname, "../../scripts/sandbox-files.mjs"), link);
+    try {
+      fs.symlinkSync(path.join(__dirname, "../../scripts/sandbox-files.mjs"), link);
+    } catch (error) {
+      // Windows refuses symlinks without Developer Mode or administrator rights.
+      if ((error as NodeJS.ErrnoException).code === "EPERM") skip();
+      throw error;
+    }
     const run = spawnSync(process.execPath, [link, temp()], { encoding: "utf8" });
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("found 0 times, not once");

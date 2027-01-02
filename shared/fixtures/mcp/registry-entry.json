@@ -20,7 +20,7 @@
         }
       },
       "expected": {
-        "id": "weather",
+        "id": "io-github-someone-weather",
         "name": "io.github.someone/weather",
         "description": "Weather for anywhere.",
         "source": "registry",
@@ -45,7 +45,7 @@
         }
       },
       "expected": {
-        "id": "tickets",
+        "id": "com-example-tickets",
         "name": "com.example/tickets",
         "description": "Our ticket system.",
         "source": "registry",

@@ -30,6 +30,8 @@ export interface StorageBackend {
   /** `previous` is the version on disk, which lets a backend write only what changed since. */
   saveSession(session: ChatSession, previous?: ChatSession): Promise<SaveOutcome>;
   deleteSession(id: string): Promise<void>;
+  /** Deletes all of them, or none when it fails. */
+  deleteSessions(ids: string[]): Promise<void>;
   clearSessions(): Promise<void>;
   searchSessions(query: string): Promise<ChatSearchHit[]>;
   loadSettings(): Promise<Partial<AppSettings> | null>;
@@ -138,8 +140,9 @@ const NO_MESSAGES: Message[] = [];
 
 /** A chat with its messages left on disk. An empty chat has none to leave, so it counts as loaded. */
 export function withoutMessages(session: ListedChat, count: number): ChatSession {
-  const { messageCount: _stored, ...fields } = session;
-  const listed = { ...fields, messages: NO_MESSAGES, isGenerating: false };
+  const { messageCount: _stored, failed: listedFailed, ...fields } = session;
+  const failed = session.messages?.length ? session.messages.at(-1)!.failed : listedFailed;
+  const listed = { ...fields, ...(failed ? { failed: true } : {}), messages: NO_MESSAGES, isGenerating: false };
   return count > 0 ? { ...listed, unloaded: true, messageCount: count } : listed;
 }
 
@@ -185,6 +188,22 @@ async function readChat(id: string, preview: boolean): Promise<ChatPreview | nul
   return result.chat ? { session: settleSession(result.chat), whole: !result.attachmentsLeftOut } : null;
 }
 
+/** Saved settings, or null when the text is damaged. */
+export function parseSettings(text: string): Partial<AppSettings> | null {
+  const parsed = safeJsonParse<Partial<AppSettings>>(text);
+  return typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+}
+
+/** The database answers a refused write with `success: false` and does not throw, so the answer has to be read. */
+function requireSuccess(result: { success: boolean; error?: string } | undefined): void {
+  if (!result?.success) throw new Error(result?.error ?? uiText("databaseNoResult"));
+}
+
+/** `written` is what a write to the window's own storage answered: false once that is full. */
+export function requireLocalWrite(written: boolean): void {
+  if (!written) throw new Error(uiText("windowStorageFull"));
+}
+
 const sqliteBackend: StorageBackend = {
   kind: "sqlite",
 
@@ -226,11 +245,15 @@ const sqliteBackend: StorageBackend = {
   },
 
   async deleteSession(id) {
-    await window.draggy!.db.deleteChat(id);
+    requireSuccess(await window.draggy!.db.deleteChat(id));
+  },
+
+  async deleteSessions(ids) {
+    requireSuccess(await window.draggy!.db.deleteChats(ids));
   },
 
   async clearSessions() {
-    await window.draggy!.db.clearChats();
+    requireSuccess(await window.draggy!.db.clearChats());
   },
 
   async searchSessions(query) {
@@ -244,14 +267,16 @@ const sqliteBackend: StorageBackend = {
 
   async loadSettings() {
     const result = await window.draggy!.db.get(SETTINGS_KEY);
-    if (!result?.value) return null;
-    const parsed = safeJsonParse<Partial<AppSettings>>(result.value);
-    if (parsed === null) logRendererEvent("storage", "WARN", "stored settings are not valid JSON", { chars: result.value.length });
+    requireSuccess(result);
+    if (!result.value) return null;
+    // The backend sets damaged settings aside and answers none, so this only guards what it let through.
+    const parsed = parseSettings(result.value);
+    if (parsed === null) throw new Error("the stored settings are damaged");
     return parsed;
   },
 
   async saveSettings(settings) {
-    await window.draggy!.db.set(SETTINGS_KEY, JSON.stringify(settings));
+    requireSuccess(await window.draggy!.db.set(SETTINGS_KEY, JSON.stringify(settings)));
   },
 };
 
@@ -293,12 +318,16 @@ const localStorageBackend: StorageBackend = {
     const ok = writeLocalSessions([session, ...sessions]);
     return {
       ok,
-      reason: ok ? "" : "browser storage is full (no database available)",
+      reason: ok ? "" : uiText("windowStorageFull"),
     };
   },
 
   async deleteSession(id) {
-    writeLocalSessions(readLocalSessions().filter((entry) => entry.id !== id));
+    requireLocalWrite(writeLocalSessions(readLocalSessions().filter((entry) => entry.id !== id)));
+  },
+
+  async deleteSessions(ids) {
+    requireLocalWrite(writeLocalSessions(readLocalSessions().filter((entry) => !ids.includes(entry.id))));
   },
 
   async clearSessions() {
@@ -338,7 +367,7 @@ const localStorageBackend: StorageBackend = {
   },
 
   async saveSettings(settings) {
-    writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings));
+    requireLocalWrite(writeLocalStorage(SETTINGS_KEY, JSON.stringify(settings)));
   },
 };
 
@@ -370,9 +399,10 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
 
   try {
     const flag = await db.get(MIGRATION_FLAG);
-    if (flag?.value !== "done") {
+    // Unread is not "not moved yet": the window's copy may be older than the one in the database.
+    if (flag?.success && flag.value !== "done") {
       const settings = localStorage.getItem(SETTINGS_KEY);
-      if (settings) await db.set(SETTINGS_KEY, settings);
+      if (settings && parseSettings(settings)) await db.set(SETTINGS_KEY, settings);
       await db.set(MIGRATION_FLAG, "done");
     }
 
@@ -398,8 +428,16 @@ export async function migrateFromLocalStorage(): Promise<MigrationReport> {
 }
 
 const SAVE_DELAY_MS = 700;
-/** Text a reply adds can wait longer: a crash loses at most this much of it. */
-const STREAM_SAVE_DELAY_MS = 2000;
+/** Text a reply adds, which a crash loses at most this much of. A save writes the whole reply, so a long one waits
+ * longer. */
+const STREAM_SAVE_DELAY_MS = 500;
+const LONG_STREAM_SAVE_DELAY_MS = 2000;
+const LONG_REPLY_CHARS = 64 * 1024;
+
+function streamSaveDelay(session: ChatSession): number {
+  const isShort = storageBackend().kind === "sqlite" && JSON.stringify(session.messages.at(-1) ?? null).length <= LONG_REPLY_CHARS;
+  return isShort ? STREAM_SAVE_DELAY_MS : LONG_STREAM_SAVE_DELAY_MS;
+}
 
 type SaveFailure = (session: ChatSession, reason: string) => void;
 
@@ -450,9 +488,11 @@ function writeSession({ session, onFailure }: QueuedSave): Promise<boolean> {
 /** Writes the newest version soon after the first unsaved change; `streaming` marks one that only added text.
  * Later changes never push the write back, or a streaming reply would not be saved until it ends. */
 export function queueSessionSave(session: ChatSession, onFailure?: SaveFailure, streaming = false): void {
-  const delay = streaming ? STREAM_SAVE_DELAY_MS : SAVE_DELAY_MS;
-  const dueAt = Date.now() + delay;
+  if (session.temporary) return;
   const queued = pending.get(session.id);
+  // The queued save takes the newest text along, so a reply is measured once per save and not once per chunk.
+  const delay = !streaming ? SAVE_DELAY_MS : queued ? LONG_STREAM_SAVE_DELAY_MS : streamSaveDelay(session);
+  const dueAt = Date.now() + delay;
   if (queued && queued.dueAt <= dueAt) {
     pending.set(session.id, { ...queued, session, onFailure });
     return;
@@ -512,6 +552,7 @@ export async function flushSessionSaves(sessions: ChatSession[] = []): Promise<v
   pending.clear();
 
   for (const session of sessions) {
+    if (session.temporary) continue;
     const known =
       due.has(session.id) ||
       written.get(session.id) === session ||
@@ -536,6 +577,15 @@ export function cancelSessionSave(id: string): Promise<unknown> {
 export function deleteStoredSession(id: string): Promise<void> {
   void cancelSessionSave(id);
   return afterLast(id, () => storageBackend().deleteSession(id));
+}
+
+/** Deletes these conversations in one step once their writes already sent have landed. */
+export function deleteStoredSessions(ids: string[]): Promise<void> {
+  const landed = ids.map(cancelSessionSave);
+  const run = Promise.all([clearing, ...landed]).then(() => storageBackend().deleteSessions(ids));
+  // Later writes of each wait for the delete.
+  for (const id of ids) void afterLast(id, () => run);
+  return run;
 }
 
 /** Deletes every conversation once the writes already sent have landed. */

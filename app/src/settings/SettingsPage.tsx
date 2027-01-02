@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { logBreadcrumb } from "../logger";
+import { ErrorBoundary } from "../ErrorBoundary";
 import { Page } from "./Controls";
-import { SETTINGS_GROUPS, type SettingsPageEntry, type SettingsTab } from "./pages";
+import { SETTINGS_GROUPS, type SettingsPageEntry, type SettingsTab, type SettingsTarget } from "./pages";
 import { SoughtSetting, useReveal } from "./reveal";
 import SettingsSearch from "./SettingsSearch";
 import { useModelManager } from "./useModelManager";
 import ModelsPage from "./ModelsPage";
 import ProvidersPage from "./ProvidersPage";
 import { DiagnosticsPage } from "./DiagnosticsPage";
-import { DataPage, ExtensionsPage, GeneralPage, WebSearchPage } from "./GeneralPages";
+import { DataPage, ExtensionsPage, GeneralPage, WebPage } from "./GeneralPages";
 import AppearancePage from "./AppearancePage";
-import { UpdatesPage } from "./UpdatesPage";
 import { ChatPreferencesPage, LibraryPage, TalkPage } from "./ChatPages";
 import { CodePreferencesPage, PermissionsPage, ProjectsPage } from "./CodePages";
 import HooksPage from "./HooksPage";
@@ -30,6 +30,7 @@ import type { AppSettings, ChatSession, PermissionMode, Workspace, WorkspaceGran
 
 export interface SettingsRequest {
   tab: SettingsTab;
+  target?: SettingsTarget;
   /** Bumped on every request, so asking for the page already open still lands on it. */
   id: number;
 }
@@ -53,7 +54,7 @@ interface SettingsPageProps {
   runWorkspaces?: Workspace[];
   onRunRoutine?: (id: string) => void;
   onOpenChat?: (chatId: string) => void;
-  /** Closes settings and starts a chat, from the empty Statistics tab. */
+  /** Closes settings and starts a chat, from the empty Usage and costs page. */
   onNewChat?: () => void;
   onClearChats: () => void;
   /** The chats on hand, for finding the report and the chat a research run came from. */
@@ -71,7 +72,10 @@ interface SettingsPageProps {
   active?: boolean;
 }
 
-/** Settings, in three groups: the app, Chat and Code. It stays mounted for the app's life, since a
+const landing = ({ target }: SettingsRequest, t: (key: string) => string) =>
+  target && "setting" in target ? { name: t(target.setting), isPage: false } : null;
+
+/** The settings menu and the page it opens. It stays mounted for the app's life, since a
  * model download lives here and must not stop when the user looks away. */
 export default function SettingsPage(props: SettingsPageProps) {
   const { settings, request, onUpdate } = props;
@@ -82,13 +86,15 @@ export default function SettingsPage(props: SettingsPageProps) {
 
   const [seenRequest, setSeenRequest] = useState(request.id);
   const mainRef = useRef<HTMLElement>(null);
-  const { sought, missing, reveal, forget } = useReveal(mainRef);
+  const { sought, missing, reveal, forget } = useReveal(mainRef, landing(request, t));
 
   // A new request from outside, like "Manage models" in the composer, moves to its page.
   if (request.id !== seenRequest) {
     setSeenRequest(request.id);
     setTab(request.tab);
-    forget();
+    const place = landing(request, t);
+    if (place) reveal(place);
+    else forget();
   }
 
   const { onLibraryChange, onTabChange, startDownloads, onClose } = props;
@@ -110,6 +116,13 @@ export default function SettingsPage(props: SettingsPageProps) {
     logBreadcrumb("settings:page", { page: tab });
   }, [tab]);
 
+  const navRef = useRef<HTMLElement>(null);
+  const active = props.active !== false;
+  // The list is longer than a small window, and a page is often opened from elsewhere, like the search.
+  useEffect(() => {
+    if (active) navRef.current?.querySelector("[aria-current]")?.scrollIntoView?.({ block: "nearest" });
+  }, [active, tab, request.id]);
+
   // Escape returns to the active session when no inner control consumes it.
   useEffect(() => {
     if (!onClose) return;
@@ -130,7 +143,7 @@ export default function SettingsPage(props: SettingsPageProps) {
         forget();
       }}
       aria-current={tab === page.id ? "page" : undefined}
-      className={`flex w-full items-center gap-2.5 rounded-sm px-2 py-1.5 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+      className={`flex w-full scroll-my-6 items-center gap-2.5 rounded-sm px-2 py-1.5 text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
         tab === page.id ? "bg-surface-raised text-text-primary" : "text-text-secondary hover:bg-surface-raised hover:text-text-primary"
       }`}
     >
@@ -163,7 +176,7 @@ export default function SettingsPage(props: SettingsPageProps) {
 
             <SettingsSearch
               language={settings.language}
-              active={props.active !== false}
+              active={active}
               onChoose={(result) => {
                 setTab(result.page);
                 reveal(result);
@@ -172,7 +185,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             />
           </div>
 
-          <nav aria-label={t("settings")} className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
+          <nav ref={navRef} aria-label={t("settings")} className="min-h-0 flex-1 overflow-y-auto px-3 pb-6">
             {SETTINGS_GROUPS.map((group) => (
               <div key={group.id} className="pt-4">
                 <p className="px-2 pb-1 text-[0.75rem] font-medium leading-4 text-text-tertiary">{t(group.label)}</p>
@@ -183,8 +196,8 @@ export default function SettingsPage(props: SettingsPageProps) {
         </div>
 
         <main key={tab} ref={mainRef} className="relative flex-1 min-w-0 overflow-y-auto">
+          <ErrorBoundary scope="area">
           <div className={tab === "providers" ? "flex h-full w-full flex-col px-8 pt-8 pb-6" : "px-8 py-8"}>
-            {tab === "updates" && <UpdatesPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "general" && <GeneralPage settings={settings} onUpdate={onUpdate} t={t} />}
             {tab === "appearance" && <AppearancePage settings={settings} onUpdate={onUpdate} t={t} />}
 
@@ -199,14 +212,13 @@ export default function SettingsPage(props: SettingsPageProps) {
               />
             )}
 
-            {tab === "providers" && <ProvidersPage engineModels={manager.installed} t={t} />}
+            {tab === "providers" && <ProvidersPage engineModels={manager.installed} request={request} t={t} />}
 
-            {tab === "web" && <WebSearchPage settings={settings} onUpdate={onUpdate} t={t} />}
-
+            {tab === "web" && <WebPage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "usage" && (
               <div className="space-y-8 pb-12">
-                <StatisticsTab t={t} onNewChat={props.onNewChat} />
+                <StatisticsTab t={t} onNewChat={props.onNewChat} limitsOn={settings.budgets?.enabled} />
                 <BudgetsGroup settings={settings} onUpdate={onUpdate} t={t} />
                 <PricesGroup settings={settings} onUpdate={onUpdate} t={t} />
               </div>
@@ -227,7 +239,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             {tab === "sandbox" && <SandboxPage settings={settings} onUpdate={onUpdate} t={t} />}
 
             {tab === "api" && (
-              <Page title={t("apiServer")}>
+              <Page title={t("apiServer")} description={t("apiHint")}>
                 <ApiServerField t={t} models={manager.installed.map((m) => m.name)} />
               </Page>
             )}
@@ -270,8 +282,10 @@ export default function SettingsPage(props: SettingsPageProps) {
                 settings={settings}
                 onUpdate={onUpdate}
                 workspaces={props.runWorkspaces ?? props.projects}
+                model={props.chatModel}
                 onRunNow={props.onRunRoutine ?? (() => undefined)}
                 onOpenChat={props.onOpenChat ?? (() => undefined)}
+                sessions={props.sessions}
                 t={t}
               />
             )}
@@ -330,6 +344,7 @@ export default function SettingsPage(props: SettingsPageProps) {
               </p>
             )}
           </div>
+          </ErrorBoundary>
         </main>
       </div>
     </div>

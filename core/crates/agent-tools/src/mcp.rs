@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::permissions::ToolAnnotations;
 use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_args::from_text;
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use draggy_mcp::child_process::StdioLauncher;
 use draggy_mcp::definition::ServerConfig;
@@ -16,9 +17,10 @@ use draggy_mcp::ports::{BoxFuture, MemoryVault, Ports, Provisioner, SystemClock}
 use draggy_mcp::provision::InstallCommand;
 use draggy_mcp::reqwest_net::ReqwestHttp;
 use draggy_mcp::server::{CallOptions, Servers, ToolState};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 use tokio::runtime::Handle;
 
+use crate::mcp_schema::tool_arguments;
 use crate::registry::{ConcurrentGroup, TextLookup, ToolGroup, ToolOutcome};
 use crate::spec::ToolSpec;
 use crate::web::block_on;
@@ -42,10 +44,10 @@ struct ServerTool {
     raw: String,
 }
 
-/// The servers of one session. Calls take a handle out of the lock, so one slow tool never holds the others up.
+/// The servers of one session. One slow tool never holds the others up.
 pub struct McpSession {
     runtime: Handle,
-    servers: Mutex<HostServers>,
+    servers: HostServers,
     specs: Vec<ToolSpec>,
     tools: Vec<ServerTool>,
 }
@@ -76,11 +78,12 @@ impl McpSession {
         };
         let ports = Ports {
             vault: Arc::new(MemoryVault::default()),
+            sign_outs: Arc::default(),
             provisioner: Arc::new(NoPackages),
             clock: Arc::new(SystemClock),
         };
         // Host servers name their own program, so the package launcher's program is never used.
-        let mut started = Servers::new(
+        let started = Servers::new(
             http,
             StdioLauncher::new(PathBuf::new()).without_env(scrub_keys.to_vec()),
             Arc::new(TracingLog),
@@ -104,7 +107,7 @@ impl McpSession {
         }
         let mut session = Self {
             runtime: runtime.clone(),
-            servers: Mutex::new(started),
+            servers: started,
             specs: Vec::new(),
             tools: Vec::new(),
         };
@@ -134,17 +137,20 @@ impl McpSession {
         } else {
             tool.description.clone()
         };
-        self.specs.push(ToolSpec {
+        let arguments = tool_arguments(&tool.input_schema);
+        let spec = ToolSpec {
             definition: ToolDefinition {
                 kind: "function".to_owned(),
                 function: FunctionDefinition {
                     name,
-                    description,
-                    parameters: parameters(&tool.input_schema),
+                    description: with_note(description, arguments.note),
+                    parameters: arguments.parameters,
                 },
             },
             annotations: to_annotations(tool.annotations.as_ref()),
-        });
+            may_be_empty: Vec::new(),
+        };
+        self.specs.push(spec.with_any_empty());
         self.tools.push(ServerTool {
             server: server.to_owned(),
             raw: raw.to_owned(),
@@ -157,29 +163,17 @@ impl McpSession {
             return Err(format!("TOOL ERROR: There is no tool called \"{shown}\"."));
         };
         let ServerTool { server, raw } = &self.tools[at];
-        let link = self
-            .servers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .link(server);
-        let Some(link) = link else {
-            return Err(format!(
-                "TOOL RESULT ({shown}): The {server} server is unavailable."
-            ));
-        };
-        let args = if args.is_object() {
-            args.clone()
-        } else {
-            json!({})
-        };
+        let args = from_text(args, &self.specs[at].definition.function.parameters)
+            .map_err(|error| format!("TOOL RESULT ({shown}): Failed - {error}"))?;
         let stop = cancel.clone();
         let outcome = block_on(&self.runtime, async move {
             let options = CallOptions {
                 cid: None,
                 widgets: false,
             };
+            let answer = async { self.servers.call_tool(server, raw, args, &options).await };
             tokio::select! {
-                outcome = link.call_tool(raw, args, &options) => Some(outcome),
+                outcome = answer => Some(outcome),
                 () = async {
                     while !stop.is_aborted() {
                         tokio::time::sleep(CANCEL_POLL).await;
@@ -204,11 +198,7 @@ impl McpSession {
 /// Every stdio child ends and every HTTP session says goodbye before the session is gone.
 impl Drop for McpSession {
     fn drop(&mut self) {
-        let servers = self
-            .servers
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        block_on(&self.runtime, servers.stop_all());
+        block_on(&self.runtime, self.servers.stop_all());
     }
 }
 
@@ -322,15 +312,13 @@ pub fn to_annotations(hints: Option<&Value>) -> ToolAnnotations {
     }
 }
 
-/// The server's input schema, as an object schema with properties, which every provider takes.
-fn parameters(schema: &Value) -> Value {
-    let mut schema = match schema {
-        Value::Object(schema) => schema.clone(),
-        _ => Map::new(),
-    };
-    schema.insert("type".to_owned(), json!("object"));
-    schema.entry("properties").or_insert_with(|| json!({}));
-    Value::Object(schema)
+/// The tool's description, with what its arguments leave out.
+pub fn with_note(description: String, note: &str) -> String {
+    if note.is_empty() {
+        description
+    } else {
+        format!("{description} {note}")
+    }
 }
 
 /// Every env and header value of `config` blanked out of `text`, since a server's own error can repeat one.
@@ -371,6 +359,8 @@ impl Provisioner for NoPackages {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -425,18 +415,6 @@ mod tests {
         assert_eq!(
             redact("bad env-secret and header-secret", &config),
             "bad [hidden] and [hidden]"
-        );
-    }
-
-    #[test]
-    fn a_schema_is_always_an_object_with_properties() {
-        assert_eq!(
-            parameters(&json!({"type": "object", "required": ["q"]})),
-            json!({"type": "object", "required": ["q"], "properties": {}})
-        );
-        assert_eq!(
-            parameters(&Value::Null),
-            json!({"type": "object", "properties": {}})
         );
     }
 }

@@ -58,7 +58,7 @@ describe("the prices settings", () => {
 
     refresh.mockResolvedValueOnce({ success: false, prices: { ok: false, error: "offline" } });
     fireEvent.click(screen.getByRole("button", { name: "Update now" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("offline"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(translations.en.priceUpdateFailed));
   });
 });
 

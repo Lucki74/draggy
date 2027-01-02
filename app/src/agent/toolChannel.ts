@@ -62,3 +62,21 @@ export function looksLikeCall(text: string, names: string[]): boolean {
       /"(?:name|tool|tool_name)"\s*:/i.test(sample))
   );
 }
+
+/** Passes in a row whose every call was unreadable, before the turn ends instead of asking again. */
+export const MAX_UNREADABLE_PASSES = 3;
+
+/** What the model reads back for a call whose arguments are no JSON object. */
+export function unreadableArguments(name: string, text: string): string {
+  let why = "the arguments are not an object";
+  try {
+    JSON.parse(text);
+  } catch (error) {
+    why = error instanceof Error ? error.message : String(error);
+  }
+  return `TOOL ERROR (${name}): the arguments could not be read, so the call was not run.
+Parse error: ${why}
+The arguments began: ${text.slice(0, 500)}
+
+Send the call again with its arguments as one valid JSON object.`;
+}

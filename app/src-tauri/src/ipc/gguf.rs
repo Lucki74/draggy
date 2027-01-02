@@ -1,5 +1,6 @@
 //! Handlers for the GGUF engine channels. Port of the `gguf:*` handlers in main.cjs and the glue around them.
 
+use draggy_js::truthy;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, LazyLock};
@@ -30,6 +31,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "gguf:models" => models);
     register!(registry, "gguf:delete" => delete);
     register!(registry, "gguf:download" => download);
+    register!(registry, "gguf:install" => install);
     register!(registry, "gguf:cancel-download" => cancel_download);
 }
 
@@ -44,20 +46,23 @@ fn text_arg(args: &[Value], index: usize) -> String {
         .to_owned()
 }
 
-/// What `gguf:download` was asked for: the URL, the file name and the screen's correlation id.
+/// What `gguf:download` was asked for: the URL, the file name whether it waits for the model's other files, and
+/// the screen's correlation id.
 #[derive(Debug, PartialEq, Eq)]
 struct DownloadArgs {
     url: String,
     filename: String,
+    hold: bool,
     cid: Option<String>,
 }
 
-/// The renderer sends one `{ url, filename, cid }` object; two plain strings are read as the URL and file name.
+/// The renderer sends one `{ url, filename, hold, cid }` object; two plain strings are read as the URL and file name.
 fn download_args(args: &[Value]) -> DownloadArgs {
     let Some(options) = args.first().and_then(Value::as_object) else {
         return DownloadArgs {
             url: text_arg(args, 0),
             filename: text_arg(args, 1),
+            hold: false,
             cid: None,
         };
     };
@@ -65,6 +70,7 @@ fn download_args(args: &[Value]) -> DownloadArgs {
     DownloadArgs {
         url: field("url").unwrap_or_default().to_owned(),
         filename: field("filename").unwrap_or_default().to_owned(),
+        hold: options.get("hold").and_then(Value::as_bool) == Some(true),
         cid: field("cid")
             .filter(|cid| !cid.is_empty())
             .map(str::to_owned),
@@ -186,16 +192,31 @@ async fn status(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 async fn setup_engine(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     state.diag.info("gguf", "gguf:setup-engine requested", None);
-    let (ready, runner_type, error) = match install_engine(&app, None).await {
-        SetupOutcome::Ready { runner_type, .. } => (true, runner_type, Value::Null),
-        SetupOutcome::NotReady(failure) => (false, "cpu", json!(failure.error)),
+    let failure = match install_engine(&app, None).await {
+        SetupOutcome::Ready { runner_type, .. } => {
+            state.diag.info(
+                "gguf",
+                &format!("gguf:setup-engine result: ready=true runner={runner_type}"),
+                None,
+            );
+            return Ok(json!({ "success": true, "runnerType": runner_type, "error": null }));
+        }
+        SetupOutcome::NotReady(failure) => failure,
     };
-    state.diag.info(
+    state.diag.error(
         "gguf",
-        &format!("gguf:setup-engine result: ready={ready} runner={runner_type}"),
+        &format!(
+            "gguf:setup-engine failed ({}): {}",
+            failure.cause, failure.error
+        ),
         None,
     );
-    Ok(json!({ "success": ready, "runnerType": runner_type, "error": error }))
+    Ok(json!({
+        "success": false,
+        "runnerType": "cpu",
+        "error": failure.error,
+        "cause": failure.cause,
+    }))
 }
 
 /// Installs the engine, reporting progress on the channel the setup's download bar reads, and ends with "done" or
@@ -435,16 +456,6 @@ pub(crate) async fn start(app: AppHandle, args: Vec<Value>) -> Result<Value, Ipc
     Ok(value)
 }
 
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Null => false,
-        _ => true,
-    }
-}
-
 async fn stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
     state.diag.info("gguf", "gguf:stop requested", None);
@@ -452,7 +463,13 @@ async fn stop(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(json!({ "success": true }))
 }
 
-async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+/// The installed models. A split model with missing parts is only in the list asked for with `{ partsMissing: true }`.
+async fn models(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let parts_missing = args
+        .first()
+        .and_then(|options| options.get("partsMissing"))
+        .and_then(Value::as_bool)
+        == Some(true);
     let state = app.state::<AppState>();
     state
         .diag
@@ -466,7 +483,12 @@ async fn models(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     .await
     .map_err(|error| IpcError::Failed(error.to_string()))?
     .map_err(|error| IpcError::Failed(error.to_string()))?;
-    Ok(Value::Array(list.iter().map(model_value).collect()))
+    Ok(Value::Array(
+        list.iter()
+            .filter(|entry| entry.parts_missing == parts_missing)
+            .map(model_value)
+            .collect(),
+    ))
 }
 
 async fn delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
@@ -481,7 +503,12 @@ async fn delete(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 
 async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let state = app.state::<AppState>();
-    let DownloadArgs { url, filename, cid } = download_args(&args);
+    let DownloadArgs {
+        url,
+        filename,
+        hold,
+        cid,
+    } = download_args(&args);
     let engines = Arc::clone(&state.engines);
     let Some(downloader) = engines.models_dl.as_ref() else {
         return Err(IpcError::Failed("network unavailable".into()));
@@ -492,6 +519,7 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let mut started = false;
     let mut request = DownloadRequest::new(url, engines.models_dir(), &filename);
     request.cid = cid;
+    request.hold = hold;
     let result = downloader
         .download(request, move |progress| {
             // The folder locks once bytes arrive, so a refused or failed request leaves it changeable.
@@ -506,7 +534,9 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         .await;
     match result {
         Ok(done) => {
-            fetch_family_draft(&app, &done.path).await;
+            if !hold {
+                fetch_family_draft(&app, &done.path).await;
+            }
             Ok(json!({
                 "success": true,
                 "path": done.path.to_string_lossy(),
@@ -516,6 +546,29 @@ async fn download(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         Err(DownloadError::Cancelled) => Ok(json!({ "success": false, "cancelled": true })),
         Err(error) => Err(IpcError::Failed(error.to_string())),
     }
+}
+
+/// Installs the held files of one model together, once the last of them is down.
+async fn install(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let engines = Arc::clone(&app.state::<AppState>().engines);
+    let Some(downloader) = engines.models_dl.as_ref() else {
+        return Err(IpcError::Failed("network unavailable".into()));
+    };
+    let filenames: Vec<String> = args
+        .first()
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
+    let installed = downloader
+        .install(&engines.models_dir(), &filenames)
+        .map_err(|error| IpcError::Failed(error.to_string()))?;
+    for path in &installed {
+        fetch_family_draft(&app, path).await;
+    }
+    Ok(json!({ "success": true }))
 }
 
 /// Best effort: the family's draft model rides along with the main download, and a failure here never fails it.
@@ -619,6 +672,7 @@ mod tests {
             file_type: None,
             capabilities: vec!["vision".into()],
             base_models: vec!["Qwen/Qwen3.6-35B-A3B".into()],
+            parts_missing: false,
         };
         let value = model_value(&entry);
         assert_eq!(value["name"], value["filename"]);
@@ -632,6 +686,7 @@ mod tests {
         let args = [json!({
             "url": "https://huggingface.co/acme/M-GGUF/resolve/main/m.gguf",
             "filename": "m.gguf",
+            "hold": true,
             "cid": "c1"
         })];
         assert_eq!(
@@ -639,6 +694,7 @@ mod tests {
             DownloadArgs {
                 url: "https://huggingface.co/acme/M-GGUF/resolve/main/m.gguf".into(),
                 filename: "m.gguf".into(),
+                hold: true,
                 cid: Some("c1".into()),
             }
         );
@@ -648,6 +704,7 @@ mod tests {
             "cid": ""
         })]);
         assert_eq!(bare.cid, None);
+        assert!(!bare.hold);
     }
 
     #[test]
@@ -658,6 +715,7 @@ mod tests {
             DownloadArgs {
                 url: "https://a.test/m.gguf".into(),
                 filename: "m.gguf".into(),
+                hold: false,
                 cid: None,
             }
         );

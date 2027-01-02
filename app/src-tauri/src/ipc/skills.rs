@@ -3,19 +3,26 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use draggy_storage::Storage;
-use draggy_tools::skills::{ReadOptions, Roots, Skill, SkillError, SkillRead, Skills};
+use draggy_tools::files::write_whole;
+use draggy_tools::skills::{
+    EVERY_SKILL, MAX_SKILL_BYTES, ReadOptions, Roots, Skill, SkillError, SkillRead, SkillText,
+    Skills, description_line, open_own, save_own,
+};
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use super::storage::{blocking, closed, js_string, truthy, with_storage, workspace_root};
+use super::aside::SKILLS as SWITCHES;
+use super::storage::{blocking, js_string, refused, truthy, workspace_root};
 use super::{IpcError, Registry};
 use crate::AppState;
 
-const SKILLS_ENABLED_KEY: &str = "skillsEnabled";
+const UNREAD: &str =
+    "Draggy could not read which skills are on, so they stay off for now. Try again.";
+const NOT_SAVED: &str = "Draggy could not save the skill switch.";
 const LIBRARY_DIR: &str = "skills-library";
 
 /// One process-wide layer: it remembers the last listing so installs and switches are logged once.
@@ -26,7 +33,36 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "skills:read" => read);
     register!(registry, "skills:set-enabled" => set_enabled);
     register!(registry, "skills:open" => open);
+    register!(registry, "skills:for-editing" => for_editing);
     register!(registry, "skills:save" => save);
+    register!(registry, "skills:diagnose" => diagnose);
+}
+
+/// Diagnoses installed skills via `draggy_agent::skill_doctor`.
+async fn diagnose(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let skills: Vec<draggy_agent::skill_doctor::DoctorSkill> = args
+        .first()
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| IpcError::Failed(format!("invalid skills payload: {error}")))?
+        .unwrap_or_default();
+    let bodies: BTreeMap<String, String> = args
+        .get(1)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| IpcError::Failed(format!("invalid skill bodies payload: {error}")))?
+        .unwrap_or_default();
+    let usage: draggy_agent::skill_doctor::SkillUsageMap = args
+        .get(2)
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|error| IpcError::Failed(format!("invalid skill usage payload: {error}")))?
+        .unwrap_or_default();
+    let summary = draggy_agent::skill_doctor::diagnose_skills(&skills, &bodies, &usage);
+    Ok(json!({ "success": true, "summary": summary }))
 }
 
 /// The shipped skills: the resource folder in a packaged build, the source folder in a debug one.
@@ -64,16 +100,13 @@ pub(crate) fn agent_roots(
     let storage = app.state::<AppState>().storage.handle();
     (
         roots(app, project),
-        bool_overrides(&stored_overrides(storage.as_deref())),
+        stored_switches(storage.as_deref()).unwrap_or_else(|_| all_off()),
     )
 }
 
-/// The switches the user has flipped, by skill id. Anything missing or unreadable keeps its default.
-fn overrides_from(raw: Option<&str>) -> Map<String, Value> {
-    match raw.map(serde_json::from_str::<Value>) {
-        Some(Ok(Value::Object(map))) => map,
-        _ => Map::new(),
-    }
+/// The switches while they cannot be read: every skill is off, so none is on that the user switched off.
+fn all_off() -> BTreeMap<String, bool> {
+    BTreeMap::from([(EVERY_SKILL.to_owned(), false)])
 }
 
 fn bool_overrides(map: &Map<String, Value>) -> BTreeMap<String, bool> {
@@ -82,13 +115,36 @@ fn bool_overrides(map: &Map<String, Value>) -> BTreeMap<String, bool> {
         .collect()
 }
 
-fn stored_overrides(storage: Option<&Storage>) -> Map<String, Value> {
-    let raw = storage.and_then(|db| db.get_value(SKILLS_ENABLED_KEY).ok().flatten());
-    overrides_from(raw.as_deref())
+/// The switches the user has flipped, by skill id. A skill without one keeps its default.
+fn stored_overrides(storage: Option<&Storage>) -> Result<Map<String, Value>, &'static str> {
+    let raw = SWITCHES.read(storage.ok_or(UNREAD)?).map_err(|_| UNREAD)?;
+    let saved = raw.and_then(|raw| serde_json::from_str(&raw).ok());
+    Ok(saved.unwrap_or_default())
 }
 
-fn listing_reply(skills: &[Skill]) -> Value {
-    json!({ "success": true, "skills": skills })
+fn stored_switches(storage: Option<&Storage>) -> Result<BTreeMap<String, bool>, &'static str> {
+    stored_overrides(storage).map(|map| bool_overrides(&map))
+}
+
+/// Flips one switch and keeps the others. Nothing is saved over switches that could not be read.
+fn save_switch(storage: Option<&Storage>, id: String, enabled: bool) -> Result<(), &'static str> {
+    // Two switches flipped at once must both stay.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    let changed = with_switch(stored_overrides(storage)?, id, enabled);
+    storage
+        .ok_or(NOT_SAVED)?
+        .set_value(SWITCHES.key, &changed)
+        .map_err(|_| NOT_SAVED)
+}
+
+/// `problem` says why the switches shown are not the saved ones.
+fn listing_reply(skills: &[Skill], problem: Option<&str>) -> Value {
+    let mut reply = json!({ "success": true, "skills": skills });
+    if let Some(problem) = problem {
+        reply["problem"] = json!(problem);
+    }
+    reply
 }
 
 /// The reply for a read. A file read carries the file and an empty body.
@@ -117,8 +173,11 @@ async fn list(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let roots = roots(&app, project);
     let storage = app.state::<AppState>().storage.handle();
     blocking(move || {
-        let overrides = bool_overrides(&stored_overrides(storage.as_deref()));
-        listing_reply(&SKILLS.list(&roots, &overrides))
+        let (switches, problem) = match stored_switches(storage.as_deref()) {
+            Ok(switches) => (switches, None),
+            Err(problem) => (all_off(), Some(problem)),
+        };
+        listing_reply(&SKILLS.list(&roots, &switches), problem)
     })
     .await
 }
@@ -139,9 +198,8 @@ async fn read(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let roots = roots(&app, project);
     let storage = app.state::<AppState>().storage.handle();
     blocking(move || {
-        let overrides = stored_overrides(storage.as_deref());
         let options = ReadOptions {
-            overrides: bool_overrides(&overrides),
+            overrides: stored_switches(storage.as_deref()).unwrap_or_else(|_| all_off()),
             enabled_only,
             file,
         };
@@ -153,16 +211,13 @@ async fn read(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
 async fn set_enabled(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = js_string(args.first());
     let enabled = args.get(1).is_some_and(truthy);
-    with_storage(&app, "skills", closed(), move |storage| {
-        let overrides = stored_overrides(Some(storage));
-        storage.set_value(SKILLS_ENABLED_KEY, &with_switch(overrides, id, enabled))?;
-        Ok(json!({ "success": true }))
+    let storage = app.state::<AppState>().storage.handle();
+    blocking(move || match save_switch(storage.as_deref(), id, enabled) {
+        Ok(()) => json!({ "success": true }),
+        Err(problem) => refused(problem),
     })
     .await
 }
-
-/// The largest SKILL.md the renderer may write.
-const MAX_SKILL_BYTES: usize = 64 * 1024;
 
 /// A folder name a skill may take: lowercase letters, digits and hyphens, starting with a letter or digit.
 fn valid_slug(slug: &str) -> bool {
@@ -174,14 +229,13 @@ fn valid_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
-/// Writes `<root>/<slug>/SKILL.md`. The slug is the folder name and the skill's id, so nothing else can steer the path.
+/// Writes a new `<root>/<slug>/SKILL.md`. The slug is the folder name and the skill's id, so nothing else can steer the path.
 /// Returns the error text the renderer shows, or the folder written.
 fn write_user_skill(
     root: &Path,
     slug: &str,
     description: &str,
     body: &str,
-    overwrite: bool,
 ) -> Result<PathBuf, String> {
     if !valid_slug(slug) {
         return Err(
@@ -194,11 +248,12 @@ fn write_user_skill(
         return Err("The description is empty.".to_owned());
     }
     let text = format!(
-        "---\nname: {slug}\ndescription: {description}\n---\n\n{}\n",
+        "---\nname: {slug}\n{}\n---\n\n{}\n",
+        description_line(&description, "\n"),
         body.trim()
     );
     if text.len() > MAX_SKILL_BYTES {
-        return Err("The skill is larger than 64 KB.".to_owned());
+        return Err(SkillError::TooLarge.to_string());
     }
     // The file must read back as the skill that was meant, or the description holds something the format cannot carry.
     match draggy_tools::skills::parse_skill(&text) {
@@ -208,14 +263,29 @@ fn write_user_skill(
 
     let folder = root.join(slug);
     let file = folder.join("SKILL.md");
-    if file.exists() && !overwrite {
+    if file.exists() {
         return Err(format!("A skill called {slug} already exists."));
     }
     std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    std::fs::write(&file, text).map_err(|error| error.to_string())?;
+    write_whole(&file, text.as_bytes()).map_err(|error| error.to_string())?;
     Ok(folder)
 }
 
+/// The reply that opens one of the user's own skills in the editor.
+fn editing_reply(result: Result<SkillText, SkillError>) -> Value {
+    match result {
+        Ok(skill) => json!({ "success": true, "skill": skill }),
+        Err(error) => json!({ "success": false, "error": error.to_string() }),
+    }
+}
+
+async fn for_editing(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let id = js_string(args.first());
+    let root = app.state::<AppState>().storage.data_dir().join("skills");
+    blocking(move || editing_reply(open_own(&root, &id))).await
+}
+
+/// Writes a new skill, or saves one that was opened for editing when the request carries the text it had then.
 async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let request = args.first().cloned().unwrap_or(Value::Null);
     let text = |key: &str| {
@@ -226,14 +296,22 @@ async fn save(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             .to_owned()
     };
     let (name, description, body) = (text("name"), text("description"), text("body"));
-    let overwrite = request.get("overwrite").is_some_and(truthy);
+    let opened = request
+        .get("opened")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let root = app.state::<AppState>().storage.data_dir().join("skills");
-    blocking(
-        move || match write_user_skill(&root, &name, &description, &body, overwrite) {
-            Ok(_) => json!({ "success": true, "id": name }),
+    blocking(move || {
+        let saved = match opened {
+            Some(opened) => save_own(&root, &name, &description, &body, &opened)
+                .map_err(|error| error.to_string()),
+            None => write_user_skill(&root, &name, &description, &body).map(drop),
+        };
+        match saved {
+            Ok(()) => json!({ "success": true, "id": name }),
             Err(error) => json!({ "success": false, "error": error }),
-        },
-    )
+        }
+    })
     .await
 }
 
@@ -261,28 +339,32 @@ mod tests {
     use draggy_tools::skills::Source;
 
     #[test]
-    fn a_saved_skill_reads_back_and_is_not_overwritten_without_the_flag() {
+    fn a_saved_skill_reads_back_and_is_not_written_over_by_a_new_one() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("skills");
-        let folder = write_user_skill(
-            &root,
-            "ship-it",
-            "Ship a\nrelease.",
-            "# Steps\n1. Tag.",
-            false,
-        )
-        .expect("saved");
+        let folder = write_user_skill(&root, "ship-it", "Ship a\nrelease.", "# Steps\n1. Tag.")
+            .expect("saved");
         let text = std::fs::read_to_string(folder.join("SKILL.md")).expect("file");
         let read = draggy_tools::skills::parse_skill(&text).expect("parses");
         assert_eq!(read.name, "ship-it");
         assert_eq!(read.description, "Ship a release.");
         assert!(read.body.starts_with("# Steps"));
 
-        let again = write_user_skill(&root, "ship-it", "New.", "Body", false);
-        assert!(again.is_err());
-        write_user_skill(&root, "ship-it", "New.", "Body", true).expect("overwritten");
+        assert!(write_user_skill(&root, "ship-it", "New.", "Body").is_err());
+        let after = std::fs::read_to_string(folder.join("SKILL.md")).expect("file");
+        assert_eq!(after, text);
+    }
+
+    #[test]
+    fn a_skill_opened_for_editing_carries_its_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folder = write_user_skill(dir.path(), "ship-it", "Ship it.", "Body").expect("saved");
         let text = std::fs::read_to_string(folder.join("SKILL.md")).expect("file");
-        assert!(text.contains("description: New."));
+        let reply = editing_reply(open_own(dir.path(), "ship-it"));
+        assert_eq!(
+            reply["skill"],
+            json!({ "description": "Ship it.", "body": "Body", "text": text })
+        );
     }
 
     #[test]
@@ -300,10 +382,7 @@ mod tests {
             "..",
             &"a".repeat(65),
         ] {
-            assert!(
-                write_user_skill(&root, bad, "d", "b", true).is_err(),
-                "{bad}"
-            );
+            assert!(write_user_skill(&root, bad, "d", "b").is_err(), "{bad}");
         }
         assert!(!dir.path().join("evil").exists());
     }
@@ -313,28 +392,63 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("skills");
         let big = "x".repeat(MAX_SKILL_BYTES);
-        assert!(write_user_skill(&root, "big", "d", &big, true).is_err());
-        assert!(write_user_skill(&root, "empty", "  ", "b", true).is_err());
+        assert!(write_user_skill(&root, "big", "d", &big).is_err());
+        assert!(write_user_skill(&root, "empty", "  ", "b").is_err());
         assert!(!root.join("big").exists());
     }
 
     #[test]
-    fn a_missing_or_broken_store_gives_no_switches() {
-        assert!(overrides_from(None).is_empty());
-        assert!(overrides_from(Some("not json")).is_empty());
-        assert!(overrides_from(Some("[true]")).is_empty());
-        let map = overrides_from(Some(r#"{"a":true,"b":"yes"}"#));
-        assert_eq!(bool_overrides(&map).get("a"), Some(&true));
-        assert!(!bool_overrides(&map).contains_key("b"));
+    fn a_store_without_switches_leaves_the_defaults() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = Storage::open(dir.path()).expect("open");
+        assert_eq!(stored_switches(Some(&db)), Ok(BTreeMap::new()));
+        db.set_value(SWITCHES.key, r#"{"a":true,"b":"yes"}"#)
+            .expect("saved");
+        let switches = stored_switches(Some(&db)).expect("read");
+        assert_eq!(switches, BTreeMap::from([("a".to_owned(), true)]));
     }
 
     #[test]
-    fn a_switch_is_written_over_the_others() {
-        let map = overrides_from(Some(r#"{"a":true}"#));
-        let saved = with_switch(map, "b".to_owned(), false);
-        let back = overrides_from(Some(&saved));
-        assert_eq!(back["a"], json!(true));
-        assert_eq!(back["b"], json!(false));
+    fn switches_that_cannot_be_read_turn_no_skill_on_and_are_never_saved_over() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = Storage::open(dir.path()).expect("open");
+        let saved = r#"{"careful":false}"#;
+        db.set_value(SWITCHES.key, saved).expect("saved");
+        let other = rusqlite::Connection::open(dir.path().join("draggy.db")).expect("other");
+        let cast = |kind: &str| {
+            let change = format!("UPDATE kv SET value = CAST(value AS {kind})");
+            other.execute_batch(&change).expect("changed");
+        };
+        cast("BLOB");
+
+        assert_eq!(stored_switches(Some(&db)), Err(UNREAD));
+        assert_eq!(stored_switches(None), Err(UNREAD));
+        let flipped = save_switch(Some(&db), "other".to_owned(), true);
+        assert_eq!(flipped, Err(UNREAD));
+
+        cast("TEXT");
+        let kept = db.get_value(SWITCHES.key).expect("read");
+        assert_eq!(kept.as_deref(), Some(saved));
+        save_switch(Some(&db), "other".to_owned(), true).expect("saved");
+        let switches = stored_switches(Some(&db)).expect("read");
+        assert!(!switches["careful"]);
+        assert!(switches["other"]);
+    }
+
+    #[test]
+    fn damaged_switches_leave_every_skill_off_until_it_is_switched_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let db = Storage::open(dir.path()).expect("open");
+        db.set_value(SWITCHES.key, r#"{"careful":fal"#)
+            .expect("damaged");
+
+        assert_eq!(stored_switches(Some(&db)), Ok(all_off()));
+        save_switch(Some(&db), "wanted".to_owned(), true).expect("saved");
+
+        let switches = stored_switches(Some(&db)).expect("read");
+        assert!(!switches[EVERY_SKILL]);
+        assert!(switches["wanted"]);
+        assert!(SWITCHES.kept(dir.path()).is_some());
     }
 
     #[test]
@@ -362,7 +476,7 @@ mod tests {
             project: None,
         };
         let skills = SKILLS.list(&roots, &BTreeMap::new());
-        let reply = listing_reply(&skills);
+        let reply = listing_reply(&skills, None);
         assert_eq!(reply["success"], json!(true));
         assert_eq!(reply["skills"][0]["id"], json!("invoices"));
         assert_eq!(reply["skills"][0]["source"], json!("user"));

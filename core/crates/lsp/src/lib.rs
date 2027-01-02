@@ -7,11 +7,13 @@ pub mod servers;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 pub use client::Client;
 pub use servers::{SERVERS, Server};
@@ -148,21 +150,81 @@ pub fn report(
 
 /// The heading a tool result puts before the report.
 pub const EDIT_HEADING: &str = "Language server diagnostics for the files just changed:";
+/// What an edit's result says when the server gave no answer, since silence reads as "no errors".
+pub const EDIT_NOT_CHECKED: &str =
+    "Not checked for errors: the language server did not answer in time.";
 
 /// The files of one check that go to one server.
 type Files<'a> = Vec<&'a (PathBuf, String)>;
 
-/// What the manager knows of a server for one project folder.
-enum Slot {
+/// How far a server for one project folder got.
+#[derive(Clone)]
+enum Stage {
+    Starting,
     Running(Arc<Client>),
     Failed(Instant),
 }
 
+/// A server for one project folder. It starts on a task of its own, so whoever asked for it can stop waiting.
+struct Slot {
+    stage: watch::Receiver<Stage>,
+    start: JoinHandle<()>,
+}
+
+impl Slot {
+    fn start(server: &'static Server, program: PathBuf, root: PathBuf) -> Self {
+        let (tell, stage) = watch::channel(Stage::Starting);
+        let start = tokio::spawn(async move {
+            let started = match Client::start(server, &program, &root).await {
+                Ok(client) => Stage::Running(client),
+                Err(error) => {
+                    tracing::warn!(server = server.id, %error, "language server did not start");
+                    Stage::Failed(Instant::now())
+                }
+            };
+            tell.send_replace(started);
+        });
+        Self { stage, start }
+    }
+
+    /// Whether to go on with this server, or with its failure, and not to start another one.
+    fn holds(&self) -> bool {
+        match &*self.stage.borrow() {
+            Stage::Starting => !self.start.is_finished(),
+            Stage::Running(client) => !client.stopped(),
+            Stage::Failed(at) => at.elapsed() < RETRY_AFTER,
+        }
+    }
+
+    fn stale(&self, idle: Duration) -> bool {
+        matches!(&*self.stage.borrow(), Stage::Running(client) if client.idle_for() >= idle || client.stopped())
+    }
+
+    /// Ends the server. One that is still starting is killed with its task.
+    async fn stop(self) {
+        self.start.abort();
+        let _ = self.start.await;
+        let stage = self.stage.borrow().clone();
+        if let Stage::Running(client) = stage {
+            client.stop().await;
+        }
+    }
+}
+
+type Slots = HashMap<(PathBuf, &'static str), Slot>;
+
 /// Language servers per project folder and language, started on first use.
 #[derive(Default)]
 pub struct Manager {
-    slots: tokio::sync::Mutex<HashMap<(PathBuf, &'static str), Slot>>,
+    slots: Mutex<Slots>,
     programs: Mutex<HashMap<&'static str, Option<PathBuf>>>,
+}
+
+/// What the servers said within the timeout. A file without an answer may still have problems.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub diagnostics: Vec<Diagnostic>,
+    pub unanswered: Vec<PathBuf>,
 }
 
 /// How a check runs: the sandbox keeps servers that run the project's own code from starting on this computer.
@@ -201,38 +263,49 @@ impl Manager {
             .clear();
     }
 
-    async fn client(&self, root: &Path, server: &'static Server) -> Option<Arc<Client>> {
+    fn slots(&self) -> MutexGuard<'_, Slots> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The running server for `root`, started when there is none. None when it failed, or is not up by the deadline: it
+    /// goes on starting then, for the next check.
+    async fn client(
+        &self,
+        root: &Path,
+        server: &'static Server,
+        deadline: Instant,
+    ) -> Option<Arc<Client>> {
         let program = self.program(server)?;
-        let mut slots = self.slots.lock().await;
-        let key = (root.to_path_buf(), server.id);
-        match slots.get(&key) {
-            Some(Slot::Running(client)) if !client.stopped() => return Some(client.clone()),
-            Some(Slot::Failed(at)) if at.elapsed() < RETRY_AFTER => return None,
-            _ => {}
-        }
-        match Client::start(server, &program, root).await {
-            Ok(client) => {
-                slots.insert(key, Slot::Running(client.clone()));
-                Some(client)
+        let mut stage = {
+            let mut slots = self.slots();
+            let key = (root.to_path_buf(), server.id);
+            if !slots.get(&key).is_some_and(Slot::holds) {
+                let slot = Slot::start(server, program, root.to_path_buf());
+                slots.insert(key.clone(), slot);
             }
-            Err(error) => {
-                tracing::warn!(server = server.id, %error, "language server did not start");
-                slots.insert(key, Slot::Failed(Instant::now()));
-                None
-            }
+            slots.get(&key)?.stage.clone()
+        };
+        let settled = stage.wait_for(|stage| !matches!(stage, Stage::Starting));
+        match &*tokio::time::timeout_at(deadline.into(), settled)
+            .await
+            .ok()?
+            .ok()?
+        {
+            Stage::Running(client) => Some(client.clone()),
+            _ => None,
         }
     }
 
     /// Sends each file's text to its language server and collects what the servers report, within the timeout.
-    /// Files with no server, or whose server is missing or held back by the sandbox, are skipped.
-    pub async fn check(
-        &self,
-        root: &Path,
-        files: &[(PathBuf, String)],
-        check: Check,
-    ) -> Vec<Diagnostic> {
-        self.stop_idle(IDLE_STOP).await;
+    /// Files with no server or one held back by the sandbox are skipped; a missing or silent server leaves its
+    /// files unanswered.
+    pub async fn check(&self, root: &Path, files: &[(PathBuf, String)], check: Check) -> Checked {
         let deadline = Instant::now() + check.timeout;
+        let idle = self.take_idle(IDLE_STOP);
+        if !idle.is_empty() {
+            // Stopping one can take seconds, which this check does not wait for.
+            tokio::spawn(stop(idle));
+        }
         let mut by_server: HashMap<&'static str, (&'static Server, Files<'_>)> = HashMap::new();
         for file in files {
             let Some(server) = Server::for_path(&file.0) else {
@@ -247,41 +320,44 @@ impl Manager {
                 .1
                 .push(file);
         }
-        let mut found = Vec::new();
+        let mut checked = Checked::default();
         for (server, files) in by_server.into_values() {
-            let Some(client) = self.client(root, server).await else {
+            let Some(client) = self.client(root, server, deadline).await else {
+                checked
+                    .unanswered
+                    .extend(files.iter().map(|(path, _)| path.clone()));
                 continue;
             };
-            let mut paths = Vec::new();
-            for (path, text) in files {
-                if client.sync(path, text).await.is_ok() {
-                    paths.push(path.clone());
-                }
-            }
-            found.extend(client.diagnostics(&paths, deadline).await);
+            let answer = client.check(&files, deadline).await;
+            checked.diagnostics.extend(answer.diagnostics);
+            checked.unanswered.extend(answer.unanswered);
         }
-        found
+        checked
     }
 
-    /// Stops the servers nobody used for `idle`.
-    pub async fn stop_idle(&self, idle: Duration) {
-        let mut slots = self.slots.lock().await;
-        let stale: Vec<_> = slots
-            .iter()
-            .filter(|(_, slot)| matches!(slot, Slot::Running(client) if client.idle_for() >= idle || client.stopped()))
-            .map(|(key, _)| key.clone())
-            .collect();
-        for key in stale {
-            if let Some(Slot::Running(client)) = slots.remove(&key) {
-                client.stop().await;
-            }
-        }
+    /// Takes out the servers nobody used for `idle`, for the caller to stop.
+    fn take_idle(&self, idle: Duration) -> Vec<Slot> {
+        self.slots()
+            .extract_if(|_, slot| slot.stale(idle))
+            .map(|(_, slot)| slot)
+            .collect()
     }
 
+    /// Stops every server, also those still starting.
     pub async fn stop_all(&self) {
-        self.stop_idle(Duration::ZERO).await;
+        let all: Vec<Slot> = self.slots().drain().map(|(_, slot)| slot).collect();
+        stop(all).await;
     }
 }
+
+async fn stop(slots: Vec<Slot>) {
+    for slot in slots {
+        slot.stop().await;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod starting;
 
 #[cfg(test)]
 mod tests {

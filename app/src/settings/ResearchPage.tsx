@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { uiLocale } from "../i18n";
 import { Button, Page } from "./Controls";
+import { useConfirm } from "./useConfirm";
+import { discardResearchQuestion } from "../research/discardQuestion";
 import StreamingMarkdown from "../chat/StreamingMarkdown";
 import { Icon } from "../ui/icons/Icon";
 import { swallowed } from "../logger";
@@ -31,6 +33,7 @@ export function ResearchPage({ sessions, onFollowUp, onResume, t }: Props) {
   const [open, setOpen] = useState<SavedRun | null>(null);
 
   const interrupted = useResumableResearch();
+  const { ask, dialog } = useConfirm(t);
 
   useEffect(() => {
     const load = () => window.draggy?.research?.list().then((result) => setRuns(result?.runs ?? [])).catch(swallowedCall);
@@ -64,6 +67,7 @@ export function ResearchPage({ sessions, onFollowUp, onResume, t }: Props) {
 
   return (
     <Page title={t("researchPage")}>
+      {dialog}
       {interrupted.runs.length > 0 && (
         <section aria-label={t("researchInterruptedTitle")} className="flex flex-col gap-1">
           <h3 className="mb-1 text-[0.8125rem] font-medium text-text-secondary">{t("researchInterruptedTitle")}</h3>
@@ -82,7 +86,7 @@ export function ResearchPage({ sessions, onFollowUp, onResume, t }: Props) {
                 <Button tone="primary" onClick={() => onResume(run)}>
                   {t("researchResume")}
                 </Button>
-                <Button onClick={() => interrupted.discard(run.id)}>{t("researchDiscard")}</Button>
+                <Button onClick={() => ask(discardResearchQuestion(() => interrupted.discard(run.id), t))}>{t("researchDiscard")}</Button>
               </li>
             ))}
           </ul>

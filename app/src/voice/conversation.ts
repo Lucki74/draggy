@@ -12,7 +12,7 @@ import {
   SEED_CHARS,
 } from "./constants";
 import { createGate } from "./gate";
-import { createNeuralVoice, isNeuralVoiceAvailable } from "./neuralVoice";
+import { createNeuralVoice, isNaturalVoiceStored, isNeuralVoiceAvailable } from "./neuralVoice";
 import { createCloudVoice } from "./cloudVoice";
 import type { CloudFailure } from "./cloudVoice";
 import { generateReply, searchTheWeb } from "./reply";
@@ -26,6 +26,7 @@ import { createDetector } from "./vad";
 import type { Capture } from "./capture";
 import type { Gate } from "./gate";
 import type { Speaker } from "./speaker";
+import { uiText } from "../i18n";
 import { logRendererEvent, logSwallow } from "../logger";
 import type { Detector, DetectorKind } from "./vad";
 import type { VoiceEngine, VoiceEngineId } from "./voiceEngine";
@@ -120,6 +121,8 @@ export interface ConversationConfig {
   cloud?: { provider: string; voice: string; model?: string };
   rate: number;
   searchEnabled: boolean;
+  /** The chat persona's instructions. */
+  instructions?: string;
   /** Breaths, sighs, hums and laughs around the words. */
   sounds: boolean;
   /** Cancels the preparation. Leaving voice mode mid-download must stop the download and release
@@ -129,6 +132,8 @@ export interface ConversationConfig {
   history?: { role: "user" | "assistant"; text: string }[];
   /** How the local voice takes a turn. Hands-free unless set. */
   inputMode?: VoiceInputMode;
+  /** Whether a missing Natural voice (~398 MB) may be downloaded on demand. */
+  allowNaturalDownload?: boolean;
 }
 
 export interface ConversationStrings {
@@ -266,6 +271,7 @@ export async function openConversation(
     config.searchEnabled,
     // Only Supertonic voices a cue itself; every other engine would have to fake it.
     config.sounds && config.engine === "neural" ? ["laugh"] : [],
+    config.instructions,
   );
   const language = () => config.language || "en";
 
@@ -436,7 +442,7 @@ export async function openConversation(
     };
 
     try {
-      await generateReply(
+      const reply = await generateReply(
         {
           model: answering,
           system,
@@ -486,7 +492,9 @@ export async function openConversation(
         current.filed = true;
         file({ id: current.id, role: "assistant", text: said });
       } else {
-        publish({ turns: history });
+        logRendererEvent("renderer.voice", "WARN", "reply had no words", { turn: current.id, model: answering, ...reply.end });
+        publish({ turns: history, error: uiText("voiceNoAnswer") });
+        speaker?.say(uiText("voiceNoAnswer"));
       }
       settle();
     } catch (error) {
@@ -669,7 +677,7 @@ export async function openConversation(
     };
 
     const makeLocal = async (): Promise<VoiceEngine> => {
-      if (isNeuralVoiceAvailable(config.language)) {
+      if (isNeuralVoiceAvailable(config.language) && (config.allowNaturalDownload !== false || (await isNaturalVoiceStored()))) {
         step(hooks.strings.loadingNeuralVoice, 0, true);
         try {
           const neural = await createNeuralVoice(capture!.context, {

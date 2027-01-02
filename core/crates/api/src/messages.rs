@@ -1,11 +1,12 @@
 //! Anthropic Messages API on top of chat completions: the request in, and the reply or stream out.
 //!
 //! Thinking blocks, web search and stop sequences are supported; thinking blocks in the history are dropped.
-//! Not supported: other server tools, citations and documents.
+//! Not supported: other server tools and citations. A document that is not plain text is refused.
 
 use serde_json::{Map, Value, json};
 
 use crate::dialect::{Event, Opts, Translator, id_suffix, read_answer, usage_of};
+use crate::limits::{find_stop, settled};
 use crate::search::Search;
 
 /// The chat request for a Messages request body.
@@ -35,7 +36,7 @@ pub fn to_chat(body: &Value) -> Result<Value, String> {
     for entry in entries {
         match entry.get("role").and_then(Value::as_str) {
             Some("assistant") => read_assistant(entry.get("content"), &mut messages),
-            Some("user") => read_user(entry.get("content"), &mut messages),
+            Some("user") => read_user(entry.get("content"), &mut messages)?,
             _ => return Err("messages[].role must be user or assistant.".to_owned()),
         }
     }
@@ -83,62 +84,106 @@ pub fn to_chat(body: &Value) -> Result<Value, String> {
     Ok(chat)
 }
 
-fn read_user(content: Option<&Value>, out: &mut Vec<Value>) {
+fn read_user(content: Option<&Value>, out: &mut Vec<Value>) -> Result<(), String> {
     let blocks = match content {
         Some(Value::String(text)) => {
             out.push(json!({"role": "user", "content": text}));
-            return;
+            return Ok(());
         }
         Some(Value::Array(blocks)) => blocks,
         _ => {
             out.push(json!({"role": "user", "content": ""}));
-            return;
+            return Ok(());
         }
     };
     // Tool results go first, as chat wants them straight after the call.
     let mut tools: Vec<Value> = Vec::new();
+    // A tool message carries text only, so images from tool results open the user message after it.
+    let mut images: Vec<Value> = Vec::new();
     let mut parts: Vec<Value> = Vec::new();
     let mut has_image = false;
     let mut text = String::new();
     for block in blocks {
-        match block.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                let piece = block.get("text").and_then(Value::as_str).unwrap_or("");
-                text.push_str(piece);
+        if block.get("type").and_then(Value::as_str) == Some("tool_result") {
+            let id = block
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let content = match block.get("content") {
+                Some(Value::String(text)) => text.clone(),
+                Some(Value::Array(items)) => {
+                    let mut lines = Vec::new();
+                    for item in items {
+                        match read_block(item)? {
+                            Some(Content::Text(line)) => lines.push(line),
+                            Some(Content::Image(url)) => images.push(image_part(&url)),
+                            None => {}
+                        }
+                    }
+                    lines.join("\n")
+                }
+                _ => String::new(),
+            };
+            tools.push(json!({"role": "tool", "tool_call_id": id, "content": content}));
+            continue;
+        }
+        match read_block(block)? {
+            Some(Content::Text(piece)) => {
+                text.push_str(&piece);
                 parts.push(json!({"type": "text", "text": piece}));
             }
-            Some("image") => {
-                if let Some(url) = image_url(block.get("source")) {
-                    has_image = true;
-                    parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
-                }
+            Some(Content::Image(url)) => {
+                has_image = true;
+                parts.push(image_part(&url));
             }
-            Some("tool_result") => {
-                let id = block
-                    .get("tool_use_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let content = match block.get("content") {
-                    Some(Value::String(text)) => text.clone(),
-                    Some(Value::Array(items)) => items
-                        .iter()
-                        .filter_map(|item| item.get("text").and_then(Value::as_str))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                    _ => String::new(),
-                };
-                tools.push(json!({"role": "tool", "tool_call_id": id, "content": content}));
-            }
-            _ => {}
+            None => {}
         }
     }
     out.extend(tools);
-    if has_image {
-        out.push(json!({"role": "user", "content": parts}));
+    if has_image || !images.is_empty() {
+        images.extend(parts);
+        out.push(json!({"role": "user", "content": images}));
     } else if !text.is_empty() || parts.is_empty() && out.last().is_none_or(|m| m["role"] != "tool")
     {
         out.push(json!({"role": "user", "content": text}));
     }
+    Ok(())
+}
+
+/// A content block in the form a chat request can carry.
+enum Content {
+    Text(String),
+    Image(String),
+}
+
+/// Reads one block a user message or a tool result holds, or says why the model cannot be given it.
+fn read_block(block: &Value) -> Result<Option<Content>, String> {
+    match block.get("type").and_then(Value::as_str) {
+        Some("text") | None => Ok(block
+            .get("text")
+            .and_then(Value::as_str)
+            .map(|text| Content::Text(text.to_owned()))),
+        Some("image") => image_url(block.get("source"))
+            .map(|url| Some(Content::Image(url)))
+            .ok_or_else(|| "An image needs a base64 or url source.".to_owned()),
+        Some("document") => match block.pointer("/source/type").and_then(Value::as_str) {
+            Some("text") => {
+                let data = block.pointer("/source/data").and_then(Value::as_str);
+                Ok(Some(Content::Text(format!("{}\n\n", data.unwrap_or("")))))
+            }
+            _ => Err(
+                "Only plain text documents are supported. Send the document's text instead."
+                    .to_owned(),
+            ),
+        },
+        // It names a tool that the request already defines, so nothing is lost without it.
+        Some("tool_reference") => Ok(None),
+        Some(other) => Err(format!("Content blocks of type {other} are not supported.")),
+    }
+}
+
+fn image_part(url: &str) -> Value {
+    json!({"type": "image_url", "image_url": {"url": url}})
 }
 
 fn image_url(source: Option<&Value>) -> Option<String> {
@@ -235,13 +280,6 @@ pub fn stop_sequences(body: &Value) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect()
-}
-
-/// The first stop sequence found in `text`: where it starts and which one it is.
-fn find_stop<'a>(text: &str, stop: &'a [String]) -> Option<(usize, &'a str)> {
-    stop.iter()
-        .filter_map(|seq| text.find(seq.as_str()).map(|at| (at, seq.as_str())))
-        .min_by_key(|(at, _)| *at)
 }
 
 /// A rough token count of a chat request: its messages and tools at four characters a token.
@@ -425,12 +463,7 @@ impl Stream {
             self.flush(out);
             return;
         }
-        let held = &self.held;
-        let keep = held
-            .char_indices()
-            .map(|(i, _)| i)
-            .find(|&i| self.stop.iter().any(|s| s.starts_with(&held[i..])))
-            .unwrap_or(held.len());
+        let keep = settled(&self.held, &self.stop);
         let ready = self.held[..keep].to_owned();
         self.held.drain(..keep);
         if !ready.is_empty() {

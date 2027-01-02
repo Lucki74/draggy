@@ -1,7 +1,8 @@
 import { pathsFromArgs } from "../agent/permissions";
 import { registerTools } from "./registry";
 import type { ToolContext, ToolSpec } from "./registry";
-import type { GitChange, GitStatus } from "../types";
+import type { GitChange, GitFileChange, GitStatus } from "../types";
+import { toolFlags } from "../agent/permissions";
 
 /** Git for the model. Status, diffs and history only look. Stage, unstage, commit and switching
  * branch change the repository, so they are executes-class and wait for the user's approval. Nothing
@@ -37,6 +38,21 @@ export function describeChange(change: GitChange): string {
   return `${LETTERS[change.kind]} ${where} (${change.kind}, ${state})`;
 }
 
+/** How many files a cut diff names, as a status does. */
+const MAX_DESCRIBED_FILES = 500;
+
+/** The changed files, one per line, for a diff that was too long to show whole. */
+export function describeChanges(files: GitFileChange[]): string {
+  const lines = files.slice(0, MAX_DESCRIBED_FILES).map((file) => {
+    const where = file.from ? `${file.from} -> ${file.path}` : file.path;
+    const counted = file.added !== undefined && file.removed !== undefined;
+    const counts = counted ? `+${file.added} -${file.removed}` : file.binary ? "(binary)" : "(not counted)";
+    return `${LETTERS[file.kind]} ${where} ${counts}`;
+  });
+  const more = files.length > MAX_DESCRIBED_FILES ? [`and ${files.length - MAX_DESCRIBED_FILES} more`] : [];
+  return ["Every changed file, with its added and removed lines:", ...lines, ...more].join("\n");
+}
+
 /** The status as text a model can reason about. */
 export function describeStatus(status: GitStatus): string {
   if (!status.available) return "Git is not installed on this computer.";
@@ -68,16 +84,7 @@ const gitStatus: ToolSpec = {
   parameters: {},
   required: [],
   usage: "{} → branch and changed files",
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (_args, ctx) => {
     const stepId = ctx.newId();
@@ -132,16 +139,7 @@ const gitDiff: ToolSpec = {
   },
   required: [],
   usage: '{"path": "src/App.tsx"} → the changes to that file',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (args, ctx) => {
     const target = typeof args.path === "string" && args.path.trim() ? args.path.trim() : "";
@@ -174,6 +172,7 @@ const gitDiff: ToolSpec = {
 
     const notes = [
       result.truncated ? "The diff was too long and has been cut short; ask for one file at a time." : "",
+      result.changes?.length ? describeChanges(result.changes) : "",
       result.skipped
         ? `${result.skipped} changed file(s) were left out because they hold credentials. Do not try to read them another way.`
         : "",
@@ -190,18 +189,7 @@ const gitDiff: ToolSpec = {
 };
 
 // Git runs on the computer, not in the sandbox, so every mode but YOLO asks first.
-const WRITE_ANNOTATIONS = {
-  executes: true,
-  outsideSandbox: true,
-  readOnly: false,
-  readOnlyHint: false,
-  destructive: false,
-  destructiveHint: false,
-  idempotent: false,
-  idempotentHint: false,
-  openWorld: false,
-  openWorldHint: false,
-} as const;
+const WRITE_ANNOTATIONS = toolFlags({ executes: true, outsideSandbox: true });
 
 const canWrite = (environment: Parameters<NonNullable<ToolSpec["available"]>>[0]) =>
   Boolean(environment.hasFolder && environment.hasGit) && !environment.readOnlyTools;
@@ -215,16 +203,7 @@ const gitLog: ToolSpec = {
   },
   required: [],
   usage: '{"limit": 10} → the ten latest commits',
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (args, ctx) => {
     const result = await api()?.log(workspaceOf(ctx), Number(args.limit) || 20);
@@ -243,16 +222,7 @@ const gitBranches: ToolSpec = {
   parameters: {},
   required: [],
   usage: "{} → the local branches",
-  annotations: {
-    readOnly: true,
-    readOnlyHint: true,
-    destructive: false,
-    destructiveHint: false,
-    idempotent: true,
-    idempotentHint: true,
-    openWorld: false,
-    openWorldHint: false,
-  },
+  annotations: toolFlags({ readOnly: true, idempotent: true }),
   available: (environment) => Boolean(environment.hasFolder && environment.hasGit),
   run: async (_args, ctx) => {
     const result = await api()?.branches(workspaceOf(ctx));

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { raceAbort } from "../agent/abortRace";
 
 describe("raceAbort", () => {
@@ -17,26 +17,37 @@ describe("raceAbort", () => {
       return remove(...args);
     }) as typeof remove;
 
-    expect(await raceAbort(controller.signal, Promise.resolve("done"), "cancelled")).toBe("done");
+    expect(await raceAbort(controller.signal, async () => "done", "cancelled")).toBe("done");
     expect(added).toBe(1);
     expect(removed).toBe(1);
   });
 
   it("answers cancelled when the signal fires first", async () => {
     const controller = new AbortController();
-    const pending = raceAbort(controller.signal, new Promise<string>(() => {}), "cancelled");
+    const pending = raceAbort(controller.signal, () => new Promise<string>(() => {}), "cancelled");
     controller.abort();
     expect(await pending).toBe("cancelled");
   });
 
-  it("answers cancelled at once for a signal already fired", async () => {
+  it("starts nothing for a signal already fired", async () => {
     const controller = new AbortController();
     controller.abort();
-    expect(await raceAbort(controller.signal, new Promise<string>(() => {}), "cancelled")).toBe("cancelled");
+    const start = vi.fn(async () => "done");
+    expect(await raceAbort(controller.signal, start, "cancelled")).toBe("cancelled");
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("answers cancelled when the signal fires while the work starts", async () => {
+    const controller = new AbortController();
+    const start = async () => {
+      controller.abort();
+      return "done";
+    };
+    expect(await raceAbort(controller.signal, start, "cancelled")).toBe("cancelled");
   });
 
   it("passes a rejection through", async () => {
     const controller = new AbortController();
-    await expect(raceAbort(controller.signal, Promise.reject(new Error("boom")), "x")).rejects.toThrow("boom");
+    await expect(raceAbort(controller.signal, () => Promise.reject(new Error("boom")), "x")).rejects.toThrow("boom");
   });
 });

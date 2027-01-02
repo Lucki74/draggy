@@ -99,6 +99,15 @@ pub fn release_for(os: Os) -> &'static str {
     }
 }
 
+/// The oldest macOS the pinned Mac archive starts on. Measure it again when the pin changes.
+pub const OLDEST_MACOS: u32 = 15;
+
+/// The macOS the image engine needs when `version`, such as `14.8.1`, is older. None where it can start.
+pub fn newer_macos_needed(os: Os, version: Option<&str>) -> Option<u32> {
+    let major: u32 = version?.trim().split('.').next()?.parse().ok()?;
+    (os == Os::MacOs && major < OLDEST_MACOS).then_some(OLDEST_MACOS)
+}
+
 /// The runners with an archive on this system, most capable first. CUDA needs an NVIDIA driver and ROCm needs the
 /// `gpu.rocm` choice. Linux has no CUDA archive, so NVIDIA cards use Vulkan there.
 pub fn runners_for(os: Os, arch: Arch, nvidia: bool, rocm: bool) -> Vec<&'static str> {
@@ -181,6 +190,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_old_macos_is_told_which_one_the_engine_needs() {
+        let needed = |version: &str| newer_macos_needed(Os::MacOs, Some(version));
+        assert_eq!(needed("14.8.1\n"), Some(OLDEST_MACOS));
+        assert_eq!(needed(&format!("{OLDEST_MACOS}.0")), None);
+        assert_eq!(needed("26.7"), None);
+        // A version that cannot be read stops nobody.
+        assert_eq!(needed(""), None);
+        assert_eq!(newer_macos_needed(Os::MacOs, None), None);
+        assert_eq!(newer_macos_needed(Os::Linux, Some("6.8")), None);
     }
 
     #[test]

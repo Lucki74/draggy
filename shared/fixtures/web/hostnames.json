@@ -680,6 +680,55 @@
         "hostname": "[2606:2800:220:1::1]"
       },
       "expected": false
+    },
+    {
+      "name": "hostname \"[ff02::1]\"",
+      "input": {
+        "hostname": "[ff02::1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[ff0e::1]\"",
+      "input": {
+        "hostname": "[ff0e::1]"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"[fe00::1]\"",
+      "input": {
+        "hostname": "[fe00::1]"
+      },
+      "expected": false
+    },
+    {
+      "name": "hostname \"224.0.0.251\"",
+      "input": {
+        "hostname": "224.0.0.251"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"239.255.255.250\"",
+      "input": {
+        "hostname": "239.255.255.250"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"255.255.255.255\"",
+      "input": {
+        "hostname": "255.255.255.255"
+      },
+      "expected": true
+    },
+    {
+      "name": "hostname \"223.255.255.254\"",
+      "input": {
+        "hostname": "223.255.255.254"
+      },
+      "expected": false
     }
   ]
 }

@@ -10,7 +10,7 @@ Rien de réglé d'un côté n'atteint l'autre. Code travaille dans un seul dossi
 
 |  | Chat | Code |
 | --- | --- | --- |
-| Conversations | Historique | Sessions, une liste par projet |
+| Conversations | Historique, rangé en [projets](doc:chat-projects) si vous voulez | Sessions, une liste par projet |
 | Fichiers | Ce qu'il a écrit pour vous | Le dossier du projet |
 | Modèle | Le sien | Le sien, ou celui de Chat |
 | Outils | Web, navigateur, documents | Fichiers, commandes, code, git, plans |
@@ -46,7 +46,7 @@ Un tour n'a pas de limite d'appels d'outils. Il continue jusqu'à ce que le mod�
 
 Le modèle peut confier une tâche autonome, comme une recherche large, à un sous-agent. Un sous-agent démarre avec un contexte vide et seulement les outils que le modèle lui donne. Il ne peut pas modifier de fichiers ni lancer de commandes sauf si le modèle le lui permet, et jamais en mode plan. Il renvoie un résumé, pas ses étapes. Chacun s'affiche en carte dans la réponse. **Arrêter le sous-agent** sur la carte arrête ce sous-agent seul, et la réponse continue sans lui. **Ouvrir la conversation** sur la carte montre ce que fait le sous-agent. Pendant son exécution, vous pouvez lui écrire un message depuis là, et il le lit après son étape en cours. Une fois terminé, sa conversation est en lecture seule.
 
-`Paramètres → Code → Préférences → Sous-agents` les désactive et fixe combien tournent en même temps et combien une réponse peut en lancer, sans limite par défaut. Celui qui peut modifier des fichiers tourne seul. Avec un modèle sur cet ordinateur, ils tournent un par un.
+`Paramètres → Code → Sous-agents` les désactive et fixe combien tournent en même temps et combien une réponse peut en lancer, sans limite par défaut. Celui qui peut modifier des fichiers tourne seul. Avec un modèle sur cet ordinateur, ils tournent un par un.
 
 En dessous, **Modèles des sous-agents** a trois lignes, **Faible**, **Moyen** et **Fort**, chacune réglée sur un modèle d'un fournisseur. Le modèle choisit une ligne pour chaque sous-agent : une faible pour une simple recherche, une forte pour un raisonnement difficile. Une ligne laissée sur **Comme le modèle actif** fait tourner le modèle du chat. Draggy ne fait tourner qu'un de ses propres modèles à la fois, donc seuls les modèles des fournisseurs sont proposés.
 
@@ -65,6 +65,12 @@ Un fichier modifié hors de la conversation depuis est marqué **Modifié hors d
 Enregistrer la modification d'un message que vous avez envoyé revient aussi à ce message : les modifications de fichiers faites après lui sont annulées, puis le message modifié est envoyé. S'il y a des modifications à annuler, le même aperçu s'ouvre d'abord et rien ne change tant que vous ne l'avez pas confirmé. L'ancienne formulation et tout ce qui suit restent derrière les flèches de version du message. La modification est désactivée pendant qu'une réponse s'écrit.
 
 **Ouvrir une conversation à partir d'ici** copie plutôt la conversation jusqu'à un message dans une nouvelle. Les modifications faites dans la conversation d'origine ne peuvent pas être annulées depuis la copie.
+
+## Dessins et scènes 3D {#drawings}
+
+Demandez un graphique, une carte, une mise en page ou une scène 3D, et le modèle peut les dessiner directement dans la discussion. Un dessin fonctionne à part du reste de Draggy et ne charge rien depuis le web.
+
+Sur Linux et macOS, les boutons et les éléments animés d'un dessin fonctionnent. Sur Windows, ils sont désactivés pour l'instant : une scène 3D y reste immobile, et vous pouvez la tourner à la main.
 
 ## Exporter les discussions
 

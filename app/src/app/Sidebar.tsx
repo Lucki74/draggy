@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { StatusDot } from "../ui/StatusDot";
 import { Spark } from "../ui/signature/Spark";
@@ -6,16 +6,28 @@ import { Icon, type IconName } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
+import { Kbd } from "../ui/Kbd";
+import { ResizeHandle } from "../ui/ResizeHandle";
+import { ConfirmDialog } from "../settings/Controls";
+import { ChatProjects, DROP_MARK } from "./ChatProjects";
 import { SessionViewMenu } from "./SessionViewMenu";
 import { IconButton } from "../ui/IconButton";
+import { Chip } from "../ui/Chip";
 import { ExportDialog, type ChatExportFormat, type ExportChoices } from "./ExportDialog";
-import { arrangeSessions, sortSessions, useSessionView } from "./sessionView";
+import { arrangeSessions, filterSessions, isFiltering, sortSessions, useSessionView } from "./sessionView";
+import { SessionFilterMenu } from "./SessionFilterMenu";
+import { TagsDialog } from "./TagsDialog";
+import { displayModelName } from "../llama";
 import { isDefault, workspaceLabel } from "../workspaces";
 import type { AppMode } from "./modes";
 import type { ChatSession, Workspace } from "../types";
 import { awaitsApproval } from "../agent/allSteps";
+import { TRANSCRIPT_VIEWS, TRANSCRIPT_VIEW_LABEL, viewOf, type TranscriptView } from "../chat/transcriptView";
 import type { SettingsTab } from "../settings/pages";
+import { focusChatBox, isChatBox } from "../chat/typeAnywhere";
+import { topModal } from "../ui/overlays";
 import { composing, keyLabel } from "../ui/shortcuts";
+import { SIDEBAR_EDGE, SIDEBAR_SURFACE } from "./windowChrome";
 
 // WebKitGTK cannot print a PDF yet, so the Linux build leaves the item out.
 const PDF_EXPORT = typeof navigator === "undefined" || !/X11/.test(navigator.userAgent);
@@ -29,6 +41,14 @@ export interface SidebarProps {
   codeHome: boolean;
   activeWorkspaceId: string;
   projects: Workspace[];
+  /** The projects in Chat, which hold chats and no folder. */
+  chatProjects?: Workspace[];
+  /** Makes a project in Chat, for the chats named second if there are any. Resolves to its id, or null when it failed. */
+  onNewChatProject?: (name: string, chats?: string[]) => Promise<string | null>;
+  /** Moves a chat into a project in Chat, or with null out of its own. */
+  onMoveChat?: (chatId: string, projectId: string | null) => void;
+  onDeleteChatProject?: (id: string, withChats: boolean) => void;
+  onRenameProject?: (id: string, name: string) => void;
   runningSessionIds: string[];
   sessions: ChatSession[];
   currentChatId?: string | null;
@@ -40,6 +60,10 @@ export interface SidebarProps {
   onDeleteChat: (e: React.MouseEvent, id: string) => void;
   onRenameChat?: (id: string, newTitle: string) => void;
   onPinChat?: (id: string) => void;
+  /** The view picked for every chat, unset until someone picks one. */
+  transcriptView?: TranscriptView;
+  /** Sets how much of a chat's work the transcripts show. */
+  onChangeChatView?: (view: TranscriptView) => void;
   onExportChat?: (id: string, format: ExportFormat, choices?: ExportChoices) => void;
   onCopyChat?: (id: string, format: CopyFormat, choices?: ExportChoices) => void;
   onImportSession?: () => void;
@@ -50,11 +74,14 @@ export interface SidebarProps {
   /** Starts a task in a git worktree of the project. */
   onNewTask?: (id: string) => void;
   open: boolean;
+  /** Settings lies over the sidebar, so nothing in it can be reached. */
+  covered?: boolean;
   onToggleOpen: () => void;
   onOpenPalette?: () => void;
   className?: string;
 }
 
+const NO_PROJECTS: Workspace[] = [];
 const MIN_SIDEBAR_WIDTH = 220;
 const MAX_SIDEBAR_WIDTH = 360;
 const DEFAULT_SIDEBAR_WIDTH = 264;
@@ -100,12 +127,27 @@ function NavRow({
   );
 }
 
+/** A chat's name in its row. One that changes while the row is on screen fades in, in the same place. */
+function ChatTitle({ title }: { title: string }) {
+  const [first] = useState(title);
+  return (
+    <span key={title} className={`truncate flex-1 min-w-0 ${title === first ? "" : "step-fade"}`}>
+      {title}
+    </span>
+  );
+}
+
 // Session navigation sidebar hosting mode switcher, project/time grouping and settings.
 export function Sidebar({
   mode,
   codeHome,
   activeWorkspaceId,
   projects,
+  chatProjects = NO_PROJECTS,
+  onNewChatProject,
+  onMoveChat,
+  onDeleteChatProject,
+  onRenameProject,
   runningSessionIds,
   sessions,
   currentChatId,
@@ -117,6 +159,8 @@ export function Sidebar({
   onDeleteChat,
   onRenameChat,
   onPinChat,
+  transcriptView,
+  onChangeChatView,
   onExportChat,
   onCopyChat,
   onImportSession,
@@ -126,6 +170,7 @@ export function Sidebar({
   onRemoveWorkspace,
   onNewTask,
   open,
+  covered = false,
   onOpenPalette,
   className = "",
 }: SidebarProps) {
@@ -139,17 +184,35 @@ export function Sidebar({
   const [newGroupFor, setNewGroupFor] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  /** The Chat projects the user folded or unfolded, kept apart for each filter. The others show their chats while they are open, or with a filter on. */
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({});
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
   // Escape unmounts the field, and the blur that follows must not save what was cancelled.
   const renameCancelled = useRef(false);
+  /** The row that takes the focus once the field, dialog, chat or group that had it is gone. */
+  const nextRow = useRef<string | null>(null);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [exportFor, setExportFor] = useState<string | null>(null);
   const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [tagsFor, setTagsFor] = useState<string | null>(null);
+  const [namingFolder, setNamingFolder] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  /** The chat a project is being picked for. */
+  const [projectFor, setProjectFor] = useState<string | null>(null);
+  /** The chat being dragged, and where it would land: a project, or null for the list below. */
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [dropPlace, setDropPlace] = useState<string | null | undefined>(undefined);
+  const [deletingGroup, setDeletingGroup] = useState<{ id: string; name: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  const focusRow = (id: string) => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])];
+    (rows.find((node) => node.dataset.sessionRow === id) ?? listRef.current?.querySelector("button"))?.focus();
+  };
 
   useEffect(() => {
     if (editingChatId) {
@@ -157,6 +220,23 @@ export function Sidebar({
       renameInputRef.current?.select();
     }
   }, [editingChatId]);
+
+  // After every render, since a closing dialog first gives the focus back to a button that may be gone.
+  useEffect(() => {
+    if (nextRow.current === null || editingChatId) return;
+    focusRow(nextRow.current);
+    nextRow.current = null;
+  });
+
+  // On the root, since the title bar above follows the sidebar's edge on macOS.
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--sidebar-width", `${width}px`);
+  }, [width]);
+
+  const resizeTo = useCallback((next: number) => {
+    setWidth(next);
+    localStorage.setItem("draggy_sidebar_width", String(next));
+  }, []);
 
   const handleStartResize = useCallback(
     (e: React.MouseEvent) => {
@@ -167,8 +247,7 @@ export function Sidebar({
       const onMouseMove = (moveEvent: MouseEvent) => {
         const delta = moveEvent.clientX - startX;
         const nextWidth = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, startWidth + delta));
-        setWidth(nextWidth);
-        localStorage.setItem("draggy_sidebar_width", String(nextWidth));
+        resizeTo(nextWidth);
       };
 
       const onMouseUp = () => {
@@ -179,7 +258,7 @@ export function Sidebar({
       document.addEventListener("mousemove", onMouseMove);
       document.addEventListener("mouseup", onMouseUp);
     },
-    [width],
+    [width, resizeTo],
   );
 
   const toggleProject = (projectId: string) => {
@@ -189,7 +268,69 @@ export function Sidebar({
     }));
   };
 
-  const filteredSessions = sessions;
+  const matching = useMemo(
+    () => new Set(filterSessions(sessions, view.filter, view.tags, projects[0]?.id)),
+    [sessions, view.filter, view.tags, projects],
+  );
+  const filtering = isFiltering(view.filter);
+
+  // Only what a session here carries, so the menu offers no filter that empties the list on its own.
+  const knownTags = [...new Set(sessions.flatMap((session) => view.tags[session.id] ?? []))].sort((a, b) => a.localeCompare(b));
+  const knownModels = [...new Set(sessions.flatMap((session) => session.generation?.model || []))].sort();
+  const tagOptions = knownTags.map((tag) => ({ value: tag, label: tag }));
+  const modelOptions = knownModels.map((model) => ({ value: model, label: displayModelName(model) }));
+  const projectOptions = mode === "code" ? projects.map((project) => ({ value: project.id, label: workspaceLabel(project, t) })) : [];
+
+  /** Each Chat project's chats, newest first. They are listed there and in no group below. */
+  const chatsByProject = useMemo(() => {
+    const byProject = new Map(chatProjects.map((project) => [project.id, [] as ChatSession[]]));
+    for (const session of sessions) byProject.get(session.workspaceId ?? "")?.push(session);
+    for (const [id, list] of byProject) byProject.set(id, sortSessions(list, "activity"));
+    return byProject;
+  }, [chatProjects, sessions]);
+  /** The project's chats that the filter lets through, and with a filter only the projects that have some. */
+  const chatsShownIn = (id: string) => (chatsByProject.get(id) ?? []).filter((session) => matching.has(session));
+  const shownChatProjects = filtering ? chatProjects.filter((project) => chatsShownIn(project.id).length) : chatProjects;
+  const foldKey = (id: string) => (filtering ? `${id} ${JSON.stringify(view.filter)}` : id);
+  const isUnfolded = (id: string) => unfolded[foldKey(id)] ?? (filtering || id === activeWorkspaceId);
+
+  const projectOf = (chatId: string) => chatProjects.find((project) => chatsByProject.get(project.id)?.some((chat) => chat.id === chatId))?.id ?? null;
+
+  /** Moves a chat and unfolds the project it went to, so it can be seen where it now is. */
+  const moveChat = (chatId: string, projectId: string | null) => {
+    if (projectOf(chatId) === projectId) return;
+    if (projectId) setUnfolded((before) => ({ ...before, [projectId]: true }));
+    onMoveChat?.(chatId, projectId);
+  };
+
+  const endDrag = () => {
+    setDragged(null);
+    setDropPlace(undefined);
+  };
+
+  /** Lets the dragged chat land in a project, or with null in the list of the other chats. */
+  const dropTarget = (projectId: string | null) => ({
+    onDragOver: (event: React.DragEvent) => {
+      if (!dragged || projectOf(dragged) === projectId) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropPlace(projectId);
+    },
+    onDragLeave: (event: React.DragEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropPlace(undefined);
+    },
+    onDrop: (event: React.DragEvent) => {
+      if (!dragged) return;
+      event.preventDefault();
+      moveChat(dragged, projectId);
+      endDrag();
+    },
+  });
+
+  const filteredSessions = useMemo(
+    () => sessions.filter((session) => matching.has(session) && !chatsByProject.has(session.workspaceId ?? "")),
+    [sessions, matching, chatsByProject],
+  );
 
   const codeSessionsByProject = useMemo(() => {
     const map = new Map<string, ChatSession[]>();
@@ -206,6 +347,9 @@ export function Sidebar({
     return map;
   }, [projects, filteredSessions, view.sortBy]);
 
+  // A group made into a project shows as that project alone.
+  const groups = useMemo(() => view.groups.filter((group) => !chatProjects.some((project) => project.id === group.projectId)), [view.groups, chatProjects]);
+
   const sections = useMemo(
     () =>
       view.groupBy !== "folder"
@@ -213,18 +357,32 @@ export function Sidebar({
             sessions: filteredSessions,
             groupBy: view.groupBy,
             sortBy: view.sortBy,
-            groups: view.groups,
+            groups,
             assignments: view.assignments,
             runningIds: runningSessionIds,
             t,
           })
         : null,
-    [view.groupBy, view.sortBy, view.groups, view.assignments, filteredSessions, runningSessionIds, t],
+    [view.groupBy, view.sortBy, groups, view.assignments, filteredSessions, runningSessionIds, t],
   );
 
   const viewMenu = (
     <span className="inline-flex items-center">
       {onImportSession && <IconButton name="file-arrow-up" label={t("importSession")} size="sm" onClick={onImportSession} />}
+      <SessionFilterMenu
+        filter={view.filter}
+        folders={view.folders}
+        tags={tagOptions}
+        models={modelOptions}
+        projects={projectOptions}
+        onFilter={view.setFilter}
+        onSaveFolder={() => {
+          setFolderName("");
+          setNamingFolder(true);
+        }}
+        onRemoveFolder={view.removeFolder}
+        t={t}
+      />
       <SessionViewMenu
         groupBy={view.groupBy}
         sortBy={view.sortBy}
@@ -252,10 +410,16 @@ export function Sidebar({
     session.messages?.some((m) => awaitsApproval(m.steps));
 
   // Rows in the order they show, for arrow keys and the one row Tab lands on.
+  // A filter hides the projects it leaves empty.
+  const shownProjects = filtering ? projects.filter((project) => codeSessionsByProject.get(project.id)?.length) : projects;
+
   const visibleIds =
     sections
-      ? sections.flatMap((section) => section.sessions.map((s) => s.id))
-      : projects.flatMap((project) =>
+      ? [
+          ...shownChatProjects.flatMap((project) => (isUnfolded(project.id) ? chatsShownIn(project.id) : [])),
+          ...sections.flatMap((section) => section.sessions),
+        ].map((session) => session.id)
+      : shownProjects.flatMap((project) =>
           collapsedProjects[project.id] ? [] : (codeSessionsByProject.get(project.id) ?? []).map((s) => s.id),
         );
   const tabStop = [focusedId, currentChatId].find((id) => id && visibleIds.includes(id)) ?? visibleIds[0];
@@ -267,15 +431,37 @@ export function Sidebar({
     const id = visibleIds[next];
     if (!id) return;
     setFocusedId(id);
-    [...(listRef.current?.querySelectorAll<HTMLElement>("[data-session-row]") ?? [])]
-      .find((node) => node.dataset.sessionRow === id)
-      ?.focus();
+    focusRow(id);
   };
 
   const startRename = (session: ChatSession) => {
+    renameCancelled.current = false;
     setEditingChatId(session.id);
     setRenameDraft(session.title || "");
   };
+
+  // Alt (Option on macOS) with Up or Down opens the chat above or below, also from the message box, which keeps its draft.
+  // Any other field with text in it, a terminal, a dialog and the settings keep the keys.
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      if (covered || topModal() || composing(e)) return;
+      const target = e.target as Element;
+      const isWriting = isChatBox(target);
+      const text = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ? target.value : target.closest("[contenteditable]")?.textContent;
+      if ((text && !isWriting) || target.closest('.xterm, [role="dialog"], [role="menu"], [role="listbox"]')) return;
+      const index = visibleIds.indexOf(currentChatId ?? "");
+      const next = visibleIds[index < 0 ? 0 : index + (e.key === "ArrowUp" ? -1 : 1)];
+      // At either end of the list the caret would jump in the text instead.
+      if (next || isWriting) e.preventDefault();
+      if (!next) return;
+      onSelectChat(next);
+      if (isWriting) focusChatBox();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  });
 
   const rowKeys = (session: ChatSession) => (e: React.KeyboardEvent) => {
     const moves: Record<string, number | "first" | "last"> = {
@@ -284,6 +470,7 @@ export function Sidebar({
       Home: "first",
       End: "last",
     };
+    if (e.altKey) return;
     if (e.key in moves) moveFocus(session.id, moves[e.key]);
     else if (e.key === "F2" && onRenameChat) startRename(session);
     else if (e.key === "Delete") setConfirmDeleteId(session.id);
@@ -292,13 +479,48 @@ export function Sidebar({
     e.preventDefault();
   };
 
+  const transcriptEntries = (session: ChatSession, onChange: (view: TranscriptView) => void): MenuEntry[] => [
+    { type: "separator", id: "sep-transcript" },
+    {
+      type: "heading",
+      id: "transcript",
+      label: (
+        <span className="flex items-center justify-between gap-3">
+          {t("transcript")}
+          <Kbd>{keyLabel("Mod+O")}</Kbd>
+        </span>
+      ),
+    },
+    ...TRANSCRIPT_VIEWS.map((view) => ({
+      id: `transcript-${view}`,
+      label: t(TRANSCRIPT_VIEW_LABEL[view]),
+      checked: viewOf(transcriptView, session) === view,
+      onSelect: () => onChange(view),
+    })),
+  ];
+
+  /** What a chat has to tell in the list: it waits for an answer, works, or has news. */
+  const statusOf = (session: ChatSession) => {
+    if (needsApprovalOf(session)) return { label: t("approvalNeeded"), mark: <StatusDot status="warn" /> };
+    if (runningSessionIds.includes(session.id)) return { label: t("working"), mark: <Spark /> };
+    if (session.unread) return { label: t("unread"), mark: <span className="w-2 h-2 rounded-full border border-text-secondary" /> };
+    return null;
+  };
+
+  const statusMark = (status: ReturnType<typeof statusOf>, className: string) => (
+    <span
+      className={`w-3.5 h-3.5 shrink-0 flex items-center justify-center ${className}`}
+      title={status?.label}
+      role={status ? "img" : undefined}
+      aria-label={status?.label}
+    >
+      {status?.mark}
+    </span>
+  );
+
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = session.id === currentChatId;
-    const isRunning = runningSessionIds.includes(session.id);
-    const needsApproval = needsApprovalOf(session);
-    const isUnread = Boolean(session.unread);
     const isEditing = editingChatId === session.id;
-    const status = needsApproval ? t("approvalNeeded") : isRunning ? t("working") : isUnread ? t("unread") : null;
 
     const items: MenuEntry[] = [
       ...(onRenameChat
@@ -326,11 +548,43 @@ export function Sidebar({
         ? [{ id: "export", label: t("exportEllipsis"), icon: <Icon name="download-simple" size={16} />, onSelect: () => setExportFor(session.id) }]
         : []),
       {
-        id: "move-to-group",
-        label: t("moveToGroupEllipsis"),
-        icon: <Icon name="folder-simple" size={16} />,
-        onSelect: () => setMoveFor(session.id),
+        id: "tags",
+        label: t("sessionTagsEllipsis"),
+        icon: <Icon name="pencil-simple" size={16} />,
+        onSelect: () => setTagsFor(session.id),
       },
+      ...(onMoveChat && mode === "chat"
+        ? [
+            {
+              id: "move-to-project",
+              label: `${t("moveToProject")}…`,
+              icon: <Icon name="folder-simple" size={16} />,
+              onSelect: () => setProjectFor(session.id),
+            },
+          ]
+        : []),
+      // Groups sort the list below the projects, so a chat in a project has nothing to gain from one.
+      ...(chatsByProject.has(session.workspaceId ?? "")
+        ? [
+            {
+              id: "remove-from-project",
+              label: t("removeFromProject"),
+              icon: <Icon name="sign-out" size={16} />,
+              onSelect: () => {
+                nextRow.current = session.id;
+                moveChat(session.id, null);
+              },
+            },
+          ]
+        : [
+            {
+              id: "move-to-group",
+              label: t("moveToGroupEllipsis"),
+              icon: <Icon name="folder-simple" size={16} />,
+              onSelect: () => setMoveFor(session.id),
+            },
+          ]),
+      ...(onChangeChatView ? transcriptEntries(session, onChangeChatView) : []),
       { type: "separator", id: "sep" },
       {
         id: "delete",
@@ -345,6 +599,13 @@ export function Sidebar({
     return (
       <div
         key={session.id}
+        draggable={mode === "chat" && Boolean(onMoveChat) && !isEditing}
+        onDragStart={(e) => {
+          e.dataTransfer.setData("text/plain", session.title);
+          e.dataTransfer.effectAllowed = "move";
+          setDragged(session.id);
+        }}
+        onDragEnd={endDrag}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenuFor(session.id);
@@ -361,8 +622,12 @@ export function Sidebar({
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
               if (composing(e)) return;
+              if (e.key !== "Enter" && e.key !== "Escape") return;
+              // The focus moves to the row during this press, and Enter would then click it.
+              e.preventDefault();
+              nextRow.current = session.id;
               if (e.key === "Enter") saveRename(session.id);
-              if (e.key === "Escape") {
+              else {
                 renameCancelled.current = true;
                 setEditingChatId(null);
               }
@@ -381,21 +646,8 @@ export function Sidebar({
             onKeyDown={rowKeys(session)}
             className="flex-1 min-w-0 h-full flex items-center ps-2.5 pe-1 rounded-sm text-start cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus"
           >
-            <span
-              className="w-3.5 h-3.5 me-2 shrink-0 flex items-center justify-center"
-              title={status ?? undefined}
-              role={status ? "img" : undefined}
-              aria-label={status ?? undefined}
-            >
-              {needsApproval ? (
-                <StatusDot status="warn" />
-              ) : isRunning ? (
-                <Spark />
-              ) : isUnread ? (
-                <span className="w-2 h-2 rounded-full border border-text-secondary" />
-              ) : null}
-            </span>
-            <span className="truncate flex-1 min-w-0">{session.title || t("newDiscussion")}</span>
+            {statusMark(statusOf(session), "me-2")}
+            <ChatTitle title={session.title || t("newDiscussion")} />
           </button>
         )}
 
@@ -411,10 +663,11 @@ export function Sidebar({
               {...props}
               type="button"
               tabIndex={-1}
+              onKeyDown={rowKeys(session)}
               aria-label={t("sessionActions")}
               title={t("sessionActions")}
-              className={`p-1 me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer ${
-                menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              className={`grid size-6 place-items-center me-1 shrink-0 rounded-xs hover:text-text-primary cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-focus ${
+                menuFor === session.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
               }`}
             >
               <Icon name="dots-three" size={14} />
@@ -425,10 +678,37 @@ export function Sidebar({
     );
   };
 
+  const deleteChat = (e: React.MouseEvent, id: string) => {
+    const index = visibleIds.indexOf(id);
+    nextRow.current = visibleIds[index + 1] ?? visibleIds[index - 1] ?? "";
+    onDeleteChat(e, id);
+  };
+
+  const makeProject = async (group: string, name: string) => {
+    const projectId = await onNewChatProject?.(name, sessions.filter((session) => view.assignments[session.id] === group && !projectOf(session.id)).map((session) => session.id));
+    if (projectId) view.linkGroup(group, projectId);
+  };
+
+  const removeGroup = (id: string) => {
+    nextRow.current = sections?.find((section) => section.customId === id)?.sessions[0]?.id ?? tabStop ?? "";
+    view.removeGroup(id);
+  };
+
+  const closeNewGroup = () => {
+    nextRow.current = newGroupFor;
+    setNewGroupFor(null);
+  };
+
   const createGroup = () => {
     const name = newGroupName.trim();
     if (name && newGroupFor) view.assign(newGroupFor, view.addGroup(name));
-    setNewGroupFor(null);
+    closeNewGroup();
+  };
+
+  const saveFolder = () => {
+    const name = folderName.trim();
+    if (name) view.addFolder(name, view.filter);
+    setNamingFolder(false);
   };
 
   const confirmDelete = sessions.find((s) => s.id === confirmDeleteId);
@@ -438,13 +718,13 @@ export function Sidebar({
       <aside
         data-region="sidebar"
         style={{ width: open ? `${width}px` : "0px" }}
-        // Closed, it leaves the tab order and the accessibility tree as well as the screen.
-        inert={!open}
-        className={`relative h-full flex flex-col flex-shrink-0 border-rule bg-surface-canvas transition-[width] duration-240 ease-out motion-reduce:transition-none overflow-hidden z-20 ${
-          open ? "border-e" : "pointer-events-none"
+        // Closed or under Settings, it leaves the tab order and the accessibility tree as well as the screen.
+        inert={!open || covered}
+        className={`relative h-full flex flex-col flex-shrink-0 border-rule ${SIDEBAR_SURFACE} transition-[width] duration-240 ease-out motion-reduce:transition-none overflow-hidden z-20 ${
+          open ? SIDEBAR_EDGE : "pointer-events-none"
         } ${className}`}
       >
-        <div style={{ width: `${width}px`, "--sidebar-width": `${width}px` } as React.CSSProperties} className="h-full flex flex-col min-w-0">
+        <div style={{ width: `${width}px` }} className="h-full flex flex-col min-w-0">
           {/* Mode switch, then flat navigation rows */}
           <div className="px-3 pt-3 pb-1 space-y-2 shrink-0">
             <SegmentedControl
@@ -478,9 +758,65 @@ export function Sidebar({
           </div>
 
           {/* Sessions list area */}
-          <div ref={listRef} className="flex-1 overflow-y-auto px-2 py-2 space-y-3 min-h-0">
+          <div ref={listRef} className="flex flex-1 flex-col overflow-y-auto px-2 py-2 space-y-3 min-h-0">
+            {filtering && (
+              <div className="space-y-1 px-2">
+                <Chip
+                  selected
+                  icon={<Icon name="funnel" size={16} />}
+                  label={[view.filter.tag, view.filter.model && displayModelName(view.filter.model), projectOptions.find((option) => option.value === view.filter.project)?.label]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  title={t("filterClear")}
+                  onClick={() => view.setFilter({})}
+                />
+                {matching.size === 0 && <p className="text-xs text-text-secondary">{t("noMatchingSessions")}</p>}
+              </div>
+            )}
+            {mode === "chat" && onNewChatProject && (
+              <ChatProjects
+                projects={chatProjects}
+                listed={shownChatProjects}
+                shownId={sessions.some((session) => session.id === currentChatId) ? null : activeWorkspaceId}
+                isOpen={isUnfolded}
+                onToggle={(id) => setUnfolded((before) => ({ ...before, [foldKey(id)]: !isUnfolded(id) }))}
+                rowsOf={(id) => {
+                  const chats = chatsShownIn(id);
+                  if (chats.length === 0) return <div className="py-1 px-2 text-[0.6875rem] text-text-tertiary">{t("noSessionsYet")}</div>;
+                  return chats.map(renderSessionRow);
+                }}
+                markOf={(id) => {
+                  const status = (chatsByProject.get(id) ?? []).map(statusOf).find(Boolean);
+                  return status ? statusMark(status, "") : null;
+                }}
+                onShow={onSelectWorkspace}
+                dropTarget={dropTarget}
+                dropId={dropPlace ?? null}
+                moving={projectFor === null ? null : { from: projectOf(projectFor) }}
+                onMove={(projectId) => {
+                  nextRow.current = projectFor;
+                  if (projectFor) moveChat(projectFor, projectId);
+                  setProjectFor(null);
+                }}
+                onMoveCancelled={() => setProjectFor(null)}
+                chatCount={(id) => chatsByProject.get(id)?.length ?? 0}
+                onDelete={
+                  onDeleteChatProject &&
+                  ((id, withChats) => {
+                    nextRow.current = "";
+                    onDeleteChatProject(id, withChats);
+                  })
+                }
+                onCreate={(name) => {
+                  void onNewChatProject(name, projectFor ? [projectFor] : undefined);
+                  setProjectFor(null);
+                }}
+                onRename={(id, name) => onRenameProject?.(id, name)}
+                t={t}
+              />
+            )}
             {sections ? (
-              <>
+              <div {...(mode === "chat" ? dropTarget(null) : {})} className={`grow space-y-3 min-h-16 rounded-sm ${dropPlace === null ? DROP_MARK : ""}`}>
                 {sections.length === 0 && <div className="flex justify-end">{viewMenu}</div>}
                 {sections.map((section, index) => (
                   <div key={section.id} className="space-y-1">
@@ -488,13 +824,27 @@ export function Sidebar({
                       <div className="group flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
                         <span className="flex-1 min-w-0 truncate">{section.label}</span>
                         {index === 0 && viewMenu}
+                        {section.customId && mode === "chat" && onNewChatProject && (
+                          <button
+                            type="button"
+                            onClick={() => void makeProject(section.customId!, section.label)}
+                            title={t("makeProject")}
+                            aria-label={`${t("makeProject")} ${section.label}`}
+                            className="grid size-6 place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
+                          >
+                            <Icon name="folder-simple-plus" size={14} />
+                          </button>
+                        )}
                         {section.customId && (
                           <button
                             type="button"
-                            onClick={() => view.removeGroup(section.customId!)}
+                            onClick={() =>
+                              // An empty group is quickly made again, so only one that holds chats asks first.
+                              sessions.some((session) => view.assignments[session.id] === section.customId) ? setDeletingGroup({ id: section.customId!, name: section.label }) : removeGroup(section.customId!)
+                            }
                             title={t("deleteGroup")}
                             aria-label={`${t("deleteGroup")} ${section.label}`}
-                            className="p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
+                            className="grid size-6 place-items-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-text-primary cursor-pointer"
                           >
                             <Icon name="x" size={12} />
                           </button>
@@ -523,14 +873,14 @@ export function Sidebar({
                   ) : (
                     <p className="p-4 text-center text-xs text-text-secondary">{t("noSessionsYet")}</p>
                   ))}
-              </>
+              </div>
             ) : (
               <>
                 <div className="flex items-center justify-between gap-1 ps-2 text-xs font-medium text-text-tertiary">
                   <span className="flex-1 min-w-0 truncate">{t("projects")}</span>
                   {viewMenu}
                 </div>
-                {projects.map((project) => {
+                {shownProjects.map((project) => {
                   const projectSessions = codeSessionsByProject.get(project.id) || [];
                   const isCollapsed = collapsedProjects[project.id];
 
@@ -644,7 +994,7 @@ export function Sidebar({
           </div>
 
           {/* Footer: Settings */}
-          <div className="p-2 border-t border-rule space-y-1 shrink-0 bg-surface-canvas">
+          <div className={`p-2 border-t border-rule space-y-1 shrink-0 ${SIDEBAR_SURFACE}`}>
             {/* Settings Row */}
             <button
               onClick={() => onOpenSettings("general")}
@@ -663,9 +1013,15 @@ export function Sidebar({
 
         {/* Resize Handle */}
         {open && (
-          <div
+          <ResizeHandle
+            label={t("resizePane")}
+            width={width}
+            min={MIN_SIDEBAR_WIDTH}
+            max={MAX_SIDEBAR_WIDTH}
+            side="end"
+            onResize={resizeTo}
             onMouseDown={handleStartResize}
-            className="absolute end-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-rule-strong transition-colors z-30"
+            className="absolute end-0 top-0 bottom-0 w-1 z-30"
           />
         )}
       </aside>
@@ -683,7 +1039,7 @@ export function Sidebar({
             <Button
               variant="danger"
               onClick={(e) => {
-                if (confirmDelete) onDeleteChat(e, confirmDelete.id);
+                if (confirmDelete) deleteChat(e, confirmDelete.id);
                 setConfirmDeleteId(null);
               }}
             >
@@ -692,6 +1048,19 @@ export function Sidebar({
           </>
         }
       />
+      {deletingGroup && (
+        <ConfirmDialog
+          title={t("deleteServerTitle").replace("{name}", () => deletingGroup.name)}
+          body={t("deleteGroupBody")}
+          confirmLabel={t("delete")}
+          cancelLabel={t("cancel")}
+          onCancel={() => setDeletingGroup(null)}
+          onConfirm={() => {
+            removeGroup(deletingGroup.id);
+            setDeletingGroup(null);
+          }}
+        />
+      )}
       {onExportChat && (
         <ExportDialog
           open={exportFor !== null}
@@ -702,6 +1071,46 @@ export function Sidebar({
           onCopy={onCopyChat ? (format, choices) => exportFor && onCopyChat(exportFor, format, choices) : undefined}
         />
       )}
+      {tagsFor !== null && (
+        <TagsDialog
+          initial={view.tags[tagsFor] ?? []}
+          known={knownTags}
+          onSave={(tags) => view.setTags(tagsFor, tags)}
+          onClose={() => setTagsFor(null)}
+          t={t}
+        />
+      )}
+      <Dialog
+        open={namingFolder}
+        onClose={() => setNamingFolder(false)}
+        title={t("smartFolderSave")}
+        closeLabel={t("closeDialog")}
+        width={380}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setNamingFolder(false)}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={saveFolder} disabled={!folderName.trim()}>
+              {t("save")}
+            </Button>
+          </>
+        }
+      >
+        <input
+          data-autofocus
+          value={folderName}
+          aria-label={t("smartFolderName")}
+          placeholder={t("smartFolderName")}
+          onChange={(event) => setFolderName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || composing(event)) return;
+            event.preventDefault();
+            saveFolder();
+          }}
+          className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
+        />
+      </Dialog>
       <Dialog
         open={moveFor !== null}
         onClose={() => setMoveFor(null)}
@@ -721,11 +1130,11 @@ export function Sidebar({
           </Button>
         }
       >
-        {view.groups.length === 0 ? (
+        {groups.length === 0 ? (
           <p className="text-[0.8125rem] text-text-secondary">{t("noGroupsYet")}</p>
         ) : (
           <div role="group" aria-label={t("moveToGroup")} className="flex flex-col gap-0.5">
-            {view.groups.map((group) => {
+            {groups.map((group) => {
               const current = moveFor !== null && view.assignments[moveFor] === group.id;
               return (
                 <button
@@ -734,6 +1143,7 @@ export function Sidebar({
                   aria-pressed={current}
                   onClick={() => {
                     if (moveFor) view.assign(moveFor, current ? null : group.id);
+                    nextRow.current = moveFor;
                     setMoveFor(null);
                   }}
                   className="flex items-center gap-2 h-8 px-2 rounded-sm text-start text-[0.8125rem] text-text-primary hover:bg-surface-raised cursor-pointer"
@@ -748,13 +1158,13 @@ export function Sidebar({
       </Dialog>
       <Dialog
         open={newGroupFor !== null}
-        onClose={() => setNewGroupFor(null)}
+        onClose={closeNewGroup}
         title={t("newGroup")}
         closeLabel={t("closeDialog")}
         width={380}
         actions={
           <>
-            <Button variant="secondary" onClick={() => setNewGroupFor(null)}>
+            <Button variant="secondary" onClick={closeNewGroup}>
               {t("cancel")}
             </Button>
             <Button onClick={createGroup} disabled={!newGroupName.trim()}>
@@ -769,7 +1179,12 @@ export function Sidebar({
           aria-label={t("groupName")}
           placeholder={t("groupName")}
           onChange={(e) => setNewGroupName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && createGroup()}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || composing(e)) return;
+            // The focus moves to a row during this press, and Enter would then click it.
+            e.preventDefault();
+            createGroup();
+          }}
           className="w-full h-9 px-3 rounded-sm bg-surface-tint border border-rule text-[0.875rem] text-text-primary placeholder:text-text-tertiary outline-none focus:border-rule-control"
         />
       </Dialog>

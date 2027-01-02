@@ -1,10 +1,11 @@
 //! Chats and their messages: saving and loading, summaries, deletes, import and full-text search.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::Path;
 
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
@@ -16,6 +17,7 @@ use crate::js::{
     de_flag, de_number, de_text, is_truthy, js_text, now_millis, parse_any, parse_json, ser_number,
     sqlite_real_text, text_or_empty, utf16_prefix,
 };
+use crate::research_deletes::Doomed;
 use crate::workspaces::DEFAULT_WORKSPACE_ID;
 use crate::{Storage, StorageError, search_index};
 
@@ -27,8 +29,8 @@ const PREVIEW_ATTACHMENT_BYTES: f64 = 256.0 * 1024.0;
 
 const UPSERT_CHAT: &str =
     "INSERT INTO chats (id, title, updated_at, is_out_of_context, compaction, workspace_id, plan,
-       pinned, generation, view)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+       pinned, generation, view, project_id)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
      ON CONFLICT(id) DO UPDATE SET
        title = excluded.title,
        updated_at = excluded.updated_at,
@@ -38,7 +40,13 @@ const UPSERT_CHAT: &str =
        plan = excluded.plan,
        pinned = excluded.pinned,
        generation = excluded.generation,
-       view = excluded.view";
+       view = excluded.view,
+       project_id = excluded.project_id";
+
+/// The workspace a chat is in: its Chat project while that exists, else the stored one. Reads the columns of `chats`.
+const PLACE: &str = "CASE WHEN COALESCE(chats.workspace_id, '') IN ('', 'default')
+       AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = chats.project_id AND w.kind = 'chat')
+     THEN chats.project_id ELSE chats.workspace_id END";
 
 const INSERT_MESSAGE: &str =
     "INSERT INTO messages (id, chat_id, position, role, payload) VALUES (?1, ?2, ?3, ?4, ?5)";
@@ -155,6 +163,20 @@ pub struct ListedChat {
     #[serde(flatten)]
     pub chat: Chat,
     pub message_count: i64,
+    /// That the last reply failed, which the list says without reading the messages.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+}
+
+fn last_failed(conn: &Connection, chat_id: &str) -> rusqlite::Result<bool> {
+    let failed = conn
+        .prepare_cached(
+            "SELECT CASE WHEN json_valid(payload) THEN json_type(payload, '$.failed') IS 'true' ELSE 0 END
+             FROM messages WHERE chat_id = ?1 ORDER BY position DESC LIMIT 1",
+        )?
+        .query_row([chat_id], |row| row.get(0))
+        .optional()?;
+    Ok(failed.unwrap_or(false))
 }
 
 /// A chat row as stored, before its messages are read.
@@ -182,12 +204,15 @@ impl Storage {
         })
     }
 
+    /// Every chat with its messages, to be read and never saved: an attachment that cannot be read is empty here.
     pub fn load_chats(&self) -> Result<Vec<Chat>, StorageError> {
         let conn = self.lock()?;
         let mut chats = Vec::new();
         for row in chat_rows(&conn, None)? {
             let id = row.id.clone();
-            match hydrate(&conn, row, |file| read_blob(&self.blob_dir, &file.hash)) {
+            match hydrate(&conn, row, |file| {
+                Ok(read_blob(&self.blob_dir, &file.hash).unwrap_or_default())
+            }) {
                 Ok(chat) => chats.push(chat),
                 // One chat that cannot be read must not hide the others.
                 Err(error) => {
@@ -204,13 +229,14 @@ impl Storage {
         chat_rows(&conn, None)?
             .into_iter()
             .map(|row| {
-                let message_count = match row.id.as_deref() {
-                    Some(id) => message_count(&conn, id)?,
-                    None => 0,
+                let (message_count, failed) = match row.id.as_deref() {
+                    Some(id) => (message_count(&conn, id)?, last_failed(&conn, id)?),
+                    None => (0, false),
                 };
                 Ok(ListedChat {
                     chat: chat_of(row, None),
                     message_count,
+                    failed,
                 })
             })
             .collect()
@@ -226,7 +252,7 @@ impl Storage {
             .transpose()
     }
 
-    /// A chat to show at once: the content of large attachments is left empty.
+    /// A chat to show at once: the content of large attachments, and of any that cannot be read now, is left empty.
     /// The flag says whether any was. Such a copy must never be saved.
     pub fn load_chat_preview(&self, id: &str) -> Result<Option<(Chat, bool)>, StorageError> {
         let conn = self.lock()?;
@@ -237,20 +263,23 @@ impl Storage {
         let chat = hydrate(&conn, row, |file| {
             if file.bytes > PREVIEW_ATTACHMENT_BYTES {
                 left_out = true;
-                return String::new();
+                return Ok(String::new());
             }
-            read_blob(&self.blob_dir, &file.hash)
+            Ok(read_blob(&self.blob_dir, &file.hash).unwrap_or_else(|_| {
+                left_out = true;
+                String::new()
+            }))
         })?;
         Ok(Some((chat, left_out)))
     }
 
     pub fn load_chat_summaries(&self) -> Result<Vec<ChatSummary>, StorageError> {
         let conn = self.lock()?;
-        let mut statement = conn.prepare_cached(
-            "SELECT c.id, c.title, c.updated_at, c.is_out_of_context, c.workspace_id,
-                    (SELECT COUNT(*) FROM messages m WHERE m.chat_id = c.id) AS message_count
-             FROM chats c ORDER BY c.updated_at DESC",
-        )?;
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT id, title, updated_at, is_out_of_context, {PLACE},
+                    (SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.id) AS message_count
+             FROM chats ORDER BY updated_at DESC",
+        ))?;
         let rows = statement
             .query_map([], |row| {
                 Ok(ChatSummary {
@@ -267,10 +296,23 @@ impl Storage {
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<(), StorageError> {
-        self.write("deleteChat", |conn| {
-            conn.execute("DELETE FROM chats WHERE id = ?1", [id])?;
-            conn.execute("DELETE FROM message_search WHERE chat_id = ?1", [id])?;
-            crate::queues::delete_rows(conn, id)?;
+        self.delete_chats(&[id])
+    }
+
+    /// Deletes these chats in one transaction, so either all of them go or none.
+    pub fn delete_chats<S: AsRef<str>>(&self, ids: &[S]) -> Result<(), StorageError> {
+        let ids: Vec<&str> = ids.iter().map(AsRef::as_ref).collect();
+        self.write_beside("deleteChats", |conn| {
+            let tx = conn.transaction()?;
+            let research = Doomed::find(&tx, &self.gone_chats, &ids, None)?;
+            for id in &ids {
+                tx.prepare_cached("DELETE FROM chats WHERE id = ?1")?
+                    .execute([id])?;
+                search_index::drop_chat(&tx, Some(id))?;
+                crate::queues::delete_rows(&tx, id)?;
+            }
+            research.drop_orphans(&tx, &self.gone_chats)?;
+            tx.commit()?;
             collect_garbage(conn, &self.blob_dir)?;
             Ok(())
         })
@@ -278,12 +320,28 @@ impl Storage {
 
     pub fn clear_chats(&self) -> Result<(), StorageError> {
         self.write("clearChats", |conn| {
-            conn.execute("DELETE FROM chats", [])?;
-            conn.execute("DELETE FROM message_search", [])?;
-            crate::queues::clear_rows(conn)?;
-            collect_garbage(conn, &self.blob_dir)?;
+            // The file is written again afterwards, so overwriting each row first would be for nothing.
+            crate::scrub::overwrite_deleted(conn, false)?;
+            let cleared = self.clear_all(conn);
+            crate::scrub::overwrite_deleted(conn, true)?;
+            cleared?;
+            if let Err(error) = crate::scrub::finish_clearing(conn) {
+                tracing::warn!(target: "storage.scrub", error = %error, "the next start clears the file");
+            }
             Ok(())
         })
+    }
+
+    pub(crate) fn clear_all(&self, conn: &mut Connection) -> Result<(), StorageError> {
+        let tx = conn.transaction()?;
+        crate::research_deletes::clear(&tx, &self.gone_chats)?;
+        tx.execute("DELETE FROM chats", [])?;
+        crate::search_index::clear(&tx)?;
+        crate::queues::clear_rows(&tx)?;
+        crate::scrub::note_cleared(&tx)?;
+        tx.commit()?;
+        collect_garbage(conn, &self.blob_dir)?;
+        Ok(())
     }
 
     /// Full-text search over message bodies. A query the index cannot parse returns nothing, never an error.
@@ -337,7 +395,7 @@ impl Storage {
         }
         let mut imported = 0;
         for session in sessions {
-            let Some(id) = session.get("id").filter(|id| is_truthy(id)) else {
+            let Some(id) = session.get("id").filter(|id| is_truthy(*id)) else {
                 continue;
             };
             let chat = match import_chat(session) {
@@ -386,11 +444,7 @@ pub(crate) fn save_in(conn: &Connection, blob_dir: &Path, chat: &Chat) -> Result
 
 /// Writes a chat's own fields, leaving its messages alone.
 pub(crate) fn write_chat_row(conn: &Connection, chat: &Chat) -> Result<(), StorageError> {
-    let workspace_id = if chat.workspace_id.is_empty() {
-        DEFAULT_WORKSPACE_ID
-    } else {
-        chat.workspace_id.as_str()
-    };
+    let (workspace_id, project_id) = stored_place(conn, &chat.workspace_id)?;
     let generation = match &chat.generation {
         Some(value @ Value::Object(_)) => Some(serde_json::to_string(value)?),
         None | Some(Value::Null) => None,
@@ -411,9 +465,29 @@ pub(crate) fn write_chat_row(conn: &Connection, chat: &Chat) -> Result<(), Stora
         plan_text(chat.plan.as_ref())?,
         chat.pinned,
         generation,
-        view
+        view,
+        project_id
     ])?;
     Ok(())
+}
+
+/// How a chat's workspace is stored, as `workspace_id` and `project_id`. A chat of a Chat project stays in the default
+/// workspace: versions without `project_id` would count it as a Code session, and clear it with those.
+pub(crate) fn stored_place<'a>(
+    conn: &Connection,
+    workspace_id: &'a str,
+) -> Result<(&'a str, Option<&'a str>), StorageError> {
+    if workspace_id.is_empty() || workspace_id == DEFAULT_WORKSPACE_ID {
+        return Ok((DEFAULT_WORKSPACE_ID, None));
+    }
+    let chat_project: bool = conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = ?1 AND kind = 'chat')")?
+        .query_row([workspace_id], |row| row.get(0))?;
+    Ok(if chat_project {
+        (DEFAULT_WORKSPACE_ID, Some(workspace_id))
+    } else {
+        (workspace_id, None)
+    })
 }
 
 /// The time a save is stamped with: the one sent, or now when none was.
@@ -428,7 +502,7 @@ pub(crate) fn stamp(updated_at: f64) -> f64 {
 /// A summary is stored only when it is truthy.
 pub(crate) fn compaction_text(compaction: Option<&Value>) -> Result<Option<String>, StorageError> {
     Ok(compaction
-        .filter(|value| is_truthy(value))
+        .filter(|value| is_truthy(*value))
         .map(serde_json::to_string)
         .transpose()?)
 }
@@ -754,10 +828,10 @@ pub(crate) fn chat_messages<T>(
 
 /// Every chat row, or only the one with `id`.
 fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRow>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT id, title, updated_at, is_out_of_context, compaction, workspace_id, plan, pinned, generation, view
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT id, title, updated_at, is_out_of_context, compaction, {PLACE}, plan, pinned, generation, view
          FROM chats WHERE ?1 IS NULL OR id = ?1 ORDER BY updated_at DESC",
-    )?;
+    ))?;
     statement
         .query_map([id], |row: &Row<'_>| {
             Ok(ChatRow {
@@ -780,20 +854,26 @@ fn chat_rows(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec<ChatRo
 fn hydrate(
     conn: &Connection,
     row: ChatRow,
-    mut content: impl FnMut(&StoredAttachment) -> String,
+    mut content: impl FnMut(&StoredAttachment) -> io::Result<String>,
 ) -> Result<Chat, StorageError> {
     let stored = chat_messages(conn, row.id.as_deref(), read_message)?;
     let mut messages = Vec::with_capacity(stored.len());
     for (row_id, mut message) in stored {
         message.attachments = attachment_rows(conn, row_id)?
             .into_iter()
-            .map(|file| Attachment {
-                content: content(&file),
-                name: file.name,
-                kind: file.kind,
-                ..Attachment::default()
+            .map(|file| match content(&file) {
+                Ok(content) => Ok(Attachment {
+                    content,
+                    name: file.name,
+                    kind: file.kind,
+                    ..Attachment::default()
+                }),
+                Err(error) => Err(StorageError::AttachmentUnread {
+                    name: file.name,
+                    error,
+                }),
             })
-            .collect();
+            .collect::<Result<_, StorageError>>()?;
         messages.push(message);
     }
 
@@ -923,7 +1003,7 @@ pub(crate) fn import_chat(session: &Value) -> Result<Chat, serde_json::Error> {
     let or = |key: &str, fallback: Value| {
         session
             .get(key)
-            .filter(|value| is_truthy(value))
+            .filter(|value| is_truthy(*value))
             .cloned()
             .unwrap_or(fallback)
     };
@@ -1029,157 +1109,4 @@ fn attachment_from_value(value: &Value) -> Option<Attachment> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_message_without_an_id_takes_its_position_only_inside_a_list() {
-        let chat: Chat = serde_json::from_value(json!({
-            "id": "c",
-            "messages": [{"role": "user", "id": 0}, {"role": "user", "id": "kept"}],
-        }))
-        .unwrap();
-        let ids: Vec<String> = chat
-            .messages
-            .unwrap_or_default()
-            .into_iter()
-            .map(|message| message.id)
-            .collect();
-        assert_eq!(ids, ["message-0", "kept"]);
-    }
-
-    #[test]
-    fn keeps_a_message_key_order_as_sent() {
-        let message: Message =
-            serde_json::from_value(json!({"role": "user", "content": "hi", "id": "m"})).unwrap();
-        let map = message.to_map();
-        let keys: Vec<&str> = map.keys().map(String::as_str).collect();
-        assert_eq!(keys, ["role", "content", "id"]);
-    }
-
-    #[test]
-    fn a_preview_leaves_out_only_the_content_of_large_attachments() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path()).unwrap();
-        let large = "x".repeat(300 * 1024);
-        let chat = |id: &str, files: Value| -> Chat {
-            serde_json::from_value(json!({
-                "id": id,
-                "messages": [{"role": "user", "id": "m1", "content": "look", "attachments": files}],
-            }))
-            .unwrap()
-        };
-        let small = json!({"name": "n.txt", "type": "text/plain", "content": "body"});
-        let picture = json!({"name": "p.png", "type": "image/png", "content": large});
-        storage
-            .save_chat(&chat("mixed", json!([picture, small])))
-            .unwrap();
-        storage.save_chat(&chat("small", json!([small]))).unwrap();
-        let files = |chat: Chat| -> Vec<(String, String)> {
-            let message = chat.messages.unwrap().remove(0);
-            assert_eq!(message.fields["content"], "look");
-            message
-                .attachments
-                .into_iter()
-                .map(|file| (file.name, file.content))
-                .collect()
-        };
-        let named = |name: &str, content: &str| (name.to_string(), content.to_string());
-
-        let (preview, left_out) = storage.load_chat_preview("mixed").unwrap().unwrap();
-        assert!(left_out);
-        assert_eq!(files(preview), [named("p.png", ""), named("n.txt", "body")]);
-        let whole = storage.load_chat("mixed").unwrap().unwrap();
-        assert_eq!(
-            files(whole),
-            [named("p.png", &large), named("n.txt", "body")]
-        );
-
-        let (preview, left_out) = storage.load_chat_preview("small").unwrap().unwrap();
-        assert!(!left_out);
-        assert_eq!(files(preview), [named("n.txt", "body")]);
-        assert!(storage.load_chat_preview("gone").unwrap().is_none());
-    }
-
-    #[test]
-    fn a_saved_chat_is_found_by_search_and_gone_after_delete() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path()).unwrap();
-        let chat: Chat = serde_json::from_value(json!({
-            "id": "chat-1",
-            "title": "Kubernetes notes",
-            "messages": [{"role": "user", "id": "m1", "content": "how do I tune the ingress controller"}],
-        }))
-        .unwrap();
-        storage.save_chat(&chat).unwrap();
-        let hits = storage.search_chats("ingress");
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].chat_id, "chat-1");
-        assert!(hits[0].excerpt.contains("[ingress]"));
-        assert!(storage.search_chats("unrelated").is_empty());
-        storage.delete_chat("chat-1").unwrap();
-        assert!(storage.search_chats("ingress").is_empty());
-    }
-
-    #[test]
-    fn one_chat_loads_by_its_id_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path()).unwrap();
-        for id in ["a", "b"] {
-            let chat: Chat = serde_json::from_value(json!({
-                "id": id,
-                "generation": {"model": format!("model-{id}")},
-                "messages": [{"role": "user", "id": "m1", "content": id}],
-            }))
-            .unwrap();
-            storage.save_chat(&chat).unwrap();
-        }
-        let found = storage.load_chat("b").unwrap().expect("chat b");
-        assert_eq!(found.id.as_deref(), Some("b"));
-        assert_eq!(found.generation, Some(json!({"model": "model-b"})));
-        assert_eq!(found.messages.map(|messages| messages.len()), Some(1));
-        assert_eq!(storage.load_chat("missing").unwrap(), None);
-    }
-
-    #[test]
-    fn listed_chats_are_the_loaded_ones_without_their_messages() {
-        let dir = tempfile::tempdir().unwrap();
-        let storage = Storage::open(dir.path()).unwrap();
-        for (id, count) in [("a", 0), ("b", 3)] {
-            let messages: Vec<Value> = (0..count)
-                .map(|index| json!({"role": "user", "id": format!("{id}{index}"), "content": id}))
-                .collect();
-            let chat: Chat = serde_json::from_value(json!({
-                "id": id,
-                "title": format!("Chat {id}"),
-                "updatedAt": count,
-                "pinned": true,
-                "generation": {"model": id},
-                "compaction": {"summary": "Notes", "upToMessageId": "b0"},
-                "messages": messages,
-            }))
-            .unwrap();
-            storage.save_chat(&chat).unwrap();
-        }
-        let expected: Vec<ListedChat> = storage
-            .load_chats()
-            .unwrap()
-            .into_iter()
-            .map(|chat| ListedChat {
-                message_count: chat.messages.as_ref().unwrap().len() as i64,
-                chat: Chat {
-                    messages: None,
-                    ..chat
-                },
-            })
-            .collect();
-        let listed = storage.list_chats().unwrap();
-        assert_eq!(listed, expected);
-        let longest = listed
-            .iter()
-            .find(|one| one.chat.id.as_deref() == Some("b"));
-        let shown = serde_json::to_value(longest.unwrap()).unwrap();
-        assert_eq!(shown["messageCount"], json!(3));
-        assert_eq!(shown["messages"], Value::Null);
-    }
-}
+mod tests;

@@ -1,19 +1,26 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { forgetOpenEdits } from "../chat/openEdits";
 import type { RemoteChatPatch, RemoteGitStatus } from "../remote/protocol";
 import type { ConnectionStatus, RemoteConnection } from "../remote/ui/connection";
 import { plainFile } from "../remote/ui/plainFile";
 import { Changes } from "../remote/ui/Changes";
+import type { Draft } from "../remote/ui/draft";
+import { photoAttachment } from "../remote/ui/photo";
 import { RemoteApp } from "../remote/ui/RemoteApp";
 import { RemoteApproval } from "../remote/ui/RemoteApproval";
 import { RemoteComposer } from "../remote/ui/RemoteComposer";
 import { RemoteContext, type RemoteTools } from "../remote/ui/remoteContext";
 import { useRoute } from "../remote/ui/route";
+import { Session } from "../remote/ui/Session";
 import { withControl } from "../remote/ui/terminalKeys";
 import { applyPatch, useRemote } from "../remote/ui/useRemote";
 import { refusalText, shortAge } from "../remote/ui/words";
+import { translations } from "../translations";
 import type { SearchStep } from "../types";
+
+vi.mock("../remote/ui/photo", () => ({ photoAttachment: vi.fn() }));
 
 afterEach(cleanup);
 
@@ -96,6 +103,53 @@ describe("useRemote", () => {
     expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open"]);
   });
 
+  describe("with updates that build on each other", () => {
+    const whole = (revision: number, content: string) => ({ ...patch("c1", ["a"], ["a"], content), revision });
+    const added = (base: number, append: string) => ({
+      chat: { id: "c1" },
+      messages: [],
+      deltas: [["a", { fields: [["content", { append }]], removed: [] }]],
+      base,
+      revision: base + 1,
+    });
+    const opens = (call: { mock: { calls: unknown[][] } }) => call.mock.calls.filter(([name]) => name === "chats.open").length;
+
+    it("reads the chat again when one was lost, and leaves the rest alone", async () => {
+      const answers: Record<string, unknown> = { start: { state, chats: [] }, "chats.open": whole(1, "One") };
+      const remote = link(answers);
+      const { result } = await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+      expect(remote.call).toHaveBeenCalledWith("chats.open", { chatId: "c1", deltas: true });
+      await act(async () => remote.emit("chat", added(1, " two")));
+      expect(result.current.chat?.messages[0].content).toBe("One two");
+      expect(opens(remote.call)).toBe(1);
+      answers["chats.open"] = whole(5, "One two three four");
+      await act(async () => {
+        remote.emit("chat", added(3, " four"));
+        remote.emit("chat", added(4, " five"));
+      });
+      expect(result.current.chat?.messages[0].content).toBe("One two three four");
+      expect(remote.call.mock.calls.map(([name]) => name)).toEqual(["start", "chats.open", "chats.open"]);
+    });
+
+    it("keeps updates that overtake the chat they build on", async () => {
+      const remote = link({ start: { state, chats: [] } });
+      let answer = (_value: unknown) => {};
+      remote.call.mockImplementation((name) =>
+        name === "chats.open" ? new Promise((resolve) => void (answer = resolve)) : Promise.resolve({ state, chats: [] }),
+      );
+      const { result } = await act(async () => renderHook(() => useRemote(remote.connection, "c1", ignore)));
+      await act(async () => {
+        remote.emit("chat", added(1, " old"));
+        remote.emit("chat", added(4, " two"));
+        remote.emit("chat", added(5, " three"));
+      });
+      expect(result.current.chat).toBeNull();
+      await act(async () => answer(whole(4, "One")));
+      expect(result.current.chat?.messages[0].content).toBe("One two three");
+      expect(opens(remote.call)).toBe(1);
+    });
+  });
+
   it("reports a deleted chat as missing instead of as an error", async () => {
     const onError = vi.fn();
     const remote = link({ start: { state, chats: [] }, "chats.open": new Error("not_found") });
@@ -143,23 +197,49 @@ describe("RemoteApp", () => {
     expect(screen.queryByRole("status")).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it("shows a research plan that waits, and sends the answer", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: ignore, removeEventListener: ignore }));
+    const composer = { model: "", effort: "medium", webMode: "off" };
+    const state = { language: "en", defaultWorkspaceId: "default", projects: [], environment: {}, commandsOutside: false, composer: { chat: composer, code: composer } };
+    const summary = { id: "c1", title: "Sky", workspaceId: "default", updatedAt: 1, status: "waiting" };
+    const plan = { question: "Why is the sky blue?", subQuestions: ["Scattering"], depth: "quick", sources: ["web"] };
+    const step = { id: "p1", type: "research_plan", content: "", isComplete: false, question: { id: "p1", text: "", options: ["approve"], multiple: false }, researchPlan: plan };
+    const chat = {
+      chat: { ...summary, running: true, outOfContext: false, queue: [] },
+      order: ["m1", "m2"],
+      messages: [{ id: "m1", role: "user", content: "Sky?" }, { id: "m2", role: "assistant", content: "", steps: [step] }],
+    };
+    const remote = link({ start: { state, chats: [summary] }, "models.list": [], "chats.open": chat, "chats.answer": null });
+    await act(async () => render(<RemoteApp connection={remote.connection} />));
+    await act(async () => fireEvent.click(screen.getByText("Sky")));
+    expect(screen.getByDisplayValue("Scattering")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: translations.en.researchApprove })));
+    expect(remote.call).toHaveBeenCalledWith("chats.answer", { questionId: "p1", reply: { choices: ["approve"], text: expect.stringContaining("Scattering") } });
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("RemoteApproval", () => {
   const step = (approval: object) => ({ approval: { id: "a1", tool: "run_command", target: "npm test", ...approval } }) as unknown as SearchStep;
 
-  it("offers once, this session and deny, and never a lasting approval", () => {
+  it("offers once, for this task and no, and never a lasting approval", () => {
     const onAnswer = vi.fn();
     render(<RemoteApproval step={step({ kind: "command", allows: ["npm test"] })} t={t} onAnswer={onAnswer} />);
     const buttons = screen.getAllByRole("button");
-    expect(buttons.map((button) => button.textContent)).toEqual(["allowOnce", "remoteThisSession", "remoteDeny"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["allowOnce", "allowForTask", "approvalNo"]);
     buttons.forEach((button) => fireEvent.click(button));
     expect(onAnswer.mock.calls).toEqual([["a1", "once"], ["a1", "task"], ["a1", "no"]]);
   });
 
-  it("offers no session approval for a command that leaves the sandbox", () => {
+  it("offers no approval for the whole task for a post to somebody else's repository", () => {
+    render(<RemoteApproval step={step({ tool: "pr_create", target: "github.com/up/lib", allows: [] })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["allowOnce", "approvalNo"]);
+  });
+
+  it("offers no approval for the whole task for a command that leaves the sandbox", () => {
     render(<RemoteApproval step={step({ kind: "command", allows: ["npm test"], sandbox: true })} t={t} onAnswer={vi.fn()} />);
-    expect(screen.queryByText("remoteThisSession")).toBeNull();
+    expect(screen.queryByText("allowForTask")).toBeNull();
     expect(screen.getByText("remoteOutsideSandbox")).toBeTruthy();
   });
 
@@ -176,6 +256,40 @@ describe("RemoteApproval", () => {
     const empty = render(<RemoteApproval step={step({ kind: "command", tool: "task_input", target: null })} t={t} onAnswer={vi.fn()} />);
     expect(empty.container.textContent).toContain("approvalTaskInput");
     expect(empty.container.textContent).toContain("approvalTaskInputEmpty");
+  });
+
+  it("takes no tap until it has been there for a moment", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<RemoteApproval step={step({ kind: "command" })} t={t} onAnswer={vi.fn()} />);
+      const held = () => container.querySelector(".r-acts")!.hasAttribute("inert");
+      expect(held()).toBe(true);
+      act(() => void vi.advanceTimersByTime(500));
+      expect(held()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks in the same words as the computer", () => {
+    render(<RemoteApproval step={step({ kind: "command", tool: "run_as_admin" })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("askAdmin");
+    cleanup();
+    const commit = render(<RemoteApproval step={step({ kind: "command", tool: "git_commit", target: null, given: "message: Open every day" })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("askCommit");
+    expect(commit.container.querySelector("pre")!.textContent).toBe("message: Open every day");
+    cleanup();
+    render(<RemoteApproval step={step({ tool: "notes__delete", target: null })} t={(key) => translations.en[key]} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("Use notes__delete?");
+  });
+
+  it("says what would happen to a file and shows the lines", () => {
+    const change = { workspaceId: "w1", find: "old line", text: "new line", times: 1 };
+    const { container } = render(<RemoteApproval step={step({ tool: "edit_file", target: "site/index.html", change })} t={t} onAnswer={vi.fn()} />);
+    expect(screen.getByRole("heading").textContent).toBe("askChangeFile");
+    expect(container.textContent).toContain("site/index.html");
+    expect(container.textContent).toContain("-old line+new line");
+    expect(container.textContent).not.toContain("edit_file");
   });
 });
 
@@ -224,6 +338,31 @@ describe("terminal and files", () => {
 });
 
 describe("Changes", () => {
+  it("commits what was there when the dialog opened, and lists a later file without a tick", async () => {
+    const { connection, call } = link({ "git.diff": "", "git.commit": null });
+    const tools = { connection, t, fail: ignore } as unknown as RemoteTools;
+    const draw = (...paths: string[]) => (
+      <RemoteContext.Provider value={tools}>
+        <Changes
+          workspaceId="p"
+          status={{ repo: true, branch: "main", files: paths.map((path) => ({ path, kind: "modified" })) } as unknown as RemoteGitStatus}
+          failed={false}
+          revision={1}
+          onRefresh={ignore}
+        />
+      </RemoteContext.Provider>
+    );
+    const view = await act(async () => render(draw("a.ts")));
+    fireEvent.click(screen.getByRole("button", { name: "Commit files (1)" }));
+    await act(async () => view.rerender(draw("a.ts", "secret.env")));
+    expect((screen.getByRole("checkbox", { name: "a.ts" }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole("checkbox", { name: "secret.env" }) as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Fix a" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Commit files (1)" })));
+    expect(call).toHaveBeenCalledWith("git.commit", { workspaceId: "p", paths: ["a.ts"], message: "Fix a" });
+  });
+
   it("says a diff could not be read instead of loading forever", async () => {
     const { connection } = link({ "git.diff": new Error("failed") });
     const fail = vi.fn();
@@ -275,11 +414,127 @@ describe("RemoteComposer with a model detected without tools", () => {
     expect(setModels).toHaveBeenCalledWith([]);
   });
 
+  it("asks before a level this model lacks, but not before Auto", async () => {
+    const { connection } = composer();
+    const pick = async (level: string) => {
+      fireEvent.click(screen.getByLabelText(/^effort: /));
+      await act(async () => fireEvent.click(screen.getByText(level)));
+    };
+    await pick("effortAuto");
+    expect(connection.call).toHaveBeenCalledWith("composer.set", { mode: "chat", effort: "auto" });
+    await pick("effortHigh");
+    expect(connection.call).toHaveBeenCalledOnce();
+    expect(screen.getByText("forceThinkingTitle")).toBeTruthy();
+  });
+
   it("changes nothing after a no", () => {
     const { connection } = composer();
     fireEvent.click(screen.getByLabelText("webSearchPage"));
     fireEvent.click(screen.getByText("answerNo"));
     expect(connection.call).not.toHaveBeenCalled();
     expect(screen.queryByText("forceToolsTitle")).toBeNull();
+  });
+});
+
+describe("Enter on the phone's page", () => {
+  /** The page with one question in it: its message box and the box that edits the question, both with a text to send. */
+  function boxes(mouse: boolean) {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: mouse && query === "(hover: hover)", addEventListener: ignore, removeEventListener: ignore }));
+    const { connection, call } = link({ "chats.edit": null });
+    const chat = { id: "c1", title: "Trip", workspaceId: "default", running: false, queue: [], messages: [{ id: "m1", role: "user", content: "A week in Portugal" }] };
+    const tools = {
+      connection,
+      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false, language: "en", showMetrics: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail: ignore,
+    } as unknown as RemoteTools;
+    const onSend = vi.fn();
+    const props = { mode: "chat", chatId: "c1", workspaceId: "default", chat, summary: undefined, chatFailed: false, draft: { text: "And Spain?", photos: [] }, wide: false, widest: false };
+    render(
+      <RemoteContext.Provider value={tools}>
+        <Session {...(props as unknown as Parameters<typeof Session>[0])} onRetry={ignore} onDraft={ignore} onSend={onSend} onBack={ignore} />
+      </RemoteContext.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    return { message: screen.getByLabelText("composerReply"), edit: screen.getByRole("textbox", { name: "Edit" }), onSend, call };
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    forgetOpenEdits("c1");
+  });
+
+  it("starts a new line in the message box and in an edited question on a touch screen", () => {
+    const { message, edit, onSend, call } = boxes(false);
+    for (const box of [message, edit]) {
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
+      expect(box.getAttribute("enterkeyhint")).toBe("enter");
+    }
+    expect(onSend).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalledWith("chats.edit", expect.anything());
+  });
+
+  it("sends from both with a mouse", () => {
+    const { message, edit, onSend, call } = boxes(true);
+    for (const box of [message, edit]) {
+      expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(false);
+      expect(box.getAttribute("enterkeyhint")).toBe("send");
+    }
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledWith("chats.edit", { chatId: "c1", messageId: "m1", text: "A week in Portugal" });
+  });
+});
+
+describe("RemoteComposer with photos", () => {
+  const photo = (name: string) => ({ name, type: "image/jpeg", content: "data:image/jpeg;base64,AA==" });
+
+  /** Adds photos to a draft that already holds some, and gives back the draft and what was said. */
+  async function add(before: number, names: string[]) {
+    vi.mocked(photoAttachment).mockImplementation(async (file) => {
+      if (file.name.startsWith("broken")) throw new Error("not a picture");
+      return photo(file.name);
+    });
+    const fail = vi.fn();
+    const tools = {
+      connection: link({}).connection,
+      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail,
+    } as unknown as RemoteTools;
+    let draft: Draft = { text: "typed", photos: Array.from({ length: before }, (_, index) => photo(`old${index}`)) };
+    const onDraft = (next: Draft | ((current: Draft) => Draft)) => {
+      draft = typeof next === "function" ? next(draft) : next;
+    };
+    const { container } = render(
+      <RemoteContext.Provider value={tools}>
+        <RemoteComposer mode="chat" workspaceId="default" draft={draft} running={false} queue={[]} wide onDraft={onDraft} onSend={ignore} onStop={ignore} onUnqueue={ignore} />
+      </RemoteContext.Provider>,
+    );
+    const picker = container.querySelector("input[type=file]") as HTMLInputElement;
+    const files = names.map((name) => new File(["x"], name, { type: "image/jpeg" }));
+    await act(async () => fireEvent.change(picker, { target: { files } }));
+    return { draft, said: fail.mock.calls.map(([error]) => (error as Error).message) };
+  }
+
+  it("says that not all of them fit", async () => {
+    const { draft, said } = await add(8, ["a", "b", "c"]);
+    expect(draft.photos.slice(8).map((one) => one.name)).toEqual(["a", "b"]);
+    expect(said).toEqual(["remotePhotoLimit"]);
+  });
+
+  it("says nothing when they fit exactly", async () => {
+    const { draft, said } = await add(8, ["a", "b"]);
+    expect(draft.photos).toHaveLength(10);
+    expect(said).toEqual([]);
+  });
+
+  it("keeps the readable ones when one cannot be read", async () => {
+    const { draft, said } = await add(0, ["a", "broken", "c"]);
+    expect(draft).toMatchObject({ text: "typed", photos: [{ name: "a" }, { name: "c" }] });
+    expect(said).toEqual(["unreadableImage"]);
   });
 });

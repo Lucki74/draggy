@@ -11,11 +11,15 @@ use draggy_agent::agent_loop::{
     ApprovalAnswer, ApprovalRequest, Clock, DraggyRef, Engine, FixedContext, IdSource, MessageRefs,
     PlanItem, ToolCall, TurnEvent, TurnHost, TurnObserver,
 };
+use draggy_agent::hooks::{HookDecision, HookEvent};
 use draggy_agent::permissions::Grant;
+use draggy_agent::resume::SearchStep;
 use draggy_agent::skills::{LoadedSkill, SkillLookup, SkillReader, SkillSource};
 use draggy_agent::task_manager::Message;
 use draggy_agent_tools::skills::FsSkillSource;
+use serde_json::Value;
 
+use crate::hooks::Hooks;
 use crate::stream::{Event, Sink};
 
 /// How often a wait that cannot see a stop, on the network or the editor, looks for one.
@@ -42,6 +46,7 @@ pub struct Host {
     place: &'static str,
     /// The plan as the model last wrote it, so a later pass of the turn sees it unchanged.
     plan: Option<Vec<PlanItem>>,
+    hooks: Hooks,
 }
 
 impl Host {
@@ -51,6 +56,7 @@ impl Host {
         commands: Vec<String>,
         server_tools: Vec<String>,
         place: &'static str,
+        hooks: Hooks,
     ) -> Self {
         Self {
             sink,
@@ -59,6 +65,7 @@ impl Host {
             server_tools,
             place,
             plan: None,
+            hooks,
         }
     }
 }
@@ -95,6 +102,22 @@ impl TurnHost for Host {
         self.asker.on_grant(grant);
     }
 
+    fn run_tool_hook(
+        &mut self,
+        event: HookEvent,
+        tool: &str,
+        input: &Value,
+        response: Option<&str>,
+    ) -> HookDecision {
+        self.hooks
+            .run(event, Some(tool), Some(input), response, None)
+    }
+
+    fn run_lifecycle_hook(&mut self, event: HookEvent, stop_hook_active: bool) -> HookDecision {
+        self.hooks
+            .run(event, None, None, None, Some(stop_hook_active))
+    }
+
     fn get_plan(&mut self) -> Option<Vec<PlanItem>> {
         self.plan.clone()
     }
@@ -109,10 +132,33 @@ pub struct Observer {
     pub sink: Rc<Sink>,
     /// Whether each call the tools ran failed, oldest first. A refusal never ran, so it takes none.
     pub failed: Rc<RefCell<VecDeque<bool>>>,
+    /// What the session-start hooks said, once they ran.
+    pub start_context: Option<String>,
+    pub so_far: SoFar,
+}
+
+/// What a turn wrote and gathered so far, which is all that is left of one that fails.
+#[derive(Default)]
+pub struct SoFar {
+    pub text: String,
+    pub steps: Vec<SearchStep>,
+    pub tool_results: Vec<String>,
 }
 
 impl TurnObserver for Observer {
-    fn on_events(&mut self, _events: &[TurnEvent]) {}
+    fn on_events(&mut self, events: &[TurnEvent]) {
+        for event in events {
+            match event {
+                TurnEvent::StartContext(context) => self.start_context = Some(context.clone()),
+                TurnEvent::Patch(patch) => {
+                    self.so_far.text.clone_from(&patch.text_content);
+                    self.so_far.steps.clone_from(&patch.steps);
+                }
+                TurnEvent::Steps(steps) => self.so_far.steps.clone_from(steps),
+                _ => {}
+            }
+        }
+    }
 
     fn on_tool_call(&mut self, call: &ToolCall) {
         self.sink.emit(&Event::ToolCall {
@@ -122,6 +168,7 @@ impl TurnObserver for Observer {
     }
 
     fn on_tool_result(&mut self, _call: &ToolCall, result: &str) {
+        self.so_far.tool_results.push(result.to_owned());
         self.sink.emit(&Event::ToolResult {
             output: result.to_owned(),
             failed: self.failed.borrow_mut().pop_front().unwrap_or(false),

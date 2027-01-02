@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{OnceLock, PoisonError};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use draggy_providers::account::env::account_env;
@@ -27,11 +27,12 @@ use serde_json::{Value, json};
 use tauri::AppHandle;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout};
-use tokio::sync::oneshot;
 
 use super::super::diag;
 use super::install::{Disk, Net};
-use super::{PROGRESS, SignInError, UNKNOWN, UTILITY_MS, app_data_root, node_arch, open_sign_in};
+use super::{
+    Cancellable, PROGRESS, SignInError, UNKNOWN, UTILITY_MS, app_data_root, node_arch, open_sign_in,
+};
 use crate::ipc::emit;
 
 const CODEX: &str = "codex";
@@ -220,26 +221,7 @@ async fn login(
     client: &mut Client,
     hosts: &[String],
 ) -> Result<(), SignInError> {
-    let (cancel, cancelled) = oneshot::channel();
-    super::logins()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id.to_owned(), cancel);
-    let outcome = run_login(app, id, client, hosts, cancelled).await;
-    super::logins()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(id);
-    outcome
-}
-
-async fn run_login(
-    app: &AppHandle,
-    id: &str,
-    client: &mut Client,
-    hosts: &[String],
-    cancelled: oneshot::Receiver<()>,
-) -> Result<(), SignInError> {
+    let (_login, cancelled) = Cancellable::new(id);
     diag(app).info("providers.codex", "sign-in started", None);
     let started = client
         .request("account/login/start", json!({ "type": "chatgpt" }))
@@ -263,11 +245,7 @@ async fn run_login(
     }
     let finished = tokio::select! {
         result = client.await_login(&login_id) => Some(result),
-        fired = cancelled => match fired {
-            Ok(()) => None,
-            // A dropped sender means another sign-in took its place; this one keeps running.
-            Err(_) => std::future::pending().await,
-        },
+        _ = cancelled => None,
     };
     let Some(result) = finished else {
         cancel_remote(client, &login_id).await;
@@ -353,6 +331,9 @@ fn to_listed(models: &[Value], windows: &BTreeMap<String, u64>) -> Vec<ListedMod
                 supported: None,
                 input_modalities: modalities,
                 capabilities: None,
+                thinks: None,
+                efforts: None,
+                default_effort: None,
                 cloud: true,
             })
         })
@@ -538,7 +519,7 @@ impl Unpack for Zip {
                 .read_to_end(&mut data)
                 .map_err(|_| UNPACK_FAILED.to_owned())?;
             let target = Path::new(dir).join(name);
-            fs.write_file(&target.to_string_lossy(), &data);
+            fs.write_file(&target.to_string_lossy(), &data)?;
         }
         Ok(())
     }

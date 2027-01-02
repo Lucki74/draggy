@@ -423,6 +423,20 @@ fn bounded(raw: Option<&Value>, min: f64, max: f64) -> Value {
         .map_or(Value::Null, |n| json!(n.clamp(min, max)))
 }
 
+/// The longest side a request may name.
+const MAX_SIDE: f64 = 2048.0;
+
+/// The size a request names. One over the limit keeps its shape.
+fn sides(raw: &Value) -> [Value; 2] {
+    let asked = ["width", "height"].map(|side| raw.get(side).and_then(number));
+    let longest = asked.iter().flatten().fold(MAX_SIDE, |a, b| a.max(*b));
+    asked.map(|side| {
+        side.map_or(Value::Null, |n| {
+            json!((n * MAX_SIDE / longest).round().clamp(64.0, MAX_SIDE))
+        })
+    })
+}
+
 /// Checks a request. Refusals carry the app's own text and the E_REQUEST code.
 pub fn parse_request(raw: &Value) -> Result<Parsed, SdError> {
     let text = |key: &str| {
@@ -548,11 +562,12 @@ pub fn parse_request(raw: &Value) -> Result<Parsed, SdError> {
         .chars()
         .take(MAX_PROMPT)
         .collect();
+    let [width, height] = sides(raw);
     let input = json!({
         "prompt": prompt,
         "negativePrompt": negative,
-        "width": bounded(raw.get("width"), 64.0, 2048.0),
-        "height": bounded(raw.get("height"), 64.0, 2048.0),
+        "width": width,
+        "height": height,
         "steps": bounded(raw.get("steps"), 1.0, 150.0),
         "cfgScale": bounded(raw.get("cfgScale"), 0.0, 30.0),
         "seed": seed,

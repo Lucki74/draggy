@@ -37,14 +37,25 @@ pub fn is_noise(entry: Option<&CatalogEntry>, id: &str, pinned: &[String]) -> bo
 
 /// `seen` of None is the first look: remember what is listed and pin nothing. Every fresh id is marked seen,
 /// even one that was not pinned, so an unticked model is not offered again on the next refresh.
+/// On a `server` the user runs, every chat model joins: all of them while nobody has chosen any, then each new one.
 pub fn plan_pins(
     entry: Option<&CatalogEntry>,
     listed: &[String],
     pinned: &[String],
     seen: Option<&[String]>,
+    server: bool,
 ) -> PinPlan {
     let ids = unique(listed);
     let Some(seen) = seen else {
+        if server && pinned.is_empty() {
+            let chat = ids.iter().filter(|id| !is_noise(entry, id, &ids));
+            let added: Vec<String> = chat.cloned().collect();
+            return PinPlan {
+                seen_models: ids,
+                pinned_models: added.clone(),
+                added,
+            };
+        }
         return PinPlan {
             seen_models: ids,
             pinned_models: pinned.to_vec(),
@@ -59,7 +70,7 @@ pub fn plan_pins(
     let mut pins = unique(pinned);
     let mut added = Vec::new();
     for id in &fresh {
-        if added.len() >= MAX_AUTO_PINS || is_noise(entry, id, &pins) {
+        if (!server && added.len() >= MAX_AUTO_PINS) || is_noise(entry, id, &pins) {
             continue;
         }
         pins.push(id.clone());
@@ -94,7 +105,7 @@ mod tests {
     use crate::catalog::Catalog;
     use crate::http::{HttpClient, HttpRequest, HttpResponse, TransportError};
     use crate::models::ModelLister;
-    use crate::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+    use crate::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 
     fn entry(noise: &[&str]) -> CatalogEntry {
         serde_json::from_value(json!({
@@ -145,14 +156,20 @@ mod tests {
     #[test]
     fn a_pass_over_the_cap_still_marks_the_rest_seen() {
         let listed = strings(&["m1", "m2", "m3", "m4"]);
-        let plan = plan_pins(None, &listed, &[], Some(&[]));
+        let plan = plan_pins(None, &listed, &[], Some(&[]), false);
         assert_eq!(plan.added, strings(&["m1", "m2", "m3"]));
         assert_eq!(plan.seen_models, listed);
     }
 
     #[test]
     fn a_first_look_seeds_without_pinning() {
-        let plan = plan_pins(None, &strings(&["a", "a", "b"]), &strings(&["a"]), None);
+        let plan = plan_pins(
+            None,
+            &strings(&["a", "a", "b"]),
+            &strings(&["a"]),
+            None,
+            false,
+        );
         assert_eq!(plan.seen_models, strings(&["a", "b"]));
         assert_eq!(plan.pinned_models, strings(&["a"]));
         assert!(plan.added.is_empty());
@@ -162,11 +179,12 @@ mod tests {
     struct Kv(HashMap<String, String>);
 
     impl KvStore for Kv {
-        fn get(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
+        fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+            Ok(self.0.get(key).cloned())
         }
-        fn set(&mut self, key: &str, value: &str) {
+        fn set(&mut self, key: &str, value: &str) -> bool {
             self.0.insert(key.to_owned(), value.to_owned());
+            true
         }
     }
 
@@ -182,7 +200,9 @@ mod tests {
         fn set(&mut self, _owner: &str, _key: Option<&str>) -> bool {
             true
         }
-        fn remove(&mut self, _owner: &str) {}
+        fn remove(&mut self, _owner: &str) -> bool {
+            true
+        }
     }
 
     /// Answers every request with one body; a 500 stands for a refused listing.
@@ -229,14 +249,16 @@ mod tests {
     }
 
     #[test]
-    fn a_refresh_seeds_then_pins_only_what_is_new() {
+    fn a_servers_models_join_by_themselves_and_an_unticked_one_stays_off() {
         let (mut registry, id) = registry_with_fixture();
         let first = ModelLister::new(Answer(200, r#"{"data":[{"id":"gpt-6"}]}"#));
-        let seeded = refresh_with(&mut registry, &id, first);
-        assert_eq!(
-            seeded.expect("the first look lands").added,
-            Vec::<String>::new()
-        );
+        let joined = refresh_with(&mut registry, &id, first).expect("the first look lands");
+        assert_eq!(joined.added, strings(&["gpt-6"]));
+        let untick = Patch {
+            pinned_models: Some(Vec::new()),
+            ..Patch::default()
+        };
+        registry.update(&id, untick).expect("the user unticks it");
 
         let later = ModelLister::new(Answer(200, r#"{"data":[{"id":"gpt-6"},{"id":"gpt-7"}]}"#));
         let plan = refresh_with(&mut registry, &id, later).expect("the refresh lands");

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::locked;
+use super::net::local_client;
 use super::sd::{self, SdError};
 
 const POLL: Duration = Duration::from_millis(400);
@@ -62,10 +63,7 @@ impl SdServer {
         Self {
             supervisor: Supervisor::new(),
             served: Mutex::new(None),
-            http: reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .build()
-                .unwrap_or_default(),
+            http: local_client(reqwest::Client::builder().timeout(REQUEST_TIMEOUT)),
             queue: AsyncMutex::new(()),
             pending: AtomicUsize::new(0),
             jobs: Mutex::new(HashMap::new()),
@@ -175,6 +173,11 @@ impl SdServer {
             served.as_ref().map(|(model, _)| model.as_str()),
             self.pending.load(Ordering::SeqCst),
         )
+    }
+
+    /// The port it serves on, while it runs.
+    pub fn port(&self) -> Option<u16> {
+        locked(&self.served).as_ref().map(|(_, port)| *port)
     }
 
     /// The engine's own description of itself, including its size limits. Null when it does not answer.

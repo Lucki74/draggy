@@ -30,17 +30,17 @@
     "type": "function",
     "function": {
       "name": "browser_snapshot",
-      "description": "List the controls, links, headings and inputs on the current browser page with a ref (e1, e2...) for each. Refs stay valid until the next snapshot or a navigation.",
+      "description": "List the controls, links, headings and inputs on the current browser page with a ref (e1, e2...) for each. Refs stay valid until the next full snapshot or a navigation.",
       "parameters": {
         "type": "object",
         "properties": {
           "scope": {
             "type": "string",
-            "description": "Optional ref of a dialog or form to list only what is inside it."
+            "description": "Optional ref of a part of the page to list only what is inside it."
           },
-          "maxItems": {
-            "type": "integer",
-            "description": "Optional cap on the number of items listed."
+          "more": {
+            "type": "boolean",
+            "description": "List only what the last snapshot left out."
           }
         },
         "required": []

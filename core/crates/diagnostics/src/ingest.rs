@@ -3,7 +3,6 @@
 use serde_json::Value;
 
 use crate::config::Level;
-use crate::format::{js_string, js_truthy};
 use crate::sanitize::ErrorInfo;
 use crate::text::cut16;
 
@@ -40,7 +39,7 @@ pub(crate) fn validate(raw: &Value) -> Option<RendererEntry> {
         return None;
     };
     let level_text = match map.get("level") {
-        Some(value) if js_truthy(value) => js_string(value),
+        Some(value) if draggy_js::truthy(value) => draggy_js::to_string(value),
         _ => "INFO".to_owned(),
     };
     let level = Level::parse(&level_text).unwrap_or(Level::Info);
@@ -56,7 +55,7 @@ pub(crate) fn validate(raw: &Value) -> Option<RendererEntry> {
     let message = match map.get("message") {
         Some(Value::String(text)) => text.clone(),
         None | Some(Value::Null) => String::new(),
-        Some(other) => js_string(other),
+        Some(other) => draggy_js::to_string(other),
     };
     let cid = clamp(map.get("correlationId"), MAX_ID_UNITS);
 

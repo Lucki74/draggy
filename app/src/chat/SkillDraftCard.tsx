@@ -4,6 +4,7 @@ import { Button } from "../ui/Button";
 import { SkillEditor } from "../extensions/SkillEditor";
 import { SKILL_DRAFT_DONE_EVENT, requestSkillDraft, type SkillDraft } from "../agent/skillDraft";
 import type { Message } from "../types";
+import { skillEdits, useOpenEdit } from "./openEdits";
 import { logRendererError, logRendererEvent } from "../logger";
 
 type Phase = "drafting" | "failed" | "editing" | "saved";
@@ -11,19 +12,20 @@ type Phase = "drafting" | "failed" | "editing" | "saved";
 /** Opened from the lightbulb under a long Code task's reply: writes a skill draft at once and saves only when the user clicks Save. */
 export function SkillDraftCard({ msg, t, onClose }: { msg: Message; t: (key: string) => string; onClose: () => void }) {
   const source = msg.skillDraft;
-  const [phase, setPhase] = useState<Phase>("drafting");
-  const [draft, setDraft] = useState<SkillDraft | null>(null);
-  const [savedId, setSavedId] = useState("");
+  const [edit, setEdit] = useOpenEdit(skillEdits, msg.id);
+  const [failed, setFailed] = useState(false);
+  const phase: Phase = edit ? (edit.savedId === undefined ? "editing" : "saved") : failed ? "failed" : "drafting";
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    void write();
+    if (!edit) void write();
     return () => abort.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- drafts once when opened
   }, []);
 
   const finish = () => {
     if (!source) return;
+    setEdit();
     window.dispatchEvent(new CustomEvent(SKILL_DRAFT_DONE_EVENT, { detail: { chatId: source.chatId, messageId: msg.id } }));
   };
 
@@ -32,21 +34,20 @@ export function SkillDraftCard({ msg, t, onClose }: { msg: Message; t: (key: str
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
-    setPhase("drafting");
+    setFailed(false);
     try {
       const result = await requestSkillDraft(source.model, source, controller.signal);
       if (controller.signal.aborted) return;
       if (result) {
-        setDraft(result);
-        setPhase("editing");
+        setEdit({ draft: result });
       } else {
         logRendererEvent("chat", "WARN", "skill draft came back empty");
-        setPhase("failed");
+        setFailed(true);
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         logRendererError("chat", "skill draft failed", error);
-        setPhase("failed");
+        setFailed(true);
       }
     }
   }
@@ -63,7 +64,7 @@ export function SkillDraftCard({ msg, t, onClose }: { msg: Message; t: (key: str
             : phase === "failed"
               ? t("skillDraftFailed")
               : phase === "saved"
-                ? `${t("skillSaved")} ${savedId}`
+                ? `${t("skillSaved")} ${edit?.savedId}`
                 : phase === "editing"
                   ? t("skillDraftReview")
                   : null}
@@ -96,16 +97,14 @@ export function SkillDraftCard({ msg, t, onClose }: { msg: Message; t: (key: str
           </Button>
         )}
       </div>
-      {phase === "editing" && draft && (
+      {phase === "editing" && edit && (
         <SkillEditor
-          initial={draft}
+          initial={edit.draft}
+          onChange={(draft: SkillDraft) => setEdit({ draft })}
           t={t}
           cancelLabel={t("skillDiscard")}
           onCancel={finish}
-          onSaved={(id) => {
-            setSavedId(id);
-            setPhase("saved");
-          }}
+          onSaved={(savedId) => setEdit({ draft: edit.draft, savedId })}
         />
       )}
     </div>

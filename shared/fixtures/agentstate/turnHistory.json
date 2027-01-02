@@ -678,6 +678,99 @@
       ]
     },
     {
+      "name": "what a session-start hook said is kept with the old reply only",
+      "input": {
+        "op": "retryAt",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "first"
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "one",
+            "textContent": "one",
+            "steps": [],
+            "thinkingContent": "hmm",
+            "thoughtTime": 2,
+            "metrics": {
+              "tokens": 5
+            },
+            "provider_state": {
+              "thread": "t1"
+            },
+            "toolResults": [
+              "r"
+            ],
+            "startContext": "The project's codename is Heron."
+          },
+          {
+            "id": "u2",
+            "role": "user",
+            "content": "second"
+          },
+          {
+            "id": "a2",
+            "role": "assistant",
+            "content": "two",
+            "textContent": "two",
+            "steps": []
+          }
+        ],
+        "index": 1
+      },
+      "expected": [
+        {
+          "id": "u1",
+          "role": "user",
+          "content": "first"
+        },
+        {
+          "id": "a1",
+          "role": "assistant",
+          "content": "",
+          "textContent": "",
+          "steps": [],
+          "versions": [
+            {
+              "content": "one",
+              "thinkingContent": "hmm",
+              "textContent": "one",
+              "thoughtTime": 2,
+              "steps": [],
+              "metrics": {
+                "tokens": 5
+              },
+              "provider_state": {
+                "thread": "t1"
+              },
+              "toolResults": [
+                "r"
+              ],
+              "startContext": "The project's codename is Heron.",
+              "tail": [
+                {
+                  "id": "u2",
+                  "role": "user",
+                  "content": "second"
+                },
+                {
+                  "id": "a2",
+                  "role": "assistant",
+                  "content": "two",
+                  "textContent": "two",
+                  "steps": []
+                }
+              ]
+            }
+          ],
+          "currentVersionIndex": 1
+        }
+      ]
+    },
+    {
       "name": "a failed reply that wrote nothing is not kept as a version",
       "input": {
         "op": "retryAt",

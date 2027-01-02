@@ -22,6 +22,12 @@ pub const KEPT_RESULT_CHARS: usize = 4_000;
 
 pub const DROPPED_NOTE: &str = "[Earlier messages were left out to fit the context window.]\n\n";
 
+/// Whether a provider's reply that stopped at a length limit filled the window, `used` being its prompt and what it
+/// wrote. Short of the window, or with either unknown, the most the model may write at once ended it.
+pub fn window_filled(used: f64, window: Option<i64>) -> bool {
+    window.is_some_and(|window| window > 0 && used >= window as f64 * 0.95)
+}
+
 /// The last real count per model, so the next pass and the fold after it start from it.
 #[derive(Debug, Clone, Default)]
 pub struct LearnedRatios(HashMap<String, f64>);
@@ -144,7 +150,8 @@ fn last_assistant(wire: &[WireMessage]) -> Option<usize> {
 }
 
 /// Shrinks `wire` in place to `budget` characters, oldest and least needed first. The user's request before
-/// `turn_start` and the system prompt stay whole.
+/// `turn_start` and the system prompt stay whole. Pinned messages shrink last: the record of the folded part is all the
+/// model has left of it.
 pub fn fit_wire(
     wire: &mut Vec<WireMessage>,
     budget: i64,
@@ -163,8 +170,7 @@ pub fn fit_wire(
 
     let mut request = (0..turn_start.min(wire.len()))
         .rev()
-        .find(|&at| wire[at].role == "user");
-    let first_movable = wire.iter().position(|message| message.role != "system");
+        .find(|&at| wire[at].role == "user" && !wire[at].pinned);
 
     // 1. Reasoning sent back with older replies; the last reply keeps its own.
     let newest = last_assistant(wire);
@@ -181,7 +187,7 @@ pub fn fit_wire(
     // 2. This turn's older tool output, keeping the two newest whole.
     let from = turn_start.max(request.map_or(0, |at| at + 1));
     let results: Vec<usize> = (from..wire.len())
-        .filter(|&at| matches!(wire[at].role.as_str(), "tool" | "user"))
+        .filter(|&at| !wire[at].pinned && matches!(wire[at].role.as_str(), "tool" | "user"))
         .collect();
     for &at in &results[..results.len().saturating_sub(2)] {
         if !over(wire) {
@@ -195,19 +201,20 @@ pub fn fit_wire(
     }
 
     // 3. Whole earlier exchanges, oldest first, each up to the next user message.
-    if let Some(first) = first_movable {
-        while over(wire)
-            && let Some(asked) = request.filter(|&asked| first < asked)
-        {
-            let mut end = first + 1;
-            while end < asked && wire[end].role != "user" {
-                end += 1;
-            }
-            wire.drain(first..end);
-            result.dropped += end - first;
-            result.changed = true;
-            request = Some(asked - (end - first));
+    while over(wire)
+        && let Some(first) = wire
+            .iter()
+            .position(|message| message.role != "system" && !message.pinned)
+        && let Some(asked) = request.filter(|&asked| first < asked)
+    {
+        let mut end = first + 1;
+        while end < asked && wire[end].role != "user" {
+            end += 1;
         }
+        wire.drain(first..end);
+        result.dropped += end - first;
+        result.changed = true;
+        request = Some(asked - (end - first));
     }
     if result.dropped > 0
         && let Some(asked) = request
@@ -218,12 +225,19 @@ pub fn fit_wire(
 
     // 4. Anything long, newest results included; the request and the system prompt stay whole.
     let newest = last_assistant(wire);
-    for keep in [600, 200] {
+    let rounds = [
+        (600, false),
+        (200, false),
+        (3000, true),
+        (600, true),
+        (200, true),
+    ];
+    for (keep, pinned) in rounds {
         for at in 0..wire.len() {
             if !over(wire) {
                 break;
             }
-            if Some(at) == request || wire[at].role == "system" {
+            if Some(at) == request || wire[at].role == "system" || wire[at].pinned != pinned {
                 continue;
             }
             let shrunk = shrink_text(&wire[at].content, keep);

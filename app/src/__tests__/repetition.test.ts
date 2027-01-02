@@ -27,13 +27,8 @@ describe("detectRepetition", () => {
     expect(result.trimmedText).toBe(text);
   });
 
-  it("detects and trims a line repeated three times", () => {
-    const text = [
-      "Starting summary.",
-      "The quick brown fox jumps over the lazy dog.",
-      "The quick brown fox jumps over the lazy dog.",
-      "The quick brown fox jumps over the lazy dog.",
-    ].join("\n");
+  it("detects and trims a line that repeats without end", () => {
+    const text = "Starting summary.\n" + "The quick brown fox jumps over the lazy dog.\n".repeat(20);
 
     const result = detectRepetition(text);
     expect(result.hasLoop).toBe(true);
@@ -43,15 +38,7 @@ describe("detectRepetition", () => {
   });
 
   it("detects and trims multi-line block repetition", () => {
-    const text = [
-      "Chapter 1",
-      "Item A: Description",
-      "Item B: Description",
-      "Item A: Description",
-      "Item B: Description",
-      "Item A: Description",
-      "Item B: Description",
-    ].join("\n");
+    const text = "Chapter 1\n" + "Item A: Description\nItem B: Description\n".repeat(20);
 
     const result = detectRepetition(text);
     expect(result.hasLoop).toBe(true);
@@ -59,7 +46,7 @@ describe("detectRepetition", () => {
   });
 
   it("detects repeating inline phrases", () => {
-    const text = "Analysis complete. I agree with that. I agree with that. I agree with that.";
+    const text = "Analysis complete." + " I agree with that.".repeat(30);
     const result = detectRepetition(text);
     expect(result.hasLoop).toBe(true);
     expect(result.trimmedText).toBe("Analysis complete. I agree with that.");
@@ -80,6 +67,30 @@ describe("detectRepetition", () => {
     const result = detectRepetition(code);
     expect(result.hasLoop).toBe(false);
     expect(result.trimmedText).toBe(code);
+  });
+
+  /** The length at which a streamed reply is stopped, or null when it is let through to its end. */
+  function stoppedAt(text: string): number | null {
+    for (let end = 1; end <= text.length; end++) {
+      if (detectRepetition(text.slice(0, end), text[end - 1]).hasLoop) return end;
+    }
+    return null;
+  }
+
+  it("lets a page write out every field of a board", () => {
+    const board = `<form>\n${'  <input type="text" maxlength="1">\n'.repeat(81)}</form>`;
+    expect(stoppedAt(board)).toBeNull();
+  });
+
+  it("lets a log in a code block repeat a sentence, and stops the same sentence in prose", () => {
+    const lines = "connection refused by the server, trying again\n".repeat(30);
+    expect(stoppedAt(`\`\`\`\n${lines}\`\`\``)).toBeNull();
+    expect(stoppedAt(lines)).toBeLessThan(600);
+  });
+
+  it("lets a file written inside a call repeat a sentence", () => {
+    const lines = "connection refused by the server, trying again\n".repeat(30);
+    expect(stoppedAt(`<function=create_file><parameter=content>${lines}`)).toBeNull();
   });
 
   it("does not trip on markdown horizontal rules or dividers", () => {
@@ -124,13 +135,12 @@ describe("detectRepetition", () => {
     });
 
     it("still stops a table row that never ends", () => {
-      const text = `${header}\n| --- | --- | --- | --- | --- |\n| ${"same | ".repeat(60)}`;
+      const text = `${header}\n| --- | --- | --- | --- | --- |\n| ${"same | ".repeat(600)}`;
       expect(detectRepetition(text).hasLoop).toBe(true);
     });
 
     it("still stops a table whose whole row repeats without end", () => {
-      const row = "| Local first | Yes | No | No | Yes |";
-      const text = [header, "| --- | --- | --- | --- | --- |", row, row, row, row].join("\n");
+      const text = `${header}\n| --- | --- | --- | --- | --- |\n${"| Local first | Yes | No | No | Yes |\n".repeat(120)}`;
       expect(detectRepetition(text).hasLoop).toBe(true);
     });
   });
@@ -202,7 +212,7 @@ describe("detectRepetition", () => {
     });
 
     it("still stops a diagram box line whose non-structural label repeats infinitely", () => {
-      const text = `┌───\n│ ${"Looping Label │ ".repeat(25)}`;
+      const text = `┌───\n│ ${"Looping Label │ ".repeat(260)}`;
       expect(detectRepetition(text).hasLoop).toBe(true);
     });
   });

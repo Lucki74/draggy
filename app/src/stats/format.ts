@@ -7,8 +7,8 @@ import { responseTime, type Figures, type ModelLine, type Statistics } from "./s
 export interface Look {
   t: (key: string) => string;
   locale: string | undefined;
-  /** Micros in the display currency; `estimated` marks it with a tilde. */
-  money: (micros: number, estimated?: boolean) => string;
+  /** Micros in the display currency; `estimated` marks it with a tilde, `short` leaves the cents off a whole amount. */
+  money: (micros: number, estimated?: boolean, short?: boolean) => string;
 }
 
 export const tokens = formatTokenCount;

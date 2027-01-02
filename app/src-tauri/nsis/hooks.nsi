@@ -10,7 +10,8 @@ Var DraggyStartLink
 !macro NSIS_HOOK_PREINSTALL
   ${IfThen} $DraggyInstallOver = 1 ${|} StrCpy $PassiveMode 0 ${|}
   ; /IM ignores case, so this also stops a draggy command from an earlier build, which would keep bin\draggy.exe locked.
-  nsExec::ExecToLog 'taskkill /F /IM Draggy.exe /T'
+  ; What Draggy started ends with it, through the job in child_job.rs.
+  nsExec::ExecToLog 'taskkill /F /IM Draggy.exe'
   ; The Electron uninstaller deletes Draggy.lnk on the desktop and in the Start menu, and an update (/UPDATE) makes
   ; no shortcuts. POSTINSTALL makes the ones noted here again, once the new exe and its icon are in place.
   ${IfThen} ${FileExists} "$DESKTOP\Draggy.lnk" ${|} StrCpy $DraggyDesktopLink 1 ${|}
@@ -116,7 +117,7 @@ Var DraggyStartLink
 ; The command sandbox needs WSL, which only an administrator can install. An install someone runs by hand, over an older
 ; version too, asks once; updates (/UPDATE), silent and passive installs never ask. The app offers this step on a button.
 ; Every install, those included, leaves the resume marker once WSL can run the sandbox, so the app imports the image on its
-; next start without asking.
+; next start without asking. It leaves none for someone who removed the sandbox or stopped its download.
 !macro NSIS_HOOK_POSTINSTALL
   ; The uninstaller asks for a language unless the installer saved one where MUI_UNGETLANGUAGE reads it.
   WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
@@ -133,8 +134,10 @@ Var DraggyStartLink
 !macroend
 
 ; The app reads the marker only while the image is missing, and removes it once the import is done.
+; The app writes setup-declined (vm::windows::Setup), and deletes it when the user sets the sandbox up again.
 !macro DRAGGY_RESUME_SANDBOX WSL_DIR DATA_DIR
   ${If} ${FileExists} "${WSL_DIR}\wslc.exe"
+  ${AndIfNot} ${FileExists} "${DATA_DIR}\sandbox\wsl\setup-declined"
     CreateDirectory "${DATA_DIR}\sandbox\wsl"
     FileOpen $1 "${DATA_DIR}\sandbox\wsl\setup-requested" w
     FileClose $1
@@ -145,7 +148,7 @@ Var DraggyStartLink
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro DRAGGY_REMOVE_OLD_LAUNCHER
   ${If} ${FileExists} "$INSTDIR\bin\draggy.exe"
-    nsExec::Exec 'taskkill /F /IM draggy.exe /T'
+    nsExec::Exec 'taskkill /F /IM draggy.exe'
     Pop $0
   ${EndIf}
   !insertmacro DRAGGY_REMOVE_OLD_CLI

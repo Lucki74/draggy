@@ -180,6 +180,17 @@ pub fn volume_space(root: &str) -> Option<Space> {
     unix::volume_space(root)
 }
 
+/// This Mac's version, such as `14.8.1`. None on other systems.
+#[cfg(windows)]
+pub fn macos_version() -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn macos_version() -> Option<String> {
+    unix::macos_version()
+}
+
 /// macOS and Linux readers. The parsers build everywhere so their tests run on every runner.
 #[cfg_attr(windows, allow(dead_code))]
 mod unix {
@@ -284,6 +295,11 @@ mod unix {
                     .unwrap_or(0),
             })
         }
+    }
+
+    pub fn macos_version() -> Option<String> {
+        cfg!(target_os = "macos")
+            .then(|| command_text("/usr/sbin/sysctl", &["-n", "kern.osproductversion"]))?
     }
 
     pub fn volume_space(root: &str) -> Option<Space> {

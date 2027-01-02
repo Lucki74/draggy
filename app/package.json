@@ -12,10 +12,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && npm run build:remote && node scripts/main-licenses.mjs",
+    "build": "npm run typecheck && vite build && npm run build:remote && node scripts/main-licenses.mjs",
     "build:remote": "vite build --config vite.remote.config.ts",
-    "typecheck": "tsc -b",
-    "lint": "eslint .",
+    "typecheck": "node node_modules/typescript-native/bin/tsc -p tsconfig.app.json && node node_modules/typescript-native/bin/tsc -p tsconfig.node.json",
+    "lint": "eslint . --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
@@ -45,7 +45,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "docx": "^9.17.0",
+    "docx": "^9.18.0",
     "docx-preview": "0.4.1"
   },
   "overrides": {
@@ -58,7 +58,7 @@
     "onnxruntime-web": "$onnxruntime-web",
     "minimatch": "^11.0.5",
     "glob": "^14.0.6",
-    "tar": "^8.0.4"
+    "tar": "^8.2.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -74,6 +74,7 @@
     "@types/react-syntax-highlighter": "^15.5.13",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
+    "acorn": "^8.19.2",
     "autoprefixer": "^10.7.1",
     "cross-env": "^10.1.0",
     "eslint": "^10.17.0",
@@ -86,7 +87,7 @@
     "license-checker-rseidelsohn": "^5.0.1",
     "mermaid": "^12.4.1",
     "onnxruntime-web": "1.31.1",
-    "playwright": "^1.66.0",
+    "playwright": "^1.66.1",
     "postcss": "^8.5.35",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -98,11 +99,12 @@
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "rollup-plugin-license": "^3.7.2",
+    "rollup-plugin-license": "^3.8.0",
     "sharp": "^0.35.6",
     "tailwindcss": "^4.3.0",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.76.0",
+    "typescript-native": "npm:typescript@~7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.0.3"
   }

@@ -1,11 +1,7 @@
 name: Release
 
-# Run from the Actions tab on main. Builds Windows, macOS and Linux as 3.0.N, where N is one more
-# than the highest b-N tag, then publishes a release named build-N with the installers, the signed
-# Tauri updater feeds, the latest*.yml bridge feeds for pre-Tauri installs, the draggy-acp archives, the sandbox files
-# and SHA256SUMS.txt.
-# A push to main that changes the app builds the dev channel instead: version 3.0.N-dev.R, published by replacing the
-# files of the build-latest-dev prerelease, which installs with "Updates from main" on read.
+# Run by hand on main for a stable build-N release. A push to main that changes the app replaces the build-latest-dev prerelease.
+# RELEASING.md describes both channels.
 on:
   workflow_dispatch:
     inputs:
@@ -24,38 +20,26 @@ on:
         default: false
   push:
     branches: [main]
-    paths:
-      - app/**
-      - core/**
-      - shared/**
-      - .github/workflows/release.yml
-      - '!**/*.md'
-      - '!app/src/__tests__/**'
-      - '!app/src/ui/gallery/**'
-      - '!app/e2e/**'
-      - '!app/scripts/clips.cjs'
-      - '!app/scripts/screenshots.cjs'
-      - '!app/scripts/tauri-app.cjs'
-      - '!app/scripts/logs.cjs'
-      - '!app/scripts/browser-eval.cjs'
-      - '!app/scripts/bench-engine.cjs'
-      - '!app/scripts/make-video-fixtures.cjs'
-      - '!**/*.test.*'
+  # Retries a dev build that failed. GitHub starts scheduled runs hours late or drops them, so it is only a backstop.
+  schedule:
+    - cron: "0 * * * *"
 
 permissions: {}
 
-# A newer push to main cancels the dev build still running; a stable build always finishes.
+# A running build always finishes, since cancelling one throws away up to 40 minutes of work on three systems.
 concurrency:
-  group: release-${{ github.event_name == 'push' && 'dev' || 'stable' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: release-${{ (github.event_name == 'workflow_dispatch' && inputs.channel != 'dev') && 'stable' || 'dev' }}
+  cancel-in-progress: false
 
 jobs:
   prepare:
     if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
+      skip: ${{ steps.next.outputs.skip }}
       n: ${{ steps.next.outputs.n }}
       last: ${{ steps.next.outputs.last }}
       channel: ${{ steps.next.outputs.channel }}
@@ -64,15 +48,34 @@ jobs:
       build: ${{ steps.next.outputs.build }}
       notes: ${{ steps.next.outputs.notes }}
     steps:
-      # The notes and the commit message reach the shell only through env, so their text never runs as code.
+      # The notes reach the shell only through env, so their text never runs as code.
       - id: next
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ github.event_name == 'push' && 'dev' || inputs.channel }}
+          EVENT: ${{ github.event_name }}
+          CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.channel || 'dev' }}
           NOTES: ${{ inputs.notes }}
-          COMMIT: ${{ github.event.head_commit.message }}
           RUN: ${{ github.run_number }}
         run: |
+          skip=false
+          # gh prints the error body to stdout, so only its exit code tells a missing tag from a real one.
+          if [ "$EVENT" != workflow_dispatch ] && prev=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/build-latest-dev" --jq '.object.sha' 2> /dev/null); then
+            if [ "$prev" = "$GITHUB_SHA" ]; then
+              skip=true
+            elif files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$prev...$GITHUB_SHA" --jq '.files[].filename'); then
+              # The compare API lists at most 300 files, so a longer list always builds.
+              if [ "$(printf '%s\n' "$files" | wc -l)" -lt 300 ] && ! printf '%s\n' "$files" \
+                | grep -E '^(app|core|shared)/|^\.github/workflows/release\.yml$' \
+                | grep -vE '\.md$|\.test\.[^/]*$|^app/(src/__tests__|src/ui/gallery|e2e)/' \
+                | grep -qvE '^app/scripts/(clips|screenshots|tauri-app|logs|browser-eval|bench-engine|make-video-fixtures)\.cjs$'; then
+                skip=true
+              fi
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          if [ "$skip" = true ]; then
+            echo "Nothing the app is built from changed since the last dev build."; exit 0
+          fi
           last=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/b-" --jq '.[].ref' \
             | sed -n 's#^refs/tags/b-\([0-9]\+\)$#\1#p' | sort -n | tail -1)
           n=$(( ${last:-0} + 1 ))
@@ -84,7 +87,10 @@ jobs:
             echo "version=3.0.$n-dev.$RUN" >> "$GITHUB_OUTPUT"
             echo "tag=build-latest-dev" >> "$GITHUB_OUTPUT"
             echo "build=$n-dev.$RUN" >> "$GITHUB_OUTPUT"
-            [ -n "$NOTES" ] || NOTES="Built from main at ${GITHUB_SHA::7}: $(printf '%s\n' "$COMMIT" | head -1)"
+            if [ -z "$NOTES" ]; then
+              commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq '.commit.message') || commit=""
+              NOTES="Built from main at ${GITHUB_SHA::7}: $(printf '%s\n' "$commit" | head -1)"
+            fi
           else
             echo "version=3.0.$n" >> "$GITHUB_OUTPUT"
             echo "tag=b-$n" >> "$GITHUB_OUTPUT"
@@ -97,7 +103,9 @@ jobs:
   # A copy is uploaded under the artifact name its build would use.
   sandbox-plan:
     needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -178,6 +186,7 @@ jobs:
     needs: [sandbox-plan, sandbox-image, sandbox-krun, sandbox-vz]
     if: ${{ !cancelled() && !failure() && needs.sandbox-plan.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -206,6 +215,7 @@ jobs:
     needs: [prepare, sandbox-pins]
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' && needs.prepare.outputs.channel == 'dev' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -246,7 +256,9 @@ jobs:
 
   windows:
     needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
       contents: read
     defaults:
@@ -263,13 +275,15 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             app/src-tauri
             core
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
 
@@ -317,7 +331,9 @@ jobs:
 
       - run: npm run stage:sidecars
 
+      # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
       - name: Typecheck, lint and test
+        if: ${{ inputs.dry_run }}
         run: npm run check
 
       # The notes reach the shell only through env, so their text never runs as code.
@@ -334,11 +350,22 @@ jobs:
           node scripts/cargo-version.mjs "$VERSION"
           printf '%s\n' "$NOTES" > build/release-notes.md
 
+      # The build runs every dependency's build script, so the update key stays out of it.
       - name: Build the Tauri app
+        run: npm run tauri:build -- --no-sign
+
+      - name: Sign the update files
+        shell: pwsh
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri:build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($setup in Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter '*-setup.exe') {
+            npx tauri signer sign --app-version $env:VERSION $setup.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Could not sign $($setup.Name)" }
+          }
 
       # Renames the NSIS setup, then writes the Tauri updater feed and the bridge latest.yml the Electron copies read.
       - name: Name the installer and write the update feeds
@@ -357,7 +384,7 @@ jobs:
           $setup = Get-ChildItem -LiteralPath $nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw "No NSIS setup found in $nsis" }
           $sigPath = "$($setup.FullName).sig"
-          if (-not (Test-Path -LiteralPath $sigPath)) { throw 'No updater signature next to the setup; createUpdaterArtifacts is off' }
+          if (-not (Test-Path -LiteralPath $sigPath)) { throw 'No updater signature next to the setup; the signing step wrote none' }
           $out = Join-Path $PWD 'dist-tauri'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $installer = Join-Path $out "draggy_${version}_setup.exe"
@@ -462,9 +489,126 @@ jobs:
           path: app/dist-tauri/*
           if-no-files-found: error
 
-  macos:
+  # Each architecture builds on its own runner, since one runner building both was the slowest part of most releases.
+  # The macos job below joins the two apps, signs the result and packages it.
+  macos-build:
     needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      TARGET: ${{ matrix.target }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: app/.nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: rustup toolchain install
+
+      - run: rustup target add "$TARGET"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            app/src-tauri
+            core
+          key: ${{ matrix.target }}
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: npm ci
+
+      # vendor/ is git-ignored, so the pinned node for both architectures is fetched and checked against
+      # node-pin-macos.json. stage-sidecars-mac.sh stages the one this build needs.
+      - name: Fetch the pinned sidecars
+        run: bash scripts/fetch-sidecars-unix.sh mac
+
+      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache expires
+      # after 7 days unread, so a pin change or a quiet week rebuilds it.
+      - name: Restore the LGPL ffmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('app/scripts/ffmpeg-pin-macos.json', 'app/scripts/build-ffmpeg-mac.sh') }}
+
+      - name: Build the LGPL ffmpeg and ffprobe
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-ffmpeg-mac.sh
+
+      # Saved right after the build, since a newer push to main often cancels the job before it ends.
+      - name: Save the LGPL ffmpeg build
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/vendor/ffmpeg
+          key: ${{ steps.ffmpeg-cache.outputs.cache-primary-key }}
+
+      - name: Set the version
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          node scripts/cargo-version.mjs "$VERSION"
+
+      # stage-sidecars-mac.sh puts it in the bundle as Contents/MacOS/draggy.
+      - name: Build the command line tool
+        working-directory: core
+        env:
+          DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
+        run: cargo build --release -p draggy-acp --target "$TARGET"
+
+      # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it. The Intel build needs
+      # one as well, since the bundle config names the file.
+      - name: Build the sandbox launcher
+        working-directory: app/sandbox
+        run: cargo build --release
+
+      # The build runs every dependency's build script, so the update key stays out of it.
+      - name: Build the Tauri app
+        run: npx tauri build --no-sign --target "$TARGET" --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+
+      # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
+      # They run for the runner's own architecture whatever the target, so one build runs them.
+      - name: Rust tests
+        if: ${{ inputs.dry_run && matrix.target == 'aarch64-apple-darwin' }}
+        working-directory: app/src-tauri
+        run: cargo test -q
+
+      # upload-artifact drops the executable bits, so the app travels in a tar.
+      - name: Pack the app for the macos job
+        run: tar -cf "$RUNNER_TEMP/Draggy-$TARGET.tar" -C "src-tauri/target/$TARGET/release/bundle/macos" Draggy.app
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-build-${{ matrix.target }}
+          path: ${{ runner.temp }}/Draggy-${{ matrix.target }}.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  macos:
+    needs: [prepare, macos-build]
+    runs-on: macos-15
+    timeout-minutes: 30
     permissions:
       contents: read
     defaults:
@@ -481,80 +625,43 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
+      # Only the Tauri CLI is needed, and it has no install script. This job holds the update key, so none run here.
+      - run: npm ci --ignore-scripts
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          workspaces: |
-            app/src-tauri
-            core
+          pattern: macos-build-*
+          path: ${{ runner.temp }}/builds
+          merge-multiple: true
 
-      - run: npm ci
-
-      # vendor/ is git-ignored, so the pinned node for both architectures is fetched and checked against
-      # node-pin-macos.json. stage-sidecars-mac.sh lipos the sidecars during the build.
-      - name: Fetch the pinned sidecars
-        run: bash scripts/fetch-sidecars-unix.sh mac
-
-      # No LGPL ffmpeg for macOS is published, so it is built from the pinned source. The cache is saved only when
-      # the job succeeds and expires after 7 days unread, so a pin change, a failed run or a quiet week rebuilds it.
-      - name: Restore the LGPL ffmpeg build
-        id: ffmpeg-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: app/vendor/ffmpeg
-          key: ffmpeg-macos-${{ hashFiles('app/scripts/ffmpeg-pin-macos.json', 'app/scripts/build-ffmpeg-mac.sh') }}
-
-      - name: Build the LGPL ffmpeg and ffprobe
-        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-ffmpeg-mac.sh
-
-      - name: Set the version
-        env:
-          N: ${{ needs.prepare.outputs.n }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          BUILD: ${{ needs.prepare.outputs.build }}
+      # The arm64 app is the base, so the arm64-only sandbox launcher comes along as it is. The last check fails the
+      # release if the bundle gains another binary that is not joined here.
+      - name: Join the two builds into one universal app
         run: |
-          npm version "$VERSION" --no-git-tag-version --allow-same-version
-          node scripts/cargo-version.mjs "$VERSION"
+          arm64="$RUNNER_TEMP/arm64/Draggy.app"
+          x64="$RUNNER_TEMP/x64/Draggy.app"
+          app="$RUNNER_TEMP/universal/Draggy.app"
+          mkdir -p "$RUNNER_TEMP/arm64" "$RUNNER_TEMP/x64" "$RUNNER_TEMP/universal"
+          tar -xf "$RUNNER_TEMP/builds/Draggy-aarch64-apple-darwin.tar" -C "$RUNNER_TEMP/arm64"
+          tar -xf "$RUNNER_TEMP/builds/Draggy-x86_64-apple-darwin.tar" -C "$RUNNER_TEMP/x64"
+          ditto "$arm64" "$app"
+          for bin in "$arm64"/Contents/MacOS/* "$arm64/Contents/Resources/node/node"; do
+            name="${bin#"$arm64/"}"
+            lipo -create -output "$app/$name" "$arm64/$name" "$x64/$name"
+            archs="$(lipo -archs "$app/$name")"
+            case "$archs" in *x86_64*arm64*|*arm64*x86_64*) ;; *) echo "::error::$name is $archs, not universal"; exit 1 ;; esac
+          done
+          single="$(find "$app" -type f -exec file {} + | grep 'Mach-O' \
+            | grep -v -e 'universal binary' -e '(for architecture' -e '/Resources/sandbox/draggy-sandbox:' || true)"
+          [ -z "$single" ] || { echo "::error::these are not universal: $single"; exit 1; }
 
-      # stage-sidecars-mac.sh joins the two into the universal Contents/MacOS/draggy.
-      - name: Build the command line tool
-        working-directory: core
+      # The ad hoc signature changes the bundle, so the updater archive is rebuilt here and signed in the next step.
+      - name: Sign ad hoc and package
         env:
-          DRAGGY_BUILD: ${{ needs.prepare.outputs.build }}
-        run: cargo build --release -p draggy-acp --target aarch64-apple-darwin --target x86_64-apple-darwin
-
-      # The VM sandbox launcher is arm64 only, like its guest; an Intel Mac never starts it.
-      - name: Build the sandbox launcher
-        working-directory: app/sandbox
-        run: cargo build --release
-
-      - name: Build the Tauri app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npx tauri build --target universal-apple-darwin --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
-
-      - name: Rust tests
-        working-directory: app/src-tauri
-        run: cargo test -q
-
-      # The ad hoc signature changes the bundle, so the updater archive is rebuilt and signed again afterwards.
-      - name: Sign ad hoc, package and write the update feed
-        env:
-          N: ${{ needs.prepare.outputs.n }}
           VERSION: ${{ needs.prepare.outputs.version }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          BUILD: ${{ needs.prepare.outputs.build }}
-          NOTES: ${{ needs.prepare.outputs.notes }}
-          REPO: ${{ github.repository }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           version="$VERSION"
-          bundle="src-tauri/target/universal-apple-darwin/release/bundle/macos"
+          bundle="$RUNNER_TEMP/universal"
           app="$bundle/Draggy.app"
           launcher="$app/Contents/Resources/sandbox/draggy-sandbox"
           codesign --force --deep --sign - "$app"
@@ -572,7 +679,24 @@ jobs:
           mkdir -p dist-tauri
           ditto -c -k --keepParent "$app" "dist-tauri/Draggy-$version-macos-universal.zip"
           tar -czf "dist-tauri/Draggy-$version-macos-universal.app.tar.gz" -C "$bundle" Draggy.app
-          npx tauri signer sign "dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
+
+      - name: Sign the update archive
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri signer sign --app-version "$VERSION" "dist-tauri/Draggy-$VERSION-macos-universal.app.tar.gz"
+
+      - name: Write the update feed
+        env:
+          N: ${{ needs.prepare.outputs.n }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD: ${{ needs.prepare.outputs.build }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+          REPO: ${{ github.repository }}
+        run: |
+          version="$VERSION"
           node scripts/verify-update-sig.mjs "dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
           base="https://github.com/$REPO/releases/download/$TAG"
           tarball="dist-tauri/Draggy-$version-macos-universal.app.tar.gz"
@@ -590,7 +714,8 @@ jobs:
           version="$("$RUNNER_TEMP/unzipped/Draggy.app/Contents/MacOS/draggy" --version)"
           [ "$version" = "draggy build $BUILD" ] || { echo "::error::draggy --version printed '$version'"; exit 1; }
 
-      # An ACP client unpacks this archive and starts draggy from its root. The copy is signed so core/target stays untouched.
+      # An ACP client unpacks this archive and starts draggy from its root. It is the arm64 build's own copy,
+      # since the one in the universal app holds both architectures.
       - name: Package and check the ACP archive
         env:
           BUILD: ${{ needs.prepare.outputs.build }}
@@ -598,7 +723,7 @@ jobs:
           archive="dist-tauri/draggy-acp-darwin-aarch64.tar.gz"
           stage="$RUNNER_TEMP/acp-stage"
           rm -rf "$stage" && mkdir -p "$stage"
-          cp ../core/target/aarch64-apple-darwin/release/draggy "$stage/draggy"
+          cp "$RUNNER_TEMP/arm64/Draggy.app/Contents/MacOS/draggy" "$stage/draggy"
           chmod 0755 "$stage/draggy"
           xattr -c "$stage/draggy"
           codesign --force --sign - "$stage/draggy"
@@ -627,6 +752,7 @@ jobs:
     needs: [prepare, sandbox-plan, sandbox-krun]
     if: ${{ !cancelled() && !failure() && needs.sandbox-plan.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     permissions:
       contents: read
     defaults:
@@ -648,13 +774,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev file rpm
 
-      - run: rustup toolchain install stable --profile minimal
+      - run: rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             app/src-tauri
             core
+          # A dry run on a branch only restores, so its caches cannot evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
       - run: npm ci
@@ -694,15 +822,27 @@ jobs:
         working-directory: app/sandbox
         run: cargo build --release
 
+      # The build runs every dependency's build script, so the update key stays out of it.
       - name: Build the Tauri app
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # linuxdeploy's strip cannot read the newer ELF sections on ubuntu-24.04.
           NO_STRIP: "true"
-        run: npx tauri build --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
+        run: npx tauri build --no-sign --config src-tauri/tauri.release.conf.json --config src-tauri/tauri.release.unix.conf.json
 
+      - name: Sign the update files
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          bundle="src-tauri/target/release/bundle"
+          for file in "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm "$bundle"/appimage/*.AppImage; do
+            npx tauri signer sign --app-version "$VERSION" "$file"
+          done
+
+      # Publishing waits for CI and Core on this same commit, and only a dry run can build one they never tested.
       - name: Rust tests
+        if: ${{ inputs.dry_run }}
         working-directory: app/src-tauri
         run: cargo test -q
 
@@ -724,7 +864,7 @@ jobs:
             local found
             found=$(find "$bundle/$1" -maxdepth 1 -type f -name "$2" | head -1)
             if [ -z "$found" ] || [ ! -f "$found.sig" ]; then
-              echo "::error::No $2 with a .sig in $bundle/$1; createUpdaterArtifacts is off or the bundle failed"
+              echo "::error::No $2 with a .sig in $bundle/$1; the bundle or its signing failed"
               exit 1
             fi
             cp "$found" "dist-tauri/$3"
@@ -801,11 +941,65 @@ jobs:
   # release that installed apps would pick up.
   publish:
     needs: [prepare, windows, macos, linux, sandbox-pins, sandbox-publish]
+    timeout-minutes: 120
     if: ${{ github.ref == 'refs/heads/main' && !inputs.dry_run && !cancelled() && !failure() && needs.sandbox-pins.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: write
     steps:
+      # A dev build can overlap CI on its commit, so this waits for it. A failed run gets its failed jobs run once
+      # more, since GitHub sometimes finds no runner for a job. A second failure or a cancelled run stops the release,
+      # and so does a commit CI never ran on. Core runs only for some paths, so it counts when it ran. Its weekly
+      # run skips the tests, so scheduled runs do not count.
+      - name: Require passing CI for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+        run: |
+          # Re-running an old run must not put its commit back over a newer dev build.
+          if [ "$CHANNEL" = dev ] && position=$(gh api "repos/$GITHUB_REPOSITORY/compare/build-latest-dev...$GITHUB_SHA" --jq .status 2> /dev/null) \
+            && [ "$position" = behind ]; then
+            echo "::error::build-latest-dev is already newer than $GITHUB_SHA, so nothing is published"; exit 1
+          fi
+          latest() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?head_sha=$GITHUB_SHA&branch=main&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event != "pull_request" and .event != "schedule")][0] // empty | "\(.status) \(.conclusion) \(.run_attempt) \(.id)"'
+          }
+          rerun=" "
+          for attempt in $(seq 1 180); do
+            if ci=$(latest ci.yml) && core=$(latest core.yml); then
+              passed=true
+              for run in "CI $ci" "Core $core"; do
+                read -r name status conclusion tries id <<< "$run"
+                if [ -z "$status" ]; then
+                  if [ "$name" = CI ]; then passed=false; fi
+                  continue
+                fi
+                if [ "$status $conclusion" = "completed success" ]; then continue; fi
+                passed=false
+                if [ "$status" != completed ]; then continue; fi
+                if [ "$conclusion" = failure ] && [ "$tries" = 1 ]; then
+                  # The run can still read as failed for a moment after this, so it is asked for only once.
+                  if [[ "$rerun" != *" $id "* ]]; then
+                    echo "::warning::$name failed for $GITHUB_SHA, so its failed jobs run once more"
+                    gh run rerun "$id" --failed --repo "$GITHUB_REPOSITORY"
+                    rerun+="$id "
+                  fi
+                  continue
+                fi
+                echo "::error::$name: $status $conclusion for $GITHUB_SHA, so nothing is published"; exit 1
+              done
+              if [ "$passed" = true ]; then exit 0; fi
+              if [ -z "$ci" ] && [ "$attempt" -ge 20 ]; then
+                echo "::error::CI has no run for $GITHUB_SHA. Run it on main from the Actions tab, then re-run this job."; exit 1
+              fi
+            fi
+            sleep 30
+          done
+          echo "::error::CI did not finish for $GITHUB_SHA in time. Re-run this job once it passes."; exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -890,3 +1084,11 @@ jobs:
           gh release view "$TAG" "${repo[@]}" --json assets --jq '.assets[].name' | while read -r name; do
             [ -e "$name" ] || gh release delete-asset "$TAG" "$name" "${repo[@]}" --yes
           done
+
+  # The site shows the latest stable build and takes nothing from the dev channel.
+  website:
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.prepare.outputs.channel == 'stable' }}
+    uses: $/.github/workflows/website-deploy.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK_WWW: ${{ secrets.VERCEL_DEPLOY_HOOK_WWW }}

@@ -15,6 +15,7 @@ use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::hook_runner::HookSet;
 use draggy_agent::permissions::{Grant, PermissionMode, PermissionRule};
+use draggy_agent::project_files::ProjectFiles;
 use draggy_agent::prompts::{
     BrowserAbsence, CommandSandbox, ProjectMemory, PromptEnvironment, PromptProfile,
     PromptSettings, PromptTool, WebMode,
@@ -84,6 +85,9 @@ pub(crate) struct TurnSetup {
     /// The saved memories the prompt shows, or null with memory off, which also hides `save_memory`. Must be there.
     #[serde(deserialize_with = "Option::deserialize")]
     auto_memory: Option<TurnMemories>,
+    /// The files kept with the chat's project, when it is in one that has any.
+    #[serde(default)]
+    project_files: Option<ProjectFiles>,
 }
 
 /// Both scopes' memories as the window read them, build 19's notes carried over.
@@ -100,11 +104,13 @@ pub(crate) struct TurnMemories {
 #[serde(rename_all = "camelCase")]
 struct ProfilePayload {
     tool_access: Access,
-    probed: bool,
-    has_thinking: bool,
+    /// Null while nobody knows.
+    can_think: Option<bool>,
+    efforts: Option<Vec<String>>,
     thinking_allowed: bool,
     native_vision: bool,
     prompt_profile: Profile,
+    scene_example: bool,
     loop_limit: Option<usize>,
     max_context: Option<i64>,
     /// A size in tokens, or `"max"`.
@@ -137,10 +143,15 @@ struct SettingsPayload {
     web_mode: Web,
     #[serde(default)]
     custom_instructions: Vec<String>,
+    /// The instructions of the Chat project the chat is in.
+    project_instructions: Option<String>,
     browser_actions: Option<bool>,
     /// The chat has No limits on.
     #[serde(default)]
     no_limits: bool,
+    /// The chat's sampling preset, sent as top-level request fields.
+    #[serde(default)]
+    sampling: Map<String, Value>,
     /// Off stops the model from starting child runs. Unset means on.
     subagents: Option<bool>,
     subagent_concurrency: Option<usize>,
@@ -151,9 +162,6 @@ struct SettingsPayload {
     /// A child that may edit can ask for a git worktree of its own.
     #[serde(default)]
     subagent_worktrees: bool,
-    /// The local risk model rates sandboxed commands the rules would ask about.
-    #[serde(default)]
-    smart_approvals: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -176,6 +184,9 @@ struct EnvironmentPayload {
     has_skills: bool,
     command_sandbox: Option<CommandSandbox>,
     sandbox_network: bool,
+    /// The scripts of a drawing in the chat run, which only the window knows.
+    #[serde(default)]
+    drawing_scripts: bool,
     /// YOLO on Windows: a command may ask for administrator rights, which Windows confirms itself.
     can_elevate: bool,
     sandbox_tools: Vec<String>,
@@ -203,6 +214,7 @@ enum Mode {
     Plan,
     Ask,
     AcceptEdits,
+    Smart,
     Turbo,
     Auto,
 }
@@ -214,6 +226,7 @@ impl Mode {
             Self::Plan => "plan",
             Self::Ask => "ask",
             Self::AcceptEdits => "acceptEdits",
+            Self::Smart => "smart",
             Self::Turbo => "turbo",
             Self::Auto => "auto",
         }
@@ -280,10 +293,6 @@ pub(crate) struct TurnBasis {
 }
 
 impl TurnSetup {
-    pub(crate) fn smart_approvals(&self) -> bool {
-        self.settings.smart_approvals
-    }
-
     /// The turn, without its tools: the registry that lists them needs the app.
     pub(crate) fn into_turn(
         self,
@@ -375,6 +384,7 @@ impl TurnSetup {
         };
         let request = TurnRequest {
             auto_memory: None,
+            project_files: self.project_files,
             resume_research_prompt: None,
             no_limits: self.settings.no_limits,
             profile: self.profile.read(&self.model)?,
@@ -388,6 +398,7 @@ impl TurnSetup {
                     Web::Auto => WebMode::Auto,
                 },
                 custom_instructions: self.settings.custom_instructions,
+                project_instructions: self.settings.project_instructions,
             },
             environment: PromptEnvironment {
                 has_folder: environment.has_folder,
@@ -400,6 +411,7 @@ impl TurnSetup {
                 sandbox_network: environment.sandbox_network,
                 sandbox_tools: environment.sandbox_tools.clone(),
                 browser_absence: browser_absence.filter(|_| web),
+                drawing_scripts: environment.drawing_scripts,
             },
             tools: Vec::new(),
             prompt_tools: Vec::new(),
@@ -448,7 +460,7 @@ impl TurnSetup {
                 tools,
                 text: AppText(Arc::new(self.strings)),
                 error_page: self.error_page,
-                sampling: Map::new(),
+                sampling: self.settings.sampling,
                 plan: basis.plan,
                 tier_profiles,
                 steering: None,
@@ -478,14 +490,15 @@ impl ProfilePayload {
                 Access::Text => ToolAccess::Text,
                 Access::Unavailable => ToolAccess::Unavailable,
             },
-            probed: self.probed,
-            has_thinking: self.has_thinking,
+            can_think: self.can_think,
+            efforts: self.efforts.clone(),
             thinking_allowed: self.thinking_allowed,
             native_vision: self.native_vision,
             prompt_profile: match self.prompt_profile {
                 Profile::Compact => PromptProfile::Compact,
                 Profile::Full => PromptProfile::Full,
             },
+            scene_example: self.scene_example,
             loop_limit: self.loop_limit,
             max_context: self.max_context,
             fixed_context,
@@ -516,6 +529,7 @@ fn permission_mode(mode: Mode) -> PermissionMode {
         Mode::Plan => PermissionMode::Plan,
         Mode::Ask => PermissionMode::Ask,
         Mode::AcceptEdits => PermissionMode::AcceptEdits,
+        Mode::Smart => PermissionMode::Smart,
         Mode::Turbo => PermissionMode::Turbo,
         Mode::Auto => PermissionMode::Auto,
     }
@@ -786,12 +800,12 @@ mod tests {
             "correlationId": "c-1",
             "model": "@p/model",
             "profile": {
-                "toolAccess": "native", "probed": true, "hasThinking": true, "thinkingAllowed": true,
-                "nativeVision": false, "promptProfile": "full", "loopLimit": null, "maxContext": 32768,
+                "toolAccess": "native", "canThink": true, "efforts": ["low", "high"], "thinkingAllowed": true,
+                "nativeVision": false, "promptProfile": "full", "sceneExample": true, "loopLimit": null, "maxContext": 32768,
                 "fixedContext": "max", "constrainedToolCalls": true, "colibri": false
             },
             "messages": [{"id": "u1", "role": "user", "content": "Hello"}],
-            "settings": {"effort": "medium", "allowMaxInChat": true, "webMode": "on", "customInstructions": ["Be brief."]},
+            "settings": {"effort": "medium", "allowMaxInChat": true, "webMode": "on", "customInstructions": ["Be brief."], "projectInstructions": "Cite in APA style."},
             "environment": {
                 "webMode": "on", "hasFolder": true, "projectRoot": "/work/app", "codeExecution": true,
                 "libraryReady": false, "hasSkills": true, "commandSandbox": "notSetUp", "sandboxNetwork": false
@@ -1018,10 +1032,15 @@ mod tests {
         assert_eq!(request.profile.model, "@p/model");
         assert_eq!(request.profile.tool_access, ToolAccess::Native);
         assert_eq!(request.profile.prompt_profile, PromptProfile::Full);
+        assert!(request.profile.scene_example);
         assert_eq!(request.profile.fixed_context, Some(FixedContext::Max));
         assert_eq!(request.settings.effort, Effort::Medium);
         assert_eq!(request.settings.web_mode, WebMode::On);
         assert_eq!(request.settings.custom_instructions, ["Be brief."]);
+        assert_eq!(
+            request.settings.project_instructions.as_deref(),
+            Some("Cite in APA style.")
+        );
         assert_eq!(
             request.environment.project_root.as_deref(),
             Some("/work/app")
@@ -1545,7 +1564,10 @@ mod tests {
             windows: Arc::default(),
             browser_used: Arc::default(),
         };
-        let approver = AppResearchApprover(run);
+        let approver = AppResearchApprover {
+            run,
+            max_depth: Some(Depth::Standard),
+        };
         let plan = ResearchPlan {
             question: "Which engine is faster?".to_owned(),
             sub_questions: vec!["Latency | How fast is it?".to_owned()],
@@ -1587,6 +1609,7 @@ mod tests {
                             && step.id.as_deref() == Some(id.as_str())
                             && step.is_complete == Some(false)
                             && step.extra.contains_key("researchPlan")
+                            && step.extra.get("researchMaxDepth") == Some(&json!("standard"))
                     }),
                     _ => false,
                 });

@@ -9,11 +9,15 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::mcp::{read_mcp_config, write_mcp_config};
+use super::mcp::{add_to_mcp_config, read_mcp_config, restore_in_mcp_config};
 use super::storage::blocking;
 use super::{IpcError, Registry};
 use crate::AppState;
-use crate::mcp::config::{is_safe_remote, valid_package};
+use crate::mcp::config::{is_safe_remote, restore, valid_package};
+use keys::{clean_address, clean_args, holds_key, is_key_name, shown_command};
+
+#[path = "import_keys.rs"]
+mod keys;
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "import:scan" => scan_command);
@@ -59,12 +63,25 @@ struct Item {
     supported: bool,
     note: Option<&'static str>,
     needs_key: bool,
+    /// The server it was imported as, when an older version has lost its arguments or its key field since.
+    restores: Option<String>,
+    /// A key was left out that Draggy has no field for, so the person can't type it in again.
+    left_out: bool,
     payload: Payload,
 }
 
 impl Item {
     fn key(&self) -> String {
         format!("{}:{}:{}", self.source.label(), self.kind, self.id)
+    }
+
+    /// Whether the server's row in the list has a field for a key that was left out.
+    fn has_key_field(&self) -> bool {
+        let Payload::Mcp(entry) = &self.payload else {
+            return false;
+        };
+        let declared = entry.get("envDeclarations").and_then(Value::as_array);
+        declared.is_some_and(|fields| !fields.is_empty())
     }
 
     /// The preview row. It never carries file contents, env values or headers.
@@ -80,6 +97,8 @@ impl Item {
             "supported": self.supported,
             "note": self.note,
             "needsKey": self.needs_key,
+            "restores": self.restores.is_some(),
+            "leftOut": self.left_out,
             "suggested": suggest(&self.id),
         })
     }
@@ -88,40 +107,6 @@ impl Item {
 fn suggest(id: &str) -> String {
     let base: String = id.chars().take(56).collect();
     format!("{base}-imported")
-}
-
-/// Names that hold credentials: dropped from env, headers and arguments.
-fn looks_secret(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    [
-        "KEY",
-        "TOKEN",
-        "SECRET",
-        "PASSWORD",
-        "AUTH",
-        "BEARER",
-        "CREDENTIAL",
-    ]
-    .iter()
-    .any(|word| upper.contains(word))
-}
-
-/// Values that are credentials whatever their name is called.
-fn value_looks_secret(value: &str) -> bool {
-    let value = value.trim();
-    [
-        "sk-",
-        "ghp_",
-        "gho_",
-        "github_pat_",
-        "xoxb-",
-        "xoxp-",
-        "AKIA",
-        "Bearer ",
-        "bearer ",
-    ]
-    .iter()
-    .any(|prefix| value.starts_with(prefix))
 }
 
 /// Lowercase letters, digits and hyphens, at most 64 characters, or None when nothing is left.
@@ -154,6 +139,7 @@ fn valid_slug(slug: &str) -> bool {
 struct Taken {
     skills_root: PathBuf,
     mcp_ids: HashSet<String>,
+    servers: Map<String, Value>,
 }
 
 fn read_text(path: &Path, cap: u64) -> Option<String> {
@@ -217,6 +203,8 @@ fn scan_skills(
             supported,
             note: (!supported).then_some("invalid"),
             needs_key: false,
+            restores: None,
+            left_out: false,
             payload: Payload::Skill(dir),
         });
     }
@@ -251,6 +239,8 @@ fn scan_memory(path: &Path, source: Source, out: &mut Vec<Item>) {
         supported: true,
         note: None,
         needs_key: false,
+        restores: None,
+        left_out: false,
         payload: Payload::Memory(text.trim().to_owned()),
     });
 }
@@ -281,6 +271,8 @@ fn scan_markdown_folder(root: &Path, kind: &'static str, source: Source, out: &m
             supported: false,
             note: Some("noCommandFolder"),
             needs_key: false,
+            restores: None,
+            left_out: false,
             payload: Payload::None,
         });
     }
@@ -320,37 +312,6 @@ fn npm_package(command: &str, args: &[String]) -> Option<(String, Vec<String>)> 
     valid_package(&name).then(|| (name, rest[position + 1..].to_vec()))
 }
 
-/// Arguments with credential flags and `--key=value` pairs removed. True when something was dropped.
-fn clean_args(args: Vec<String>) -> (Vec<String>, bool) {
-    let mut out = Vec::new();
-    let mut dropped = false;
-    let mut skip_next = false;
-    for arg in args {
-        if skip_next {
-            skip_next = false;
-            dropped = true;
-            continue;
-        }
-        if arg.starts_with('-') {
-            let (flag, value) = match arg.split_once('=') {
-                Some((flag, value)) => (flag, Some(value)),
-                None => (arg.as_str(), None),
-            };
-            if looks_secret(flag) {
-                dropped = true;
-                skip_next = value.is_none();
-                continue;
-            }
-        }
-        if value_looks_secret(&arg) {
-            dropped = true;
-            continue;
-        }
-        out.push(arg);
-    }
-    (out, dropped)
-}
-
 fn str_list(value: Option<&Value>) -> Vec<String> {
     value
         .and_then(Value::as_array)
@@ -380,7 +341,7 @@ fn mcp_item(
     if let Some(vars) = spec.get("env").and_then(Value::as_object) {
         for (name, value) in vars {
             let text = value.as_str().unwrap_or_default();
-            if looks_secret(name) || value_looks_secret(text) {
+            if is_key_name(name) || holds_key(text) {
                 needs_key = true;
                 declared
                     .push(json!({ "key": name, "label": name, "required": true, "secret": true }));
@@ -391,7 +352,7 @@ fn mcp_item(
     }
     if let Some(headers) = spec.get("headers").and_then(Value::as_object) {
         needs_key |= headers.iter().any(|(name, value)| {
-            looks_secret(name) || value_looks_secret(value.as_str().unwrap_or_default())
+            is_key_name(name) || holds_key(value.as_str().unwrap_or_default())
         });
     }
     if spec.get("bearerEnv").is_some_and(|value| !value.is_null()) {
@@ -402,8 +363,9 @@ fn mcp_item(
         .get("url")
         .and_then(Value::as_str)
         .unwrap_or_default()
-        .trim()
-        .to_owned();
+        .trim();
+    let (address, is_cut) = clean_address(url).unwrap_or_default();
+    needs_key |= is_cut;
     let command = spec
         .get("command")
         .and_then(Value::as_str)
@@ -415,16 +377,21 @@ fn mcp_item(
     entry.insert("arguments".into(), json!({}));
     entry.insert("name".into(), json!(raw_name));
 
+    // Only a variable of a package has a field. Remote servers have none for a key.
+    let mut left_out = needs_key;
     if !url.is_empty() {
-        if is_safe_remote(&url) {
-            entry.insert("url".into(), json!(url));
-            entry.insert("env".into(), json!({}));
-        } else {
+        if !is_safe_remote(url) {
             note = Some("unsupportedServer");
+        } else if address.is_empty() {
+            note = Some("keyInAddress");
+        } else {
+            entry.insert("url".into(), json!(address));
+            entry.insert("env".into(), json!({}));
         }
     } else if let Some((package, args)) = npm_package(&command, &str_list(spec.get("args"))) {
         let (args, dropped) = clean_args(args);
         needs_key |= dropped;
+        left_out = dropped;
         entry.insert("package".into(), json!(package));
         entry.insert("args".into(), json!(args));
         entry.insert("env".into(), Value::Object(env));
@@ -439,11 +406,16 @@ fn mcp_item(
         entry.insert("needsKey".into(), json!(true));
     }
 
-    let clash = taken.mcp_ids.contains(&id) || !seen.insert(format!("mcp:{id}"));
+    let entry = Value::Object(entry);
+    let lost = |stored: &Value| restore(&mut stored.clone(), &entry);
+    let restores = taken.servers.iter().find(|(_, stored)| lost(stored));
+    let restores = restores.map(|(id, _)| id.clone());
+    let is_first = seen.insert(format!("mcp:{id}"));
+    let clash = !is_first || (restores.is_none() && taken.mcp_ids.contains(&id));
     let description = if !url.is_empty() {
-        url.chars().take(120).collect()
+        address.chars().take(120).collect()
     } else {
-        command.chars().take(60).collect()
+        shown_command(&command)
     };
     Some(Item {
         source,
@@ -455,7 +427,9 @@ fn mcp_item(
         supported: note.is_none(),
         note: note.or(needs_key.then_some("needsKey")),
         needs_key,
-        payload: Payload::Mcp(Value::Object(entry)),
+        restores,
+        left_out: left_out && note.is_none(),
+        payload: Payload::Mcp(entry),
     })
 }
 
@@ -565,6 +539,8 @@ struct Outcome {
 #[derive(Default)]
 struct Applied {
     outcomes: Vec<Outcome>,
+    /// The servers that got back what they had lost, each with what the import found.
+    restored: Vec<(String, Value)>,
     memory: Vec<String>,
 }
 
@@ -653,7 +629,12 @@ fn apply(
                     Ok(())
                 }
                 Payload::Mcp(entry) => {
-                    if !valid_slug(&id) {
+                    if let Some(id) = &item.restores
+                        && request.rename.is_none()
+                    {
+                        done.restored.push((id.clone(), entry.clone()));
+                        Ok(())
+                    } else if !valid_slug(&id) {
                         Err("badName")
                     } else if mcp.contains_key(&id)
                         || draggy_mcp::catalogue::find_entry(&id).is_some()
@@ -672,7 +653,7 @@ fn apply(
                 key: request.key.clone(),
                 status: "imported",
                 reason: None,
-                needs_key: item.needs_key,
+                needs_key: item.has_key_field(),
             },
             Err(reason) => Outcome {
                 key: request.key.clone(),
@@ -689,25 +670,31 @@ fn home_dir() -> Option<PathBuf> {
     std::env::home_dir()
 }
 
-async fn taken(app: &AppHandle) -> Taken {
+/// What is there already. An error when the servers are not known, as one of them could be taken for a new one.
+async fn taken(app: &AppHandle) -> Result<Taken, &'static str> {
     let skills_root = app.state::<AppState>().storage.data_dir().join("skills");
-    let mut mcp_ids: HashSet<String> = read_mcp_config(app).await.keys().cloned().collect();
+    let servers = read_mcp_config(app).await?;
+    let mut mcp_ids: HashSet<String> = servers.keys().cloned().collect();
     mcp_ids.extend(
-        draggy_mcp::catalogue::list_catalogue()
-            .into_iter()
-            .map(|entry| entry.id),
+        draggy_mcp::catalogue::catalogue()
+            .iter()
+            .map(|entry| entry.id.clone()),
     );
-    Taken {
+    Ok(Taken {
         skills_root,
         mcp_ids,
-    }
+        servers,
+    })
 }
 
 async fn scan_command(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(home) = home_dir() else {
         return Ok(json!({ "success": true, "items": [] }));
     };
-    let taken = taken(&app).await;
+    let taken = match taken(&app).await {
+        Ok(taken) => taken,
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
     blocking(move || {
         let items = scan(&home, &taken);
         json!({ "success": true, "items": items.iter().map(Item::preview).collect::<Vec<_>>() })
@@ -740,18 +727,32 @@ async fn apply_command(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
         return Ok(json!({ "success": false, "error": "No home folder." }));
     };
     let requests = requests_from(&args);
-    let taken = taken(&app).await;
+    let taken = match taken(&app).await {
+        Ok(taken) => taken,
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
     let skills_root = taken.skills_root.clone();
-    let mut stored = read_mcp_config(&app).await;
-    let before = stored.len();
-    let (done, stored) = blocking(move || {
+    let mut stored = match read_mcp_config(&app).await {
+        Ok(stored) => stored,
+        Err(error) => return Ok(json!({ "success": false, "error": error })),
+    };
+    let before: HashSet<String> = stored.keys().cloned().collect();
+    let (done, mut added) = blocking(move || {
         let items = scan(&home, &taken);
         let done = apply(&items, &requests, &skills_root, &mut stored);
         (done, stored)
     })
     .await?;
-    if stored.len() != before && !write_mcp_config(&app, &stored).await {
-        return Ok(json!({ "success": false, "error": "Draggy could not save the MCP settings." }));
+    added.retain(|id, _| !before.contains(id));
+    if !added.is_empty()
+        && let Err(error) = add_to_mcp_config(&app, added).await
+    {
+        return Ok(json!({ "success": false, "error": error }));
+    }
+    if !done.restored.is_empty()
+        && let Err(error) = restore_in_mcp_config(&app, done.restored).await
+    {
+        return Ok(json!({ "success": false, "error": error }));
     }
     let results: Vec<Value> = done
         .outcomes

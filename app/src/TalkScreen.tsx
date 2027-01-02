@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { translations } from "./translations";
 import { logSwallow } from "./logger";
 import { listInstalledModels } from "./llama";
 import { selectableModels } from "./modelKinds";
+import { formatBytes } from "./formatBytes";
 import Logo from "./Logo";
 import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
 import { Icon } from "./ui/icons/Icon";
 import { Embers } from "./ui/signature/Embers";
 import { EMBER_BUDGET } from "./ui/signature/emberBudget";
 import { Fuse } from "./ui/signature/Fuse";
 import { HearthGlow } from "./ui/signature/HearthGlow";
+import ErrorHelpButton from "./chat/ErrorHelpButton";
 import TalkCaptions from "./voice/TalkCaptions";
 import TalkControls from "./voice/TalkControls";
 import VoicePackSetup from "./voice/VoicePackSetup";
 import VoicePicker from "./voice/VoicePicker";
 import { useVoicePack } from "./voice/useVoicePack";
 import { hearthHeat, isMicBlocked } from "./voice/talkHeat";
+import { useUnfinished } from "./reload/unfinished";
 import { emptyConversationView, openConversation, planFor } from "./voice/conversation";
 import { usesNativeVoice } from "./voice/nativeVoice";
-import { NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "./voice/neuralVoice";
+import { NEURAL_VOICES, isNaturalVoiceStored, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "./voice/neuralVoice";
+import { SUPERTONIC_BYTES } from "./voice/supertonic";
+import { cloudVoiceEnded, LOCAL_VOICE } from "./voice/endedVoice";
 import { isSystemVoiceSupported } from "./voice/systemVoice";
 import { createEarconPlayer, type Earcon, type EarconPlayer } from "./voice/earcons";
 import type { InstalledModel } from "./llama";
@@ -37,6 +44,8 @@ function micBlockedKey(): string {
 
 interface TalkScreenProps {
   settings: AppSettings;
+  /** The chat persona's instructions. */
+  instructions?: string;
   /** The chat so far, read once when the conversation opens. */
   seed: { role: "user" | "assistant"; text: string }[];
   onTurn: (turn: Utterance) => void;
@@ -49,7 +58,16 @@ interface TalkScreenProps {
 type Failure = { kind: "mic" } | { kind: "error"; message: string } | null;
 
 
-export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSettings }: TalkScreenProps) {
+export default function TalkScreen({ settings: saved, instructions, seed, onTurn, onLeave, onUpdateSettings }: TalkScreenProps) {
+  // A voice that has ended is not asked again: the conversation starts with the app's own and says why. One that is
+  // already running when the day comes keeps its settings.
+  const [voiceEnded] = useState(() => cloudVoiceEnded(saved));
+  const moving = voiceEnded && cloudVoiceEnded(saved);
+  const settings = useMemo(() => (moving ? { ...saved, ...LOCAL_VOICE } : saved), [saved, moving]);
+  useEffect(() => {
+    if (moving) onUpdateSettings?.(LOCAL_VOICE);
+  }, [moving, onUpdateSettings]);
+
   const t = useCallback(
     (key: string) => translations[settings.language]?.[key] || translations["en"][key] || key,
     [settings.language],
@@ -57,6 +75,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
 
   const [view, setView] = useState<ConversationView>(() => ({ ...emptyConversationView(), stage: "starting" }));
   const [step, setStep] = useState<StartupStep>({ label: "", percent: 0, measured: false });
+  useUnfinished("talk", view.stage === "live");
   const [failure, setFailure] = useState<Failure>(null);
   const [voiceError, setVoiceError] = useState("");
   const [history, setHistory] = useState(false);
@@ -127,9 +146,10 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
       inputMode: settings.voiceInputMode,
       rate,
       searchEnabled: settings.webMode !== "off",
+      instructions,
       sounds: settings.voiceSounds !== false,
     }),
-    [names, rate, settings, engine, native],
+    [names, rate, settings, engine, native, instructions],
   );
 
   const plan = useMemo(() => planFor(config), [config]);
@@ -150,7 +170,9 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
 
   // ------------------------------------------------------------------ actions
 
-  const start = useCallback(async () => {
+  const [askNatural, setAskNatural] = useState(false);
+
+  const startWith = useCallback(async (allowNaturalDownload: boolean) => {
     const attempt = ++attemptRef.current;
     const cancel = new AbortController();
     cancelRef.current = cancel;
@@ -160,7 +182,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
 
     try {
       const conversation = await openConversation(
-        { ...config, signal: cancel.signal, history: seedRef.current },
+        { ...config, allowNaturalDownload, signal: cancel.signal, history: seedRef.current },
         {
           // One that was left still closes behind the screen, and no longer says what it shows.
           onView: (next) => {
@@ -206,6 +228,17 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
       setView({ ...emptyConversationView(), stage: "failed" });
     }
   }, [config, plan, t]);
+
+  const start = useCallback(async () => {
+    if (!native && engine === "neural" && isNeuralVoiceAvailable(settings.language)) {
+      const stored = await isNaturalVoiceStored();
+      if (!stored) {
+        setAskNatural(true);
+        return;
+      }
+    }
+    await startWith(true);
+  }, [native, engine, settings.language, startWith]);
 
   // Chimes are off unless the user turned them on; the context exists only while one may sound.
   const chimes = useRef<{ context: AudioContext; player: EarconPlayer } | null>(null);
@@ -451,6 +484,7 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
             <span>{errorText}</span>
           </p>
         )}
+        <ErrorHelpButton text={errorText} t={t} />
 
         {unsupported && !live && <p className="text-[0.8125rem] text-danger">{t("voiceOutputUnavailable")}</p>}
 
@@ -489,6 +523,12 @@ export default function TalkScreen({ settings, seed, onTurn, onLeave, onUpdateSe
                 : undefined
             }
           />
+        )}
+
+        {voiceEnded && (
+          <p role="status" className="text-center text-[0.75rem] text-text-tertiary">
+            {t("cloudVoiceEnded")}
+          </p>
         )}
 
         {live && view.fallback && (
@@ -549,6 +589,41 @@ ${t("stageTranscribe")} ${view.stages.transcribeMs} ms · ${t("stageToken")} ${v
       </footer>
 
       <HearthGlow lit={live && !view.muted} />
+      {askNatural &&
+        createPortal(
+          <Dialog
+            open
+            onClose={() => {
+              setAskNatural(false);
+              void startWith(false);
+            }}
+            title={t("naturalVoiceAskTitle")}
+            description={t("naturalVoiceAskBody").replace("{size}", formatBytes(SUPERTONIC_BYTES, settings.language))}
+            closeLabel={t("closeDialog")}
+            actions={
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setAskNatural(false);
+                    void startWith(false);
+                  }}
+                >
+                  {t("cancel")}
+                </Button>
+                <Button
+                  onClick={() => {
+                    setAskNatural(false);
+                    void startWith(true);
+                  }}
+                >
+                  {t("download")}
+                </Button>
+              </>
+            }
+          />,
+          document.body,
+        )}
     </div>
   );
 }

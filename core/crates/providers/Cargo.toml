@@ -10,8 +10,13 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+draggy-js = { path = "../js" }
 base64 = "0.22"
 fancy-regex = "0.19"
+fast_image_resize = "6.2"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image-webp = "0.2.5"
+png = "0.18.1"
 regex = "1"
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }

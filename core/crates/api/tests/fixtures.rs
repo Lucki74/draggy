@@ -9,6 +9,7 @@ use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Uri};
 use axum::response::Response;
 use draggy_api::dialect::{self, Dialect, Opts};
+use draggy_api::limits::Finish;
 use draggy_api::ollama;
 use draggy_api::search::{Hit, Search};
 use draggy_api::server::{
@@ -289,10 +290,8 @@ fn run_bodies(input: &Value) -> Value {
         ),
         Some("completionBody") => completion_body(
             text(&input["id"]),
-            text(&input["model"]),
             input["created"].as_i64().unwrap_or(0),
-            text(&input["content"]),
-            usage(&input["usage"]),
+            &reply(input),
         ),
         Some("modelsBody") => models_body(
             &strings(&input["names"]),
@@ -301,6 +300,20 @@ fn run_bodies(input: &Value) -> Value {
         other => panic!("unknown bodies op {other:?}"),
     };
     Value::String(raw)
+}
+
+/// The backend's reply a fixture describes. It is finished unless it says `length`.
+fn reply(value: &Value) -> Reply {
+    Reply {
+        model: text(&value["model"]).to_owned(),
+        content: text(&value["content"]).to_owned(),
+        usage: usage(&value["usage"]),
+        finish: if value["finish"] == "length" {
+            Finish::Length
+        } else {
+            Finish::Stop
+        },
+    }
 }
 
 /// Token counts from the reference's `usage` object. A missing or null object reads as zero.
@@ -617,11 +630,7 @@ impl FixtureBackend {
                 message: message.to_owned(),
             });
         }
-        Ok(Reply {
-            model: text(&self.reply["model"]).to_owned(),
-            content: text(&self.reply["content"]).to_owned(),
-            usage: usage(&self.reply["usage"]),
-        })
+        Ok(reply(&self.reply))
     }
 }
 

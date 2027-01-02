@@ -1,6 +1,7 @@
 name: Core
 
-# Format, lint, test and licence checks for the shared Rust core, on the three OS families it ships on.
+# Format, lint and test for the shared Rust core on the three OS families it ships on, and licence and advisory
+# checks for every Rust lockfile.
 on:
   push:
     branches: [main]
@@ -10,6 +11,13 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "app/scripts/ffmpeg-pin.json"
+      - "app/scripts/ffmpeg-pin-linux.json"
+      - "rust-toolchain.toml"
+      - "app/src-tauri/Cargo.toml"
+      - "app/src-tauri/Cargo.lock"
+      - "app/sandbox/Cargo.toml"
+      - "app/sandbox/Cargo.lock"
   pull_request:
     paths:
       - "core/**"
@@ -17,23 +25,38 @@ on:
       - "shared/tools/**"
       - "app/src/__tests__/fixtures/**"
       - ".github/workflows/core.yml"
+      - "app/scripts/ffmpeg-pin.json"
+      - "app/scripts/ffmpeg-pin-linux.json"
+      - "rust-toolchain.toml"
+      - "app/src-tauri/Cargo.toml"
+      - "app/src-tauri/Cargo.lock"
+      - "app/sandbox/Cargo.toml"
+      - "app/sandbox/Cargo.lock"
+  # New advisories appear without any change here, so the lockfiles are also checked weekly.
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 # The jobs only read the repository.
 permissions:
   contents: read
 
-# A newer push to the same ref makes the older run pointless.
+# A newer push to a pull request makes the older run pointless. Each commit on main keeps its own run, since
+# the release workflow checks it before publishing.
 concurrency:
-  group: core-${{ github.ref }}
+  group: core-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  # Nothing here reads debug info, and leaving it out keeps the build small enough for the Actions cache.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   test:
     name: Format, clippy and test (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    timeout-minutes: 40
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -50,58 +73,89 @@ jobs:
           persist-credentials: false
 
       # The runners ship rustup; the workspace needs a toolchain with edition 2024.
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: rustup toolchain install
+
+      # Only main saves, since a cache saved by a pull request serves no other branch and evicts one that does.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
 
       - run: cargo fmt --all --check
 
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # Linux runners come with a Docker daemon, so the Docker sandbox tests must run there rather than skip.
-      - run: cargo test --workspace --locked
+      # The media tests drive the ffmpeg the app ships. No macOS build of it is published, so they skip there.
+      - name: Fetch the pinned ffmpeg and ffprobe
+        if: runner.os != 'macOS'
+        shell: bash
+        working-directory: app
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pin=$(jq -r '.source, .archiveSha256' scripts/ffmpeg-pin.json)
+          else
+            pin=$(jq -r '.x64.ffmpeg | .url, .sha256' scripts/ffmpeg-pin-linux.json)
+          fi
+          # jq ends its lines with CRLF on Windows.
+          { read -r url; read -r sha; } <<< "${pin//$'\r'/}"
+          mkdir -p vendor/ffmpeg
+          curl -fsSL --retry 3 -o vendor/ffmpeg.archive "$url"
+          echo "$sha  vendor/ffmpeg.archive" | sha256sum -c -
+          case "$url" in
+            # The tar that comes with Windows reads zip files, and the runner has no unzip.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 '*/bin/ffmpeg.exe' '*/bin/ffprobe.exe' ;;
+            *) tar -xf vendor/ffmpeg.archive -C vendor/ffmpeg --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' ;;
+          esac
+
+      # A tool the runner should have makes its tests fail when it is missing, not skip. Only Linux runners come with
+      # a Docker daemon.
+      - run: cargo nextest run --workspace --locked --no-fail-fast
         env:
           DRAGGY_REQUIRE_DOCKER: ${{ runner.os == 'Linux' && '1' || '' }}
+          DRAGGY_REQUIRE_FFMPEG: ${{ runner.os != 'macOS' && '1' || '' }}
+          DRAGGY_REQUIRE_GIT: "1"
 
-  fixtures:
-    name: Fixtures in vitest
-    runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: app
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: app/.nvmrc
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-
-      # onnxruntime-node downloads only its CUDA provider on Linux, which no job uses, and the download often times out.
-      - run: npm ci
-        env:
-          ONNXRUNTIME_NODE_INSTALL: skip
-
-      # The same JSON files run under cargo test in the job above.
-      - run: npx vitest run src/__tests__/fixtures
+      # nextest does not run doctests.
+      - run: cargo test --workspace --locked --doc
 
   deny:
     name: Licences and advisories
+    timeout-minutes: 10
     runs-on: ubuntu-24.04
-
-    defaults:
-      run:
-        working-directory: core
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - run: rustup toolchain install stable --profile minimal
+      # cargo-deny runs cargo metadata, which needs the pinned toolchain.
+      - run: rustup toolchain install
 
-      - run: cargo install cargo-deny --locked --version 0.20.2
+      # Compiling cargo-deny takes longer than the checks, so use the release binary. Update the version and hash together.
+      - name: Install cargo-deny
+        env:
+          VERSION: 0.20.2
+          SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          archive="$RUNNER_TEMP/$name.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "$name/cargo-deny"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - run: cargo deny check
+      # Check every workspace even after a failure, so one run reports all the problems.
+      - name: Check every lockfile
+        run: |
+          status=0
+          for workspace in core app/src-tauri app/sandbox; do
+            echo "::group::$workspace"
+            cargo-deny --manifest-path "$workspace/Cargo.toml" --config core/deny.toml check || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

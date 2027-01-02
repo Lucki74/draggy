@@ -1,6 +1,6 @@
 //! A git worktree per task. A task is a project of its own whose folder is the worktree and whose settings keep the
 //! task's branch and the project it came from, so its chats, files and diff work as in any project. The channels
-//! start a task, show its diff, merge it back and discard it, and lock it to one session at a time.
+//! start a task, show its diff, merge it back, name its unsaved work, discard it, and lock it to one session at a time.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -22,6 +22,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "worktree:create" => worktree_create);
     register!(registry, "worktree:diff" => worktree_diff);
     register!(registry, "worktree:merge" => worktree_merge);
+    register!(registry, "worktree:pending" => worktree_pending);
     register!(registry, "worktree:discard" => worktree_discard);
     register!(registry, "worktree:lock" => worktree_lock);
     register!(registry, "worktree:release" => worktree_release);
@@ -206,6 +207,18 @@ async fn worktree_merge(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcEr
         return Ok(refused(&error.0));
     }
     Ok(json!({ "success": true, "result": outcome, "parentId": task.parent_id }))
+}
+
+/// `worktree:pending [workspaceId]`: whether the task holds work that a discard would lose. Reads only.
+async fn worktree_pending(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let (task, parent_root) = match task_and_parent(&app, &js_string(args.first())).await {
+        Ok(found) => found,
+        Err(reply) => return Ok(reply),
+    };
+    Ok(match TREES.pending(&parent_root, &task.task).await {
+        Ok(pending) => json!({ "success": true, "pending": pending }),
+        Err(error) => refused(&error.0),
+    })
 }
 
 /// `worktree:discard [workspaceId]`: removes the worktree and its branch, keeping nothing.

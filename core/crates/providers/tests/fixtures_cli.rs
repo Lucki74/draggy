@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use draggy_providers::account::env::{account_env, private_home};
 use draggy_providers::account::supervisor::{Instance, State, Supervisor};
-use draggy_providers::account::threads::Threads;
+use draggy_providers::account::threads::{Start, Threads};
 use draggy_providers::catalog::Catalog;
 use draggy_providers::claude;
 use draggy_providers::claude::binary as claude_binary;
@@ -22,7 +22,7 @@ use draggy_providers::http::{ByteStream, HttpClient, HttpRequest, HttpResponse, 
 use draggy_providers::install_fs::{
     Download, FileView, InstallFs, Progress, SingleFlight, sha256_hex,
 };
-use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry};
+use draggy_providers::registry::{AddArgs, Keystore, KvStore, Patch, Registry, Unread};
 use draggy_providers::rpc::{
     DEFAULT_MAX_LINE_BYTES, DEFAULT_TIMEOUT_MS, Event, Framed, LineFramer, Rpc, RpcCode, RpcError,
     RpcOptions, redact,
@@ -253,18 +253,24 @@ fn run_threads(input: &Value) -> Value {
     let mut threads = Threads::new(&text(input, "instanceId"), &text(input, "key"));
     let mut out = Vec::new();
     for op in input["ops"].as_array().cloned().unwrap_or_default() {
+        let said = messages(&op["messages"]);
+        let start_hash = Start::new(&text(&op, "model"), &said, messages(&op["tools"])).hash();
         let result = match text(&op, "op").as_str() {
             "plan" => {
-                let plan = threads.plan(&messages(&op["messages"]));
-                json!({ "id": plan.id, "history": plan.history, "input": plan.input.unwrap_or(Value::Null) })
+                let plan = threads.plan(&said, &start_hash);
+                let mut answer = json!({ "id": plan.id, "history": plan.history, "input": plan.input.unwrap_or(Value::Null) });
+                if let Some(outdated) = plan.outdated {
+                    answer["outdated"] = json!(outdated);
+                }
+                answer
             }
-            "stored" => match threads.stored(&messages(&op["messages"])) {
+            "stored" => match threads.stored(&said) {
                 Some(stored) => {
                     json!({ "state": stored.state, "history": stored.history, "input": stored.input.unwrap_or(Value::Null) })
                 }
                 None => Value::Null,
             },
-            "record" => threads.record(&text(&op, "id"), &messages(&op["messages"])),
+            "record" => threads.record(&text(&op, "id"), &said, &start_hash),
             "forget" => {
                 threads.forget(&text(&op, "id"));
                 Value::Null
@@ -419,20 +425,21 @@ fn run_pure(file: &str, input: &Value) -> Value {
         "sessionArgs" => {
             let model = opt_text(input, "model");
             let effort = opt_text(input, "effort");
-            let system = opt_text(input, "systemPrompt");
             let from = opt_text(input, "forkFrom");
             let at = opt_text(input, "at");
             let session = claude::process::SessionArgs {
                 model: model.as_deref(),
                 effort: effort.as_deref(),
                 thinking: input.get("thinking").and_then(Value::as_bool),
-                system_prompt: system.as_deref(),
                 session_id: &text(input, "sessionId"),
                 resume: flag(input, "resume"),
                 fork_from: from.as_deref(),
                 at: at.as_deref(),
             };
             json!(claude::process::session_args(&session))
+        }
+        "initializeParams" => {
+            claude::process::initialize_params(opt_text(input, "systemPrompt").as_deref())
         }
         "constants" => claude_constant(&text(input, "name")),
         other => json!({ "unknownDriver": other }),
@@ -446,11 +453,12 @@ fn run_pure(file: &str, input: &Value) -> Value {
 struct Kv(HashMap<String, String>);
 
 impl KvStore for Kv {
-    fn get(&self, key: &str) -> Option<String> {
-        self.0.get(key).cloned()
+    fn get(&self, key: &str) -> Result<Option<String>, Unread> {
+        Ok(self.0.get(key).cloned())
     }
-    fn set(&mut self, key: &str, value: &str) {
+    fn set(&mut self, key: &str, value: &str) -> bool {
         self.0.insert(key.to_owned(), value.to_owned());
+        true
     }
 }
 
@@ -471,8 +479,9 @@ impl Keystore for Vault {
         };
         true
     }
-    fn remove(&mut self, owner: &str) {
+    fn remove(&mut self, owner: &str) -> bool {
         self.0.remove(owner);
+        true
     }
 }
 
@@ -729,6 +738,7 @@ fn run_gateway(input: &Value) -> Value {
         allowed_origin: &allowed_origin,
         engine_port: &engine_port,
         clock: &clock,
+        learned: RefCell::default(),
     };
     let request_in = &input["request"];
     let request = GatewayRequest {
@@ -860,15 +870,17 @@ impl FileView for Folder {
 }
 
 impl InstallFs for Folder {
-    fn write_file(&mut self, path: &str, bytes: &[u8]) {
+    fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.insert(key(path), bytes.to_vec());
+        Ok(())
     }
 
-    fn append_file(&mut self, path: &str, bytes: &[u8]) {
+    fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         self.files
             .entry(key(path))
             .or_default()
             .extend_from_slice(bytes);
+        Ok(())
     }
 
     fn make_dir(&mut self, path: &str) {
@@ -973,8 +985,7 @@ impl codex_binary::Unpack for Unpacker {
         fs.write_file(
             &format!("{dir}/codex-app-server-x86_64-unknown-linux-musl"),
             b"app",
-        );
-        Ok(())
+        )
     }
 }
 
@@ -991,7 +1002,9 @@ fn text_list(input: &Value, key: &str) -> Vec<String> {
 fn seeded(input: &Value) -> Folder {
     let mut folder = Folder::default();
     for file in text_list(input, "existing") {
-        folder.write_file(&format!("{APP}/{file}"), b"old");
+        folder
+            .write_file(&format!("{APP}/{file}"), b"old")
+            .expect("written");
     }
     folder
 }

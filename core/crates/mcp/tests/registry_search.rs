@@ -67,7 +67,7 @@ fn reads_what_the_registry_says_into_entries() {
     let entries = parse_servers(&payload());
 
     assert_eq!(entries.len(), 2);
-    assert_eq!(entries[0].id, "weather");
+    assert_eq!(entries[0].id, "io-github-someone-weather");
     assert_eq!(entries[0].package.as_deref(), Some("@someone/weather-mcp"));
     assert_eq!(
         entries[1].url.as_deref(),
@@ -95,6 +95,7 @@ fn asks_for_what_was_typed() {
         .collect();
     assert!(query.contains(&("search".to_owned(), "weather".to_owned())));
     assert!(query.contains(&("limit".to_owned(), "30".to_owned())));
+    assert!(query.contains(&("version".to_owned(), "latest".to_owned())));
     assert_eq!(requests[0].method.as_str(), "GET");
     assert_eq!(search_url("weather").host_str(), asked.host_str());
 }
@@ -226,6 +227,23 @@ fn logs_each_search_without_the_search_text() {
     assert!(joined.contains("search answered from cache"), "{joined}");
     assert!(joined.contains("search failed"), "{joined}");
     assert!(!joined.contains("weather-secret"), "{joined}");
+}
+
+#[test]
+fn asks_again_for_an_answer_an_older_version_kept() {
+    let cache = MemoryCache::default();
+    let old = json!({ "weather": { "at": 0, "entries": [{ "id": "weather" }] } });
+    cache
+        .write(&old.to_string())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let http = FakeHttp::queue(vec![json_reply(&payload())]);
+    let registry = Registry::new(http.clone(), cache);
+
+    let result = block_on(registry.search("weather", 1));
+
+    assert!(!result.cached);
+    assert_eq!(result.entries[0].id, "io-github-someone-weather");
+    assert_eq!(http.requests().len(), 1);
 }
 
 #[test]

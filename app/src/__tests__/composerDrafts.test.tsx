@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { readDraft } from "../chat/composerDrafts";
+import { forgetDraft, readDraft } from "../chat/composerDrafts";
 import { useChatSession } from "../chat/useChatSession";
 import type { AppSettings, ChatSession, Message } from "../types";
 
@@ -104,6 +104,25 @@ describe("a draft belongs to its chat", () => {
     expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
   });
 
+  it("so words typed while a new chat's first message goes out stay in the box, and only there", () => {
+    const chat = chatWith([]);
+    const screen = open(chat);
+    act(() => screen.result.current.setInput("and one more thing"));
+    screen.rerender({ chat: { ...chat, messages: [{ id: "m", role: "user", content: "Hi" } as Message] } });
+    expect(screen.result.current.input).toBe("and one more thing");
+    screen.rerender({ chat: chatWith([]) });
+    expect(screen.result.current.input).toBe("");
+  });
+
+  it("so a new chat's draft does not follow into another chat", () => {
+    const screen = open(chatWith([]));
+    act(() => screen.result.current.setInput("for later"));
+    screen.rerender({ chat: chatWith() });
+    expect(screen.result.current.input).toBe("");
+    screen.rerender({ chat: chatWith([]) });
+    expect(screen.result.current.input).toBe("for later");
+  });
+
   it("and keeps text the storage has no room for", () => {
     const [first, second] = [chatWith(), chatWith()];
     const screen = open(first);
@@ -120,6 +139,51 @@ describe("a draft belongs to its chat", () => {
   it("and a prepared question replaces the draft of the new chat", () => {
     localStorage.setItem("draft_new_chat", "older");
     expect(open(chatWith([]), "Compare these").result.current.input).toBe("Compare these");
+  });
+});
+
+describe("the draft of a deleted chat", () => {
+  it("goes with it, text and files", async () => {
+    const [chat, other] = [chatWith(), chatWith()];
+    const screen = open(chat);
+    act(() => screen.result.current.setInput("private words"));
+    await act(() => screen.result.current.processFiles([textFile("sales.csv")]));
+    screen.rerender({ chat: other });
+    act(() => screen.result.current.setInput("kept"));
+    act(() => forgetDraft(chat.id));
+    expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
+    expect(readDraft(`draft_${chat.id}`)).toEqual({ text: "", files: [] });
+    expect(screen.result.current.input).toBe("kept");
+  });
+
+  it("is not brought back by a save, a file or a dictation that was on its way", async () => {
+    vi.useFakeTimers();
+    const [chat, other] = [chatWith(), chatWith()];
+    const screen = open(chat);
+    const { file, arrive } = slowFile("late.csv");
+    const reading = screen.result.current.processFiles([file]);
+    act(() => screen.result.current.setInput("private words"));
+    act(() => forgetDraft(chat.id));
+    screen.rerender({ chat: other });
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+      arrive();
+      await reading;
+    });
+    expect(localStorage.getItem(`draft_${chat.id}`)).toBeNull();
+    expect(readDraft(`draft_${chat.id}`)).toEqual({ text: "", files: [] });
+    expect(screen.result.current.notice).toBeNull();
+  });
+
+  it("can be emptied when the storage refuses", () => {
+    const screen = open(chatWith());
+    act(() => screen.result.current.setInput("x"));
+    const refuse = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("denied");
+    });
+    act(() => screen.result.current.setInput(""));
+    expect(screen.result.current.input).toBe("");
+    refuse.mockRestore();
   });
 });
 
@@ -177,6 +241,21 @@ describe("a result that takes a while goes to the chat it was started in", () =>
     act(() => screen.result.current.setInput("Another topic"));
     await act(() => screen.result.current.handleMicClick());
     expect(screen.result.current.input).toBe("Another topic");
+    screen.rerender({ chat: first });
+    expect(screen.result.current.input).toBe("Sort by date and the totals");
+  });
+
+  it("with dictated words when the microphone was unplugged in another chat", async () => {
+    const [first, second] = [chatWith(), chatWith()];
+    speech.startRecording.mockResolvedValue({ analyser: null, stop: async () => new Blob(), cancel: nothing });
+    speech.transcribe.mockResolvedValue("and the totals");
+    const screen = open(first);
+    act(() => screen.result.current.setInput("Sort by date"));
+    await act(() => screen.result.current.handleMicClick());
+    screen.rerender({ chat: second });
+    const unplug = speech.startRecording.mock.lastCall![0] as () => void;
+    await act(async () => unplug());
+    expect(screen.result.current.input).toBe("");
     screen.rerender({ chat: first });
     expect(screen.result.current.input).toBe("Sort by date and the totals");
   });

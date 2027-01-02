@@ -8,11 +8,12 @@
 //! - Permissions the native shell must enforce: media from the app window, and clipboard-sanitized-write from app pages only.
 
 pub mod connectivity;
+pub mod html;
 pub mod http;
-mod js;
 pub mod oa_rescue;
 pub mod page;
 pub mod policy;
+pub mod proxy;
 pub mod public_net;
 pub mod readable;
 pub mod search;

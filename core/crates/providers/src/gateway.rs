@@ -1,9 +1,11 @@
 //! The gateway every model request goes through. A provider's model is routed to its adapter, its request is sent
 //! to that instance's own address, and its answer comes back in llama-server's shape. A runtime-backed account has
-//! no address, so its answer comes from the account runtime. The built-in engine is passed through untouched.
+//! no address, so its answer comes from the account runtime. The built-in engine is passed through, less the pictures it refuses.
 //! Answers are written to a `ReplySink` as they are made, so a stream reaches the renderer chunk by chunk and a
 //! reader that goes away stops the upstream request.
 
+use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
@@ -11,19 +13,21 @@ use tracing::{debug, warn};
 use url::Url;
 
 use crate::adapters::anthropic;
-use crate::adapters::common::Stream;
+use crate::adapters::common::{Stream, think_of};
 use crate::adapters::gemini;
 use crate::adapters::ollama;
 use crate::adapters::openai;
 use crate::errors::{from_network, from_response_text, is_retryable};
+use crate::facts::{Learned, Lesson, ModelFacts, blames_thinking, levels_named};
 use crate::http::{
-    ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, read_text,
+    ByteStream, HttpClient, HttpHead, HttpRequest, Method, TransportError, Whole, read_text,
 };
 use crate::js::truthy;
 use crate::registry::{InstanceConnection, Keystore, KvStore, Registry};
 use crate::sse::{Delta, SseWriter, completion};
 use crate::types::{
-    ChatRequest, Completion, FinishReason, ProviderError, ProviderState, StreamEvent, Usage,
+    ChatRequest, Completion, ErrorKind, FinishReason, ProviderError, ProviderState, StreamEvent,
+    Usage,
 };
 
 pub const ENGINE_PATH: &str = "/v1/chat/completions";
@@ -37,6 +41,12 @@ pub const TEMPLATE_PATH: &str = "/apply-template";
 const MAX_RETRIES: u64 = 2;
 // A provider asking for a longer wait than this has a turn fail now rather than sit silent for minutes.
 const MAX_WAIT_MS: f64 = 60_000.0;
+/// How long a cloud service may send nothing. A reasoning model can think for minutes without a word, so this is the ten
+/// minutes OpenAI's and Anthropic's own clients wait. Any byte starts it again, a keep-alive line included.
+const CLOUD_SILENCE_MS: u64 = 10 * 60_000;
+/// The same for a local server or one added as Custom. On the user's own hardware, a long conversation can take most of
+/// an hour to read before the first word.
+const OWN_SERVER_SILENCE_MS: u64 = 60 * 60_000;
 // Bodies are re-streamed, so the upstream's framing headers no longer describe what is sent.
 const DROPPED_HEADERS: [&str; 5] = [
     "content-length",
@@ -159,6 +169,16 @@ enum Adapter {
     Gemini,
 }
 
+/// How long this instance may stay silent. "custom" is listed as a cloud type, but its address is the user's own.
+fn silence_limit(connection: &InstanceConnection) -> u64 {
+    let entry = connection.entry.as_ref();
+    if entry.is_some_and(|entry| entry.kind == "cloud" && entry.id != "custom") {
+        CLOUD_SILENCE_MS
+    } else {
+        OWN_SERVER_SILENCE_MS
+    }
+}
+
 fn adapter_of(protocol: &str) -> Option<Adapter> {
     match protocol {
         "openai" => Some(Adapter::OpenAi),
@@ -254,6 +274,7 @@ struct SseAnswer<'a, C: FnMut() -> u64> {
     writer: SseWriter<C>,
     sink: &'a mut dyn ReplySink,
     reader_gone: bool,
+    reasoned: bool,
 }
 
 impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
@@ -262,6 +283,7 @@ impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
             writer: SseWriter::new(clock),
             sink,
             reader_gone: false,
+            reasoned: false,
         }
     }
 
@@ -318,6 +340,7 @@ impl<'a, C: FnMut() -> u64> SseAnswer<'a, C> {
 
 impl<C: FnMut() -> u64> AccountSink for SseAnswer<'_, C> {
     fn delta(&mut self, delta: Delta) {
+        self.reasoned |= delta.reasoning.is_some();
         self.writer.delta(delta);
         self.flush();
     }
@@ -413,6 +436,140 @@ pub struct Gateway<'a, K: KvStore, S: Keystore, H: HttpClient> {
     pub allowed_origin: &'a dyn Fn(&str) -> bool,
     pub engine_port: &'a dyn Fn() -> u16,
     pub clock: &'a dyn Fn() -> u64,
+    /// What the answers taught, for the caller to store once a request is over.
+    pub learned: RefCell<Vec<Learned>>,
+}
+
+/// What a provider is asked, and how that becomes a request, so a refused part can be left out and asked again.
+struct Upstream<'a> {
+    chat: ChatRequest,
+    build: &'a dyn Fn(&ChatRequest) -> HttpRequest,
+    base_url: &'a str,
+    model: &'a str,
+    /// What is known of the model already, so the same is not learned again from every answer.
+    facts: ModelFacts,
+    /// OpenAI's chat endpoint, where newer models take tools only with thinking off.
+    may_need_off_for_tools: bool,
+    /// A server the user runs. A cloud can refuse tools over one bad schema, and a reply without them would hide that.
+    own_server: bool,
+    /// The user picked a level to think at, so it is never switched off for them.
+    picked: bool,
+    /// How often a request that failed is sent again. None at all also means no second wording of it.
+    retries: u64,
+}
+
+/// What a request says about thinking: the level, the switch alone, or else the wish to see it, which only some
+/// adapters put in words. None when it says nothing.
+fn wish_of(chat: &ChatRequest) -> Option<String> {
+    let switch = |on: bool| format!("switch {}", if on { "on" } else { "off" });
+    chat.thinking_level
+        .clone()
+        .or_else(|| think_of(chat).map(switch))
+        .or_else(|| (!chat.hide_thoughts).then(|| "see".to_owned()))
+}
+
+/// The request without its wish. Without a level the thoughts are still shown, unless they were what was refused or
+/// thinking was not wanted.
+fn without_wish(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        hide_thoughts: think_of(chat) != Some(true),
+        think: None,
+        thinking_level: None,
+        chat_template_kwargs: None,
+        ..chat.clone()
+    }
+}
+
+fn without_tools(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        tools: Vec::new(),
+        ..chat.clone()
+    }
+}
+
+fn switched_off(chat: &ChatRequest) -> ChatRequest {
+    ChatRequest {
+        think: Some(false),
+        thinking_level: Some("off".to_owned()),
+        ..chat.clone()
+    }
+}
+
+/// The level a request carries, in the provider's own word for it.
+fn level_sent(request: &HttpRequest) -> Option<String> {
+    let body: Value = serde_json::from_str(request.body.as_deref()?).ok()?;
+    [
+        "/reasoning_effort",
+        "/reasoning/effort",
+        "/output_config/effort",
+        "/generationConfig/thinkingConfig/thinkingLevel",
+        "/think",
+    ]
+    .iter()
+    .find_map(|path| body.pointer(path)?.as_str().map(str::to_owned))
+}
+
+/// The levels a refusal names instead of the one sent, or none when it names no list.
+fn levels_in(refusal: &ProviderError, sent: Option<&str>) -> Vec<String> {
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    sent.map_or_else(Vec::new, |sent| levels_named(words, sent))
+}
+
+/// Whether the model refuses tools together with thinking, and not one of the two alone.
+fn blames_the_pair(chat: &ChatRequest, refusal: &ProviderError, sent: Option<&str>) -> bool {
+    let words = refusal
+        .provider_message
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    !chat.tools.is_empty()
+        && sent != Some("none")
+        && matches!(refusal.status, Some(400 | 422))
+        // One that lists the levels a model takes is about the level, whatever else it names.
+        && levels_in(refusal, sent).is_empty()
+        && ["reasoning", "tool"].iter().all(|word| words.contains(word))
+}
+
+/// The request without its wish about thinking, where the refusal can be about that. What it teaches is kept only when
+/// the refusal says so: any other error can be gone by the second try.
+fn without_refused_wish(
+    chat: &ChatRequest,
+    refusal: &ProviderError,
+    sent: Option<&str>,
+) -> Option<(ChatRequest, Vec<Lesson>)> {
+    let wish = wish_of(chat).filter(|_| may_refuse_a_field(refusal))?;
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    let mut lessons = Vec::new();
+    if blames_thinking(words, sent) {
+        lessons.push(Lesson::RefusesThinking(wish));
+    }
+    let levels = levels_in(refusal, sent);
+    if !levels.is_empty() {
+        lessons.push(Lesson::TakesLevels(levels));
+    }
+    Some((without_wish(chat), lessons))
+}
+
+fn blames_the_level(refusal: &ProviderError) -> bool {
+    let words = refusal.provider_message.as_deref().unwrap_or_default();
+    ["reasoning", "none"]
+        .iter()
+        .any(|word| words.to_lowercase().contains(word))
+}
+
+/// Whether a refusal can be about a field the server does not take, and not about the conversation or the account.
+fn may_refuse_a_field(failure: &ProviderError) -> bool {
+    matches!(failure.status, Some(400 | 422))
+        && !matches!(
+            failure.kind,
+            ErrorKind::ContextTooLong
+                | ErrorKind::ToolsUnsupported
+                | ErrorKind::InvalidKey
+                | ErrorKind::Refused
+                | ErrorKind::NoCredit
+                | ErrorKind::RegionUnavailable
+                | ErrorKind::RateLimited
+        )
 }
 
 impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
@@ -516,13 +673,31 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         if let Some(cid) = cid {
             headers.insert("x-request-id".to_owned(), cid.to_owned());
         }
-        let (head, mut body) = self.http.open(&HttpRequest {
+        let mut asked = HttpRequest {
             method: Method::Post,
             url,
             headers,
-            body: Some(request.body.clone()),
+            body: pictures::webp_as_png(&request.body).or_else(|| Some(request.body.clone())),
             timeout_ms: None,
-        })?;
+            // The built-in engine runs under Draggy's watch, and a large model may need hours for a long prompt.
+            silence_ms: None,
+        };
+        let (mut head, mut body) = self.http.open(&asked)?;
+        // A chat sends its old pictures every time, so one the engine cannot read would end it for good.
+        if !head.ok() {
+            let error = read_text(body.as_mut())?;
+            let readable = error
+                .contains(pictures::REFUSAL)
+                .then(|| pictures::without_unreadable(asked.body.as_deref()?))
+                .flatten();
+            if readable.is_some() {
+                warn!(target: "providers.gateway", "engine refused a picture, asked again without it");
+                asked.body = readable;
+                (head, body) = self.http.open(&asked)?;
+            } else {
+                body = Box::new(Whole::from(error));
+            }
+        }
         let mut out: BTreeMap<String, String> = head
             .headers
             .iter()
@@ -597,9 +772,12 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 error_reply(404, &format!("No adapter for {model}."), cors),
             );
         }
-        let Ok(body) = serde_json::from_str::<Value>(text) else {
+        let Ok(mut body) = serde_json::from_str::<Value>(text) else {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
+        if let Some(entry) = &connection.entry {
+            picture_limits::fit(&mut body, text.len(), &entry.id, model_id);
+        }
         let label = connection.instance.label.clone();
         if let Some(runtime) = account {
             return self.route_account(runtime, &body, &connection, model_id, cors, &label, sink);
@@ -615,12 +793,16 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             return send_reply(sink, error_reply(400, "The request is not JSON.", cors));
         };
         let connection_view = connection.adapter();
-        let request = match adapter {
-            Adapter::OpenAi => openai::build_request(&chat, &connection_view, model_id),
-            Adapter::Ollama => ollama::build_request(&chat, &connection_view, model_id),
-            Adapter::Anthropic => anthropic::build_request(&chat, &connection_view, model_id),
-            Adapter::Gemini => gemini::build_request(&chat, &connection_view, model_id),
+        let build = |chat: &ChatRequest| HttpRequest {
+            silence_ms: Some(silence_limit(&connection)),
+            ..match adapter {
+                Adapter::OpenAi => openai::build_request(chat, &connection_view, model_id),
+                Adapter::Ollama => ollama::build_request(chat, &connection_view, model_id),
+                Adapter::Anthropic => anthropic::build_request(chat, &connection_view, model_id),
+                Adapter::Gemini => gemini::build_request(chat, &connection_view, model_id),
+            }
         };
+        let request = build(&chat);
         let allowed = self
             .registry
             .enabled_base_urls()
@@ -631,10 +813,129 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         }
         debug!(target: "providers.gateway", provider = %connection.instance.id, protocol = %protocol, stream = truthy(body.get("stream")), "routing to provider");
         let instance_id = connection.instance.id.clone();
-        if truthy(body.get("stream")) {
-            return self.stream_answer(adapter, &instance_id, &request, cid, cors, &label, sink);
+        let facts = self.registry.facts_of(&connection.base_url, model_id);
+        let now = (self.clock)();
+        let picked = think_of(&chat) == Some(true);
+        let mut chat = ChatRequest {
+            levels_named: facts.levels(now).unwrap_or_default(),
+            ..chat
+        };
+        if !picked && !chat.tools.is_empty() && facts.tools_stop_thinking(now) {
+            chat = switched_off(&chat);
         }
-        self.answer_once(adapter, &instance_id, &request, cid, cors, &label, sink);
+        let refused = wish_of(&chat).is_some_and(|wish| facts.refuses_thinking(&wish, now));
+        let upstream = Upstream {
+            chat: if refused { without_wish(&chat) } else { chat },
+            build: &build,
+            base_url: &connection.base_url,
+            model: model_id,
+            may_need_off_for_tools: connection
+                .entry
+                .as_ref()
+                .and_then(|entry| entry.quirks.as_ref()?.get("reasoningEffort"))
+                .is_some_and(|quirk| truthy(Some(quirk))),
+            own_server: connection
+                .entry
+                .as_ref()
+                .is_none_or(|entry| entry.kind == "local" || entry.id == "custom"),
+            picked,
+            facts,
+            // A small request nobody waits for is not worth a second try, least of all at a limit.
+            retries: if truthy(body.get("draggy_once")) {
+                0
+            } else {
+                MAX_RETRIES
+            },
+        };
+        if truthy(body.get("stream")) {
+            return self.stream_answer(adapter, &instance_id, &upstream, cid, cors, &label, sink);
+        }
+        self.answer_once(adapter, &instance_id, &upstream, cid, cors, &label, sink);
+    }
+
+    /// The answer to a request. A server that refuses a wish about thinking, or tools, is asked once more without it,
+    /// and only an answer to that blames it. A picked level is not given up for the tools: the user hears of it instead.
+    fn fetch(
+        &self,
+        upstream: &Upstream<'_>,
+        cid: Option<&str>,
+        mut on_retry: impl FnMut(u64, f64) -> bool,
+    ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
+        let mut chat = Cow::Borrowed(&upstream.chat);
+        let mut request = (upstream.build)(&chat);
+        let mut lessons = Vec::new();
+        let mut asked = Vec::new();
+        let mut refused_tools = None;
+        loop {
+            let refusal =
+                match self.fetch_with_retries(&request, upstream.retries, cid, &mut on_retry) {
+                    Ok(answer) => {
+                        self.learn(upstream, lessons);
+                        return Ok(answer);
+                    }
+                    Err(Stopped::Failed(refusal)) => refusal,
+                    gone => return gone,
+                };
+            if upstream.retries == 0 {
+                return Err(Stopped::Failed(refusal));
+            }
+            // Switching thinking off for the tools did not help, so that is not what was wrong.
+            lessons.retain(|lesson| *lesson != Lesson::ToolsStopThinking);
+            let sent = level_sent(&request);
+            let leaner = if upstream.may_need_off_for_tools
+                && blames_the_pair(&chat, &refusal, sent.as_deref())
+            {
+                if upstream.picked {
+                    return Err(Stopped::Failed(ProviderError {
+                        kind: ErrorKind::ToolsOrThinking,
+                        ..refusal
+                    }));
+                }
+                Some((switched_off(&chat), vec![Lesson::ToolsStopThinking]))
+            } else if upstream.own_server
+                && refusal.kind == ErrorKind::ToolsUnsupported
+                && !chat.tools.is_empty()
+            {
+                Some((without_tools(&chat), vec![Lesson::RefusesTools]))
+            } else {
+                without_refused_wish(&chat, &refusal, sent.as_deref())
+            };
+            asked.push(request.body);
+            let retry = leaner
+                .map(|(next, taught)| ((upstream.build)(&next), next, taught))
+                .filter(|(retry, ..)| !asked.contains(&retry.body));
+            let Some((retry, next, taught)) = retry else {
+                // Off was our idea, so a refusal of it would tell the user nothing about their request.
+                let told = refused_tools.filter(|_| blames_the_level(&refusal));
+                return Err(Stopped::Failed(told.unwrap_or(refusal)));
+            };
+            warn!(target: "providers.gateway", model = %upstream.model, status = refusal.status, lessons = ?taught, "refused, asking once more without that part");
+            if taught.contains(&Lesson::ToolsStopThinking) {
+                refused_tools = Some(refusal);
+            }
+            lessons.extend(taught);
+            chat = Cow::Owned(next);
+            request = retry;
+        }
+    }
+
+    fn learn_from_thoughts(&self, upstream: &Upstream<'_>) {
+        let unasked = upstream.chat.thinking_level.is_none() && think_of(&upstream.chat).is_none();
+        if unasked && !upstream.facts.thinks_unasked {
+            self.learn(upstream, vec![Lesson::ThinksUnasked]);
+        } else if !upstream.facts.thinks {
+            self.learn(upstream, vec![Lesson::Thinks]);
+        }
+    }
+
+    fn learn(&self, upstream: &Upstream<'_>, lessons: Vec<Lesson>) {
+        self.learned
+            .borrow_mut()
+            .extend(lessons.into_iter().map(|lesson| Learned {
+                base_url: upstream.base_url.to_owned(),
+                model: upstream.model.to_owned(),
+                lesson,
+            }));
     }
 
     /// One upstream request with the retry rule; `on_retry` sees each wait before it starts. Returns the answer's
@@ -642,6 +943,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
     fn fetch_with_retries(
         &self,
         request: &HttpRequest,
+        retries: u64,
         cid: Option<&str>,
         mut on_retry: impl FnMut(u64, f64) -> bool,
     ) -> Result<(HttpHead, Box<dyn ByteStream>), Stopped> {
@@ -676,7 +978,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 Some(seconds) => seconds * 1000.0,
                 None => 1000.0 * 2f64.powi(i32::try_from(attempt).unwrap_or(i32::MAX)),
             };
-            if attempt >= MAX_RETRIES || !is_retryable(&failure) || wait_ms > MAX_WAIT_MS {
+            if attempt >= retries || !is_retryable(&failure) || wait_ms > MAX_WAIT_MS {
                 return Err(Stopped::Failed(failure));
             }
             // A reader gone before the retry, or during its wait, gets no second request, as the reference's aborted signal.
@@ -692,7 +994,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        request: &HttpRequest,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
@@ -701,7 +1003,7 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         sink.head(200, &stream_headers(cors));
         let clock = self.clock;
         let mut out = SseAnswer::new(clock, sink);
-        let fetched = self.fetch_with_retries(request, cid, |attempt, wait_ms| {
+        let fetched = self.fetch(upstream, cid, |attempt, wait_ms| {
             out.retry(attempt, wait_ms);
             !out.reader_gone()
         });
@@ -717,8 +1019,11 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
                 return;
             }
         };
-        let mut stream = adapter_stream(adapter, instance_id);
+        let mut stream = adapter_stream(adapter, instance_id, upstream.model);
         let failure = pump(&mut *body, &mut *stream, &mut out);
+        if out.reasoned {
+            self.learn_from_thoughts(upstream);
+        }
         if let Some(failure) = failure {
             out.error(&failure, label);
         }
@@ -730,13 +1035,13 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
         &self,
         adapter: Adapter,
         instance_id: &str,
-        request: &HttpRequest,
+        upstream: &Upstream<'_>,
         cid: Option<&str>,
         cors: &BTreeMap<String, String>,
         label: &str,
         sink: &mut dyn ReplySink,
     ) {
-        let fetched = self.fetch_with_retries(request, cid, |_, _| true);
+        let fetched = self.fetch(upstream, cid, |_, _| true);
         let (_, mut body) = match fetched {
             Ok(opened) => opened,
             Err(Stopped::Failed(failure)) => {
@@ -769,13 +1074,16 @@ impl<K: KvStore, S: Keystore, H: HttpClient> Gateway<'_, K, S, H> {
             }
         };
         let answer = match adapter {
-            Adapter::OpenAi => openai::translate_json(&json),
+            Adapter::OpenAi => openai::translate_json(&json, Some(instance_id), upstream.model),
             Adapter::Ollama => Ok(ollama::translate_json(&json)),
             Adapter::Anthropic => anthropic::translate_json(&json, Some(instance_id)),
             Adapter::Gemini => gemini::translate_json(&json, Some(instance_id)),
         };
         match answer {
             Ok(answer) => {
+                if !answer.reasoning.is_empty() {
+                    self.learn_from_thoughts(upstream);
+                }
                 let mut out = completion_value(&answer);
                 if let Some(state) = answer.provider_state {
                     out["provider_state"] = json!(state);
@@ -914,9 +1222,9 @@ fn write_event<C: FnMut() -> u64>(
     None
 }
 
-fn adapter_stream(adapter: Adapter, instance_id: &str) -> Box<dyn StreamDriver> {
+fn adapter_stream(adapter: Adapter, instance_id: &str, model_id: &str) -> Box<dyn StreamDriver> {
     match adapter {
-        Adapter::OpenAi => Box::new(Driver(openai::stream())),
+        Adapter::OpenAi => Box::new(Driver(openai::stream(Some(instance_id), model_id))),
         Adapter::Ollama => Box::new(Driver(ollama::stream())),
         Adapter::Anthropic => Box::new(Driver(anthropic::stream(Some(instance_id)))),
         Adapter::Gemini => Box::new(Driver(gemini::stream(Some(instance_id)))),
@@ -984,811 +1292,7 @@ fn completion_value(answer: &Completion) -> Value {
     )
 }
 
+mod picture_limits;
+mod pictures;
 #[cfg(test)]
-mod tests {
-    use std::cell::{Cell, RefCell};
-    use std::collections::{HashMap, VecDeque};
-    use std::rc::Rc;
-
-    use super::*;
-    use crate::catalog::Catalog;
-    use crate::http::{ByteStream, HttpHead, HttpResponse, Method};
-    use crate::registry::{AddArgs, Patch};
-
-    #[derive(Default)]
-    struct Kv(HashMap<String, String>);
-
-    impl KvStore for Kv {
-        fn get(&self, key: &str) -> Option<String> {
-            self.0.get(key).cloned()
-        }
-        fn set(&mut self, key: &str, value: &str) {
-            self.0.insert(key.to_owned(), value.to_owned());
-        }
-    }
-
-    #[derive(Default)]
-    struct Vault(HashMap<String, String>);
-
-    impl Keystore for Vault {
-        fn available(&self) -> bool {
-            true
-        }
-        fn get(&self, owner: &str) -> Option<String> {
-            self.0.get(owner).cloned()
-        }
-        fn set(&mut self, owner: &str, key: Option<&str>) -> bool {
-            match key {
-                Some(key) => self.0.insert(owner.to_owned(), key.to_owned()),
-                None => self.0.remove(owner),
-            };
-            true
-        }
-        fn remove(&mut self, owner: &str) {
-            self.0.remove(owner);
-        }
-    }
-
-    /// The engine as a fake: it records each request and answers with one fixed reply, or refuses the connection.
-    struct Engine {
-        reachable: bool,
-        sent: RefCell<Vec<(String, Option<String>)>>,
-    }
-
-    impl HttpClient for Engine {
-        fn send(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.sent
-                .borrow_mut()
-                .push((request.url.clone(), request.body.clone()));
-            if !self.reachable {
-                return Err(TransportError {
-                    message: "refused".to_owned(),
-                    cause_message: None,
-                    code: None,
-                });
-            }
-            Ok(HttpResponse {
-                status: 500,
-                headers: BTreeMap::from([("x-engine".to_owned(), "llama".to_owned())]),
-                body: "{\"error\":{\"code\":500}}".to_owned(),
-            })
-        }
-    }
-
-    struct Immediate;
-
-    impl Sleeper for Immediate {
-        fn wait(&self, _ms: u64) -> bool {
-            true
-        }
-    }
-
-    fn registry() -> Registry<Kv, Vault> {
-        let mut registry = Registry::new(Kv::default(), Vault::default(), Catalog::bundled());
-        registry
-            .add(AddArgs {
-                provider_type: "ollama".to_owned(),
-                base_url: None,
-                label: None,
-                headers: None,
-            })
-            .ok();
-        registry
-    }
-
-    fn request(method: &str, url: &str, origin: Option<&str>, body: &str) -> GatewayRequest {
-        GatewayRequest {
-            method: method.to_owned(),
-            url: url.to_owned(),
-            origin: origin.map(str::to_owned),
-            request_id: None,
-            content_type: None,
-            body: body.to_owned(),
-        }
-    }
-
-    #[test]
-    fn reads_the_model_and_splits_a_reference_at_its_first_slash() {
-        assert_eq!(requested_model("not json"), "");
-        assert_eq!(requested_model("{\"model\":\"@a/b/c\"}"), "@a/b/c");
-        assert_eq!(parse_ref("@a/b/c"), Some(("a", "b/c")));
-        assert_eq!(parse_ref("@/x"), None);
-        assert_eq!(parse_ref("@x"), None);
-    }
-
-    #[test]
-    fn passes_the_engine_through_unchanged_at_whichever_port_it_is_on() {
-        let registry = registry();
-        let engine = Engine {
-            reachable: true,
-            sent: RefCell::new(Vec::new()),
-        };
-        let port = Cell::new(9_u16);
-        let allowed = |origin: &str| origin == "app://draggy";
-        let engine_port = || port.get();
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &engine,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let body = "{\"model\":\"m.gguf\"}";
-        let reply = gateway.handle(&request(
-            "POST",
-            "draggy-ai://chat",
-            Some("app://draggy"),
-            body,
-        ));
-        let reply = reply.expect("the engine answers");
-        assert_eq!(reply.status, 500);
-        assert_eq!(
-            reply.headers.get("x-engine").map(String::as_str),
-            Some("llama")
-        );
-        assert_eq!(reply.body, "{\"error\":{\"code\":500}}");
-        assert_eq!(
-            engine.sent.borrow()[0],
-            (
-                "http://127.0.0.1:9/v1/chat/completions".to_owned(),
-                Some(body.to_owned())
-            )
-        );
-        port.set(12);
-        assert!(
-            gateway
-                .handle(&request("POST", "draggy-ai://chat", None, body))
-                .is_ok()
-        );
-        assert_eq!(
-            engine.sent.borrow()[1].0,
-            "http://127.0.0.1:12/v1/chat/completions"
-        );
-    }
-
-    #[test]
-    fn completions_go_to_the_engine_route_and_refuse_cloud_models() {
-        let registry = registry();
-        let engine = Engine {
-            reachable: true,
-            sent: RefCell::new(Vec::new()),
-        };
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &engine,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let local = "{\"model\":\"m.gguf\"}";
-        assert!(
-            gateway
-                .handle(&request("POST", "draggy-ai://completions", None, local))
-                .is_ok()
-        );
-        assert_eq!(
-            engine.sent.borrow()[0].0,
-            "http://127.0.0.1:9/v1/completions"
-        );
-        let cloud = gateway.handle(&request(
-            "POST",
-            "draggy-ai://completions",
-            None,
-            "{\"model\":\"@a/b\"}",
-        ));
-        assert_eq!(cloud.map(|r| r.status), Ok(400));
-        assert_eq!(engine.sent.borrow().len(), 1);
-        assert!(
-            gateway
-                .handle(&request(
-                    "POST",
-                    "draggy-ai://tokenize",
-                    None,
-                    "{\"content\":\"x\"}"
-                ))
-                .is_ok()
-        );
-        assert_eq!(engine.sent.borrow()[1].0, "http://127.0.0.1:9/tokenize");
-        assert!(
-            gateway
-                .handle(&request(
-                    "POST",
-                    "draggy-ai://apply-template",
-                    None,
-                    "{\"messages\":[]}"
-                ))
-                .is_ok()
-        );
-        assert_eq!(
-            engine.sent.borrow()[2].0,
-            "http://127.0.0.1:9/apply-template"
-        );
-    }
-
-    #[test]
-    fn an_unreachable_engine_is_a_network_failure_for_the_renderer() {
-        let registry = registry();
-        let engine = Engine {
-            reachable: false,
-            sent: RefCell::new(Vec::new()),
-        };
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &engine,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        assert!(
-            gateway
-                .handle(&request(
-                    "POST",
-                    "draggy-ai://chat",
-                    None,
-                    "{\"model\":\"m\"}"
-                ))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn refuses_a_foreign_origin_and_answers_only_its_own_endpoint() {
-        let registry = registry();
-        let engine = Engine {
-            reachable: true,
-            sent: RefCell::new(Vec::new()),
-        };
-        let allowed = |origin: &str| origin == "app://draggy";
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &engine,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let refused = gateway.handle(&request(
-            "POST",
-            "draggy-ai://chat",
-            Some("https://evil.example"),
-            "{}",
-        ));
-        assert_eq!(refused.map(|r| r.status), Ok(403));
-        let preflight = gateway.handle(&request(
-            "OPTIONS",
-            "draggy-ai://chat",
-            Some("app://draggy"),
-            "",
-        ));
-        assert_eq!(
-            preflight.map(|r| (
-                r.status,
-                r.headers.get("access-control-allow-origin").cloned()
-            )),
-            Ok((204, Some("app://draggy".to_owned())))
-        );
-        let other = gateway.handle(&request(
-            "POST",
-            "draggy-ai://models",
-            Some("app://draggy"),
-            "{}",
-        ));
-        assert_eq!(other.map(|r| r.status), Ok(404));
-        assert!(engine.sent.borrow().is_empty());
-        assert_eq!(Method::Post.as_str(), "POST");
-    }
-
-    /// A body that hands out its chunks one at a time, and records each pull and any cancel.
-    struct Chunked {
-        chunks: VecDeque<Vec<u8>>,
-        pulls: Rc<Cell<u32>>,
-        cancelled: Rc<Cell<bool>>,
-    }
-
-    impl ByteStream for Chunked {
-        fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
-            self.pulls.set(self.pulls.get() + 1);
-            Ok(self.chunks.pop_front())
-        }
-
-        fn cancel(&mut self) {
-            self.cancelled.set(true);
-            self.chunks.clear();
-        }
-    }
-
-    /// The network as a streaming client: every request opens a body with the same chunks, and is recorded.
-    struct Streamed {
-        status: u16,
-        chunks: Vec<Vec<u8>>,
-        sent: RefCell<Vec<HttpRequest>>,
-        pulls: Rc<Cell<u32>>,
-        cancelled: Rc<Cell<bool>>,
-    }
-
-    impl Streamed {
-        fn new(status: u16, chunks: &[&str]) -> Self {
-            Self {
-                status,
-                chunks: chunks.iter().map(|c| c.as_bytes().to_vec()).collect(),
-                sent: RefCell::new(Vec::new()),
-                pulls: Rc::new(Cell::new(0)),
-                cancelled: Rc::new(Cell::new(false)),
-            }
-        }
-    }
-
-    impl HttpClient for Streamed {
-        fn send(&self, _request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-            Err(TransportError {
-                message: "not buffered".to_owned(),
-                cause_message: None,
-                code: None,
-            })
-        }
-
-        fn open(
-            &self,
-            request: &HttpRequest,
-        ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
-            self.sent.borrow_mut().push(request.clone());
-            let head = HttpHead {
-                status: self.status,
-                headers: BTreeMap::from([(
-                    "content-type".to_owned(),
-                    "text/event-stream".to_owned(),
-                )]),
-            };
-            let body = Chunked {
-                chunks: self.chunks.clone().into(),
-                pulls: Rc::clone(&self.pulls),
-                cancelled: Rc::clone(&self.cancelled),
-            };
-            Ok((head, Box::new(body)))
-        }
-    }
-
-    /// A reader that takes `accept` chunks and then goes away, as a renderer does when it stops reading.
-    struct Reader {
-        accept: usize,
-        head: Option<u16>,
-        chunks: Vec<String>,
-    }
-
-    impl ReplySink for Reader {
-        fn head(&mut self, status: u16, _headers: &BTreeMap<String, String>) {
-            self.head = Some(status);
-        }
-
-        fn chunk(&mut self, bytes: &[u8]) -> bool {
-            self.chunks
-                .push(String::from_utf8_lossy(bytes).into_owned());
-            self.chunks.len() < self.accept
-        }
-    }
-
-    /// An account runtime that streams deltas, and stops at once when its reader has gone.
-    struct Turn {
-        deltas: usize,
-        sent: Cell<usize>,
-    }
-
-    impl AccountRuntime for Turn {
-        fn stream(
-            &self,
-            _call: &AccountCall<'_>,
-            sink: &mut dyn AccountSink,
-        ) -> Result<(), Box<AccountFailure>> {
-            for index in 0..self.deltas {
-                if sink.cancelled() {
-                    break;
-                }
-                self.sent.set(self.sent.get() + 1);
-                sink.delta(Delta {
-                    content: Some(format!("part {index}")),
-                    ..Delta::default()
-                });
-            }
-            Ok(())
-        }
-    }
-
-    /// Adds one enabled instance of a catalog type and returns its registry and id.
-    fn enabled(provider_type: &str) -> (Registry<Kv, Vault>, String) {
-        let mut registry = Registry::new(Kv::default(), Vault::default(), Catalog::bundled());
-        let added = registry
-            .add(AddArgs {
-                provider_type: provider_type.to_owned(),
-                base_url: None,
-                label: None,
-                headers: None,
-            })
-            .expect("the catalog type adds");
-        registry
-            .update(
-                &added.id,
-                Patch {
-                    enabled: Some(true),
-                    ..Patch::default()
-                },
-            )
-            .expect("the instance enables");
-        (registry, added.id)
-    }
-
-    fn ollama_line(text: &str) -> String {
-        format!("{{\"message\":{{\"content\":\"{text}\"}},\"done\":false}}\n")
-    }
-
-    #[test]
-    fn the_engine_is_read_chunk_by_chunk_and_stopped_when_the_reader_goes() {
-        let registry = registry();
-        let net = Streamed::new(200, &["data: 1\n\n", "data: 2\n\n", "data: 3\n\n"]);
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let mut reader = Reader {
-            accept: 2,
-            head: None,
-            chunks: Vec::new(),
-        };
-        let served = gateway.serve(
-            &request(
-                "POST",
-                "draggy-ai://chat",
-                None,
-                "{\"model\":\"m.gguf\",\"stream\":true}",
-            ),
-            &mut reader,
-        );
-        assert_eq!(served, Ok(()));
-        assert_eq!(reader.head, Some(200));
-        assert_eq!(reader.chunks, vec!["data: 1\n\n", "data: 2\n\n"]);
-        assert!(net.cancelled.get(), "the engine's request is aborted");
-        assert_eq!(net.pulls.get(), 2, "the third chunk is never read");
-    }
-
-    #[test]
-    fn the_engine_gets_the_content_type_the_renderer_sent() {
-        let registry = registry();
-        let net = Streamed::new(200, &["{}"]);
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let mut sent = request("POST", "draggy-ai://chat", None, "{\"model\":\"m\"}");
-        sent.content_type = Some("text/plain;charset=UTF-8".to_owned());
-        assert!(gateway.handle(&sent).is_ok());
-        assert_eq!(
-            net.sent.borrow()[0]
-                .headers
-                .get("content-type")
-                .map(String::as_str),
-            Some("text/plain;charset=UTF-8")
-        );
-    }
-
-    #[test]
-    fn a_remote_stream_is_written_as_it_arrives_and_stops_the_provider_when_the_reader_goes() {
-        let (registry, id) = enabled("ollama");
-        let net = Streamed::new(
-            200,
-            &[
-                &ollama_line("Hi"),
-                &ollama_line(" there"),
-                &ollama_line("!"),
-            ],
-        );
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let mut reader = Reader {
-            accept: 2,
-            head: None,
-            chunks: Vec::new(),
-        };
-        let body = format!("{{\"model\":\"@{id}/m\",\"stream\":true}}");
-        let served = gateway.serve(
-            &request("POST", "draggy-ai://chat", None, &body),
-            &mut reader,
-        );
-        assert_eq!(served, Ok(()));
-        assert_eq!(reader.head, Some(200));
-        assert_eq!(reader.chunks.len(), 2, "two frames reached the reader");
-        assert!(reader.chunks[0].contains("Hi"));
-        assert!(net.cancelled.get(), "the provider's request is aborted");
-        assert_eq!(
-            net.pulls.get(),
-            2,
-            "the provider's last chunk is never read"
-        );
-    }
-
-    /// Answers each request with the next scripted status, Retry-After and body, and counts the requests sent.
-    #[derive(Default)]
-    struct Replies {
-        queue: RefCell<VecDeque<(u16, String)>>,
-        sent: Cell<u32>,
-    }
-
-    impl HttpClient for Replies {
-        fn send(&self, _request: &HttpRequest) -> Result<HttpResponse, TransportError> {
-            Err(TransportError {
-                message: "not buffered".to_owned(),
-                cause_message: None,
-                code: None,
-            })
-        }
-
-        fn open(
-            &self,
-            _request: &HttpRequest,
-        ) -> Result<(HttpHead, Box<dyn ByteStream>), TransportError> {
-            self.sent.set(self.sent.get() + 1);
-            let (status, body) = self
-                .queue
-                .borrow_mut()
-                .pop_front()
-                .unwrap_or((200, String::new()));
-            let mut headers =
-                BTreeMap::from([("content-type".to_owned(), "text/event-stream".to_owned())]);
-            if status == 429 {
-                headers.insert("retry-after".to_owned(), "0".to_owned());
-            }
-            let body = Chunked {
-                chunks: VecDeque::from([body.into_bytes()]),
-                pulls: Rc::new(Cell::new(0)),
-                cancelled: Rc::new(Cell::new(false)),
-            };
-            Ok((HttpHead { status, headers }, Box::new(body)))
-        }
-    }
-
-    /// Records each wait and reports the reader gone during it, as a renderer that stops reading does.
-    #[derive(Default)]
-    struct LeavesOnWait {
-        waits: Cell<u32>,
-    }
-
-    impl Sleeper for LeavesOnWait {
-        fn wait(&self, _ms: u64) -> bool {
-            self.waits.set(self.waits.get() + 1);
-            false
-        }
-    }
-
-    const RATE_LIMITED: &str = "{\"error\":{\"message\":\"Rate limit reached\"}}";
-
-    #[test]
-    fn a_retry_is_not_sent_when_the_reader_goes_during_its_wait() {
-        let (registry, id) = enabled("ollama");
-        let net = Replies::default();
-        net.queue
-            .borrow_mut()
-            .extend([(429, RATE_LIMITED.to_owned()), (200, ollama_line("Hi"))]);
-        let sleeper = LeavesOnWait::default();
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &sleeper,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let mut reader = Reader {
-            accept: usize::MAX,
-            head: None,
-            chunks: Vec::new(),
-        };
-        let body = format!("{{\"model\":\"@{id}/m\",\"stream\":true}}");
-        let served = gateway.serve(
-            &request("POST", "draggy-ai://chat", None, &body),
-            &mut reader,
-        );
-        assert_eq!(served, Ok(()));
-        assert_eq!(sleeper.waits.get(), 1, "the retry waited once");
-        assert_eq!(
-            net.sent.get(),
-            1,
-            "the retry is not sent after the reader went"
-        );
-        assert_eq!(reader.chunks.len(), 1, "only the retry frame was written");
-        assert!(reader.chunks[0].contains("retry"));
-        assert!(!reader.chunks[0].contains("Hi"));
-    }
-
-    #[test]
-    fn a_retry_is_not_waited_for_when_the_reader_goes_at_its_frame() {
-        let (registry, id) = enabled("ollama");
-        let net = Replies::default();
-        net.queue
-            .borrow_mut()
-            .extend([(429, RATE_LIMITED.to_owned()), (200, ollama_line("Hi"))]);
-        let sleeper = LeavesOnWait::default();
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &sleeper,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let mut reader = Reader {
-            accept: 0,
-            head: None,
-            chunks: Vec::new(),
-        };
-        let body = format!("{{\"model\":\"@{id}/m\",\"stream\":true}}");
-        let served = gateway.serve(
-            &request("POST", "draggy-ai://chat", None, &body),
-            &mut reader,
-        );
-        assert_eq!(served, Ok(()));
-        assert_eq!(sleeper.waits.get(), 0, "no wait once the reader has gone");
-        assert_eq!(net.sent.get(), 1, "no second request");
-    }
-
-    #[test]
-    fn an_account_runtime_stops_its_turn_when_the_reader_goes() {
-        let (registry, id) = enabled("chatgpt");
-        let turn = Turn {
-            deltas: 3,
-            sent: Cell::new(0),
-        };
-        let runtimes: [(&str, &dyn AccountRuntime); 1] = [("codex", &turn)];
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let net = Streamed::new(200, &[]);
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &Immediate,
-            accounts: &runtimes,
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let mut reader = Reader {
-            accept: 1,
-            head: None,
-            chunks: Vec::new(),
-        };
-        let body = format!("{{\"model\":\"@{id}/gpt\",\"stream\":true}}");
-        assert_eq!(
-            gateway.serve(
-                &request("POST", "draggy-ai://chat", None, &body),
-                &mut reader
-            ),
-            Ok(())
-        );
-        assert_eq!(
-            turn.sent.get(),
-            1,
-            "the runtime stops after the reader leaves"
-        );
-        assert!(
-            net.sent.borrow().is_empty(),
-            "an account never reaches the network"
-        );
-    }
-
-    #[test]
-    fn a_collected_account_tool_call_drops_its_index() {
-        let (registry, id) = enabled("chatgpt");
-        struct Calls;
-        impl AccountRuntime for Calls {
-            fn stream(
-                &self,
-                _call: &AccountCall<'_>,
-                sink: &mut dyn AccountSink,
-            ) -> Result<(), Box<AccountFailure>> {
-                sink.delta(Delta {
-                    tool_calls: vec![json!({
-                        "index": 0,
-                        "id": "call-1",
-                        "type": "function",
-                        "function": { "name": "read", "arguments": "{}" }
-                    })],
-                    ..Delta::default()
-                });
-                sink.finish(FinishReason::ToolCalls, Usage::default());
-                Ok(())
-            }
-        }
-        let runtimes: [(&str, &dyn AccountRuntime); 1] = [("codex", &Calls)];
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let net = Streamed::new(200, &[]);
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &Immediate,
-            accounts: &runtimes,
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let body = format!("{{\"model\":\"@{id}/gpt\"}}");
-        let reply = gateway
-            .handle(&request("POST", "draggy-ai://chat", None, &body))
-            .expect("the account answers");
-        let answer: Value = serde_json::from_str(&reply.body).expect("the answer is JSON");
-        let call = &answer["choices"][0]["message"]["tool_calls"][0];
-        assert_eq!(call["id"], "call-1");
-        assert_eq!(call["type"], "function");
-        assert!(call.get("index").is_none(), "the reference drops the index");
-    }
-
-    #[test]
-    fn a_chat_address_with_a_port_is_not_the_chat_endpoint() {
-        let registry = registry();
-        let net = Streamed::new(200, &[]);
-        let allowed = |_: &str| true;
-        let engine_port = || 9_u16;
-        let clock = || 0_u64;
-        let gateway = Gateway {
-            registry: &registry,
-            http: &net,
-            sleeper: &Immediate,
-            accounts: &[],
-            allowed_origin: &allowed,
-            engine_port: &engine_port,
-            clock: &clock,
-        };
-        let reply = gateway.handle(&request("POST", "draggy-ai://chat:8080/", None, "{}"));
-        assert_eq!(reply.map(|r| r.status), Ok(404));
-        assert!(net.sent.borrow().is_empty());
-    }
-}
+mod tests;

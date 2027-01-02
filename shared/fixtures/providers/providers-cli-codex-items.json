@@ -209,12 +209,14 @@
       ]
     },
     {
-      "name": "effort: unset gives nothing",
+      "name": "effort: Auto asks for no effort, only to see the thinking",
       "input": {
         "fn": "effortOf",
         "body": {}
       },
-      "expected": {}
+      "expected": {
+        "summary": "auto"
+      }
     },
     {
       "name": "effort: thinking on with a level and an auto summary",

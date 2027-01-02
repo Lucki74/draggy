@@ -253,6 +253,118 @@
       "expected": {
         "messages": [
           {
+            "content": "shot",
+            "role": "tool",
+            "tool_call_id": "c1"
+          },
+          {
+            "content": "done",
+            "role": "tool",
+            "tool_call_id": "c2"
+          },
+          {
+            "content": [
+              {
+                "image_url": {
+                  "url": "data:image/png;base64,AAAA"
+                },
+                "type": "image_url"
+              }
+            ],
+            "role": "user"
+          },
+          {
+            "content": "What is it?",
+            "role": "user"
+          }
+        ],
+        "model": "m",
+        "stream": false
+      },
+      "input": {
+        "body": {
+          "input": [
+            {
+              "call_id": "c1",
+              "output": [
+                {
+                  "text": "shot",
+                  "type": "input_text"
+                },
+                {
+                  "image_url": "data:image/png;base64,AAAA",
+                  "type": "input_image"
+                }
+              ],
+              "type": "function_call_output"
+            },
+            {
+              "call_id": "c2",
+              "output": "done",
+              "type": "function_call_output"
+            },
+            {
+              "content": "What is it?",
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "images in function outputs follow the last output"
+    },
+    {
+      "expected": {
+        "error": "input_file is not supported. Send the file's text instead."
+      },
+      "input": {
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "file_data": "JVBE",
+                  "filename": "a.pdf",
+                  "type": "input_file"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "a file is refused"
+    },
+    {
+      "expected": {
+        "error": "An input_image needs an image_url."
+      },
+      "input": {
+        "body": {
+          "input": [
+            {
+              "content": [
+                {
+                  "file_id": "f1",
+                  "type": "input_image"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "an image without an address is refused"
+    },
+    {
+      "expected": {
+        "messages": [
+          {
             "content": "x",
             "role": "user"
           }

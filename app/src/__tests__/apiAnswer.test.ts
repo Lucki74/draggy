@@ -81,9 +81,23 @@ describe("what an outside caller gets", () => {
 
     const result = await answerApiRequest(request(), { ...deps(), run });
 
-    expect(result).toEqual({ model: "qwen3:8b", content: "Looks good.", usage: { promptTokens: 40, responseTokens: 5 } });
+    expect(result).toEqual({
+      model: "qwen3:8b",
+      content: "Looks good.",
+      usage: { promptTokens: 40, responseTokens: 5 },
+      finishReason: "stop",
+    });
     expect(seen.request?.settings.customInstructions).toEqual(["You are a code reviewer."]);
     expect(seen.request?.messages.map((message) => message.role)).toEqual(["user"]);
+  });
+
+  it.each(["outOfContext", "exhausted"])("is told when the reply was cut off: %s", async (reason) => {
+    const { run } = fakeRun();
+    const cutOff = async (...turn: Parameters<typeof run>) => ({ ...(await run(...turn)), [reason]: true });
+
+    const result = await answerApiRequest(request(), { ...deps(), run: cutOff });
+
+    expect(result.finishReason).toBe("length");
   });
 
   it("gets the web and nothing else: no folder, code, documents or extensions", async () => {

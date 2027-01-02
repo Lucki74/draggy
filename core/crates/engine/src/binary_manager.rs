@@ -27,6 +27,9 @@ pub const RELEASES_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100";
 /// Pages read before giving up: 300 releases, so a settled one is found below 100 releases a day.
 const RELEASE_PAGES: usize = 3;
+/// The build a first install takes when GitHub refuses the release list, with the sha256 GitHub published for each file.
+/// It is the build whose `--help` the flag tests read, so both move together.
+const KNOWN_RELEASE: &str = include_str!("known_release.json");
 const DOWNLOAD_PREFIX: &str = "https://github.com/ggml-org/llama.cpp/releases/download/";
 /// llama.cpp publishes several builds a day; one that survives a day has not been pulled.
 const SETTLE_MS: i64 = 24 * 3600 * 1000;
@@ -168,7 +171,8 @@ pub enum SetupOutcome {
     NotReady(SetupFailure),
 }
 
-/// Why an install failed. `cause` is "unreachable", "checksum", "no-release" or "other", so the app can say which.
+/// Why an install failed. `cause` is "unreachable", "refused", "rate-limited", "checksum", "no-release" or "other", so
+/// the app can say which.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetupFailure {
     pub error: String,
@@ -179,6 +183,8 @@ impl From<&BinaryError> for SetupFailure {
     fn from(error: &BinaryError) -> Self {
         let cause = match error {
             BinaryError::Transfer(_) | BinaryError::Parse(_) => "unreachable",
+            BinaryError::Refused(_) => "refused",
+            BinaryError::RateLimited => "rate-limited",
             BinaryError::Checksum(_) => "checksum",
             BinaryError::NoRelease => "no-release",
             _ => "other",
@@ -206,6 +212,12 @@ pub enum BinaryError {
     DoesNotStart(String),
     #[error("{0}")]
     Transfer(String),
+    /// The server was reached and answered with this HTTP status instead of the file.
+    #[error("the server answered {0}")]
+    Refused(u16),
+    /// The server counts requests per address, and this one has used up its share for now.
+    #[error("the server takes no more requests from this address for now")]
+    RateLimited,
     #[error("could not read the release list: {0}")]
     Parse(String),
     #[error(transparent)]
@@ -945,8 +957,14 @@ fn unwrap_dir(dir: &Path) -> io::Result<PathBuf> {
     Ok(dir.to_path_buf())
 }
 
-/// Downloads the engine for this machine from `wanted`, or from the newest release that has one. Checks the published
-/// sha256, unpacks each archive and returns the folder with the release tag and build variant.
+/// The release in [`KNOWN_RELEASE`].
+pub fn known_release() -> Result<Release, BinaryError> {
+    serde_json::from_str(KNOWN_RELEASE).map_err(|error| BinaryError::Parse(error.to_string()))
+}
+
+/// Downloads the engine for this machine from `wanted`, or from the newest release that has one. When GitHub answers
+/// but refuses the release list, the known release is downloaded instead, unless a server is in place: that one may be
+/// newer.
 #[allow(clippy::too_many_arguments)]
 pub async fn download_engine<R, D, X>(
     kit: &Toolkit<'_, R, D, X>,
@@ -963,29 +981,81 @@ where
     D: Downloader,
     X: Extractor,
 {
-    let release = match wanted {
-        Some(release) => release.clone(),
-        None => {
-            let now = (kit.clock)();
-            // llama.cpp flags every build a prerelease, so only drafts are skipped.
-            newest_release(kit.downloader, kit.policy, |entry| {
-                !entry.draft
-                    && settled(entry.published_at.as_deref(), now)
-                    && verifiable(
-                        &pick_release_assets_with(
-                            platform.os,
-                            platform.arch,
-                            &entry.assets,
-                            &profile,
-                            options,
-                        ),
-                        now,
-                    )
-            })
-            .await?
-            .ok_or(BinaryError::NoRelease)?
-        }
+    let install = async |release: &Release| {
+        download_release(
+            kit,
+            platform,
+            stage_dir,
+            profile,
+            options,
+            release,
+            server_in_place,
+            progress,
+        )
+        .await
     };
+    if let Some(release) = wanted {
+        return install(release).await;
+    }
+    let now = (kit.clock)();
+    // llama.cpp flags every build a prerelease, so only drafts are skipped.
+    let newest = newest_release(kit.downloader, kit.policy, |entry| {
+        !entry.draft
+            && settled(entry.published_at.as_deref(), now)
+            && verifiable(
+                &pick_release_assets_with(
+                    platform.os,
+                    platform.arch,
+                    &entry.assets,
+                    &profile,
+                    options,
+                ),
+                now,
+            )
+    })
+    .await;
+    match newest {
+        Ok(Some(release)) => install(&release).await,
+        Ok(None) => Err(BinaryError::NoRelease),
+        Err(refusal @ (BinaryError::Refused(_) | BinaryError::RateLimited)) if !server_in_place => {
+            let known = known_release()?;
+            tracing::warn!(
+                target: "engine.binary",
+                error = %refusal,
+                tag = known.tag_name.as_str(),
+                "GitHub refused the release list; taking the known build"
+            );
+            install(&known).await.map_err(|error| match error {
+                // The files did not come either, or this machine has none among them: the refusal is the cause.
+                BinaryError::Transfer(_)
+                | BinaryError::Refused(_)
+                | BinaryError::RateLimited
+                | BinaryError::NoRelease => refusal,
+                other => other,
+            })
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Downloads this machine's files of `release`. Checks the published sha256, unpacks each archive and returns the
+/// folder with the release tag and build variant.
+#[allow(clippy::too_many_arguments)]
+async fn download_release<R, D, X>(
+    kit: &Toolkit<'_, R, D, X>,
+    platform: &Platform,
+    stage_dir: &Path,
+    profile: GpuProfile,
+    options: RunnerOptions,
+    release: &Release,
+    server_in_place: bool,
+    progress: &(dyn Fn(DownloadProgress) + Sync),
+) -> Result<DownloadedEngine, BinaryError>
+where
+    R: CommandRunner,
+    D: Downloader,
+    X: Extractor,
+{
     let picked = pick_release_assets_with(
         platform.os,
         platform.arch,
@@ -998,7 +1068,7 @@ where
     };
     // A server in place already runs on the processor, or nothing would be installed, so a CPU build changes nothing.
     if server_in_place && variant == "cpu" {
-        return Err(BinaryError::NoGpuBackend(release.tag_name));
+        return Err(BinaryError::NoGpuBackend(release.tag_name.clone()));
     }
     let assets: Vec<&Asset> = [Some(main), picked.extra].into_iter().flatten().collect();
     let total: u64 = assets.iter().map(|asset| asset.size).sum();
@@ -1062,7 +1132,7 @@ where
     }
     Ok(DownloadedEngine {
         out_dir,
-        tag: release.tag_name,
+        tag: release.tag_name.clone(),
         variant,
     })
 }
@@ -1338,248 +1408,4 @@ pub fn ms_from_iso(text: &str) -> Option<i64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn asset(name: &str) -> Asset {
-        Asset {
-            name: name.to_owned(),
-            ..Asset::default()
-        }
-    }
-
-    #[test]
-    fn the_engine_keeps_the_windows_path_after_its_own_folders() {
-        use crate::platform::Env;
-        let platform = Platform::new(
-            Os::Windows,
-            Arch::X64,
-            Env::new([("Path", r"C:\AMD\ROCm\bin")]),
-        );
-        let engine = engine_environment(&platform, Path::new(r"C:\data"), 0.0, None, false);
-        let path = engine.env.iter().find(|(key, _)| key == "PATH").unwrap();
-        assert!(path.1.ends_with(r";C:\AMD\ROCm\bin"), "{}", path.1);
-    }
-
-    #[test]
-    fn variant_and_build_are_read_from_the_names() {
-        assert_eq!(variant_of("llama-b9-bin-win-vulkan-x64.zip"), "vulkan");
-        assert_eq!(variant_of("llama-b9-bin-ubuntu-x64.tar.gz"), "cpu");
-        assert_eq!(variant_of("llama-b9-bin-macos-arm64.tar.gz"), "metal");
-        assert_eq!(
-            variant_of("llama-b9-bin-ubuntu-cuda-12.8-x64.tar.gz"),
-            "cuda-12.8"
-        );
-        assert_eq!(build_number("b11146"), 11146);
-        assert_eq!(build_number("v0.5.0"), 0);
-    }
-
-    #[test]
-    fn a_build_is_explained_in_a_few_words() {
-        let cpu = GpuProfile {
-            vram_gb: 0.0,
-            nvidia: false,
-            cuda13: false,
-        };
-        assert!(why_picked(&cpu, Some("cpu")).contains("no gpu memory"));
-        let blackwell = GpuProfile {
-            vram_gb: 8.0,
-            nvidia: true,
-            cuda13: true,
-        };
-        assert!(why_picked(&blackwell, Some("cuda-13.1")).contains("cuda 13"));
-        let old = GpuProfile {
-            vram_gb: 8.0,
-            nvidia: true,
-            cuda13: false,
-        };
-        assert!(why_picked(&old, Some("cuda-12.4")).contains("cuda 12"));
-        let amd = GpuProfile {
-            vram_gb: 8.0,
-            nvidia: false,
-            cuda13: false,
-        };
-        assert!(why_picked(&amd, Some("vulkan")).contains("vulkan"));
-    }
-
-    #[test]
-    fn gpu_rocm_takes_the_rocm_archive_only_when_on() {
-        let assets: Vec<Asset> = [
-            "llama-b1-bin-ubuntu-vulkan-x64.tar.gz",
-            "llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz",
-        ]
-        .into_iter()
-        .map(asset)
-        .collect();
-        let amd = GpuProfile {
-            vram_gb: 16.0,
-            nvidia: false,
-            cuda13: false,
-        };
-        let name = |options| {
-            pick_release_assets_with(Os::Linux, Arch::X64, &assets, &amd, options)
-                .main
-                .map(|a| a.name.as_str())
-        };
-        assert_eq!(
-            name(RunnerOptions::default()),
-            Some("llama-b1-bin-ubuntu-vulkan-x64.tar.gz")
-        );
-        assert_eq!(
-            name(RunnerOptions { rocm: true }),
-            Some("llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz")
-        );
-    }
-
-    #[test]
-    fn the_rocm_archive_is_picked_only_where_one_exists() {
-        let assets: Vec<Asset> = [
-            "llama-b1-bin-win-cpu-x64.zip",
-            "llama-b1-bin-win-rocm-10.0-x64.zip",
-            "llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz",
-        ]
-        .into_iter()
-        .map(asset)
-        .collect();
-        let name = |os, arch| pick_rocm_asset(os, arch, &assets).map(|a| a.name.as_str());
-        assert_eq!(
-            name(Os::Windows, Arch::X64),
-            Some("llama-b1-bin-win-rocm-10.0-x64.zip")
-        );
-        assert_eq!(
-            name(Os::Linux, Arch::X64),
-            Some("llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz")
-        );
-        assert_eq!(name(Os::Linux, Arch::Arm64), None);
-        assert_eq!(name(Os::MacOs, Arch::Arm64), None);
-    }
-
-    #[test]
-    fn windows_takes_cuda_with_its_runtime_only_with_a_driver() {
-        let assets: Vec<Asset> = [
-            "llama-b1-bin-win-cpu-x64.zip",
-            "llama-b1-bin-win-vulkan-x64.zip",
-            "llama-b1-bin-win-cuda-12.4-x64.zip",
-            "cudart-llama-bin-win-cuda-12.4-x64.zip",
-        ]
-        .into_iter()
-        .map(asset)
-        .collect();
-        let with = GpuProfile {
-            vram_gb: 8.0,
-            nvidia: true,
-            cuda13: false,
-        };
-        let picked = pick_release_assets(Os::Windows, Arch::X64, &assets, &with);
-        assert_eq!(
-            picked.main.map(|a| a.name.as_str()),
-            Some("llama-b1-bin-win-cuda-12.4-x64.zip")
-        );
-        assert_eq!(
-            picked.extra.map(|a| a.name.as_str()),
-            Some("cudart-llama-bin-win-cuda-12.4-x64.zip")
-        );
-        assert_eq!(picked.variant.as_deref(), Some("cuda-12.4"));
-        let without = GpuProfile {
-            vram_gb: 8.0,
-            nvidia: false,
-            cuda13: false,
-        };
-        let picked = pick_release_assets(Os::Windows, Arch::X64, &assets, &without);
-        assert!(picked.main.is_some_and(|a| a.name.contains("vulkan")));
-    }
-
-    #[test]
-    fn a_card_without_an_nvidia_driver_takes_vulkan_over_rocm() {
-        let assets: Vec<Asset> = [
-            "llama-b1-bin-win-vulkan-x64.zip",
-            "llama-b1-bin-win-rocm-10.0-x64.zip",
-            "llama-b1-bin-ubuntu-vulkan-x64.tar.gz",
-            "llama-b1-bin-ubuntu-rocm-10.0-x64.tar.gz",
-        ]
-        .into_iter()
-        .map(asset)
-        .collect();
-        let amd = GpuProfile {
-            vram_gb: 20.0,
-            nvidia: false,
-            cuda13: false,
-        };
-        let name = |os| {
-            pick_release_assets(os, Arch::X64, &assets, &amd)
-                .main
-                .map(|a| a.name.as_str())
-        };
-        assert_eq!(name(Os::Windows), Some("llama-b1-bin-win-vulkan-x64.zip"));
-        assert_eq!(
-            name(Os::Linux),
-            Some("llama-b1-bin-ubuntu-vulkan-x64.tar.gz")
-        );
-    }
-
-    #[test]
-    fn a_missing_archive_gives_no_variant() {
-        let picked = pick_release_assets(
-            Os::MacOs,
-            Arch::X64,
-            &[],
-            &GpuProfile {
-                vram_gb: 0.0,
-                nvidia: false,
-                cuda13: false,
-            },
-        );
-        assert_eq!(picked, Picked::default());
-    }
-
-    #[test]
-    fn iso_times_round_trip_in_the_reference_format() {
-        assert_eq!(iso_from_ms(1_000), "1970-01-01T00:00:01.000Z");
-        assert_eq!(ms_from_iso("1970-01-01T00:00:01.000Z"), Some(1_000));
-        assert_eq!(ms_from_iso("not a date"), None);
-    }
-
-    #[tokio::test]
-    async fn a_model_start_rewrites_a_cpu_record_only_under_the_install_lock() {
-        // An update's swap replaces the folder and its record under INSTALL; a rewrite outside it could land in the new folder.
-        let user_data = tempfile::tempdir().expect("temp dir");
-        let platform = Platform::new(
-            Os::Linux,
-            Arch::X64,
-            crate::platform::Env::new([("PATH", "")]),
-        );
-        let llama = platform.engine_dir(user_data.path());
-        fs::create_dir_all(&llama).expect("engine folder");
-        fs::write(llama.join("llama-server"), "x").expect("server");
-        fs::write(llama.join("libggml-vulkan.so"), "x").expect("backend");
-        fs::write(llama.join(META_FILE), r#"{"tag":"b100","variant":"cpu"}"#).expect("record");
-        let record = || {
-            let meta = read_engine_meta(&llama);
-            let field = |key: &str| meta.get(key).and_then(Value::as_str).map(str::to_owned);
-            (field("tag"), field("variant"))
-        };
-        let some = |text: &str| Some(text.to_owned());
-
-        let swap = INSTALL.lock().await;
-        let start = repair_reason(
-            &crate::command::ProcessRunner,
-            &platform,
-            user_data.path(),
-            8.0,
-            false,
-        );
-        let mut start = std::pin::pin!(start);
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        assert!(start.as_mut().poll(&mut context).is_pending());
-        assert_eq!(record(), (some("b100"), some("cpu")));
-        fs::write(
-            llama.join(META_FILE),
-            r#"{"tag":"b200","variant":"vulkan"}"#,
-        )
-        .expect("record");
-        drop(swap);
-
-        assert_eq!(start.await, None);
-        assert_eq!(record(), (some("b200"), some("vulkan")));
-    }
-}
+mod tests;

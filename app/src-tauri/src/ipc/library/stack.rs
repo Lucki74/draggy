@@ -179,7 +179,10 @@ async fn set(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             .and_then(|keys| keys.get(field))
             .and_then(Value::as_str)
         {
-            slot.set(&app, value);
+            let answer = slot.set(&app, value);
+            if let Some(error) = answer["error"].as_str() {
+                return Ok(failure(error));
+            }
         }
     }
     let local = local_model(super::given(args.get(2)));
@@ -228,16 +231,14 @@ pub(super) async fn rebuild(
     let sources = db(dir, |s| s.list_sources(None)).await?;
     let mut last = json!({ "success": true });
     for source in sources {
-        let path = source["path"].as_str().unwrap_or_default().to_owned();
-        let workspace = source["workspaceId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        last = index_folder(app, dir, stack, &path, &workspace).await?;
+        let (Some(path), Some(id)) = (source["path"].as_str(), source["id"].as_i64()) else {
+            continue;
+        };
+        last = index_folder(app, dir, stack, path.into(), id).await?;
         if last["success"] != json!(true)
             && last
                 .get("error")
-                .is_some_and(|e| e != "That folder no longer exists.")
+                .is_some_and(|e| e != super::FOLDER_GONE && e != super::FOLDER_NOT_READ)
         {
             return Ok(last);
         }

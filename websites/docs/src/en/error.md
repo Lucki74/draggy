@@ -213,7 +213,8 @@ The image engine is a separate program from the chat engine. Draggy could not st
 #### What to do
 
 - Try again. Restart Draggy if it keeps failing.
-- If the message names a missing library, reinstall the image engine in `Settings → Models`.
+- If the message names a library such as `libgomp.so.1` on Linux, install it and restart Draggy. The package is called `libgomp1` on Debian and Ubuntu and `libgomp` on Fedora.
+- If the message says a library is missing but does not name it, reinstall the image engine in `Settings → Models`.
 - Check that security software has not quarantined the engine. Allow it, then try again.
 
 ### This processor cannot run the image engine {#image-engine-unsupported-cpu}
@@ -378,6 +379,20 @@ The connection can also drop while the reply is being written. The text that alr
 - For a custom server, check its **Address** under **Advanced** in the provider's row.
 - A VPN, proxy or firewall can block one provider and not others. Try without it.
 
+### The provider sent nothing for a long time {#provider-silent}
+
+Why Draggy stopped waiting for a reply, and what to do about it.
+
+#### What it means
+
+The connection to the provider was open, but nothing came through it. Draggy waits ten minutes for a cloud provider and an hour for a server at an address of your own, such as Ollama or LM Studio. Any sign of life starts the wait again, so a model that thinks for a long time is not cut off while its provider reports back. The text that already arrived stays in the chat.
+
+#### What to do
+
+- Send the message again. If it keeps happening, the provider may be having trouble, so try another model.
+- For a server of your own, check its window or log for an error, and restart it if it hangs.
+- A long conversation takes a slow computer longer to read. A new chat or a smaller model answers sooner.
+
 ### The provider did not accept the API key {#provider-invalid-key}
 
 Why a provider turns down the key Draggy sent, and how to put in a working one.
@@ -447,6 +462,7 @@ Draggy sent the model its tools, such as web search and running commands, and th
 - If the server can call tools, switch that on and send the message again.
 - If the model cannot, open `Settings → Providers`, open the provider, and turn off **Tools** next to the model. Code then works on **Plan only** with that model.
 - Or choose a model that can use tools.
+- If the message says that the model does not take tools together with a thinking level, set thinking to **Off** or **Auto**.
 
 ### The conversation is too long for this model {#provider-context-too-long}
 

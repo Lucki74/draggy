@@ -1,123 +1,54 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useNow } from "../clock";
-import { SettledMarkdown } from "./SettledMarkdown";
-import StreamingMarkdown from "./StreamingMarkdown";
-import { normalizeMath } from "../utils";
-import { Icon, Spark } from "../ui";
+import { StepLine, timeClass } from "./StepLine";
+import { firstWords, newestWords } from "./thoughtLine";
+import { formatSpan } from "./workSummary";
+import { useRow } from "./transcriptView";
 import type { SearchStep } from "../types";
-import { useTranscriptView, useViewOverride } from "./transcriptView";
 
 export interface ThinkingRowProps {
   step: SearchStep;
-  live: boolean;
   isGenerating: boolean;
-  /** Inside the step chain: muted text between the tool rows, always shown. */
-  inline?: boolean;
   t: (key: string) => string;
 }
 
-/** Whole seconds since `from`, ticking once a second while `running`. */
-function useElapsed(from: number, running: boolean) {
-  const now = useNow(running, from);
-  return Math.max(0, Math.floor((now - from) / 1000));
-}
-
-/** A thought while it streams: only its newest lines, the top fading once there are more. */
-function ThoughtTail({ children }: { children: React.ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (el) setOver(el.scrollHeight > el.clientHeight + 1);
-  }, [children]);
-  return (
-    <div ref={box} className={`thought thought-tail soft-words markdown-body [&_p]:mb-0${over ? " is-over" : ""}`}>
-      <div>{children}</div>
-    </div>
-  );
-}
-
-/** A finished thought as one plain line: markdown marks dropped, whitespace folded. */
-function excerpt(text: string) {
-  // An underscore inside a word is part of a name such as run_subagent, not an emphasis mark.
-  return text.replace(/[`*#>~[\]]/g, "").replace(/(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])/g, "").replace(/\s+/g, " ").trim();
-}
-
-// Reasoning as a disclosure row: the spark and a running count while it thinks, "Thought for 4s" after.
-export function ThinkingRow({ step, live, isGenerating, inline = false, t }: ThinkingRowProps) {
-  const thinking = !step.isComplete;
+/** A thought as one line: its newest words while it streams, its first words and how long it took after.
+ * The words are the model's raw notes, so they show as typed and nothing in them is formatted, drawn or loaded. */
+export function ThinkingRow({ step, isGenerating, t }: ThinkingRowProps) {
+  const row = useRow("thought");
+  const thinking = !step.isComplete && isGenerating;
   const [mountedAt] = useState(() => step.startedAt ?? Date.now());
-  const elapsed = useElapsed(mountedAt, thinking && isGenerating);
-  const view = useTranscriptView();
-  const [clicked, setClicked] = useViewOverride();
+  const elapsed = Math.floor((useNow(thinking, mountedAt) - mountedAt) / 1000);
+  const seconds = Math.round(thinking ? elapsed : (step.thoughtTime ?? 0));
+  const time = seconds >= 1 ? formatSpan(seconds * 1000) : "";
+  const label = thinking ? t("thinking") : time ? `${t("thoughtFor")} ${time}` : t("thoughtForAMoment");
+  // The label already says how long an open thought took.
+  const clock = (from: boolean) => (from && time ? <span aria-hidden="true" className={timeClass}>{time}</span> : undefined);
 
-  // Normal view shows reasoning only while it happens.
-  if (!step.content || (!inline && !thinking && view === "normal")) return null;
-
-  if (inline) {
-    // The normal view keeps a thought short: its tail while it streams, one line once done.
-    if (view === "normal" && !thinking) {
-      return <div className="thought thought-brief">{excerpt(step.content)}</div>;
-    }
-    const prose = live && thinking ? (
-      <StreamingMarkdown source={normalizeMath(step.content)} streaming={isGenerating} animateOnMount={isGenerating} />
-    ) : (
-      <SettledMarkdown source={normalizeMath(step.content)} />
-    );
-    if (view === "normal") return <ThoughtTail>{prose}</ThoughtTail>;
-    return (
-      <div key={step.id} className="thought step-rise soft-words markdown-body [&_p]:mb-2 [&_p:last-child]:mb-0 [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
-        {prose}
-      </div>
-    );
+  if (!step.content) {
+    if (!step.hiddenTokens) return null;
+    return <StepLine row={row} verb={t("thoughtNotShared")} active={false} time={clock(true)} t={t} />;
   }
 
-  const done =
-    step.thoughtTime !== undefined && step.thoughtTime < 1
-      ? t("thoughtForAMoment")
-      : `${t("thoughtFor")} ${Math.round(step.thoughtTime ?? elapsed)}s`;
-
-  const open = clicked ?? (thinking || view === "verbose");
+  const open = row.depth !== "line";
+  const words = open ? undefined : thinking ? (
+    // Never read out: a screen reader hears that it is thinking, not every word.
+    <span aria-hidden="true" dir="auto">{newestWords(step.content)}</span>
+  ) : null;
 
   return (
-    <details
-      key={step.id}
-      className="step-rise mb-3.5 group/think"
-      open={open}
-      onToggle={(event) => {
-        if (event.currentTarget.open !== open) setClicked(event.currentTarget.open);
-      }}
-    >
-      <summary
-        className="inline-flex items-center gap-2 h-7 cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden text-[0.8125rem] text-text-secondary hover:text-text-primary rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2"
-        onClick={(event) => {
-          event.preventDefault();
-          setClicked(!open);
-        }}
-      >
-        {thinking ? (
-          <>
-            <Spark />
-            <span role="status">{t("thinking")}</span>
-            <span aria-hidden="true" className="tabular-nums -ms-1">{elapsed}s</span>
-          </>
-        ) : (
-          <span>{done}</span>
-        )}
-        <Icon name="caret-right" size={12} mirrored className="transition-transform group-open/think:rotate-90" />
-      </summary>
-      <div className="mt-1 ps-4 border-s-2 border-rule text-text-secondary text-[0.875rem] leading-6 markdown-body [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
-        {live ? (
-          <StreamingMarkdown
-            source={normalizeMath(step.content)}
-            streaming={isGenerating && thinking}
-            animateOnMount={isGenerating && thinking}
-          />
-        ) : (
-          <SettledMarkdown source={normalizeMath(step.content)} />
-        )}
-      </div>
-    </details>
+    <>
+      {thinking && <span role="status" className="sr-only">{label}</span>}
+      <StepLine
+        row={row}
+        verb={open || thinking ? label : <><span className="sr-only">{label}: </span><span dir="auto">{firstWords(step.content)}</span></>}
+        target={words}
+        active={thinking}
+        time={clock(thinking || !open)}
+        details={<div dir="auto" className="thought whitespace-pre-wrap wrap-anywhere">{step.content.trim()}</div>}
+        t={t}
+      />
+    </>
   );
 }
 export default ThinkingRow;

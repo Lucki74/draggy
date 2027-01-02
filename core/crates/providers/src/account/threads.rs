@@ -6,7 +6,55 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 use tracing::debug;
 
+use crate::claude::adapter::text_of;
 use crate::js::truthy;
+
+/// How the system prompt's line with the date begins.
+const DATE_LINE: &str = "Today's date: ";
+
+/// What a runtime takes only as it starts a thread, so a request that brings something else needs a new one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Start {
+    pub model: String,
+    pub system: String,
+    pub tools: Vec<Value>,
+}
+
+impl Start {
+    /// `tools` are in the runtime's own shape. The system text is every system message of the request.
+    pub fn new(model: &str, messages: &[Value], tools: Vec<Value>) -> Self {
+        let system: Vec<String> = messages
+            .iter()
+            .filter(|message| message["role"] == "system")
+            .map(|message| text_of(&message["content"]))
+            .collect();
+        Self {
+            model: model.to_owned(),
+            system: system.join("\n\n"),
+            tools,
+        }
+    }
+
+    /// Equal for two requests one thread can serve. The date and the order of the tools do not count, since a new
+    /// thread loses the provider's cache of the conversation.
+    pub fn hash(&self) -> String {
+        let mut system: Vec<&str> = self.system.lines().collect();
+        if let Some(date) = system.iter().position(|line| line.starts_with(DATE_LINE)) {
+            system.remove(date);
+        }
+        let mut tools: Vec<String> = self.tools.iter().map(Value::to_string).collect();
+        tools.sort_unstable();
+        sha256_hex(&json!([self.model, system, tools]).to_string())
+    }
+}
+
+fn sha256_hex(text: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, text.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
 
 /// The reference hash of a list of refs: SHA-256 over the JSON of `[[id, hash], ...]`, as hex.
 pub fn hash_refs(refs: &[Value]) -> String {
@@ -19,12 +67,7 @@ pub fn hash_refs(refs: &[Value]) -> String {
             ])
         })
         .collect();
-    let text = serde_json::to_string(&pairs).unwrap_or_default();
-    ring::digest::digest(&ring::digest::SHA256, text.as_bytes())
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    sha256_hex(&serde_json::to_string(&pairs).unwrap_or_default())
 }
 
 /// Where each stored message sits in the request, since the wire adds the system prompt and a summary between them.
@@ -101,10 +144,13 @@ pub struct Plan {
     pub id: Option<String>,
     pub history: Vec<Value>,
     pub input: Option<Value>,
+    /// The live thread that has seen this conversation but was started with another model, system prompt or tools.
+    pub outdated: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Live {
+    start_hash: String,
     consumed: u64,
     prefix_hash: String,
 }
@@ -158,47 +204,42 @@ impl Threads {
         })
     }
 
-    pub fn plan(&self, messages: &[Value]) -> Plan {
-        let found = self.stored(messages);
-        let resumed = found.as_ref().is_some_and(|found| {
-            let id = found
-                .state
-                .get(&self.key)
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let consumed = found.state.get("consumed").and_then(Value::as_u64);
-            let prefix = found.state.get("prefixHash").and_then(Value::as_str);
-            self.live.get(id).is_some_and(|seen| {
-                Some(seen.consumed) == consumed && Some(seen.prefix_hash.as_str()) == prefix
-            })
+    /// `start_hash` is the request's `Start::hash`: a thread started with anything else is not resumed.
+    pub fn plan(&self, messages: &[Value], start_hash: &str) -> Plan {
+        let live = self.stored(messages).and_then(|found| {
+            let id = found.state.get(&self.key)?.as_str()?.to_owned();
+            let seen = self.live.get(&id)?;
+            let same = found.state["consumed"].as_u64() == Some(seen.consumed)
+                && found.state["prefixHash"].as_str() == Some(seen.prefix_hash.as_str());
+            same.then(|| (id, seen.start_hash == start_hash, found))
         });
-        debug!(target: "providers.account", key = %self.key, resumed, messages = messages.len(), "thread plan");
-        match (resumed, found) {
-            (true, Some(found)) => Plan {
-                id: found
-                    .state
-                    .get(&self.key)
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+        let resumed = matches!(live, Some((_, true, _)));
+        debug!(target: "providers.account", key = %self.key, resumed, outdated = live.is_some() && !resumed, messages = messages.len(), "thread plan");
+        match live {
+            Some((id, true, found)) => Plan {
+                id: Some(id),
                 history: found.history,
                 input: found.input,
+                outdated: None,
             },
-            _ => {
+            other => {
                 let rest = split(messages);
                 Plan {
                     id: None,
                     history: rest.history,
                     input: rest.input,
+                    outdated: other.map(|(id, _, _)| id),
                 }
             }
         }
     }
 
     /// Called once a turn completes: the state to persist, and the record that the thread is live.
-    pub fn record(&mut self, id: &str, messages: &[Value]) -> Value {
+    pub fn record(&mut self, id: &str, messages: &[Value], start_hash: &str) -> Value {
         let indexes = ref_indexes(messages);
         let refs = refs_at(messages, &indexes);
         let entry = Live {
+            start_hash: start_hash.to_owned(),
             consumed: refs.len() as u64,
             prefix_hash: hash_refs(&refs),
         };

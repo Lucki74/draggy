@@ -1,0 +1,126 @@
+{
+  "area": "tools",
+  "description": "How a cloud picture's failure is shown on the picture's step: the sentence's translation key, what fills it and the docs error page's entry.",
+  "cases": [
+    {
+      "name": "a wrong key",
+      "input": {
+        "success": false,
+        "code": "E_CLOUD",
+        "kind": "provider-invalid-key",
+        "error": "Incorrect API key provided: [hidden].",
+        "params": {
+          "provider": "OpenAI"
+        }
+      },
+      "expected": {
+        "key": "providerInvalidKey",
+        "params": {
+          "provider": "OpenAI",
+          "text": "Incorrect API key provided: [hidden]."
+        },
+        "article": "provider-invalid-key"
+      }
+    },
+    {
+      "name": "no money left",
+      "input": {
+        "success": false,
+        "code": "E_CLOUD",
+        "kind": "provider-no-credit",
+        "error": "Billing hard limit has been reached",
+        "params": {
+          "provider": "OpenAI"
+        }
+      },
+      "expected": {
+        "key": "providerNoCredit",
+        "params": {
+          "provider": "OpenAI",
+          "text": "Billing hard limit has been reached"
+        },
+        "article": "provider-no-credit"
+      }
+    },
+    {
+      "name": "a prompt the provider refuses",
+      "input": {
+        "success": false,
+        "code": "E_CLOUD",
+        "kind": "provider-refused",
+        "error": "Your request was rejected by the safety system.",
+        "params": {
+          "provider": "OpenAI"
+        }
+      },
+      "expected": {
+        "key": "providerRefused",
+        "params": {
+          "provider": "OpenAI",
+          "text": "Your request was rejected by the safety system."
+        },
+        "article": "provider-refused"
+      }
+    },
+    {
+      "name": "too many requests",
+      "input": {
+        "success": false,
+        "code": "E_CLOUD",
+        "kind": "provider-rate-limited",
+        "error": "Slow down",
+        "params": {
+          "provider": "OpenAI"
+        }
+      },
+      "expected": {
+        "key": "providerRateLimited",
+        "params": {
+          "provider": "OpenAI",
+          "text": "Slow down"
+        },
+        "article": "provider-rate-limited"
+      }
+    },
+    {
+      "name": "a provider that sent nothing",
+      "input": {
+        "success": false,
+        "code": "E_CLOUD",
+        "kind": "provider-silent",
+        "error": "Nothing arrived for 600 seconds.",
+        "params": {
+          "provider": "OpenAI"
+        }
+      },
+      "expected": {
+        "key": "providerSilent",
+        "params": {
+          "provider": "OpenAI",
+          "text": "Nothing arrived for 600 seconds."
+        },
+        "article": "provider-silent"
+      }
+    },
+    {
+      "name": "a failure without a sentence of its own keeps the provider's words",
+      "input": {
+        "success": false,
+        "code": "E_CLOUD",
+        "kind": "provider-unknown-error",
+        "error": "The model does not exist.",
+        "params": {
+          "provider": "OpenAI"
+        }
+      },
+      "expected": {
+        "key": "providerUnknownError",
+        "params": {
+          "provider": "OpenAI",
+          "text": "The model does not exist."
+        },
+        "article": "provider-unknown-error"
+      }
+    }
+  ]
+}

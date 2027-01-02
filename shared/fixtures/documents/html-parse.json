@@ -651,7 +651,7 @@
       }
     },
     {
-      "name": "a bare less-than sign splits the text",
+      "name": "a bare less-than sign is text",
       "input": {
         "fn": "parseHtml",
         "args": [
@@ -664,6 +664,10 @@
           {
             "type": "text",
             "text": "a "
+          },
+          {
+            "type": "text",
+            "text": "<"
           },
           {
             "type": "text",

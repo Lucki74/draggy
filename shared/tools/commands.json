@@ -87,7 +87,7 @@
     "type": "function",
     "function": {
       "name": "run_as_admin",
-      "description": "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. Use run_command for everything else.",
+      "description": "Run one command as administrator, for something that needs it, like installing a service or editing a protected setting. Windows shows its own prompt and the user can decline. It runs in cmd: one line of at most about 1,500 characters, with & between steps. Use run_command for everything else.",
       "parameters": {
         "type": "object",
         "properties": {

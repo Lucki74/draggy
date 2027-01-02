@@ -124,6 +124,9 @@ describe("resolveAgentPolicy", () => {
     expect(narrowPermission("auto", "plan")).toBe("plan");
     expect(narrowPermission("plan", "turbo")).toBe("plan");
     expect(narrowPermission("ask", undefined)).toBe("ask");
+    expect(narrowPermission("turbo", "smart")).toBe("smart");
+    expect(narrowPermission("smart", "acceptEdits")).toBe("acceptEdits");
+    expect(narrowPermission("acceptEdits", "smart")).toBe("acceptEdits");
   });
 
   it("rejects unknown permission values, including prototype names", () => {

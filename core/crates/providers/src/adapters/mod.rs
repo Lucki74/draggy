@@ -6,3 +6,4 @@ pub mod common;
 pub mod gemini;
 pub mod ollama;
 pub mod openai;
+pub mod thinking_back;

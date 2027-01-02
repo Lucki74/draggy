@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { FilePreview } from "../chat/FilePreview";
 
 /** Exercises mini previews for created spreadsheets, slide decks, documents, and code. */
@@ -8,6 +8,14 @@ import { FilePreview } from "../chat/FilePreview";
 afterEach(() => {
   cleanup();
 });
+
+/** The <body> a previewed page has in its shadow root. */
+function pageBody(container: HTMLElement): HTMLElement {
+  const host = [...container.querySelectorAll("*")].find((element) => element.shadowRoot);
+  const body = host?.shadowRoot?.querySelector("body");
+  if (!body) throw new Error("no page");
+  return body;
+}
 
 describe("FilePreview spreadsheet view", () => {
   it("renders a CSV as an interactive table grid with headers and counts", () => {
@@ -105,7 +113,7 @@ describe("FilePreview HTML documents", () => {
       <FilePreview filename="page.html" content="<h2>Hello</h2><p>World</p>" />,
     );
 
-    expect(container.querySelector("h2")?.textContent).toBe("Hello");
+    expect(pageBody(container).querySelector("h2")?.textContent).toBe("Hello");
   });
 
   it("drops anything in the markup that could act rather than show", () => {
@@ -219,19 +227,11 @@ describe("FilePreview live generation mode (isWriting)", () => {
 
     expect(screen.queryByText(/localhost:3000/)).toBeNull();
     expect(container.querySelector("svg")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
-    expect(screen.getByText("Landing Page")).toBeTruthy();
-
-    const canvas = container.querySelector(".chrome-html-canvas");
-    expect(canvas).toBeTruthy();
-    expect(canvas?.classList.contains("bg-white")).toBe(true);
-    expect(canvas?.classList.contains("markdown-body")).toBe(false);
-
-    // Style is scoped inside the canvas rather than dropped
-    const styleEl = container.querySelector("style");
-    expect(styleEl).toBeTruthy();
-    expect(styleEl?.textContent).toContain("@scope (.chrome-html-canvas)");
-    expect(styleEl?.textContent).toContain("color: #0066cc");
+    const body = pageBody(container);
+    expect(within(body).getByRole("heading", { level: 1 }).textContent).toBe("Landing Page");
+    expect(container.querySelector(".bg-white")).toBeTruthy();
+    expect(container.querySelector(".markdown-body")).toBeNull();
+    expect(getComputedStyle(body.querySelector("h1")!).color).toBe("rgb(0, 102, 204)");
   });
 
   it("renders streaming html page with white canvas and active caret", () => {
@@ -239,9 +239,9 @@ describe("FilePreview live generation mode (isWriting)", () => {
     const { container } = render(<FilePreview filename="app.html" content={partialHtml} isWriting />);
 
     expect(screen.queryByText(/localhost:3000/)).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
-    expect(container.querySelector(".chrome-html-canvas.bg-white")).toBeTruthy();
-    expect(container.querySelector(".ember-caret")).toBeTruthy();
+    const body = pageBody(container);
+    expect(within(body).getByRole("heading", { level: 1 })).toBeTruthy();
+    expect(body.querySelector(".ember-caret")).toBeTruthy();
   });
 });
 

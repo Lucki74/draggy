@@ -130,11 +130,16 @@ impl VoiceSession {
         self.mouth.note_played(turn_id, played_s);
     }
 
-    /// Blocks until the sound is made.
-    pub fn preview(&self, voice: &str, text: &str) -> Result<Vec<i16>, EngineError> {
+    /// Blocks until the sound is made, or until `is_wanted` says it need not be.
+    pub fn preview(
+        &self,
+        voice: &str,
+        text: &str,
+        is_wanted: impl Fn() -> bool + Send + 'static,
+    ) -> Result<Vec<i16>, EngineError> {
         let voice = installed_voice(voice, &self.voices)?;
         self.mouth
-            .preview(text.to_owned(), voice)
+            .preview(text.to_owned(), voice, Box::new(is_wanted))
             .recv()
             .unwrap_or_else(|_| Err(EngineError::new("closed", "voice was closed")))
     }

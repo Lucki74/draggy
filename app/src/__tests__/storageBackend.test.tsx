@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { CHATS_KEY, flushSessionSaves, migrateFromLocalStorage, queueSessionSave, sessionsToMerge, storageBackend } from "../storage";
+import { CHATS_KEY, SETTINGS_KEY, flushSessionSaves, migrateFromLocalStorage, queueSessionSave, sessionsToMerge, storageBackend } from "../storage";
 import { useSessions } from "../app/useSessions";
+import { onChatsDeleted } from "../routines/history";
 import type { ChatSession } from "../types";
 
 /** A built bundle can run storage.ts before the bridge installs `window.draggy`, so nothing here
@@ -23,11 +24,12 @@ interface FakeDb {
   importLimit: number;
   loadError: string | null;
   saveError: string | null;
+  deleteError: string | null;
   notice: { key: string; values: Record<string, string> } | null;
 }
 
 function installBridge(overrides: Partial<FakeDb> = {}): FakeDb {
-  const db: FakeDb = { stored: [], saved: [], imported: [], importLimit: Infinity, loadError: null, saveError: null, notice: null, ...overrides };
+  const db: FakeDb = { stored: [], saved: [], imported: [], importLimit: Infinity, loadError: null, saveError: null, deleteError: null, notice: null, ...overrides };
   (window as unknown as { draggy: unknown }).draggy = {
     db: {
       loadChats: async () => (db.loadError ? { success: false, error: db.loadError } : { success: true, chats: db.stored }),
@@ -36,6 +38,9 @@ function installBridge(overrides: Partial<FakeDb> = {}): FakeDb {
         db.saved.push(session);
         return { success: true };
       },
+      deleteChat: async () => (db.deleteError ? { success: false, error: db.deleteError } : { success: true }),
+      deleteChats: async () => (db.deleteError ? { success: false, error: db.deleteError } : { success: true }),
+      clearChats: async () => (db.deleteError ? { success: false, error: db.deleteError } : { success: true }),
       importSessions: async (sessions: ChatSession[]) => {
         const written = sessions.slice(0, db.importLimit);
         db.imported.push(...written);
@@ -112,6 +117,20 @@ describe("merging chats left in localStorage", () => {
     expect(localStorage.getItem(CHATS_KEY)).not.toBeNull();
   });
 
+  it.each([
+    ["the database cannot say whether they were moved", { success: false, error: "database is locked" }, "{\"theme\":\"dark\"}"],
+    ["the window's copy is damaged", { success: true, value: null }, "{\"theme\":"],
+  ])("leaves the settings in the database alone when %s", async (_when, flag, local) => {
+    installBridge({});
+    const set = vi.fn(async (_key: string, _value: string) => ({ success: true }));
+    Object.assign(window.draggy!.db, { get: async () => flag, set });
+    localStorage.setItem(SETTINGS_KEY, local);
+
+    await migrateFromLocalStorage();
+
+    expect(set.mock.calls.filter(([key]) => key === SETTINGS_KEY)).toEqual([]);
+  });
+
   it("retries next launch without writing again what already landed", async () => {
     const db = installBridge({ importLimit: 1 });
     leaveLocally([chat("a", 3), chat("b", 4)]);
@@ -154,5 +173,65 @@ describe("a database that cannot be used", () => {
     await waitFor(() => expect(result.current.hydrated).toBe(true));
 
     expect(result.current.chatStorageProblem).toEqual(notice);
+  });
+});
+
+describe("a delete the database refuses", () => {
+  const listed = async () => {
+    const db = installBridge({ stored: [chat("a", 2), chat("b", 1)], deleteError: "database is locked" });
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    return { db, result };
+  };
+  const ids = (sessions: ChatSession[]) => sessions.map((session) => session.id).sort();
+
+  it("puts the chat back and says why, each time", async () => {
+    const { result } = await listed();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await act(async () => result.current.deleteSession("a"));
+      await waitFor(() => expect(result.current.chatStorageProblem).toEqual({ key: "chatNotDeleted", values: { reason: "database is locked" } }));
+      expect(ids(result.current.sessions)).toEqual(["a", "b"]);
+      act(() => result.current.dismissChatStorageProblem());
+    }
+  });
+
+  it("puts every chat back when they could not be cleared, beside one started since", async () => {
+    const { result } = await listed();
+    await act(async () => {
+      result.current.clearSessions();
+      result.current.addSession(chat("new", 3));
+    });
+    await waitFor(() => expect(result.current.chatStorageProblem).toEqual({ key: "chatsNotDeleted", values: { reason: "database is locked" } }));
+    expect(ids(result.current.sessions)).toEqual(["a", "b", "new"]);
+  });
+
+  it("puts all chats of one side back when they could not be deleted", async () => {
+    const db = installBridge({ stored: [chat("a", 3), chat("b", 2), chat("kept", 1)], deleteError: "database is locked" });
+    const { result } = renderHook(() => useSessions());
+    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    const deleted: string[][] = [];
+    const stopListening = onChatsDeleted((chatIds) => deleted.push(chatIds));
+    act(() => result.current.deleteSessionsWhere((session) => session.id !== "kept"));
+    expect(ids(result.current.sessions)).toEqual(["kept"]);
+    await waitFor(() => expect(result.current.chatStorageProblem).toEqual({ key: "chatsNotDeleted", values: { reason: "database is locked" } }));
+    expect(ids(result.current.sessions)).toEqual(["a", "b", "kept"]);
+
+    db.deleteError = null;
+    act(() => result.current.dismissChatStorageProblem());
+    await act(async () => result.current.deleteSessionsWhere((session) => session.id !== "kept"));
+    await act(() => flushSessionSaves());
+    stopListening();
+    expect(deleted).toEqual([["a", "b"]]);
+    expect(ids(result.current.sessions)).toEqual(["kept"]);
+    expect(result.current.chatStorageProblem).toBeNull();
+  });
+
+  it("says nothing when the chat was deleted", async () => {
+    const { db, result } = await listed();
+    db.deleteError = null;
+    await act(async () => result.current.deleteSession("a"));
+    await act(() => flushSessionSaves());
+    expect(ids(result.current.sessions)).toEqual(["b"]);
+    expect(result.current.chatStorageProblem).toBeNull();
   });
 });

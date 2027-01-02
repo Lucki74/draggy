@@ -10,13 +10,19 @@ pub use std::process::Stdio;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
 pub use tokio::process::{Child, ChildStdin};
 
 const READ_CHUNK: usize = 8_192;
+
+/// The most rounds a group kill takes, and the pause between two. A killed process is usually gone after one or two.
+#[cfg(unix)]
+const KILL_ROUNDS: u32 = 250;
+#[cfg(unix)]
+const KILL_PAUSE: Duration = Duration::from_millis(2);
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -37,8 +43,10 @@ static SERVER_ARMER: std::sync::OnceLock<fn(&mut Command)> = std::sync::OnceLock
 pub struct Adopter {
     /// Takes a started child. A child started suspended must be resumed by it, once it is in its job.
     pub adopt: fn(pid: u32, suspended: bool),
-    /// Ends a child and everything it started, even what it starts meanwhile. False when the child has no job.
-    pub end: fn(pid: u32) -> bool,
+    /// Ends a child it took and everything the child started, even what it starts meanwhile. Leaves any other pid alone.
+    pub end: fn(pid: u32),
+    /// The child and everything it started that still runs. None when the child has no job or the job does not say.
+    pub members: fn(pid: u32) -> Option<Vec<u32>>,
 }
 
 /// Set once, by the app.
@@ -81,9 +89,14 @@ pub fn adopt(pid: Option<u32>) {
     }
 }
 
-/// Ends the job the adopter made for this child, with everything in it. False when there is none.
+/// Has the adopter end this child, with everything it started. False when the app set none.
 pub fn end_job(pid: u32) -> bool {
-    ADOPTER.get().is_some_and(|adopter| (adopter.end)(pid))
+    ADOPTER.get().map(|adopter| (adopter.end)(pid)).is_some()
+}
+
+/// What runs in the job the adopter made for this child. None when there is none.
+pub fn job_members(pid: u32) -> Option<Vec<u32>> {
+    ADOPTER.get().and_then(|adopter| (adopter.members)(pid))
 }
 
 /// Starts a command built by `hidden_command` and hands it to the adopter. On Windows the child starts suspended
@@ -160,12 +173,99 @@ impl Default for CancelToken {
     }
 }
 
+/// How long a program left behind may still finish its output before it counts as left running.
+pub const LEFT_GRACE: Duration = Duration::from_millis(500);
+
+/// How long a stop waits for the output to close, which a program that left the group can hold open for longer.
+pub const STOP_GRACE: Duration = Duration::from_secs(2);
+
+/// Waits until a child has ended, but on macOS and Linux does not collect it: until the caller's own `wait`, the
+/// system gives its number to no other process or group, so what it left in its group can still be ended.
+pub async fn ended(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let Some(pid) = child.id() else { return };
+        let mut changes = signal(SignalKind::child()).ok();
+        while !has_ended(pid) {
+            let changed = async {
+                match &mut changes {
+                    Some(changes) => drop(changes.recv().await),
+                    None => std::future::pending().await,
+                }
+            };
+            // The signal is the quick way; the look every second is for one that got lost.
+            let _ = tokio::time::timeout(Duration::from_secs(1), changed).await;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = child.wait().await;
+}
+
+/// `ended` for a caller on its own thread.
+pub fn ended_blocking(child: &mut StdChild) {
+    #[cfg(unix)]
+    wait_until_ended(child.id());
+    // Windows keeps the number for as long as the handle in `child` is open.
+    #[cfg(not(unix))]
+    let _ = child.wait();
+}
+
+/// `ended_blocking` by pid, for a terminal's child, which this module did not start.
+#[cfg(unix)]
+pub fn wait_until_ended(pid: u32) {
+    while !look(pid, false) {}
+}
+
+#[cfg(unix)]
+fn has_ended(pid: u32) -> bool {
+    look(pid, true)
+}
+
+/// Whether the child has ended, without collecting it. Waits for its end when not `at_once`.
+#[cfg(unix)]
+fn look(pid: u32, at_once: bool) -> bool {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return true;
+    };
+    let mut how = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    if at_once {
+        how |= WaitIdOptions::NOHANG;
+    }
+    match waitid(WaitId::Pid(pid), how) {
+        Ok(state) => state.is_some(),
+        Err(error) => error != rustix::io::Errno::INTR,
+    }
+}
+
+/// Ends a child that `ended` watches and everything it started, also after the child itself has `ended`. Only before
+/// the caller collects the child.
+pub async fn end_watched(pid: u32, ended: bool) {
+    // Windows without an adopter keeps no hold on the number of a child that has ended.
+    kill_tree(pid, cfg!(windows) && ended && ADOPTER.get().is_none()).await;
+}
+
+/// `end_watched` on the calling thread. False when only the slower `kill_tree` can do it.
+pub fn end_now(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        kill_group_blocking(pid);
+        true
+    }
+    #[cfg(not(unix))]
+    end_job(pid)
+}
+
 /// The id of the running process, kept here so the process APIs stay in this file.
 pub fn current_pid() -> u32 {
     std::process::id()
 }
 
-/// Whether a process with this id is running now. A zombie, ended but not yet waited for, is not.
+/// Whether a process with this id is running now. A zombie (`Z`), ended but not yet waited for, is not, nor is one
+/// that is just being cleared away (`X`).
 #[cfg(target_os = "linux")]
 pub fn pid_alive(pid: u32) -> bool {
     if pid == 0 {
@@ -178,7 +278,7 @@ pub fn pid_alive(pid: u32) -> bool {
             let (_, rest) = stat.rsplit_once(')')?;
             rest.trim_start().chars().next()
         })
-        .is_some_and(|state| state != 'Z')
+        .is_some_and(|state| !matches!(state, 'Z' | 'X'))
 }
 
 /// Whether a process with this id is running now. Signal 0 checks without sending; EPERM means it runs as someone else.
@@ -224,10 +324,12 @@ pub fn pid_alive(_pid: u32) -> bool {
 /// Tests: a junction at `link` to the folder `target`. Unlike a symlink it needs no privilege on Windows.
 #[cfg(all(test, windows))]
 pub(crate) fn make_junction(link: &Path, target: &Path) {
+    // mklink takes a `/` for an option.
+    let named = |path: &Path| path.components().collect::<std::path::PathBuf>();
     let status = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
+        .arg(named(link))
+        .arg(named(target))
         .stdout(std::process::Stdio::null())
         .status()
         .expect("cmd runs");
@@ -547,8 +649,89 @@ pub async fn run<S: AsRef<OsStr>>(
     args: &[S],
     options: SpawnOptions,
 ) -> Result<Output, SpawnError> {
+    run_fed(program.as_ref(), args, options, None).await
+}
+
+/// `run` for a program that reads `input` on stdin.
+pub async fn run_with_input<S: AsRef<OsStr>>(
+    program: impl AsRef<OsStr>,
+    args: &[S],
+    options: SpawnOptions,
+    input: &str,
+) -> Result<Output, SpawnError> {
+    run_fed(program.as_ref(), args, options, Some(input.to_owned())).await
+}
+
+async fn run_fed<S: AsRef<OsStr>>(
+    program: &OsStr,
+    args: &[S],
+    options: SpawnOptions,
+    input: Option<String>,
+) -> Result<Output, SpawnError> {
+    match drive(program, args, options, input, false).await? {
+        Run::Ended(output) | Run::Left(output, _) => Ok(output),
+    }
+}
+
+/// How `run_or_leave` came back.
+pub enum Run {
+    Ended(Output),
+    /// The command ended by itself, but a program it started still holds its output.
+    Left(Output, Left),
+}
+
+/// `run` for a command that may start a program on purpose and leave it running, such as a dev server. Windows without
+/// an adopter keeps no hold on an ended command, so there it waits for that program up to the time limit.
+pub async fn run_or_leave<S: AsRef<OsStr>>(
+    program: impl AsRef<OsStr>,
+    args: &[S],
+    options: SpawnOptions,
+) -> Result<Run, SpawnError> {
+    let may_leave = cfg!(unix) || ADOPTER.get().is_some();
+    drive(program.as_ref(), args, options, None, may_leave).await
+}
+
+/// What a command left running, with the hold on its group. Dropping it ends the group.
+pub struct Left {
+    group: GroupGuard,
+    child: Box<Child>,
+    chunks: mpsc::UnboundedReceiver<(Stream, Vec<u8>)>,
+}
+
+impl Left {
+    /// The number of the group, which stays its own until this is dropped or `released`.
+    pub(crate) fn pid(&self) -> Option<u32> {
+        self.group.pid
+    }
+
+    /// The next piece of output. None once nothing holds the output any more.
+    pub(crate) async fn next(&mut self) -> Option<String> {
+        let (_, bytes) = self.chunks.recv().await?;
+        Some(decode_read(&bytes))
+    }
+
+    /// Ends what was left, and says how the command itself had ended.
+    pub fn end(self) -> Option<i32> {
+        stop_group(self.group.pid, true);
+        self.release()
+    }
+
+    /// Lets go of the group without ending it, and says how the command itself had ended.
+    pub(crate) fn release(mut self) -> Option<i32> {
+        self.group.disarm();
+        self.child.try_wait().ok().flatten()?.code()
+    }
+}
+
+async fn drive<S: AsRef<OsStr>>(
+    program: &OsStr,
+    args: &[S],
+    options: SpawnOptions,
+    input: Option<String>,
+    may_leave: bool,
+) -> Result<Run, SpawnError> {
     let started = Instant::now();
-    let name = program_name(program.as_ref());
+    let name = program_name(program);
     let SpawnOptions {
         cwd,
         env,
@@ -559,7 +742,7 @@ pub async fn run<S: AsRef<OsStr>>(
     } = options;
     if cancel.is_cancelled() {
         // A stop that came first means the tool never starts.
-        return Ok(Output {
+        return Ok(Run::Ended(Output {
             exit_code: None,
             signal: None,
             timed_out: false,
@@ -567,10 +750,10 @@ pub async fn run<S: AsRef<OsStr>>(
             stdout: Captured::default(),
             stderr: Captured::default(),
             duration: started.elapsed(),
-        });
+        }));
     }
 
-    let mut child = spawn_hidden(program, args, |command| {
+    let setup = |command: &mut Command| {
         if let Some(dir) = &cwd {
             command.current_dir(dir);
         }
@@ -579,8 +762,13 @@ pub async fn run<S: AsRef<OsStr>>(
                 .env_clear()
                 .envs(vars.iter().map(|(key, value)| (key, value)));
         }
-    })
-    .map_err(|source| {
+    };
+    let spawned = if input.is_some() {
+        spawn_hidden_with_input(program, args, setup)
+    } else {
+        spawn_hidden(program, args, setup)
+    };
+    let mut child = spawned.map_err(|source| {
         tracing::warn!(target: "tools.spawn", program = %name, error_kind = ?source.kind(), "process spawn failed");
         SpawnError::Start {
             program: name.clone(),
@@ -589,6 +777,13 @@ pub async fn run<S: AsRef<OsStr>>(
     })?;
     let pid = child.id();
     tracing::debug!(target: "tools.spawn", program = %name, "process started");
+
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
+        tokio::spawn(async move {
+            // A program that never reads stdin closes the pipe early; that is not a failure.
+            let _ = stdin.write_all(input.as_bytes()).await;
+        });
+    }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<(Stream, Vec<u8>)>();
     if let Some(pipe) = child.stdout.take() {
@@ -601,43 +796,71 @@ pub async fn run<S: AsRef<OsStr>>(
 
     let mut group = GroupGuard::new(pid);
     let mut collector = Collector::new(merge_output, capture);
-    let mut status: Option<ExitStatus> = None;
+    let mut has_ended = false;
     let mut streams_open = true;
     let mut timed_out = false;
     let mut cancelled = false;
-    let mut stopping = false;
-    let deadline = tokio::time::sleep(timeout);
-    tokio::pin!(deadline);
+    let mut left = false;
+    {
+        let end = ended(&mut child);
+        tokio::pin!(end);
+        let deadline = tokio::time::sleep(timeout);
+        tokio::pin!(deadline);
+        // Set once the command has ended or was stopped: how much longer its output is waited for.
+        let mut patience: Option<Instant> = None;
 
-    while status.is_none() || streams_open {
-        tokio::select! {
-            chunk = rx.recv(), if streams_open => match chunk {
-                Some((stream, bytes)) => collector.push(stream, &bytes),
-                None => streams_open = false,
-            },
-            exit = child.wait(), if status.is_none() => {
-                status = Some(exit.map_err(SpawnError::Wait)?);
-            },
-            () = &mut deadline, if !stopping => {
-                timed_out = true;
-                stopping = true;
-                stop_group(pid, status.is_some());
-            },
-            () = cancel.cancelled(), if !stopping => {
-                cancelled = true;
-                stopping = true;
-                stop_group(pid, status.is_some());
-            },
+        while !has_ended || streams_open {
+            let stopping = timed_out || cancelled;
+            let give_up = async move {
+                match patience {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                chunk = rx.recv(), if streams_open => match chunk {
+                    Some((stream, bytes)) => collector.push(stream, &bytes),
+                    None => streams_open = false,
+                },
+                () = &mut end, if !has_ended => {
+                    has_ended = true;
+                    if stopping {
+                        patience = Some(Instant::now() + STOP_GRACE);
+                    } else if may_leave {
+                        patience = Some(Instant::now() + LEFT_GRACE);
+                    }
+                },
+                () = give_up, if has_ended => {
+                    left = !stopping;
+                    break;
+                },
+                () = &mut deadline, if !stopping => {
+                    timed_out = true;
+                    patience = Some(Instant::now() + STOP_GRACE);
+                    stop_group(pid, has_ended);
+                },
+                () = cancel.cancelled(), if !stopping => {
+                    cancelled = true;
+                    patience = Some(Instant::now() + STOP_GRACE);
+                    stop_group(pid, has_ended);
+                },
+            }
         }
     }
-    group.disarm();
 
+    // Only now is the child collected and its number free for others.
+    let status = if left {
+        None
+    } else {
+        group.disarm();
+        Some(child.wait().await.map_err(SpawnError::Wait)?)
+    };
     let (exit_code, signal) = match &status {
         Some(exit) => (exit.code(), signal_name(exit)),
         None => (None, None),
     };
     let (stdout, stderr) = collector.finish();
-    Ok(Output {
+    let output = Output {
         exit_code,
         signal,
         timed_out,
@@ -645,7 +868,19 @@ pub async fn run<S: AsRef<OsStr>>(
         stdout,
         stderr,
         duration: started.elapsed(),
-    })
+    };
+    if left {
+        let chunks = rx;
+        return Ok(Run::Left(
+            output,
+            Left {
+                group,
+                child: Box::new(child),
+                chunks,
+            },
+        ));
+    }
+    Ok(Run::Ended(output))
 }
 
 /// Stops a process and everything it started, as platform.cjs killTree does: SIGKILL to the group at once.
@@ -655,12 +890,15 @@ pub async fn kill_tree(pid: u32, exited: bool) {
         return;
     }
     #[cfg(unix)]
-    {
-        let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+    for _ in 0..KILL_ROUNDS {
+        if !kill_group_round(pid) {
+            return;
+        }
+        tokio::time::sleep(KILL_PAUSE).await;
     }
     #[cfg(windows)]
     {
-        // Taskkill only sees the processes that exist when it runs, so it is the fallback for a child with no job.
+        // Taskkill only sees the processes that exist when it runs, so it is for programs without an adopter.
         if end_job(pid) {
             return;
         }
@@ -694,11 +932,13 @@ async fn pump<R: AsyncRead + Unpin>(
     }
 }
 
-/// Starts the group stop in the background, so output keeps being read while the group is signalled.
-fn stop_group(pid: Option<u32>, exited: bool) {
-    // TS quirk: killTree returns once the child exited, so a grandchild holding the pipe outlives the timeout.
-    if let Some(pid) = pid {
-        drop(tokio::spawn(kill_tree(pid, exited)));
+/// Ends the group before anything else runs, so not after the child was collected. Only Windows without an adopter
+/// needs a program for it, which runs beside the reading.
+fn stop_group(pid: Option<u32>, has_ended: bool) {
+    if let Some(pid) = pid
+        && !end_now(pid)
+    {
+        drop(tokio::spawn(end_watched(pid, has_ended)));
     }
 }
 
@@ -724,6 +964,24 @@ fn signal_group(pid: u32, signal: nix::sys::signal::Signal) -> nix::Result<()> {
     killpg(Pid::from_raw(raw), signal)
 }
 
+/// Kills what is in the group now. True when another round is needed: macOS lists the members before it signals them, so
+/// it misses a child forked meanwhile. It answers with an error once only ended processes are left.
+#[cfg(unix)]
+fn kill_group_round(pid: u32) -> bool {
+    signal_group(pid, nix::sys::signal::Signal::SIGKILL).is_ok() && cfg!(target_os = "macos")
+}
+
+/// As `kill_tree` does for a group, on the calling thread.
+#[cfg(unix)]
+fn kill_group_blocking(pid: u32) {
+    for _ in 0..KILL_ROUNDS {
+        if !kill_group_round(pid) {
+            return;
+        }
+        std::thread::sleep(KILL_PAUSE);
+    }
+}
+
 /// Kills the group if the run is dropped before it finishes, so no child outlives the tool that started it.
 struct GroupGuard {
     pid: Option<u32>,
@@ -743,7 +1001,7 @@ impl Drop for GroupGuard {
     fn drop(&mut self) {
         let Some(pid) = self.pid else { return };
         #[cfg(unix)]
-        let _ = signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        kill_group_blocking(pid);
         #[cfg(windows)]
         end_job(pid);
     }
@@ -882,269 +1140,20 @@ pub fn die_with_parent(parent: u32) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn an_armed_server_starts_from_the_spawner_thread_with_the_app_hook_applied() {
-        set_server_armer(|command| {
-            command.env("DRAGGY_ARMED", "1");
-        });
-        let server =
-            spawn_hidden_server("sh", &["-c", "echo \"$DRAGGY_ARMED\""], |_| {}).expect("starts");
-        let out = server.wait_with_output().await.expect("runs");
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
-    }
-
-    #[test]
-    fn pid_alive_sees_this_process_and_not_an_ended_one() {
-        assert!(pid_alive(current_pid()));
-        assert!(!pid_alive(0));
-        assert!(!pid_alive(u32::MAX));
-        let (program, args) = if cfg!(windows) {
-            ("cmd", vec!["/c".to_owned(), "exit 0".to_owned()])
-        } else {
-            ("/bin/sh", vec!["-c".to_owned(), "exit 0".to_owned()])
-        };
-        let mut child = spawn_piped_blocking(Path::new(program), &args, None).expect("starts");
-        let pid = child.id();
-        child.wait().expect("ends");
-        assert!(!pid_alive(pid));
-    }
-
-    /// An ended child nobody has waited for yet is a zombie: it has a pid but runs nothing.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn pid_alive_reads_a_zombie_as_ended() {
-        let args = ["-c".to_owned(), "exit 0".to_owned()];
-        let mut child = spawn_piped_blocking(Path::new("/bin/sh"), &args, None).expect("starts");
-        let started = Instant::now();
-        while pid_alive(child.id()) && started.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let stat = std::fs::read_to_string(format!("/proc/{}/stat", child.id()));
-        assert!(!pid_alive(child.id()), "{stat:?}");
-        assert!(
-            stat.is_ok(),
-            "the zombie keeps its /proc entry until it is waited for"
-        );
-        child.wait().expect("ends");
-    }
-
-    fn limits(limit: usize, head: usize, tail: usize) -> CaptureLimits {
-        CaptureLimits { limit, head, tail }
-    }
-
-    #[test]
-    fn keeps_a_short_stream_whole() {
-        let mut capture = Capture::new(limits(10, 3, 3));
-        capture.push("abc");
-        capture.push("def");
-        assert_eq!(
-            capture.finish(),
-            Captured {
-                head: "abcdef".into(),
-                tail: String::new(),
-                cut: 0
-            }
-        );
-    }
-
-    #[test]
-    fn keeps_the_start_and_a_rolling_end_past_the_limit() {
-        let mut capture = Capture::new(limits(10, 3, 4));
-        capture.push("0123456789");
-        capture.push("ABCDEFGH");
-        let captured = capture.finish();
-        assert_eq!(captured.head, "012");
-        assert_eq!(captured.tail, "EFGH");
-        assert_eq!(captured.cut, 11);
-        assert!(captured.is_cut());
-    }
-
-    #[test]
-    fn counts_characters_not_bytes() {
-        let mut capture = Capture::new(limits(4, 2, 2));
-        capture.push("éééééé");
-        let captured = capture.finish();
-        assert_eq!(captured.head, "éé");
-        assert_eq!(captured.tail, "éé");
-        assert_eq!(captured.cut, 2);
-    }
-
-    #[test]
-    fn unbounded_keeps_everything() {
-        let mut capture = Capture::new(CaptureLimits::unbounded());
-        capture.push(&"x".repeat(100_000));
-        let captured = capture.finish();
-        assert_eq!(captured.head.len(), 100_000);
-        assert!(!captured.is_cut());
-    }
-
-    #[test]
-    fn a_character_split_across_reads_is_replaced_on_each_side() {
-        // TS quirk: each read is decoded alone, so the two halves of "é" are two replacement characters.
-        let bytes = "é!".as_bytes();
-        let text = format!("{}{}", decode_read(&bytes[..1]), decode_read(&bytes[1..]));
-        assert_eq!(text, "\u{FFFD}\u{FFFD}!");
-    }
-
-    #[test]
-    fn an_invalid_byte_becomes_a_replacement_character() {
-        assert_eq!(decode_read(&[b'a', 0xff, b'b']), "a\u{FFFD}b");
-    }
-
-    #[test]
-    fn output_blocking_takes_an_empty_argument_list() {
-        // Callers pass a bare `&[]`; a generic argument type cannot infer from it (E0283).
-        let missing = output_blocking("draggy-no-such-program", &[]).expect_err("not on PATH");
-        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn children_do_not_inherit_the_variable_the_app_set_for_itself() {
-        withhold_from_children("DRAGGY_TEST_APP_ONLY");
-        withhold_from_children("DRAGGY_TEST_APP_TOO");
-        let script =
-            r#"printf '%s|%s' "$DRAGGY_TEST_APP_ONLY$DRAGGY_TEST_APP_TOO" "$DRAGGY_TEST_USER""#;
-        let env = [
-            ("DRAGGY_TEST_APP_ONLY", "1"),
-            ("DRAGGY_TEST_APP_TOO", "1"),
-            ("DRAGGY_TEST_USER", "1"),
-        ];
-        let hidden = hidden_command("/bin/sh", &["-c", script], |command| {
-            command.envs(env);
-        })
-        .output()
-        .await
-        .expect("sh runs");
-        assert_eq!(String::from_utf8_lossy(&hidden.stdout), "|1");
-        let mut replaced = hidden_command("/bin/sh", &["-c", script], |_| {});
-        replaced.env_clear().envs(env);
-        let replaced = spawn_command(replaced)
-            .expect("sh runs")
-            .wait_with_output()
-            .await
-            .expect("sh ends");
-        assert_eq!(String::from_utf8_lossy(&replaced.stdout), "|1");
-        let task = spawn_task_blocking(
-            Path::new("/bin/sh"),
-            &["-c".into(), script.into()],
-            Path::new("/"),
-            env.map(|(name, value)| (name.into(), value.into())),
-        )
-        .expect("sh runs")
-        .wait_with_output()
-        .expect("sh ends");
-        assert_eq!(String::from_utf8_lossy(&task.stdout), "|1");
-        let shell = crate::shell::command_env(env.map(|(name, value)| (name.into(), value.into())));
-        assert!(shell.iter().all(|(name, _)| name != "DRAGGY_TEST_APP_ONLY"));
-        assert!(shell.iter().any(|(name, _)| name == "DRAGGY_TEST_USER"));
-    }
-
-    #[tokio::test]
-    async fn cancel_wakes_every_waiter() {
-        let token = CancelToken::new();
-        let waiter = token.clone();
-        let task = tokio::spawn(async move { waiter.cancelled().await });
-        assert!(!token.is_cancelled());
-        token.cancel();
-        task.await.expect("waiter finishes");
-        assert!(token.is_cancelled());
-        token.cancelled().await;
-    }
-
-    #[tokio::test]
-    async fn run_returns_stdout_and_the_exit_code() {
-        let output = run(
-            "sh",
-            &["-c", "printf hi; exit 4"],
-            SpawnOptions {
-                cwd: None,
-                env: None,
-                timeout: Duration::from_secs(20),
-                cancel: CancelToken::new(),
-                merge_output: false,
-                capture: CaptureLimits::unbounded(),
-            },
-        )
-        .await
-        .expect("sh starts");
-        assert_eq!(output.stdout.head, "hi");
-        assert_eq!(output.exit_code, Some(4));
-        assert!(!output.success());
-    }
-
-    #[tokio::test]
-    async fn kill_tree_ends_a_process_group() {
-        let child = spawn_hidden("sh", &["-c", "sleep 30"], |_| {}).expect("sh starts");
-        let pid = child.id().expect("pid is known before the wait");
-        kill_tree(pid, false).await;
-        let status = child.wait_with_output().await.expect("the child is reaped");
-        assert!(!status.status.success());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn kill_tree_sigkills_a_group_that_ignores_sigterm_at_once() {
-        use std::os::unix::process::ExitStatusExt;
-
-        let mut child = spawn_hidden(
-            "sh",
-            &["-c", "trap '' TERM; echo ready; exec sleep 30"],
-            |_| {},
-        )
-        .expect("sh starts");
-        let pid = child.id().expect("pid is known before the wait");
-        let mut stdout = child.stdout.take().expect("stdout is piped");
-        let mut ready = [0u8; 6];
-        stdout
-            .read_exact(&mut ready)
-            .await
-            .expect("the trap is set before the kill");
-        kill_tree(pid, false).await;
-        let status = tokio::time::timeout(Duration::from_secs(1), child.wait())
-            .await
-            .expect("the group dies without a grace period")
-            .expect("the child is reaped");
-        assert_eq!(
-            status.signal(),
-            Some(nix::sys::signal::Signal::SIGKILL as i32)
-        );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn kill_tree_after_the_exit_sends_nothing() {
-        use tokio::io::{AsyncBufReadExt, BufReader};
-
-        // The shell exits, but its background sleep keeps the group and the pipe alive.
-        let mut child =
-            spawn_hidden("sh", &["-c", "sleep 30 & echo $!"], |_| {}).expect("sh starts");
-        let pid = child.id().expect("pid is known before the wait");
-        let mut stdout = BufReader::new(child.stdout.take().expect("stdout is piped"));
-        let mut line = String::new();
-        stdout
-            .read_line(&mut line)
-            .await
-            .expect("the shell prints the sleep's pid");
-        child.wait().await.expect("the shell exits");
-        kill_tree(pid, true).await;
-        let mut rest = Vec::new();
-        let drained =
-            tokio::time::timeout(Duration::from_millis(500), stdout.read_to_end(&mut rest)).await;
-        if let Ok(sleep) = line.trim().parse::<i32>() {
-            let _ = nix::sys::signal::kill(
-                nix::unistd::Pid::from_raw(sleep),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
-        assert!(
-            drained.is_err(),
-            "a kill after the exit must leave the group running"
-        );
-    }
+/// Whether a variable called `name` is one of `names`. Windows takes a variable's name in any case.
+pub fn is_variable_in(name: &OsStr, names: &[String]) -> bool {
+    is_named(name, names, cfg!(windows))
 }
+
+fn is_named(name: &OsStr, names: &[String], any_case: bool) -> bool {
+    names.iter().any(|known| {
+        if any_case {
+            name.eq_ignore_ascii_case(known)
+        } else {
+            name == known.as_str()
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

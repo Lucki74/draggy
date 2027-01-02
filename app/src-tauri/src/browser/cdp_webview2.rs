@@ -8,8 +8,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
-use tauri::Webview;
 use tauri::webview::PlatformWebview;
+use tauri::{Manager, Webview};
 use tokio::sync::{broadcast, oneshot};
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2_11, ICoreWebView2DevToolsProtocolEventReceivedEventArgs,
@@ -33,12 +33,40 @@ pub const SESSION_KEY: &str = "cdpSessionId";
 
 thread_local! {
     /// WebView2 delivers events to a receiver only while it is alive, and it must live on the UI thread.
-    static RECEIVERS: RefCell<Vec<ICoreWebView2DevToolsProtocolEventReceiver>> = const { RefCell::new(Vec::new()) };
+    static RECEIVERS: RefCell<Vec<Registered>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One event of one page, from its first subscriber until `forget`. It holds the only sender, so whoever still listens
+/// hears then that the page is gone.
+struct Registered {
+    page: String,
+    /// `None` when WebView2 refused, which leaves the event silent.
+    receiver: Option<ICoreWebView2DevToolsProtocolEventReceiver>,
+    token: i64,
+    _sender: broadcast::Sender<Value>,
+}
+
+/// Lets go of a closed page's receivers, which ends the tasks that listen to it. To be called after `close`.
+pub fn forget(webview: &Webview) {
+    let page = webview.label().to_owned();
+    let _ = webview.app_handle().run_on_main_thread(move || {
+        let gone: Vec<Registered> = RECEIVERS.with(|keep| {
+            keep.borrow_mut()
+                .extract_if(.., |one| one.page == page)
+                .collect()
+        });
+        for one in &gone {
+            if let Some(receiver) = &one.receiver {
+                let _ = unsafe { receiver.remove_DevToolsProtocolEventReceived(one.token) };
+            }
+        }
+    });
 }
 
 pub struct WebView2Cdp {
     webview: Webview,
-    events: Mutex<HashMap<String, broadcast::Sender<Value>>>,
+    /// Weak, so that a task holding this page does not keep its own events open.
+    events: Mutex<HashMap<String, broadcast::WeakSender<Value>>>,
     /// Set for an out-of-process frame, whose calls go to its own session.
     session: Option<String>,
 }
@@ -130,15 +158,15 @@ impl Cdp for WebView2Cdp {
 
     fn subscribe(&self, event: &str) -> broadcast::Receiver<Value> {
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(sender) = events.get(event) {
+        if let Some(sender) = events.get(event).and_then(broadcast::WeakSender::upgrade) {
             return sender.subscribe();
         }
         let (sender, receiver) = broadcast::channel(EVENT_BUFFER);
-        events.insert(event.to_owned(), sender.clone());
-        let name = event.to_owned();
+        events.insert(event.to_owned(), sender.downgrade());
+        let (page, name) = (self.webview.label().to_owned(), event.to_owned());
         // A failed registration leaves the event silent; the page itself is unaffected.
         let _ = on_ui_thread(&self.webview, move |core| {
-            register_event(&core, &name, sender)
+            register_event(&core, page, &name, sender)
         });
         receiver
     }
@@ -154,7 +182,13 @@ fn event_session(args: &ICoreWebView2DevToolsProtocolEventReceivedEventArgs) -> 
     Some(take_pwstr(raw)).filter(|id| !id.is_empty())
 }
 
-fn register_event(core: &ICoreWebView2, name: &str, sender: broadcast::Sender<Value>) {
+fn register_event(
+    core: &ICoreWebView2,
+    page: String,
+    name: &str,
+    sender: broadcast::Sender<Value>,
+) {
+    let events = sender.clone();
     let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(
         move |_source: Option<ICoreWebView2>,
               args: Option<ICoreWebView2DevToolsProtocolEventReceivedEventArgs>| {
@@ -166,18 +200,25 @@ fn register_event(core: &ICoreWebView2, name: &str, sender: broadcast::Sender<Va
                     if let (Some(id), Some(map)) = (event_session(&args), value.as_object_mut()) {
                         map.insert(SESSION_KEY.to_owned(), id.into());
                     }
-                    let _ = sender.send(value);
+                    let _ = events.send(value);
                 }
             }
             Ok(())
         },
     ));
     let mut token = 0i64;
-    let registered = unsafe { core.GetDevToolsProtocolEventReceiver(&HSTRING::from(name)) }
+    let receiver = unsafe { core.GetDevToolsProtocolEventReceiver(&HSTRING::from(name)) }
         .and_then(|receiver| {
             unsafe { receiver.add_DevToolsProtocolEventReceived(&handler, &mut token) }?;
-            RECEIVERS.with(|keep| keep.borrow_mut().push(receiver));
-            Ok(())
+            Ok(receiver)
+        })
+        .ok();
+    RECEIVERS.with(|keep| {
+        keep.borrow_mut().push(Registered {
+            page,
+            receiver,
+            token,
+            _sender: sender,
         });
-    let _ = registered;
+    });
 }

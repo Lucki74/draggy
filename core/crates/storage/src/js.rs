@@ -1,152 +1,15 @@
 //! JavaScript behaviours that Electron-era builds relied on, so values read and written match byte for byte.
 
+pub(crate) use draggy_js::{
+    string_to_number as number_from_str, text_or_empty, trim as js_trim, truthy as is_truthy,
+    utf16_prefix,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serializer, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 const MS_PER_DAY: i64 = 86_400_000;
-
-/// `text.slice(0, units)` in JavaScript counts UTF-16 code units; a cut inside a pair keeps U+FFFD.
-pub(crate) fn utf16_prefix(text: &str, units: usize) -> String {
-    // A UTF-8 byte is never fewer than a UTF-16 unit, so a short text needs no counting.
-    if text.len() <= units {
-        return text.to_string();
-    }
-    let kept: Vec<u16> = text.encode_utf16().take(units).collect();
-    String::from_utf16_lossy(&kept)
-}
-
-/// JavaScript `Number(text)`: blank is zero, `Infinity` and the 0x, 0o and 0b forms parse, and anything else is NaN.
-pub(crate) fn number_from_str(text: &str) -> f64 {
-    let trimmed = js_trim(text);
-    if trimmed.is_empty() {
-        return 0.0;
-    }
-    for (prefix, radix) in [
-        ("0x", 16),
-        ("0X", 16),
-        ("0o", 8),
-        ("0O", 8),
-        ("0b", 2),
-        ("0B", 2),
-    ] {
-        if let Some(digits) = trimmed.strip_prefix(prefix) {
-            return radix_value(digits, radix);
-        }
-    }
-    let (sign, unsigned) = match trimmed.as_bytes().first() {
-        Some(b'-') => (-1.0, &trimmed[1..]),
-        Some(b'+') => (1.0, &trimmed[1..]),
-        _ => (1.0, trimmed),
-    };
-    if unsigned == "Infinity" {
-        return sign * f64::INFINITY;
-    }
-    if is_decimal_literal(unsigned) {
-        return unsigned
-            .parse::<f64>()
-            .map_or(f64::NAN, |value| sign * value);
-    }
-    f64::NAN
-}
-
-/// The digits of a 0x, 0o or 0b literal, read as a float. Empty or foreign digits are NaN.
-fn radix_value(digits: &str, radix: u32) -> f64 {
-    if digits.is_empty() {
-        return f64::NAN;
-    }
-    digits
-        .chars()
-        .try_fold(0.0_f64, |value, digit| {
-            digit
-                .to_digit(radix)
-                .map(|d| value * f64::from(radix) + f64::from(d))
-        })
-        .unwrap_or(f64::NAN)
-}
-
-/// `StrUnsignedDecimalLiteral` without `Infinity`: digits, an optional fraction, then an optional exponent.
-fn is_decimal_literal(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut at = 0;
-    let mut int_digits = 0;
-    while at < bytes.len() && bytes[at].is_ascii_digit() {
-        at += 1;
-        int_digits += 1;
-    }
-    let mut frac_digits = 0;
-    if at < bytes.len() && bytes[at] == b'.' {
-        at += 1;
-        while at < bytes.len() && bytes[at].is_ascii_digit() {
-            at += 1;
-            frac_digits += 1;
-        }
-    }
-    if int_digits + frac_digits == 0 {
-        return false;
-    }
-    if at < bytes.len() && (bytes[at] == b'e' || bytes[at] == b'E') {
-        at += 1;
-        if at < bytes.len() && (bytes[at] == b'+' || bytes[at] == b'-') {
-            at += 1;
-        }
-        let exp_start = at;
-        while at < bytes.len() && bytes[at].is_ascii_digit() {
-            at += 1;
-        }
-        if at == exp_start {
-            return false;
-        }
-    }
-    at == bytes.len()
-}
-
-/// Trims what JavaScript trims: the white space and line terminators, plus the byte order mark.
-pub(crate) fn js_trim(text: &str) -> &str {
-    text.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{FEFF}')
-}
-
-/// JavaScript `Number.prototype.toString()` in base ten: `1`, `1.5`, `1e+21` and `1e-7`, never `1.0`.
-pub(crate) fn number_text(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value == 0.0 {
-        return "0".to_string();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    let sign = if value < 0.0 { "-" } else { "" };
-    let scientific = format!("{:e}", value.abs());
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return value.to_string();
-    };
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let k = digits.len() as i32;
-    let n = exponent + 1;
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        let (whole, fraction) = digits.split_at(n as usize);
-        format!("{whole}.{fraction}")
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", "0".repeat((-n) as usize))
-    } else {
-        let e = n - 1;
-        let exp_sign = if e < 0 { "-" } else { "+" };
-        let (first, rest) = digits.split_at(1);
-        let rest = if rest.is_empty() {
-            String::new()
-        } else {
-            format!(".{rest}")
-        };
-        format!("{first}{rest}e{exp_sign}{}", e.abs())
-    };
-    format!("{sign}{body}")
-}
 
 /// SQLite's text for a REAL, which is how a bound JavaScript number is stored in a text column: `%!.15g`,
 /// so 5 reads as `5.0`, 1.5 as `1.5` and 1e21 as `1.0e+21`.
@@ -229,14 +92,6 @@ pub(crate) fn ser_optional_number<S: Serializer>(
     }
 }
 
-/// Text the way `String(value || "")` writes it, for a field that may be absent.
-pub(crate) fn text_or_empty(value: Option<&Value>) -> String {
-    match value {
-        Some(value) if is_truthy(value) => js_text(value),
-        _ => String::new(),
-    }
-}
-
 /// A flag the way JavaScript reads it: any truthy value is true, so `1` and `"yes"` count.
 pub(crate) fn de_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     Value::deserialize(deserializer).map(|value| is_truthy(&value))
@@ -252,13 +107,10 @@ pub(crate) fn de_items<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec
 
 /// JavaScript `String(value)` for a stored or sent JSON value, as `Array.prototype.join` writes its items.
 pub(crate) fn js_text(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.as_f64().map_or_else(String::new, number_text),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items.iter().map(js_text).collect::<Vec<_>>().join(","),
-        Value::Object(_) => "[object Object]".to_string(),
+    if value.is_null() {
+        String::new()
+    } else {
+        draggy_js::to_string(value)
     }
 }
 
@@ -279,17 +131,6 @@ pub(crate) fn measure(value: f64) -> f64 {
         value
     } else {
         0.0
-    }
-}
-
-/// JavaScript truthiness for a JSON value, which decides whether a stored field is written at all.
-pub(crate) fn is_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(_) | Value::Object(_) => true,
     }
 }
 
@@ -429,42 +270,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cuts_by_utf16_units_like_slice() {
-        assert_eq!(utf16_prefix("abcdef", 4), "abcd");
-        assert_eq!(utf16_prefix("😀😀", 2), "😀");
-        assert_eq!(utf16_prefix("😀😀", 1), "\u{FFFD}");
-    }
-
-    #[test]
     fn formats_like_to_iso_string() {
         assert_eq!(iso_timestamp(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso_timestamp(1_760_263_200_123), "2025-10-12T10:00:00.123Z");
-    }
-
-    #[test]
-    fn writes_numbers_the_way_javascript_does() {
-        assert_eq!(number_text(1.0), "1");
-        assert_eq!(number_text(-0.0), "0");
-        assert_eq!(number_text(1.5), "1.5");
-        assert_eq!(number_text(1e20), "100000000000000000000");
-        assert_eq!(number_text(1e21), "1e+21");
-        assert_eq!(number_text(0.000001), "0.000001");
-        assert_eq!(number_text(1e-7), "1e-7");
-        assert_eq!(number_text(-2.5e-8), "-2.5e-8");
-    }
-
-    #[test]
-    fn reads_text_numbers_the_way_javascript_does() {
-        assert_eq!(number_from_str(""), 0.0);
-        assert_eq!(number_from_str(" 7 "), 7.0);
-        assert_eq!(number_from_str("1e3"), 1000.0);
-        assert_eq!(number_from_str("0x10"), 16.0);
-        assert_eq!(number_from_str("0o17"), 15.0);
-        assert_eq!(number_from_str("0b101"), 5.0);
-        assert_eq!(number_from_str("-Infinity"), f64::NEG_INFINITY);
-        for text in ["inf", "infinity", "nan", "0x", "1e", "+-1", "1_000"] {
-            assert!(number_from_str(text).is_nan(), "{text} should read as NaN");
-        }
     }
 
     #[test]

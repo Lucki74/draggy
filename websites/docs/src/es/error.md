@@ -213,7 +213,8 @@ El motor de imágenes es un programa distinto del motor de chat. Draggy no pudo 
 #### Qué hacer
 
 - Vuelve a intentarlo. Reinicia Draggy si sigue fallando.
-- Si el mensaje nombra una biblioteca que falta, reinstala el motor de imágenes en `Ajustes → Modelos`.
+- Si el mensaje nombra una biblioteca como `libgomp.so.1` en Linux, instálala y reinicia Draggy. El paquete se llama `libgomp1` en Debian y Ubuntu, y `libgomp` en Fedora.
+- Si el mensaje dice que falta una biblioteca pero no la nombra, reinstala el motor de imágenes en `Ajustes → Modelos`.
 - Comprueba que el software de seguridad no haya puesto el motor en cuarentena. Permítelo y vuelve a intentarlo.
 
 ### Este procesador no puede ejecutar el motor de imágenes {#image-engine-unsupported-cpu}
@@ -378,6 +379,20 @@ La conexión también puede cortarse mientras se escribe la respuesta. El texto 
 - Con un servidor personalizado, revisa su **Dirección** en **Avanzado**, en la fila del proveedor.
 - Una VPN, un proxy o un cortafuegos puede bloquear un proveedor y no otros. Prueba sin él.
 
+### El proveedor no envió nada durante mucho tiempo {#provider-silent}
+
+Por qué Draggy dejó de esperar una respuesta, y qué hacer.
+
+#### Qué significa
+
+La conexión con el proveedor estaba abierta, pero no llegaba nada. Draggy espera diez minutos a un proveedor en la nube y una hora a un servidor en una dirección tuya, como Ollama o LM Studio. Cualquier señal de vida reinicia la espera, así que un modelo que piensa mucho tiempo no se corta mientras su proveedor dé señales. El texto que ya llegó se queda en el chat.
+
+#### Qué hacer
+
+- Envía el mensaje de nuevo. Si sigue pasando, puede que el proveedor tenga problemas: prueba con otro modelo.
+- Con un servidor tuyo, busca un error en su ventana o en su registro, y reinícialo si está bloqueado.
+- Un ordenador lento tarda más en leer una conversación larga. Un chat nuevo o un modelo más pequeño responde antes.
+
 ### El proveedor no aceptó la clave de API {#provider-invalid-key}
 
 Por qué un proveedor rechaza la clave que envía Draggy, y cómo poner una que funcione.
@@ -447,6 +462,7 @@ Draggy envió al modelo sus herramientas, como la búsqueda web y la ejecución 
 - Si el servidor puede llamar herramientas, actívalo y vuelve a enviar el mensaje.
 - Si no, abre `Ajustes → Proveedores`, abre el proveedor y desactiva **Herramientas** junto al modelo. Code funciona entonces en **Solo planificar** con ese modelo.
 - O elige un modelo que sepa usar herramientas.
+- Si el mensaje dice que el modelo no acepta herramientas con un nivel de razonamiento, pon el razonamiento en **Desactivado** o **Auto**.
 
 ### La conversación es demasiado larga para este modelo {#provider-context-too-long}
 

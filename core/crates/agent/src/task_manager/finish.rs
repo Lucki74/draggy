@@ -2,10 +2,10 @@
 //! move, send its queue, or ask for a fold.
 
 use super::{
-    CompactGate, FoldRequest, MetricRow, OutOfContextInfo, SearchStep, TaskManager, Turn,
+    CompactGate, FoldRequest, Message, MetricRow, OutOfContextInfo, SearchStep, TaskManager, Turn,
     TurnMetrics, TurnOptions, TurnOutcome, TurnResult, reply_of,
 };
-use crate::agent_loop::is_remote;
+use crate::agent_loop::{ReplyEnding, is_remote};
 use crate::auto_continue::auto_continue_window;
 use crate::context_fit::keep_tool_results;
 use crate::retry::{TurnErrorKind, classify_turn_error};
@@ -22,13 +22,18 @@ impl TaskManager {
         ids: &mut dyn FnMut() -> String,
     ) {
         let chat_id = turn.chat_id.as_str();
-        let seed = self.seed_results(turn);
+        // What a carried-on reply had gathered before, which this turn's own output adds to.
+        let seed = turn
+            .seed
+            .as_ref()
+            .map(|seed| seed.tool_results.clone())
+            .unwrap_or_default();
         // A budget stop says what it is, since its words are in the person's language.
         let failure = match outcome {
             TurnOutcome::Finished(result) => self
                 .write_result(turn, *result, &seed, now)
                 .map(|(stop, gathered)| (stop, gathered, Some(TurnErrorKind::Budget))),
-            TurnOutcome::Failed(message) => Some((message, Vec::new(), None)),
+            TurnOutcome::Failed(message) => Some((message, self.live_results(turn), None)),
             TurnOutcome::OverBudget(message) => {
                 Some((message, Vec::new(), Some(TurnErrorKind::Budget)))
             }
@@ -52,24 +57,26 @@ impl TaskManager {
             session.is_generating = false;
         }
         let aborted = turn.signal.is_aborted();
-        self.end_turn(chat_id, aborted, failed);
+        // A reply the context cut resumes at the next window up, ahead of queued messages.
+        let cut = match self.sessions.get(chat_id) {
+            Some(session)
+                if !aborted
+                    && !failed
+                    && session.is_out_of_context
+                    && !self.in_other_project(session) =>
+            {
+                session.out_of_context_info
+            }
+            _ => None,
+        };
+        let grow = cut
+            .filter(|cut| auto_continue_window(Some(cut), next_window(&turn.model, cut)).is_some());
+        self.end_turn(chat_id, aborted, failed, grow.is_some());
 
         self.queue_unread_steers(chat_id, ids);
 
         let others_waiting = self.line.has_waiting();
         if !aborted {
-            // A reply the context cut resumes at the next window up, ahead of queued messages.
-            let cut = match self.sessions.get(chat_id) {
-                Some(session)
-                    if !failed && session.is_out_of_context && !self.in_other_project(session) =>
-                {
-                    session.out_of_context_info
-                }
-                _ => None,
-            };
-            let grow = cut.filter(|cut| {
-                auto_continue_window(Some(cut), next_window(&turn.model, cut)).is_some()
-            });
             if let Some(cut) = grow {
                 let messages = self.sessions[chat_id].messages.clone();
                 self.dismiss_out_of_context(chat_id);
@@ -125,9 +132,14 @@ impl TaskManager {
             if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
                 message.steps = Some(result.steps.clone());
                 message.text_content = Some(result.text_content.clone());
-                if result.out_of_context {
+                let stopped_short = matches!(
+                    result.ending,
+                    Some(ReplyEnding::OutputLimit | ReplyEnding::Repeating)
+                );
+                if result.out_of_context || stopped_short {
                     message.cut = Some(true);
                 }
+                message.ending = result.ending.map(|ending| ending.name().to_string());
                 if !result.aborted
                     && let Some(state) = result
                         .provider_state
@@ -171,32 +183,18 @@ impl TaskManager {
             .as_deref()
             .and_then(|id| session.messages.iter_mut().find(|message| message.id == id))
         {
-            let kept = keep_tool_results(&gathered);
-            reply.failed = Some(true);
-            reply.error = Some(error);
-            reply.error_kind = Some(kind.name().to_string());
-            if !kept.is_empty() {
-                reply.tool_results = Some(kept);
-            }
-            reply.steps = settled_steps(reply.steps.take()).filter(|steps| !steps.is_empty());
+            mark_failed(reply, error, kind, &gathered);
         }
         kind
     }
 
-    /// The tool output a continuation's reply carried when it began, which its own output adds to. Patches never
-    /// write it, so the reply still holds it when the turn finishes.
-    fn seed_results(&self, turn: &Turn) -> Vec<String> {
-        if !turn.options.is_continuation {
-            return Vec::new();
-        }
-        let reply = self.sessions.get(&turn.chat_id).and_then(|session| {
-            session
-                .messages
-                .iter()
-                .find(|message| Some(&message.id) == turn.message_id.as_ref())
-        });
-        reply
-            .and_then(|reply| reply.tool_results.clone())
+    /// What the calls of a turn still running gave back so far, without what a carried-on reply held before.
+    fn live_results(&self, turn: &Turn) -> Vec<String> {
+        let before = turn.seed.as_ref().map_or(0, |seed| seed.tool_results.len());
+        self.runs
+            .iter()
+            .find(|run| run.chat_id == turn.chat_id && run.generation == turn.generation)
+            .map(|run| run.tool_results[before..].to_vec())
             .unwrap_or_default()
     }
 
@@ -247,8 +245,20 @@ impl TaskManager {
     }
 }
 
+/// Marks a reply failed, with its steps settled and the tool output its turn gathered.
+pub fn mark_failed(reply: &mut Message, error: String, kind: TurnErrorKind, gathered: &[String]) {
+    let kept = keep_tool_results(gathered);
+    reply.failed = Some(true);
+    reply.error = Some(error);
+    reply.error_kind = Some(kind.name().to_string());
+    if !kept.is_empty() {
+        reply.tool_results = Some(kept);
+    }
+    reply.steps = settled_steps(reply.steps.take()).filter(|steps| !steps.is_empty());
+}
+
 /// Steps left spinning by a turn that ended without finishing them: a loading step goes, the rest read as done.
-pub(super) fn settled_steps(steps: Option<Vec<SearchStep>>) -> Option<Vec<SearchStep>> {
+fn settled_steps(steps: Option<Vec<SearchStep>>) -> Option<Vec<SearchStep>> {
     steps.map(|steps| {
         steps
             .into_iter()

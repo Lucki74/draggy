@@ -6,9 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, cut_off, function_tools,
-    hosted, level_of, non_empty, output_limit, parse_data_url, refusal, stream_piece, text_of,
-    text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, arguments_object, budget_of, cut_off,
+    ended_early, function_tools, hosted, level_of, non_empty, output_limit, parse_data_url,
+    refusal, stream_piece, text_of, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -96,23 +96,29 @@ pub fn model_of(model_id: &str) -> ModelOf {
     ModelOf { version, family }
 }
 
-fn budget_of(level: &str) -> i64 {
-    if level == "high" { 24_576 } else { 8_192 }
-}
-
 /// The thinking config for a model, or none where the model has no switch.
 fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>> {
-    let think = think_of(req);
-    let level = level_of(req);
-    let on = think == Some(true) && level != "low";
     let ModelOf { version, family } = model_of(model);
-    if version < 2.5 || (think.is_none() && version < 3.0) {
+    if version < 2.5 {
         return None;
     }
     let mut config = Map::new();
+    let Some(think) = think_of(req) else {
+        // Nothing is asked of a model that thinks by itself but to see it: Gemini hides its thoughts otherwise.
+        // A Gemini name without a version, such as `gemini-flash-latest`, is a new one too.
+        let is_gemini = version < 99.0 || model.to_lowercase().starts_with("gemini-");
+        let thinks_by_default =
+            is_gemini && !(version < 3.0 && family == "lite") && !model.contains("image");
+        if req.hide_thoughts || !thinks_by_default {
+            return None;
+        }
+        config.insert("includeThoughts".to_owned(), json!(true));
+        return Some(config);
+    };
+    let level = level_of(req);
     if version < 3.0 {
         // 2.5 Pro cannot stop thinking; 128 tokens is the least it takes.
-        if !on {
+        if !think {
             config.insert(
                 "thinkingBudget".to_owned(),
                 json!(if family == "pro" { 128 } else { 0 }),
@@ -123,16 +129,38 @@ fn thinking_config(req: &ChatRequest, model: &str) -> Option<Map<String, Value>>
         }
         return Some(config);
     }
-    if on {
+    if think {
         config.insert("thinkingLevel".to_owned(), json!(level));
         config.insert("includeThoughts".to_owned(), json!(true));
     } else {
+        // None of these can stop thinking. "minimal" is refused by Pro and by Gemini 3.8 Flash and newer.
+        // Names without a version take it, such as `gemini-helium`, but `gemini-flash-latest` can be any Flash.
+        let unversioned = version >= 99.0 && family != "flash";
+        let takes_minimal = family != "pro" && (version < 3.8 || unversioned);
         config.insert(
             "thinkingLevel".to_owned(),
-            json!(if family == "pro" { "low" } else { "minimal" }),
+            json!(if takes_minimal { "minimal" } else { "low" }),
         );
     }
     Some(config)
+}
+
+/// The models Google documents "minimal" as near-off for. Others refuse it or think first.
+const NEAR_OFF: [&str; 5] = [
+    "gemini-3-flash",
+    "gemini-3.1-flash-lite",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-helium",
+];
+
+/// Whether an answer with thinking off starts at once, so a limit of a few tokens can hold it.
+pub fn answers_at_once(model_id: &str) -> bool {
+    let ModelOf { version, family } = model_of(model_id);
+    let id = model_id.strip_prefix("models/").unwrap_or(model_id);
+    version < 2.5
+        || (version < 3.0 && matches!(family, "flash" | "lite"))
+        || NEAR_OFF.iter().any(|known| id.starts_with(known))
 }
 
 /// The request for one chat turn of the given model. The model name goes into the path escaped.
@@ -190,6 +218,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -223,7 +252,7 @@ pub fn sanitize_schema(schema: &Value) -> Value {
                         .map(|props| {
                             props
                                 .iter()
-                                .map(|(name, sub)| (name.clone(), sanitize_schema(sub)))
+                                .map(|(name, sub)| (name.clone(), nested_schema(sub)))
                                 .collect::<Map<String, Value>>()
                         })
                         .unwrap_or_default();
@@ -237,6 +266,11 @@ pub fn sanitize_schema(schema: &Value) -> Value {
                         .map(|item| json!(to_string(item)))
                         .collect();
                     out.insert("enum".to_owned(), Value::Array(values));
+                } else if key == "items" {
+                    out.insert("items".to_owned(), nested_schema(value));
+                } else if key == "anyOf" {
+                    let choices = value.as_array().into_iter().flatten().map(nested_schema);
+                    out.insert("anyOf".to_owned(), choices.collect());
                 } else if SCHEMA_KEYS.contains(&key.as_str()) {
                     out.insert(key.clone(), sanitize_schema(value));
                 }
@@ -244,10 +278,97 @@ pub fn sanitize_schema(schema: &Value) -> Value {
             if out.contains_key("enum") && !out.contains_key("type") {
                 out.insert("type".to_owned(), json!("string"));
             }
+            meet_gemini(&mut out);
             Value::Object(out)
         }
         other => other.clone(),
     }
+}
+
+/// A schema inside another one. Gemini wants a kind for each, and refuses an object without fields, so that one is asked
+/// for as JSON text; `from_text` in draggy-agent-tools turns it back for a connected tool.
+fn nested_schema(schema: &Value) -> Value {
+    let Value::Object(mut out) = sanitize_schema(schema) else {
+        return json!({ "type": "string" });
+    };
+    let has_fields = out
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|fields| !fields.is_empty());
+    if out.get("type").is_some_and(|kind| kind == "object") && !has_fields {
+        for key in [
+            "properties",
+            "required",
+            "minProperties",
+            "maxProperties",
+            "propertyOrdering",
+        ] {
+            out.remove(key);
+        }
+        out.insert("type".to_owned(), json!("string"));
+        describe(&mut out, "Given as JSON (object).");
+    }
+    if !out.contains_key("type") && !out.contains_key("anyOf") {
+        out.insert("type".to_owned(), json!("string"));
+    }
+    Value::Object(out)
+}
+
+/// One such schema refuses the whole request: choices of anything but text, an empty choice, a format it doesn't know, a
+/// list that doesn't say of what, words beside `anyOf`.
+fn meet_gemini(schema: &mut Map<String, Value>) {
+    let kind = schema
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if let Some(Value::Array(values)) = schema.remove("enum") {
+        let values: Vec<Value> = values.into_iter().filter(|value| value != "").collect();
+        if kind == "string" && !values.is_empty() {
+            schema.insert("enum".to_owned(), Value::Array(values));
+        } else if !values.is_empty() {
+            let words: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+            describe(schema, &format!("One of: {}.", words.join(", ")));
+        }
+    }
+    if kind == "string"
+        && !schema
+            .get("format")
+            .is_none_or(|format| format == "date-time" || format == "enum")
+    {
+        schema.remove("format");
+    }
+    if kind == "array" && !schema.contains_key("items") {
+        schema.insert("items".to_owned(), json!({ "type": "string" }));
+    }
+    let words = schema
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if kind.is_empty()
+        && let Some(words) = words
+        && let Some(Value::Object(first)) = schema
+            .get_mut("anyOf")
+            .and_then(|choices| choices.get_mut(0))
+    {
+        let own = first
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let both = format!("{words} {own}");
+        first.insert("description".to_owned(), json!(both.trim()));
+        schema.remove("description");
+    }
+}
+
+/// Adds a sentence to a schema's description.
+fn describe(schema: &mut Map<String, Value>, words: &str) {
+    let before = schema
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let text = format!("{before} {words}");
+    schema.insert("description".to_owned(), json!(text.trim()));
 }
 
 /// Only Draggy's function tools; Google Search, URL context and code execution are never asked for.
@@ -459,19 +580,16 @@ fn read_chunk(
     }
     if let Some(reason) = json
         .pointer("/promptFeedback/blockReason")
-        .filter(|reason| truthy(Some(reason)))
+        .filter(|reason| truthy(*reason))
     {
         return Err(refusal_of(&to_string(reason)));
     }
-    if let Some(usage) = json
-        .get("usageMetadata")
-        .filter(|usage| truthy(Some(usage)))
-    {
+    if let Some(usage) = json.get("usageMetadata").filter(|usage| truthy(*usage)) {
         turn.usage = from_gemini(Some(usage));
     }
     let Some(candidate) = json
         .pointer("/candidates/0")
-        .filter(|candidate| truthy(Some(candidate)))
+        .filter(|candidate| truthy(*candidate))
     else {
         return Ok(());
     };
@@ -487,10 +605,10 @@ fn read_chunk(
         if truthy(part.get("codeExecutionResult")) {
             return Err(hosted("code_execution_result"));
         }
-        if let Some(call) = part.get("functionCall").filter(|call| truthy(Some(call))) {
+        if let Some(call) = part.get("functionCall").filter(|call| truthy(*call)) {
             let index = turn.calls.len();
             turn.calls.push(text_or_empty(part.get("thoughtSignature")));
-            let id = match call.get("id").filter(|id| truthy(Some(id))) {
+            let id = match call.get("id").filter(|id| truthy(*id)) {
                 Some(id) => to_string(id),
                 None => format!("call_{index}"),
             };
@@ -532,8 +650,12 @@ fn finish_of(turn: &Turn) -> Result<FinishReason, ProviderError> {
     if REFUSALS.contains(&finish) {
         return Err(refusal_of(finish));
     }
-    if finish == "MAX_TOKENS" {
+    if matches!(finish, "MAX_TOKENS" | "CONTINUATION") {
         return Ok(FinishReason::Length);
+    }
+    // Any other ending is no answer: a garbled call, a reply in no language it may write, or a reason added later.
+    if !matches!(finish, "" | "STOP" | "FINISH_REASON_UNSPECIFIED") {
+        return Err(ended_early(finish));
     }
     Ok(if turn.calls.is_empty() {
         FinishReason::Stop
@@ -649,6 +771,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers,
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -675,6 +798,7 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             (!id.is_empty()).then(|| ListedModel {
                 id,
                 context_length: js::count_or_none(model.get("inputTokenLimit")),
+                thinks: model.get("thinking").and_then(Value::as_bool),
                 ..ListedModel::default()
             })
         })

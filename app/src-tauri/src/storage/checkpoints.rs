@@ -10,6 +10,7 @@ use std::sync::Arc;
 use draggy_storage::{Checkpoint as Row, CheckpointInput, Storage};
 use draggy_tools::files::{
     Action, Checkpoint, CheckpointStore, NewCheckpoint, Recycler, StoreError, content_hash,
+    keep_blob,
 };
 
 fn is_hash(hash: &str) -> bool {
@@ -34,16 +35,7 @@ impl BlobStore {
     /// Stores the bytes and returns their hash.
     pub fn keep(&self, bytes: &[u8]) -> io::Result<String> {
         let hash = content_hash(bytes);
-        let target = self.blob_path(&hash);
-        if !target.exists() {
-            if let Some(shard) = target.parent() {
-                fs::create_dir_all(shard)?;
-            }
-            // Written beside the blob and renamed in, so a crash never leaves half a file under a whole hash.
-            let partial = target.with_extension(format!("{}.tmp", std::process::id()));
-            fs::write(&partial, bytes)?;
-            fs::rename(&partial, &target)?;
-        }
+        keep_blob(&self.blob_path(&hash), bytes)?;
         Ok(hash)
     }
 
@@ -240,6 +232,9 @@ mod tests {
         let hash = blobs.keep(b"original").expect("keep");
         fs::write(blobs.blob_path(&hash), b"tampered").expect("tamper");
         assert_eq!(blobs.read(&hash), None);
+        fs::write(blobs.blob_path(&hash), b"orig").expect("cut off");
+        blobs.keep(b"original").expect("keep");
+        assert_eq!(blobs.read(&hash).as_deref(), Some(&b"original"[..]));
     }
 
     #[test]

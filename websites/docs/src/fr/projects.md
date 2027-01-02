@@ -4,7 +4,7 @@ description: "Donnez un dossier à Code. Il y lit, modifie et exécute des comma
 section: use
 ---
 
-Un projet, c'est un dossier dans lequel Code travaille. Chaque chemin est résolu en suivant les liens symboliques, puis vérifié contre ce dossier : ni `..` ni un lien qui sort de l'arborescence ne mène ailleurs.
+Un projet, c'est un dossier dans lequel Code travaille. Pour garder ensemble les discussions d'un même sujet, voyez [Projets dans Chat](doc:chat-projects). Chaque chemin est résolu en suivant les liens symboliques, puis vérifié contre ce dossier : ni `..` ni un lien qui sort de l'arborescence ne mène ailleurs.
 
 ![Un projet dans Draggy : l'arborescence avec ses changements git, la modification du test par le modèle affichée en diff, npm test autorisé et réussi, et format.ts ouvert à côté d'un plan terminé.](shot:app-project)
 

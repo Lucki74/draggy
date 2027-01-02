@@ -244,6 +244,88 @@
           "n"
         ]
       }
+    },
+    {
+      "name": "first look at a server nobody chose from pins its chat models",
+      "input": {
+        "listed": [
+          "m1",
+          "m2",
+          "m3",
+          "m4",
+          "text-embedding-4"
+        ],
+        "pinned": [],
+        "seen": null,
+        "noisePatterns": [],
+        "server": true
+      },
+      "expected": {
+        "seenModels": [
+          "m1",
+          "m2",
+          "m3",
+          "m4",
+          "text-embedding-4"
+        ],
+        "pinnedModels": [
+          "m1",
+          "m2",
+          "m3",
+          "m4"
+        ],
+        "added": [
+          "m1",
+          "m2",
+          "m3",
+          "m4"
+        ]
+      }
+    },
+    {
+      "name": "every new model of a server joins and an unticked one stays off",
+      "input": {
+        "listed": [
+          "m1",
+          "off",
+          "m2",
+          "m3",
+          "m4",
+          "m5"
+        ],
+        "pinned": [
+          "m1"
+        ],
+        "seen": [
+          "m1",
+          "off"
+        ],
+        "noisePatterns": [],
+        "server": true
+      },
+      "expected": {
+        "seenModels": [
+          "m1",
+          "off",
+          "m2",
+          "m3",
+          "m4",
+          "m5"
+        ],
+        "pinnedModels": [
+          "m1",
+          "m2",
+          "m3",
+          "m4",
+          "m5"
+        ],
+        "added": [
+          "m2",
+          "m3",
+          "m4",
+          "m5"
+        ]
+      }
     }
   ]
 }

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { defaultSettings, loadSettings } from "../app/settings";
-import { WebSearchPage } from "../settings/GeneralPages";
+import { WebPage } from "../settings/GeneralPages";
 import { SETTINGS_KEY } from "../storage";
 import { translations } from "../translations";
 import { safeJsonParse } from "../utils";
@@ -55,12 +55,12 @@ describe("retired search settings", () => {
 
   it("the web search page shows the notice until it is dismissed", () => {
     const onUpdate = vi.fn();
-    render(<WebSearchPage settings={{ ...defaultSettings, searxngRemoved: true }} onUpdate={onUpdate} t={en} />);
+    render(<WebPage settings={{ ...defaultSettings, searxngRemoved: true }} onUpdate={onUpdate} t={en} />);
     expect(screen.getByText(en("searxngRemoved"))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: en("dismiss") }));
     expect(onUpdate).toHaveBeenCalledWith({ searxngRemoved: false });
     cleanup();
-    render(<WebSearchPage settings={defaultSettings} onUpdate={onUpdate} t={en} />);
+    render(<WebPage settings={defaultSettings} onUpdate={onUpdate} t={en} />);
     expect(screen.queryByText(en("searxngRemoved"))).toBeNull();
   });
 });

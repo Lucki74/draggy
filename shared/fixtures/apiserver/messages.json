@@ -273,6 +273,268 @@
       "expected": {
         "messages": [
           {
+            "content": "shot",
+            "role": "tool",
+            "tool_call_id": "t1"
+          },
+          {
+            "content": "done",
+            "role": "tool",
+            "tool_call_id": "t2"
+          },
+          {
+            "content": [
+              {
+                "image_url": {
+                  "url": "data:image/png;base64,AAAA"
+                },
+                "type": "image_url"
+              },
+              {
+                "text": "What is it?",
+                "type": "text"
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "model": "m",
+        "stream": false
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "shot",
+                      "type": "text"
+                    },
+                    {
+                      "source": {
+                        "data": "AAAA",
+                        "media_type": "image/png",
+                        "type": "base64"
+                      },
+                      "type": "image"
+                    }
+                  ],
+                  "tool_use_id": "t1",
+                  "type": "tool_result"
+                },
+                {
+                  "content": "done",
+                  "tool_use_id": "t2",
+                  "type": "tool_result"
+                },
+                {
+                  "text": "What is it?",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "an image in a tool result follows all the results"
+    },
+    {
+      "expected": {
+        "messages": [
+          {
+            "content": "The notes.\n\nSum it up.",
+            "role": "user"
+          }
+        ],
+        "model": "m",
+        "stream": false
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "source": {
+                    "data": "The notes.",
+                    "media_type": "text/plain",
+                    "type": "text"
+                  },
+                  "type": "document"
+                },
+                {
+                  "text": "Sum it up.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "a plain text document is read as text"
+    },
+    {
+      "expected": {
+        "error": "Only plain text documents are supported. Send the document's text instead."
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "source": {
+                    "data": "JVBE",
+                    "media_type": "application/pdf",
+                    "type": "base64"
+                  },
+                  "type": "document"
+                },
+                {
+                  "text": "Sum it up.",
+                  "type": "text"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "a PDF is refused"
+    },
+    {
+      "expected": {
+        "error": "Only plain text documents are supported. Send the document's text instead."
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "source": {
+                        "data": "JVBE",
+                        "media_type": "application/pdf",
+                        "type": "base64"
+                      },
+                      "type": "document"
+                    }
+                  ],
+                  "tool_use_id": "t1",
+                  "type": "tool_result"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "a PDF in a tool result is refused"
+    },
+    {
+      "expected": {
+        "error": "An image needs a base64 or url source."
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "source": {
+                    "file_id": "f1",
+                    "type": "file"
+                  },
+                  "type": "image"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "an image with a source that cannot be read is refused"
+    },
+    {
+      "expected": {
+        "error": "Content blocks of type container_upload are not supported."
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "file_id": "f1",
+                  "type": "container_upload"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "a block of an unknown type is refused by name"
+    },
+    {
+      "expected": {
+        "messages": [
+          {
+            "content": "",
+            "role": "tool",
+            "tool_call_id": "t1"
+          }
+        ],
+        "model": "m",
+        "stream": false
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "tool_name": "read",
+                      "type": "tool_reference"
+                    }
+                  ],
+                  "tool_use_id": "t1",
+                  "type": "tool_result"
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "m"
+        },
+        "op": "request"
+      },
+      "name": "a tool reference in a tool result is left out"
+    },
+    {
+      "expected": {
+        "messages": [
+          {
             "content": "x",
             "role": "user"
           }

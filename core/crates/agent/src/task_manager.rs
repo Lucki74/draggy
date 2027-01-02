@@ -12,12 +12,15 @@ use draggy_providers::types::TokenUsage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::agent_loop::ReplyEnding;
 use crate::auto_continue::OutOfContextInfo;
 use crate::compaction::CompactionState;
+use crate::context_fit::keep_tool_results;
 use crate::js::utf16_len;
 use crate::live_turn::{LiveTurn, LiveTurns};
 use crate::permissions::Grant;
 use crate::resume::SearchStep;
+use crate::stopped_reply::{late_steps, stop_reply};
 use crate::turn_history::{model_history, promote_shown};
 
 mod finish;
@@ -26,7 +29,7 @@ mod history;
 mod line;
 mod queue;
 
-use finish::settled_steps;
+pub use finish::mark_failed;
 use line::Line;
 pub use line::{ChatContext, ChildRunId, HostView, Outgoing};
 
@@ -131,11 +134,17 @@ pub struct Message {
     /// The context window ran out before the reply was done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<bool>,
+    /// Why the reply is short of an answer, as `ReplyEnding` names it. Absent on a cut reply from an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<String>,
     /// The app closed while the reply was being written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_results: Option<Vec<String>>,
+    /// What the SessionStart hooks said before this reply, sent again with every later turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_context: Option<String>,
     /// The line as typed, when `content` is a command's expanded prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub typed_text: Option<String>,
@@ -203,6 +212,8 @@ pub struct TurnResult {
     pub text_content: String,
     pub exhausted: bool,
     pub out_of_context: bool,
+    /// How the reply ended short of an answer, when it did.
+    pub ending: Option<ReplyEnding>,
     pub aborted: bool,
     pub metrics: Option<TurnMetrics>,
     pub provider_state: Option<Value>,
@@ -263,6 +274,8 @@ pub struct Seed {
     pub content: String,
     pub text_content: String,
     pub steps: Vec<SearchStep>,
+    /// The tool output the cut-off reply had gathered, sent back whole rather than as a summary.
+    pub tool_results: Vec<String>,
 }
 
 /// A fold a turn must wait for before it sends. `started` says whether anything is being folded yet.
@@ -355,11 +368,14 @@ pub enum TurnPatch {
         steps: Vec<SearchStep>,
     },
     Steps(Vec<SearchStep>),
+    /// What the model read back from a call that finished.
+    ToolResult(String),
     Metrics(Value),
     OutOfContext {
         value: bool,
         info: Option<OutOfContextInfo>,
     },
+    StartContext(String),
     Plan(Value),
     /// A quiet line in the chat, such as a hook that failed, written as a user message the person sees.
     Notice {
@@ -375,6 +391,8 @@ pub struct Ended {
     pub chat_id: String,
     pub aborted: bool,
     pub failed: bool,
+    /// The context cut the reply, which goes straight on in a bigger window, so the chat is not done.
+    pub continuing: bool,
 }
 
 /// A fold the manager asks for. The caller runs the summary and writes it back through the fold methods.
@@ -442,6 +460,8 @@ struct Run {
     /// The models the turn uses right now: its own, then any child's on another model.
     models: Vec<String>,
     message_id: Option<String>,
+    /// What the calls that finished so far gave back, after what a carried-on reply already held.
+    tool_results: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -613,6 +633,10 @@ impl TaskManager {
         ids: &mut dyn FnMut() -> String,
     ) {
         let Some(model) = self.turn_model(chat_id, options.agent.as_ref()) else {
+            // Whoever set the chat's context, such as a routine, hears that its turn failed.
+            if self.chat_context(chat_id).is_some() && !self.is_running(chat_id) {
+                self.end_turn(chat_id, false, true, false);
+            }
             return;
         };
 
@@ -638,12 +662,21 @@ impl TaskManager {
         self.generation += 1;
         let generation = self.generation;
         let signal = CancelSignal::new();
+        let seed = if options.is_continuation {
+            seed_for(&laid)
+        } else {
+            None
+        };
         let run = Run {
             chat_id: chat_id.to_string(),
             generation,
             signal: signal.clone(),
             models: vec![model.clone()],
             message_id: message_id.clone(),
+            tool_results: seed
+                .as_ref()
+                .map(|seed| seed.tool_results.clone())
+                .unwrap_or_default(),
         };
         match self.runs.iter_mut().find(|run| run.chat_id == chat_id) {
             Some(existing) => *existing = run,
@@ -651,11 +684,6 @@ impl TaskManager {
         }
         self.latest.insert(chat_id.to_string(), generation);
 
-        let seed = if options.is_continuation {
-            seed_for(&laid)
-        } else {
-            None
-        };
         let sent = if options.is_continuation {
             &laid[..]
         } else {
@@ -702,6 +730,7 @@ impl TaskManager {
                     last.error_kind = None;
                     last.stopped = None;
                     last.cut = None;
+                    last.ending = None;
                     last.interrupted = None;
                     Some(last.id.clone())
                 }
@@ -772,14 +801,41 @@ impl TaskManager {
             } => {
                 session.updated_at = now;
                 if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    if message.stopped == Some(true) {
+                        message.steps = Some(late_steps(message, steps));
+                        return;
+                    }
                     message.content = content;
                     message.text_content = Some(text_content);
                     message.steps = Some(steps);
                 }
             }
+            TurnPatch::StartContext(context) => {
+                if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    message.start_context = Some(context);
+                }
+            }
             TurnPatch::Steps(steps) => {
                 if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
-                    message.steps = Some(steps);
+                    message.steps = Some(if message.stopped == Some(true) {
+                        late_steps(message, steps)
+                    } else {
+                        steps
+                    });
+                }
+            }
+            TurnPatch::ToolResult(result) => {
+                // A stopped turn has left `runs`, so a result that comes after the stop is not kept.
+                let Some(run) = self
+                    .runs
+                    .iter_mut()
+                    .find(|run| run.chat_id == turn.chat_id && run.generation == turn.generation)
+                else {
+                    return;
+                };
+                run.tool_results.push(result);
+                if let Some(message) = reply_of(session, turn.message_id.as_deref()) {
+                    message.tool_results = Some(keep_tool_results(&run.tool_results));
                 }
             }
             TurnPatch::Metrics(metrics) => {
@@ -793,6 +849,20 @@ impl TaskManager {
     /// Stops a chat: refuses the calls waiting on the user, queues its unread notes, cancels a message waiting in the engine
     /// line and stops its turn and fold. What the turn wrote stays, marked stopped, so it can be carried on.
     pub fn stop(&mut self, chat_id: &str, now: f64, ids: &mut dyn FnMut() -> String) {
+        if self.halt(chat_id, ids) {
+            self.release_engine(now, ids);
+        }
+    }
+
+    /// Lets the chat that has waited longest run, unless a turn still holds the engine.
+    fn release_engine(&mut self, now: f64, ids: &mut dyn FnMut() -> String) {
+        if !self.engine_busy() {
+            self.dispatch_waiting(now, ids);
+        }
+    }
+
+    /// Stops a chat without handing on the engine it held. True when a turn was running.
+    fn halt(&mut self, chat_id: &str, ids: &mut dyn FnMut() -> String) -> bool {
         let refused = self.refuse_waiting(chat_id);
         self.effects.refused.extend(refused);
         self.queue_unread_steers(chat_id, ids);
@@ -803,15 +873,13 @@ impl TaskManager {
             .iter()
             .position(|run| run.chat_id == chat_id)
             .map(|position| self.runs.remove(position));
-        if run.is_some() || was_parked {
-            self.end_turn(chat_id, true, false);
+        let was_running = run.is_some();
+        if was_running || was_parked {
+            self.end_turn(chat_id, true, false, false);
         }
         if let Some(run) = run {
             run.signal.abort();
             self.live.set(chat_id, None);
-            if !self.engine_busy() {
-                self.dispatch_waiting(now, ids);
-            }
             if let Some(reply) = run.message_id.as_deref().and_then(|id| {
                 self.sessions
                     .get_mut(chat_id)?
@@ -819,10 +887,7 @@ impl TaskManager {
                     .iter_mut()
                     .find(|message| message.id == id)
             }) {
-                reply.stopped = Some(true);
-                if let Some(steps) = settled_steps(reply.steps.take()) {
-                    reply.steps = Some(steps);
-                }
+                stop_reply(reply);
             }
         }
 
@@ -833,6 +898,7 @@ impl TaskManager {
         if let Some(session) = self.sessions.get_mut(chat_id) {
             session.is_generating = false;
         }
+        was_running
     }
 
     /// Stops the chat and drops what it had queued, for a chat that is being deleted.
@@ -939,6 +1005,7 @@ pub fn seed_for(context: &[Message]) -> Option<Seed> {
         content,
         text_content: text.unwrap_or_default(),
         steps: steps.unwrap_or_default(),
+        tool_results: last.tool_results.clone().unwrap_or_default(),
     })
 }
 
@@ -962,202 +1029,4 @@ pub fn mark_fold(messages: &mut [Message], message_id: &str, fold: Option<FoldMa
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::permissions::PermissionMode;
-
-    #[test]
-    fn a_parent_stop_reaches_every_child_and_a_child_stop_stays_put() {
-        let parent = CancelSignal::new();
-        let child = parent.child();
-        let sibling = parent.child();
-        let grandchild = child.child();
-        child.abort();
-        assert!(child.is_aborted() && grandchild.is_aborted());
-        assert!(!parent.is_aborted() && !sibling.is_aborted());
-        parent.abort();
-        assert!(sibling.is_aborted());
-        assert!(parent.child().is_aborted());
-    }
-
-    fn counter() -> impl FnMut() -> String {
-        let mut next = 0;
-        move || {
-            next += 1;
-            format!("id-{next}")
-        }
-    }
-
-    fn manager_on(model: Option<&str>) -> TaskManager {
-        let mut manager = TaskManager::new("default");
-        let view = HostView {
-            model: model.map(str::to_string),
-            ..HostView::default()
-        };
-        manager.configure(view, 0.0, &mut counter());
-        manager
-    }
-
-    fn say(
-        manager: &mut TaskManager,
-        chat: &str,
-        text: &str,
-        ids: &mut dyn FnMut() -> String,
-    ) -> Option<Turn> {
-        let send = Outgoing {
-            content: text.to_string(),
-            title: "t".to_string(),
-            ..Outgoing::default()
-        };
-        manager.send(chat, send, 1.0, ids);
-        manager.take_effects().turns.pop()
-    }
-
-    #[test]
-    fn a_turn_hears_the_mode_of_its_own_project_and_a_routine_keeps_its_own() {
-        let mut manager = manager_on(Some("m"));
-        let mut ids = counter();
-        let show = |manager: &mut TaskManager, project: &str, mode| {
-            let view = HostView {
-                workspace_id: project.to_string(),
-                permission_mode: mode,
-                ..manager.view().clone()
-            };
-            manager.configure(view, 0.0, &mut counter());
-        };
-        show(&mut manager, "default", PermissionMode::Auto);
-        say(&mut manager, "a", "one", &mut ids);
-        show(&mut manager, "other", PermissionMode::Plan);
-        assert_eq!(manager.project_mode("a"), Some(PermissionMode::Auto));
-        show(&mut manager, "default", PermissionMode::Ask);
-        assert_eq!(manager.project_mode("a"), Some(PermissionMode::Ask));
-
-        let own = ChatContext {
-            permission_mode: Some(PermissionMode::Auto),
-            ..ChatContext::default()
-        };
-        manager.set_chat_context("a", Some(own));
-        assert_eq!(manager.project_mode("a"), None);
-    }
-
-    #[test]
-    fn configure_updates_off_screen_project_modes_and_respects_fixed_context() {
-        let mut manager = manager_on(Some("m"));
-        let mut ids = counter();
-        let view = HostView {
-            workspace_id: "p1".to_string(),
-            permission_mode: PermissionMode::Auto,
-            project_modes: [("p1".to_string(), PermissionMode::Auto)].into(),
-            ..manager.view().clone()
-        };
-        manager.configure(view, 0.0, &mut counter());
-        say(&mut manager, "desk", "one", &mut ids);
-        manager.set_chat_context(
-            "phone",
-            Some(ChatContext {
-                workspace_id: Some("p1".to_string()),
-                permission_mode: Some(PermissionMode::Auto),
-                follows_project_mode: true,
-                ..ChatContext::default()
-            }),
-        );
-        say(&mut manager, "phone", "two", &mut ids);
-        manager.set_chat_context(
-            "routine",
-            Some(ChatContext {
-                workspace_id: Some("p1".to_string()),
-                permission_mode: Some(PermissionMode::Auto),
-                ..ChatContext::default()
-            }),
-        );
-        say(&mut manager, "routine", "three", &mut ids);
-
-        let tightened = HostView {
-            workspace_id: "p2".to_string(),
-            permission_mode: PermissionMode::Plan,
-            project_modes: [("p1".to_string(), PermissionMode::Ask)].into(),
-            ..manager.view().clone()
-        };
-        manager.configure(tightened, 0.0, &mut counter());
-
-        assert_eq!(manager.project_mode("desk"), Some(PermissionMode::Ask));
-        assert_eq!(manager.project_mode("phone"), Some(PermissionMode::Ask));
-        assert_eq!(manager.project_mode("routine"), None);
-    }
-
-    #[test]
-    fn a_turn_without_a_model_starts_nothing() {
-        let mut manager = manager_on(None);
-        let mut ids = counter();
-        assert!(say(&mut manager, "chat-1", "hello", &mut ids).is_none());
-        assert!(manager.session("chat-1").is_some());
-        assert!(manager.running().is_empty());
-    }
-
-    #[test]
-    fn a_replacing_turn_keeps_its_place_in_the_running_list() {
-        let mut manager = manager_on(Some("m"));
-        let mut ids = counter();
-        say(&mut manager, "a", "one", &mut ids);
-        say(&mut manager, "b", "two", &mut ids);
-        say(&mut manager, "a", "again", &mut ids);
-        assert_eq!(manager.running(), vec!["a".to_string(), "b".to_string()]);
-    }
-
-    #[test]
-    fn a_superseded_turn_does_not_end_the_chat_generation() {
-        let mut manager = manager_on(Some("m"));
-        let mut ids = counter();
-        let first = say(&mut manager, "a", "one", &mut ids).expect("turn");
-        let second = say(&mut manager, "a", "two", &mut ids).expect("turn");
-        assert!(first.signal.is_aborted());
-
-        manager.finish_turn(&first, TurnOutcome::Aborted, &|_, _| None, 2.0, &mut ids);
-        assert!(manager.take_effects().ended.is_empty());
-        assert!(manager.is_running("a"));
-
-        manager.finish_turn(&second, TurnOutcome::Aborted, &|_, _| None, 2.0, &mut ids);
-        assert!(!manager.is_running("a"));
-    }
-
-    #[test]
-    fn a_stopped_chat_refuses_its_waiting_calls_and_keeps_others() {
-        let mut manager = manager_on(Some("m"));
-        let mut ids = counter();
-        say(&mut manager, "a", "one", &mut ids);
-        say(&mut manager, "b", "two", &mut ids);
-        manager.request_approval("a", "x");
-        manager.request_approval("b", "y");
-
-        manager.stop("a", 1.0, &mut ids);
-        let refused = manager.take_effects().refused;
-        assert_eq!(refused.len(), 1);
-        assert_eq!(refused[0].answer, "no");
-        assert!(manager.answer_approval("y", "once").is_some());
-    }
-
-    #[test]
-    fn a_compaction_gate_says_busy_while_generating() {
-        let mut manager = manager_on(Some("m"));
-        let mut ids = counter();
-        say(&mut manager, "a", "one", &mut ids);
-        assert_eq!(manager.compact_gate("a"), CompactGate::Busy);
-        assert_eq!(manager.compact_gate("missing"), CompactGate::Nothing);
-    }
-
-    #[test]
-    fn a_measurement_names_the_model_count_and_last_message() {
-        let messages = vec![Message {
-            id: "m".to_string(),
-            role: "user".to_string(),
-            content: "hi".to_string(),
-            attachments: Some(vec![Attachment {
-                name: "a.txt".to_string(),
-                kind: "text/plain".to_string(),
-                content: "xyz".to_string(),
-            }]),
-            ..Message::default()
-        }];
-        assert_eq!(measured_for("q", &messages), "q\n1\nuser\nhi\na.txt:3");
-    }
-}
+mod tests;

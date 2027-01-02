@@ -8,6 +8,7 @@ import {
   REHYPE_PLUGINS,
 } from "./markdown";
 import { isCodeFile, prismLanguageOf } from "../canvas/drafts";
+import { HtmlPage } from "./HtmlPage";
 import { isHtmlContent, sanitizeHtml } from "./htmlPreview";
 import { rehypeCaret } from "./streamReveal";
 import { EmberCaret } from "../ui";
@@ -158,6 +159,9 @@ export function FilePreview({
     [isWriting],
   );
 
+  // WebKit gives a scroller no focus of its own, so without this the keyboard could not scroll it.
+  const reachable = fullHeight ? 0 : undefined;
+
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(LINE_HEIGHT * 30);
   const lastScrollTopRef = useRef(0);
@@ -250,7 +254,8 @@ export function FilePreview({
       );
     }
 
-    const header = tableRows[0];
+    // As wide as the widest row: a title row of one cell must not hide the columns under it.
+    const header = Array.from({ length: tableRows.reduce((widest, row) => Math.max(widest, row.length), 0) });
 
     return (
       <div className={`flex flex-col w-full overflow-hidden ${fullHeight ? "h-full flex-1" : ""}`}>
@@ -261,6 +266,7 @@ export function FilePreview({
         </div>
         <div
           ref={containerRef}
+          tabIndex={reachable}
           onScroll={handleContainerScroll}
           onWheel={handleContainerWheel}
           className={`overflow-y-auto overflow-x-hidden bg-white ${fullHeight ? "flex-1 min-h-0" : "max-h-72"}`}
@@ -329,6 +335,7 @@ export function FilePreview({
         </div>
         <div
           ref={containerRef}
+          tabIndex={reachable}
           onScroll={handleContainerScroll}
           onWheel={handleContainerWheel}
           className={`p-4 overflow-y-auto flex flex-col items-center gap-4 bg-[#e9e9ec] ${fullHeight ? "flex-1 min-h-0" : "max-h-96"}`}
@@ -378,6 +385,7 @@ export function FilePreview({
       // Block flow, not a flex column: the spacer below is unshrinkable, so as a
       // flex child the code itself was squashed to a line and the rest was gap.
       <div
+        tabIndex={reachable}
         onScroll={handleScroll}
         className={`${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"} overflow-auto bg-surface-base text-text-primary font-mono text-[0.8125rem]`}
         style={{ overflowAnchor: "none" }}
@@ -417,9 +425,10 @@ export function FilePreview({
     return (
       <div
         ref={containerRef}
+        tabIndex={reachable}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`overflow-y-auto bg-[#e9e9ec] p-4 ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"}`}
+        className={`contain-paint overflow-y-auto bg-[#e9e9ec] p-4 ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"}`}
       >
         {asHtml !== null ? (
           <div
@@ -449,6 +458,7 @@ export function FilePreview({
     return (
       <div
         ref={containerRef}
+        tabIndex={reachable}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
         className={`p-4 bg-[var(--bg-base)] text-[var(--text-main)] overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-72"} text-sm leading-relaxed markdown-body max-w-none`}
@@ -470,21 +480,15 @@ export function FilePreview({
 
   if (isWebPage) {
     return (
+      // The page can restyle everything in its shadow root, even the element that holds it, but not this box around it.
       <div
         ref={containerRef}
+        tabIndex={reachable}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
-        className={`chrome-html-canvas p-6 bg-white text-[#1f1f1f] font-sans overflow-y-auto ${
-          fullHeight ? "h-full flex-1 min-h-0" : "max-h-80"
-        } text-[0.875rem] leading-normal`}
+        className={`contain-paint bg-white overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-80"}`}
       >
-        {asHtml !== null ? (
-          <div dangerouslySetInnerHTML={{ __html: asHtml }} />
-        ) : content.trim().length === 0 && isWriting ? (
-          <span className="ember-caret" aria-hidden="true" />
-        ) : (
-          <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(content, isWriting, true) }} />
-        )}
+        <HtmlPage html={asHtml ?? ""} />
       </div>
     );
   }
@@ -493,6 +497,7 @@ export function FilePreview({
     return (
       <div
         ref={containerRef}
+        tabIndex={reachable}
         onScroll={handleContainerScroll}
         onWheel={handleContainerWheel}
         className={`p-4 bg-[var(--bg-base)] text-[var(--text-main)] overflow-y-auto ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-72"} text-sm leading-relaxed markdown-body max-w-none`}
@@ -503,6 +508,7 @@ export function FilePreview({
 
   return (
     <div
+      tabIndex={reachable}
       onScroll={handleScroll}
       style={{ overflowAnchor: "none" }}
       className={`flex flex-col ${fullHeight ? "h-full flex-1 min-h-0" : "max-h-96"} overflow-auto bg-[var(--bg-base)] p-4`}

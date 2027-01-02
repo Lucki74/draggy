@@ -1,140 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge, Block, Button, ConfirmDialog, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
+import { createPortal } from "react-dom";
+import { Badge, Block, Button, Group, Page, Row, Segmented, Select, Toggle } from "./Controls";
+import { Dialog } from "../ui";
 import { Icon } from "../ui/icons/Icon";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import InstructionsEditor from "./InstructionsEditor";
+import PersonasGroup from "./PersonasGroup";
 import LibraryPanel from "./LibraryPanel";
 import KnowledgeStackPanel from "./KnowledgeStackPanel";
-import { selectableModels } from "../modelKinds";
+import { displayModelName, installedModelDisplayNames } from "../llama";
+import { isEmbeddingModel, selectableModels } from "../modelKinds";
 import { useProviderGroups, withProviderModels } from "../providers/modelOptions";
 import { effortOptions, newChatStartOptions, webOptions } from "./pages";
 import { allowedEfforts } from "../ai/effort";
 import { usesNativeVoice } from "../voice/nativeVoice";
-import { LOCAL_PHONON_VOICES, NEURAL_VOICES, isNeuralVoiceAvailable, resolveLocalPhononVoice, resolveNeuralVoice } from "../voice/neuralVoice";
+import {
+  LOCAL_PHONON_VOICES,
+  NEURAL_VOICES,
+  isNaturalVoiceStored,
+  isNeuralVoiceAvailable,
+  resolveLocalPhononVoice,
+  resolveNeuralVoice,
+} from "../voice/neuralVoice";
+import { SUPERTONIC_BYTES } from "../voice/supertonic";
 import { previewLocalVoice, previewVoice } from "../voice/preview";
 import { useVoicePack, voicePackProgress, type VoicePack } from "../voice/useVoicePack";
 import { isSystemVoiceSupported, listVoices } from "../voice/systemVoice";
 import { DEFAULT_WORKSPACE_ID } from "../workspaces";
 import { formatBytes } from "../formatBytes";
-import { modelKey, modelOptions, resolveChoice, splitModelKey, voiceOptions, type CloudProvider } from "./cloudChoice";
+import { modelKey, modelOptions, offeredProviders, resolveChoice, splitModelKey, voiceOptions, type CloudProvider } from "./cloudChoice";
 import type { ModelManager } from "./useModelManager";
 import type { AppSettings } from "../types";
-import { logSwallow, swallowed } from "../logger";
-import {
-  BROWSER_DRIVER_FAILURE_KEYS,
-  browserDriverMegabytes,
-  cancelBrowserDriver,
-  installBrowserDriver,
-  refreshBrowserDriver,
-  removeBrowserDriver,
-  useBrowserDriver,
-} from "../app/browserDriver";
-import { AgentBrowserFacts } from "../browser/AgentSetupCard";
+import { logSwallow } from "../logger";
+import { canRunDrawingScripts } from "../chat/drawing/scripts";
 
 type Translate = (key: string) => string;
-
-/** Sites the user chose "always allow" for, listed so they can be taken back. */
-function TrustedSites({ t }: { t: Translate }) {
-  const [sites, setSites] = useState<string[]>([]);
-  useEffect(() => {
-    window.draggy?.browserAgent
-      ?.trustedSites()
-      .then(setSites)
-      .catch(swallowed("settings", "the main process already logged this call"));
-  }, []);
-  if (!sites.length) return null;
-  return (
-    <Row label={t("browserTrustedSites")} description={t("browserTrustedSitesHint")}>
-      <div className="flex flex-col items-start gap-1">
-        {sites.map((origin) => (
-          <div key={origin} className="flex items-center gap-2 text-[0.75rem]">
-            <span className="truncate">{origin}</span>
-            <Button
-              onClick={() => {
-                // The row goes only once the site is really forgotten, so a failed revoke stays visible.
-                window.draggy?.browserAgent
-                  .revokeSite(origin)
-                  .then(() => setSites((list) => list.filter((o) => o !== origin)))
-                  .catch(swallowed("settings", "the main process already logged this call"));
-              }}
-            >
-              {t("browserTrustedRemove")}
-            </Button>
-          </div>
-        ))}
-      </div>
-    </Row>
-  );
-}
-
-/** Chrome for Testing for the agent's browser tools on macOS and Linux. Windows drives WebView2, so it has no row. */
-export function AgentBrowserRow({ t }: { t: Translate }) {
-  const { status, installing, progress, failure } = useBrowserDriver();
-  const [asking, setAsking] = useState<"install" | "remove" | null>(null);
-  useEffect(() => void refreshBrowserDriver(), []);
-  if (status.state === "loading" || (status.state === "ready" && status.engine === "webview2")) return null;
-
-  let description: string;
-  let action: React.ReactNode = null;
-  if (installing || status.state === "installing") {
-    const percent = progress && progress.total > 0 ? Math.floor((progress.received / progress.total) * 100) : 0;
-    description = t(progress?.phase === "extract" ? "agentBrowserUnpacking" : "agentBrowserDownloading").replace("{percent}", String(percent));
-    action = <Button onClick={() => void cancelBrowserDriver()}>{t("cancel")}</Button>;
-  } else if (status.state === "ready") {
-    description = `Chrome for Testing ${status.version ?? ""}`.trim();
-    action = (
-      <div className="flex items-center gap-2">
-        <Badge>{t("agentBrowserReady")}</Badge>
-        <Button onClick={() => setAsking("remove")}>{t("remove")}</Button>
-      </div>
-    );
-  } else if (status.state === "missing") {
-    description = failure ? t(BROWSER_DRIVER_FAILURE_KEYS[failure]) : t("agentBrowserMissing").replace("{size}", browserDriverMegabytes(status.bytes));
-    action = <Button onClick={() => setAsking("install")}>{t(failure ? "browserRetry" : "agentBrowserSetUp")}</Button>;
-  } else if (status.reason === "sandbox") {
-    description = t("agentBrowserNoSandbox");
-    if (status.installed) action = <Button onClick={() => setAsking("remove")}>{t("remove")}</Button>;
-  } else {
-    description = t("agentBrowserUnavailable");
-  }
-
-  return (
-    <>
-      <Row label={t("agentBrowser")} description={description}>
-        {action}
-      </Row>
-      {asking === "install" && status.state === "missing" && (
-        <ConfirmDialog
-          title={t("agentBrowserConfirmTitle")}
-          body={t("browserSetupIntro")}
-          confirmLabel={t("agentBrowserDownload")}
-          cancelLabel={t("cancel")}
-          tone="primary"
-          onConfirm={() => {
-            setAsking(null);
-            void installBrowserDriver();
-          }}
-          onCancel={() => setAsking(null)}
-        >
-          <AgentBrowserFacts t={t} setup={status} />
-        </ConfirmDialog>
-      )}
-      {asking === "remove" && (
-        <ConfirmDialog
-          title={t("agentBrowserRemoveTitle")}
-          body={t("agentBrowserRemoveBody")}
-          confirmLabel={t("remove")}
-          cancelLabel={t("cancel")}
-          onConfirm={() => {
-            setAsking(null);
-            void removeBrowserDriver();
-          }}
-          onCancel={() => setAsking(null)}
-        />
-      )}
-    </>
-  );
-}
 
 interface ChatPageProps {
   settings: AppSettings;
@@ -143,8 +43,8 @@ interface ChatPageProps {
   t: Translate;
 }
 
-/** The Chat pages. Everything here reads and writes Chat's own settings and Chat's own workspace,
- * so nothing on them reaches a project. */
+/** Chat, Talk and Documents. Chat's page writes Chat's own settings and workspace, so nothing on it
+ * reaches a project. */
 
 export function ChatPreferencesPage({
   settings,
@@ -155,10 +55,8 @@ export function ChatPreferencesPage({
   t,
 }: ChatPageProps & { chatModel: string; onSelectChatModel: (name: string) => void }) {
   const providerGroups = useProviderGroups();
-  // Hidden where the agent browser cannot run, as the sandbox settings are on an Intel Mac.
-  const { status: browserStatus } = useBrowserDriver();
   return (
-    <Page title={t("preferences")}>
+    <Page title={t("chatMode")}>
       <Group>
         <Row label={t("model")}>
           <Select
@@ -168,6 +66,7 @@ export function ChatPreferencesPage({
               selectableModels(manager.installed).map((entry) => ({
                 id: entry.name,
                 label: entry.name,
+                model: entry.name,
                 hint: entry.parameterSize,
               })),
               providerGroups,
@@ -176,18 +75,18 @@ export function ChatPreferencesPage({
             onChange={onSelectChatModel}
           />
         </Row>
-        <Row label={t("thinking")}>
+        <Row label={t("effort")}>
           <Segmented
-            label={t("thinking")}
+            label={t("effort")}
             value={settings.defaultEffort}
             options={effortOptions(t, allowedEfforts("chat", settings.allowMaxInChat))}
             onChange={(defaultEffort) => onUpdate({ defaultEffort, effort: defaultEffort })}
           />
         </Row>
-        <Row label={t("allowMaxInChat")}>
+        <Row label={t("allowMaxInChat")} description={t("allowMaxInChatHint")}>
           <Toggle label={t("allowMaxInChat")} checked={settings.allowMaxInChat} onChange={(allowMaxInChat) => onUpdate({ allowMaxInChat })} />
         </Row>
-        <Row label={t("newChatStart")}>
+        <Row label={t("newChatStart")} description={t("newChatStartHint")}>
           <Segmented
             label={t("newChatStart")}
             value={settings.newChatStart}
@@ -203,13 +102,11 @@ export function ChatPreferencesPage({
             onChange={(webMode) => onUpdate({ webMode })}
           />
         </Row>
-        <AgentBrowserRow t={t} />
-        {browserStatus.state !== "unavailable" && (
-          <Row label={t("browserActions")} description={t("browserActionsHint")}>
-            <Toggle label={t("browserActions")} checked={settings.browserActions !== false} onChange={(browserActions) => onUpdate({ browserActions })} />
+        {canRunDrawingScripts() && (
+          <Row label={t("drawingScripts")} description={t("drawingScriptsHint")}>
+            <Toggle label={t("drawingScripts")} checked={settings.drawingScripts !== false} onChange={(drawingScripts) => onUpdate({ drawingScripts })} />
           </Row>
         )}
-        <TrustedSites t={t} />
       </Group>
 
       <Group title={t("customInstructions")}>
@@ -221,6 +118,17 @@ export function ChatPreferencesPage({
           />
         </Block>
       </Group>
+
+      <PersonasGroup
+        personas={settings.personas ?? []}
+        onChange={(personas) => onUpdate({ personas })}
+        models={withProviderModels(
+          selectableModels(manager.installed).map((entry) => ({ id: entry.name, label: entry.name, hint: entry.parameterSize })),
+          providerGroups,
+          t("draggyEngine"),
+        )}
+        t={t}
+      />
 
     </Page>
   );
@@ -262,7 +170,9 @@ function CloudVoiceRows({
   state,
   t,
 }: Pick<ChatPageProps, "settings" | "onUpdate" | "t"> & { state: CloudState }) {
-  const choice = resolveChoice(state.providers, {
+  const [notSaved, setNotSaved] = useState(false);
+  const providers = offeredProviders(state.providers, settings.cloudProvider);
+  const choice = resolveChoice(providers, {
     provider: settings.cloudProvider,
     model: settings.cloudModel,
     voice: settings.cloudVoice,
@@ -292,7 +202,10 @@ function CloudVoiceRows({
     const call = grant
       ? window.draggy?.tts?.grantConsent(choice.provider)
       : window.draggy?.tts?.revokeConsent(choice.provider);
-    void call?.then(state.refresh);
+    void call?.then(({ success }) => {
+      setNotSaved(!success);
+      if (success) state.refresh();
+    });
   };
 
   return (
@@ -301,7 +214,7 @@ function CloudVoiceRows({
         <Select
           label={t("cloudVoiceModel")}
           value={modelKey(choice.provider, choice.model)}
-          options={modelOptions(state.providers)}
+          options={modelOptions(providers)}
           onChange={(key) => {
             const next = splitModelKey(key);
             onUpdate({ cloudProvider: next.provider, cloudModel: next.model, cloudVoice: "" });
@@ -312,7 +225,7 @@ function CloudVoiceRows({
         <Select
           label={t("cloudVoiceName")}
           value={choice.voice}
-          options={voiceOptions(state.providers, choice, t("automatic"))}
+          options={voiceOptions(providers, choice, t("automatic"))}
           onChange={(cloudVoice) => onUpdate({ cloudVoice })}
         />
       </Row>
@@ -328,6 +241,7 @@ function CloudVoiceRows({
             <Button onClick={() => setConsent(true)}>{t("cloudConsentGrant")}</Button>
           )}
         </div>
+        {notSaved && <p role="alert" className="mt-2 text-[0.75rem] text-danger">{t("cloudConsentNotSaved")}</p>}
       </Block>
     </>
   );
@@ -370,11 +284,19 @@ function VoicePackRow({ pack, language, t }: { pack: VoicePack; language: string
 
 export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState<"idle" | "loading" | "playing">("idle");
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [askNatural, setAskNatural] = useState(false);
   const stopPreview = useRef<(() => void) | null>(null);
+  const gone = useRef(false);
 
-  useEffect(() => () => stopPreview.current?.(), []);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      stopPreview.current?.();
+    };
+  }, []);
 
   const neuralPossible = isNeuralVoiceAvailable(settings.language);
   const cloud = settings.voiceEngine === "cloud";
@@ -382,32 +304,38 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
   const native = usesNativeVoice({ language: settings.language, engine: settings.voiceEngine });
   const pack = useVoicePack(native);
 
+  const startPreview = () => {
+    setPreview("loading");
+    setPreviewError(null);
+    const shared = {
+      rate: settings.voiceRate || 1,
+      text: t("voiceSample"),
+      onPlaying: () => setPreview("playing"),
+      onDone: () => {
+        stopPreview.current = null;
+        setPreview("idle");
+      },
+      onError: setPreviewError,
+    };
+    stopPreview.current = native
+      ? previewLocalVoice({ ...shared, voice: resolveLocalPhononVoice(settings.neuralVoice) })
+      : previewVoice({ ...shared, voice: resolveNeuralVoice(settings.neuralVoice), language: settings.language });
+  };
+
   const togglePreview = () => {
-    if (previewing) {
+    if (preview !== "idle") {
       stopPreview.current?.();
       return;
     }
-    setPreviewing(true);
-    setPreviewError(null);
-    const onDone = () => {
-      stopPreview.current = null;
-      setPreviewing(false);
-    };
-    stopPreview.current = native
-      ? previewLocalVoice({
-          voice: resolveLocalPhononVoice(settings.neuralVoice),
-          rate: settings.voiceRate || 1,
-          text: t("voiceSample"),
-          onDone,
-          onError: setPreviewError,
-        })
-      : previewVoice({
-          voice: resolveNeuralVoice(settings.neuralVoice),
-          language: settings.language,
-          rate: settings.voiceRate || 1,
-          text: t("voiceSample"),
-          onDone,
-        });
+    if (!native && neural) {
+      void isNaturalVoiceStored().then((stored) => {
+        if (gone.current) return;
+        if (stored) startPreview();
+        else setAskNatural(true);
+      });
+      return;
+    }
+    startPreview();
   };
 
   useEffect(() => {
@@ -443,6 +371,7 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
               ...selectableModels(manager.installed).map((entry) => ({
                 id: entry.name,
                 label: entry.name,
+                model: entry.name,
               })),
             ]}
             onChange={(voiceModel) => onUpdate({ voiceModel })}
@@ -489,8 +418,17 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
         </Row>
         )}
         {neural && (
-          <Row label={t("voicePreview")} description={previewError === null ? undefined : previewError || t("voicePreviewFailed")}>
-            <Button onClick={togglePreview} disabled={native && !pack.status?.installed}>{previewing ? t("voicePreviewStop") : t("voicePreviewPlay")}</Button>
+          <Row
+            label={t("voicePreview")}
+            description={
+              <span role="status">
+                {preview === "loading" && t("voicePreviewLoading")}
+                {preview === "playing" && t("voicePreviewPlaying")}
+                {preview === "idle" && previewError !== null && (previewError || t("voicePreviewFailed"))}
+              </span>
+            }
+          >
+            <Button onClick={togglePreview} disabled={native && !pack.status?.installed}>{preview === "idle" ? t("voicePreviewPlay") : t("voicePreviewStop")}</Button>
           </Row>
         )}
         {native ? (
@@ -531,6 +469,33 @@ export function TalkPage({ settings, onUpdate, manager, t }: ChatPageProps) {
           />
         </Row>
       </Group>
+      {askNatural &&
+        createPortal(
+          <Dialog
+            open
+            onClose={() => setAskNatural(false)}
+            title={t("naturalVoiceAskTitle")}
+            description={t("naturalVoiceAskBody").replace("{size}", formatBytes(SUPERTONIC_BYTES, settings.language))}
+            closeLabel={t("closeDialog")}
+            actions={
+              <>
+                <Button tone="plain" onClick={() => setAskNatural(false)}>
+                  {t("cancel")}
+                </Button>
+                <Button
+                  tone="primary"
+                  onClick={() => {
+                    setAskNatural(false);
+                    startPreview();
+                  }}
+                >
+                  {t("download")}
+                </Button>
+              </>
+            }
+          />,
+          document.body,
+        )}
     </Page>
   );
 }
@@ -542,6 +507,7 @@ export function LibraryPage({
   onLibraryChange,
   t,
 }: ChatPageProps & { onLibraryChange?: () => void }) {
+  const displayNames = installedModelDisplayNames(manager.installed);
   return (
     <Page title={t("library")}>
       <Group>
@@ -550,6 +516,19 @@ export function LibraryPage({
             label={t("enableLibrary")}
             checked={settings.libraryEnabled}
             onChange={(libraryEnabled) => onUpdate({ libraryEnabled })}
+          />
+        </Row>
+        <Row label={t("embeddingModel")} description={t("embeddingModelHint")}>
+          <Select
+            label={t("embeddingModel")}
+            value={settings.embedModel}
+            options={[
+              { id: "", label: t("automatic") },
+              ...manager.installed
+                .filter((entry) => isEmbeddingModel(entry.capabilities))
+                .map((entry) => ({ id: entry.name, model: entry.name, label: displayNames.get(entry.name) || displayModelName(entry.name) })),
+            ]}
+            onChange={(embedModel) => onUpdate({ embedModel })}
           />
         </Row>
       </Group>

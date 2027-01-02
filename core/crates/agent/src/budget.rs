@@ -216,7 +216,7 @@ pub struct BudgetStatus {
     pub period: Option<BudgetPeriod>,
     pub spent_micros: f64,
     pub limit_micros: f64,
-    /// spent / limit of the limit that decided the state; 0 when nothing is limited.
+    /// spent / limit of the limit that decided the state, 1 for a limit of 0; 0 when nothing is limited.
     pub ratio: f64,
 }
 
@@ -254,11 +254,12 @@ pub fn check_budget(
     let mut worst = CLEAR;
     for (scope, limits, provider) in candidates {
         for period in [BudgetPeriod::Daily, BudgetPeriod::Monthly] {
-            let Some(limit) = limits.of(period).filter(|limit| *limit > 0.0) else {
+            let Some(limit) = limits.of(period).filter(|limit| *limit >= 0.0) else {
                 continue;
             };
             let spent = spend_since(rows, starts.of(period), provider);
-            let ratio = spent / limit;
+            // A limit of 0 allows nothing, so it is reached before anything is spent.
+            let ratio = if limit == 0.0 { 1.0 } else { spent / limit };
             if ratio > worst.ratio || worst.scope.is_none() {
                 let state = if ratio >= 1.0 {
                     BudgetState::Blocked

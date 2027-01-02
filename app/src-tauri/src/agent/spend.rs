@@ -10,7 +10,7 @@ use draggy_agent::budget::{
     BudgetSettings, BudgetSources, BudgetStop, PeriodStarts, ProviderInstance, RunningSpend,
     SpendRow, budget_verdict,
 };
-use draggy_agent::pricing::{TurnCost, running_spend, turn_cost, with_child_costs};
+use draggy_agent::pricing::{CostKind, TurnCost, running_spend, turn_cost, with_child_costs};
 use draggy_agent::task_manager::MetricRow;
 use draggy_providers::cost::PriceTable;
 use draggy_providers::types::TokenUsage;
@@ -44,6 +44,8 @@ pub struct SpendStart {
     pub budgets: Option<BudgetSettings>,
     /// "Continue anyway": this turn has no per-pass cap, and its children are still checked before they start.
     pub overridden: bool,
+    /// Temporary chat: local turns leave no row, and remote paid rows drop `chatId` and `tools`.
+    pub temporary: bool,
 }
 
 pub struct TurnSpend {
@@ -238,6 +240,15 @@ impl TurnSpend {
             (&mut row, serde_json::to_value(cost))
         {
             fields.extend(cost);
+        }
+        if self.start.temporary {
+            if cost.kind == CostKind::Local {
+                return;
+            }
+            if let Value::Object(fields) = &mut row {
+                fields.insert("chatId".to_owned(), Value::Null);
+                fields.insert("tools".to_owned(), json!({}));
+            }
         }
         let saved = serde_json::from_value::<MetricInput>(row)
             .map_err(|error| error.to_string())

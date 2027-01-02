@@ -12,7 +12,7 @@ Chaque appel d'outil passe par une même vérification avant de s'exécuter. Le 
 
 - **Plan seulement** lit le projet et propose des changements. Il ne modifie rien et n'exécute aucune commande.
 - **Demander d'abord** demande avant chaque modification de vos fichiers et avant chaque commande qui n'est pas en lecture seule.
-- **Accepter les modifications**, le mode par défaut des nouveaux projets, modifie les fichiers sans demander. Il demande avant les suppressions et les commandes qui ne sont pas en lecture seule.
+- **Intelligent**, le mode par défaut des nouveaux projets, modifie les fichiers sans demander. Il demande avant les suppressions et les commandes qui ne sont pas en lecture seule. Une fois son modèle de risque téléchargé, les commandes jugées peu risquées s'exécutent sans demander.
 - **Turbo** modifie, supprime et déplace des fichiers dans le dossier du projet et exécute des commandes dans un bac à sable, sans demander. Il demande avant tout ce qui sort du dossier.
 - **YOLO** modifie, supprime et exécute des commandes sur tout l'ordinateur, sans demander et sans bac à sable.
 
@@ -23,8 +23,10 @@ La lecture ne demande jamais, dans aucun mode. Le tableau complet est sur la pag
 Draggy les refuse quel que soit le mode.
 
 - Les dossiers comme `.ssh`, `.aws`, `.gnupg`, `.kube`, `.docker`, `.password-store`
-- Les fichiers comme `.env`, `id_rsa`, `.pem`, `.pfx`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
+- Les fichiers comme `.env`, `id_rsa`, `.pem`, `.pfx`, `.key`, `.npmrc`, `.netrc`, `.git-credentials`, `credentials`
 - Toute lecture de plus de 2 Mo
+
+C'est ce que refusent les outils de fichiers. Une commande qui nomme un de ces fichiers ou dossiers vous demande d'abord, sauf en **YOLO** ou si vous avez déjà autorisé cette commande. Les présentations Keynote se terminent aussi par `.key` et sont donc traitées de la même façon.
 
 Les types de fichiers exécutables et de scripts sont refusés lors de la création d'un document ou à l'ouverture d'un fichier. Les scripts et installateurs s'ouvrent dans leur dossier au lieu de s'exécuter. **Ouvrir** n'accepte que les fichiers du projet du chat ou des dossiers de Draggy ; un dossier, ou un fichier sans extension marqué comme exécutable, est lui aussi montré dans son dossier. Des exemples sont sur la page [Projets](doc:projects#ce-qui-reste-refusé), et [Outils et capacités](doc:tools#créer-des-fichiers) couvre les documents.
 

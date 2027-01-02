@@ -39,12 +39,18 @@ export function createProject(name: string, rootPath: string): Workspace {
     rootPath,
     // Editing inside the folder the user chose is the point of a project. What
     // happens outside it, and anything destructive, is still asked about.
-    permissionMode: "acceptEdits",
+    permissionMode: "smart",
     settings: {},
     grants: [],
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/** A project in Chat: a name to keep chats under, with no folder. */
+export function createChatProject(name: string): Workspace {
+  const now = Date.now();
+  return { ...fallbackWorkspace(), id: generateId(), name: name.trim(), createdAt: now, updatedAt: now };
 }
 
 /** The last segment of a path, whichever separator the platform uses. */

@@ -12,7 +12,7 @@ Press **Add provider** and pick one: OpenAI, Anthropic, Google Gemini, xAI, Deep
 
 The page has two panes: providers on the left, the one you picked on the right. A provider can hold several keys. **Add another key** adds one, with an optional name, and **Use** picks the key Draggy sends.
 
-The key is encrypted before it is saved. Windows protects the encryption key with your user account; on macOS and Linux it lives in `secrets.key` in Draggy's data folder and only works on the same machine.
+The key is encrypted before it is saved. Windows protects the encryption key with your user account; on macOS it lives in `secrets.key` in Draggy's data folder, and on Linux in the [system keyring](doc:privacy#the-key-on-linux). On both it only works on the same machine.
 
 ## Accounts
 

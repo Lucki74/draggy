@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use draggy_agent::agent_loop::{AgentResult, GenerationMetrics};
+use draggy_agent::agent_loop::{AgentResult, GenerationMetrics, PlanItem};
 use draggy_agent::task_manager::{
     Attachment, ChatSession, Outgoing, QueuedMessage, TurnMetrics, TurnResult,
 };
@@ -43,6 +43,7 @@ pub(super) fn command_chat(command: &TaskCommand) -> Option<&str> {
         | TaskCommand::Unsteer { chat_id, .. }
         | TaskCommand::EditQueued { chat_id, .. }
         | TaskCommand::RemoveQueued { chat_id, .. }
+        | TaskCommand::RestoreQueued { chat_id, .. }
         | TaskCommand::MoveQueued { chat_id, .. }
         | TaskCommand::SendQueuedNow { chat_id, .. }
         | TaskCommand::Stop { chat_id }
@@ -117,6 +118,11 @@ pub(super) fn apply_meta(session: &mut ChatSession, patch: &ChatMetaPatch) {
     }
 }
 
+/// The chat's plan as the loop reads it.
+pub(super) fn plan_of(session: &ChatSession) -> Option<Vec<PlanItem>> {
+    serde_json::from_value(session.plan.clone()?).ok()
+}
+
 pub(super) fn session_of(chat: &Chat) -> Result<ChatSession, String> {
     serde_json::to_value(chat)
         .and_then(serde_json::from_value)
@@ -133,9 +139,25 @@ pub(super) fn stored_item(item: &QueuedMessage) -> StoredQueueItem {
     StoredQueueItem {
         id: item.id.clone(),
         content: item.content.clone(),
+        attachments: item
+            .attachments
+            .as_ref()
+            .map(|files| files.iter().map(|file| json!(file)).collect()),
         typed_text: item.typed_text.clone(),
         agent: item.agent.clone(),
     }
+}
+
+/// The stored files that still read as files. One that does not costs only itself.
+fn readable_files(files: Vec<Value>) -> Vec<Attachment> {
+    let read = |file| match serde_json::from_value(file) {
+        Ok(file) => Some(file),
+        Err(error) => {
+            tracing::warn!(target: "agent.chats", %error, "a queued message's file could not be read");
+            None
+        }
+    };
+    files.into_iter().filter_map(read).collect()
 }
 
 /// The queues an earlier launch kept. A queue that cannot be read is left in storage and starts empty.
@@ -152,7 +174,7 @@ pub(super) fn stored_queues(storage: Option<&Storage>) -> BTreeMap<String, Vec<Q
                     .map(|item| QueuedMessage {
                         id: item.id,
                         content: item.content,
-                        attachments: None,
+                        attachments: item.attachments.map(readable_files),
                         typed_text: item.typed_text,
                         agent: item.agent,
                     })
@@ -174,6 +196,7 @@ pub(super) fn turn_result(result: AgentResult) -> TurnResult {
         text_content: result.text_content,
         exhausted: result.exhausted,
         out_of_context: result.out_of_context,
+        ending: result.ending,
         aborted: result.aborted,
         metrics: result.metrics.map(turn_metrics),
         provider_state: result

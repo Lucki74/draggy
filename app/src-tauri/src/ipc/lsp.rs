@@ -77,7 +77,7 @@ async fn check(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let tool = options["tool"] == true;
     let Some(root) = super::storage::workspace_root(&app, workspace).await else {
         return Ok(
-            json!({ "report": null, "covered": false, "error": "This conversation has no project folder." }),
+            json!({ "report": null, "covered": false, "answered": false, "error": "This conversation has no project folder." }),
         );
     };
     let data = app.state::<AppState>().storage.data_dir().to_path_buf();
@@ -88,7 +88,9 @@ async fn check(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         match context.resolve(path, true, "read") {
             Ok(path) => resolved.push(path),
             Err(error) if tool => {
-                return Ok(json!({ "report": null, "covered": false, "error": error }));
+                return Ok(
+                    json!({ "report": null, "covered": false, "answered": false, "error": error }),
+                );
             }
             Err(_) => {}
         }
@@ -101,7 +103,9 @@ async fn check(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         draggy_agent_tools::diagnostics::found(&MANAGER, &root, &resolved, check, warnings(&app))
             .await;
     let path = resolved.first().map(|path| path.display().to_string());
-    Ok(json!({ "report": found.report, "covered": found.covered, "path": path }))
+    Ok(
+        json!({ "report": found.report, "covered": found.covered, "answered": found.answered, "path": path }),
+    )
 }
 
 /// Every server the app knows, and where it was found on PATH.

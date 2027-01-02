@@ -5,19 +5,22 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use draggy_agent::agent_loop::{
     AgentResult, ApprovalAnswer, ApprovalRequest, ChatRequest, ChunkStream, Clock, DraggyRef,
     Engine, FinalCounts, FixedContext, IdSource, InvokedSkill, MessageRefs, ModelChunk,
     ModelClient, ModelProfile, Permission, PlanItem, PlanStatus, Ports, PreparedTurn,
-    PromptProgress, ProviderState, RepairRequest, Retry, StreamingCall, TailNotes, ToolAccess,
-    ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver, TurnRequest,
-    Unsendable, WireMessage, parse_plan, prepare_turn, run_turn, to_wire_message, unsendable_notes,
+    PromptProgress, ProviderState, RepairRequest, ReplyEnding, Retry, StreamingCall, TailNotes,
+    ToolAccess, ToolCall, ToolContext, ToolRuntime, TurnError, TurnEvent, TurnHost, TurnObserver,
+    TurnRequest, Unsendable, WireMessage, parse_plan, prepare_turn, run_turn, to_wire_message,
+    unsendable_notes,
 };
 use draggy_agent::compaction::CompactionState;
 use draggy_agent::effort::Effort;
 use draggy_agent::hooks::{HookDecision, HookEvent, UnansweredCause};
 use draggy_agent::permissions::{Grant, PermissionMode, ToolAnnotations};
+use draggy_agent::project_files::{ProjectFile, ProjectFiles};
 use draggy_agent::prompts::{
     ProjectMemory, PromptEnvironment, PromptProfile, PromptSettings, PromptTool, WebMode,
     render_memory,
@@ -25,10 +28,15 @@ use draggy_agent::prompts::{
 use draggy_agent::resume::SearchStep;
 use draggy_agent::retry::run_turn_with_quiet_retry;
 use draggy_agent::skills::{InstalledSkill, LoadedSkill, SkillReader};
+use draggy_agent::smart::SharedRater;
 use draggy_agent::subagent::SubagentConfig;
 use draggy_agent::task_inbox::{TaskInboxItem, TaskStatus};
 use draggy_agent::task_manager::{CancelSignal, Message, Seed};
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
+use draggy_providers::account::threads::Start;
+use draggy_providers::claude::adapter::mcp_tools;
+use draggy_providers::codex::adapter::dynamic_tools;
+use draggy_risk::{Band, Rater, RaterError, Rating, Shell};
 use serde_json::{Value, json};
 
 const MODEL: &str = "test-model";
@@ -628,6 +636,7 @@ fn settings() -> PromptSettings {
         allow_max_in_chat: false,
         web_mode: WebMode::Auto,
         custom_instructions: Vec::new(),
+        project_instructions: None,
     }
 }
 
@@ -643,6 +652,7 @@ fn environment() -> PromptEnvironment {
         sandbox_network: false,
         sandbox_tools: Vec::new(),
         browser_absence: None,
+        drawing_scripts: false,
     }
 }
 
@@ -662,11 +672,12 @@ fn profile(access: ToolAccess) -> ModelProfile {
     ModelProfile {
         model: MODEL.to_string(),
         tool_access: access,
-        probed: true,
-        has_thinking: false,
+        can_think: Some(false),
+        efforts: None,
         thinking_allowed: true,
         native_vision: false,
         prompt_profile: PromptProfile::Compact,
+        scene_example: false,
         loop_limit: None,
         max_context: None,
         fixed_context: None,
@@ -678,6 +689,7 @@ fn profile(access: ToolAccess) -> ModelProfile {
 fn request(messages: Vec<Message>) -> TurnRequest {
     TurnRequest {
         auto_memory: None,
+        project_files: None,
         resume_research_prompt: None,
         no_limits: false,
         profile: profile(ToolAccess::Text),
@@ -1229,7 +1241,7 @@ fn text_mode_keeps_the_reasoning_as_a_thinking_step() {
 
 fn native_thinking_request(messages: Vec<Message>, mode: Effort) -> TurnRequest {
     let mut turn = native_request(messages);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     turn.settings.effort = mode;
     turn
 }
@@ -1444,6 +1456,7 @@ fn continuing_a_truncated_answer_keeps_the_earlier_text_and_appends_to_it() {
         content: "Once upon a time".to_string(),
         text_content: "Once upon a time".to_string(),
         steps: Vec::new(),
+        ..Seed::default()
     });
     let result = run_ok(&mut h, &turn);
 
@@ -1659,7 +1672,7 @@ fn reasoning_goes_back_with_the_history_to_a_model_that_reasons_natively() {
         ],
         Effort::Medium,
     );
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     run_ok(&mut h, &turn);
 
     let sent = h.model.requests[0]
@@ -1703,7 +1716,7 @@ fn reasoning_behind_a_tool_call_is_kept_for_the_pass_after_it() {
         reply(&["Paris."]),
     ]));
     let mut turn = native_request(vec![user("capital of France?")]);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     turn.settings.effort = Effort::Medium;
     run_ok(&mut h, &turn);
 
@@ -1905,6 +1918,7 @@ fn continuation(steps: Vec<SearchStep>) -> TurnRequest {
         content: "I have started the report".to_string(),
         text_content: "I have started the report".to_string(),
         steps,
+        ..Seed::default()
     });
     turn
 }
@@ -2023,6 +2037,7 @@ fn seam_turn() -> TurnRequest {
         content: CUT_OFF.to_string(),
         text_content: CUT_OFF.to_string(),
         steps: Vec::new(),
+        ..Seed::default()
     });
     turn
 }
@@ -2270,6 +2285,41 @@ fn a_stricter_mode_holds_from_the_next_call_and_a_looser_one_does_not() {
     assert_eq!(h.host.approvals.len(), 1);
 }
 
+/// Without a model that rates, a turn switched from Turbo to Smart asks from the next command on.
+#[test]
+fn turbo_switched_to_smart_during_a_turn_asks_before_the_next_command() {
+    let mut passes = vec![
+        native_call(
+            "run_command",
+            json!({"command": "npm test", "shell": "bash"})
+        );
+        2
+    ];
+    passes.push(reply(&["Done."]));
+    let mut h = Harness::new(FakeModel::with_passes(passes));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..Default::default()
+        },
+    );
+    h.host.modes = [PermissionMode::Turbo, PermissionMode::Smart].into();
+    h.host.answers.push_back(Some(ApprovalAnswer::No));
+    let mut turn = guarded_request(PermissionMode::Turbo, Vec::new());
+    turn.environment.command_sandbox = Some(draggy_agent::prompts::CommandSandbox::Vm);
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.tools.calls.len(), 1);
+    assert_eq!(h.host.approvals.len(), 1);
+    assert_eq!(
+        h.host.approvals[0].reason,
+        draggy_agent::smart::UNRATED_REASON
+    );
+}
+
 #[test]
 fn a_tool_is_not_run_when_the_user_says_no() {
     let mut h = Harness::new(FakeModel::with_passes(search_passes(1)));
@@ -2446,6 +2496,45 @@ fn a_command_is_judged_by_the_command_it_runs_and_not_by_a_path_beside_it() {
     assert!(h.tools.calls.is_empty());
 }
 
+/// Presses Stop while it rates, and flags nothing.
+#[derive(Debug)]
+struct StoppingRater(CancelSignal);
+
+impl Rater for StoppingRater {
+    fn rate(&self, _command: &str, _shell: Shell) -> Result<Rating, RaterError> {
+        self.0.abort();
+        Ok(Rating {
+            band: Band::NotFlagged,
+            logit: 0.0,
+        })
+    }
+}
+
+#[test]
+fn a_stop_while_the_risk_model_rates_a_command_starts_nothing() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", json!({"command": "make test"})),
+        reply(&["Done."]),
+    ]));
+    h.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mut turn = guarded_request(PermissionMode::Smart, Vec::new());
+    turn.tools
+        .push(definition("run_command", &["command", "shell"]));
+    let rater = Arc::new(StoppingRater(h.cancel.clone()));
+    turn.permission.as_mut().expect("a permission").rater = Some(SharedRater(rater));
+    let result = run_ok(&mut h, &turn);
+
+    assert!(result.aborted);
+    assert!(h.host.approvals.is_empty());
+    assert!(h.tools.calls.is_empty());
+}
+
 #[test]
 fn a_grant_does_not_cover_a_command_with_no_shell_that_another_grammar_splits() {
     let call = json!({"command": "npm test \\\" ; touch pwned ; echo \\\""});
@@ -2560,6 +2649,119 @@ fn a_command_tool_called_without_a_command_is_not_asked_about() {
     assert!(harness.host.approvals.is_empty());
     assert!(harness.tools.calls.is_empty());
     assert!(last_tool_text(&harness.model.requests[1]).contains("missing required"));
+}
+
+#[test]
+fn a_command_that_is_not_text_is_not_asked_about() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("run_command", json!({"command": ["ls"]})),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "run_command".to_string(),
+        ToolAnnotations {
+            executes: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    turn.tools.push(definition("run_command", &["command"]));
+    run_ok(&mut harness, &turn);
+
+    assert!(harness.host.approvals.is_empty());
+    assert!(harness.tools.calls.is_empty());
+}
+
+/// How often a connected tool ran, and how often the user was asked, under one path rule.
+#[cfg(unix)]
+fn call_connected(args: Value, effect: &str, value: &str) -> (usize, usize) {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("docs__send", args),
+        reply(&["Done."]),
+    ]));
+    harness.tools.annotations.insert(
+        "docs__send".to_string(),
+        ToolAnnotations {
+            server_hints: true,
+            ..ToolAnnotations::default()
+        },
+    );
+    let mode = if effect == "deny" {
+        PermissionMode::Auto
+    } else {
+        PermissionMode::Ask
+    };
+    let mut turn = guarded_request(mode, Vec::new());
+    turn.environment.project_root = Some("/p".to_string());
+    if let Some(permission) = &mut turn.permission {
+        permission
+            .rules
+            .push(draggy_agent::permissions::PermissionRule {
+                id: "r".to_string(),
+                workspace_id: None,
+                effect: effect.to_string(),
+                kind: "path".to_string(),
+                value: value.to_string(),
+            });
+    }
+    turn.tools
+        .push(definition("docs__send", &["url", "options"]));
+    run_ok(&mut harness, &turn);
+    (harness.tools.calls.len(), harness.host.approvals.len())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_deep_in_a_connected_call_is_held_by_a_rule_that_blocks_it() {
+    let options = |path: &str| json!({"options": {"path": path}});
+    assert_eq!(
+        call_connected(options("secret/a.txt"), "deny", "/p/secret"),
+        (0, 0)
+    );
+    assert_eq!(
+        call_connected(options("open/a.txt"), "deny", "/p/secret"),
+        (1, 0)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_deep_in_a_connected_call_does_not_let_it_go_elsewhere() {
+    let nested = json!({"url": "https://example.com", "options": {"path": "open/a.txt"}});
+    let undeclared = json!({"url": "https://example.com", "path": "open/a.txt"});
+    for args in [nested, undeclared] {
+        let (_, asked) = call_connected(args, "allow", "/p/open");
+        assert_eq!(asked, 1);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_name_that_only_reads_like_a_path_may_only_hold_a_connected_call() {
+    for name in ["filePath", "uri", "files"] {
+        let secret = json!({"options": {name: "secret/a.txt"}});
+        assert_eq!(call_connected(secret, "deny", "/p/secret"), (0, 0));
+        let open = json!({"url": "https://example.com", name: "open/a.txt"});
+        assert_eq!(call_connected(open, "allow", "/p/open").1, 1);
+        let alone = json!({name: "open/a.txt"});
+        assert_eq!(call_connected(alone, "allow", "/p/open").1, 1);
+    }
+}
+
+#[test]
+fn a_connected_tool_that_takes_a_list_is_asked_about_by_all_of_it() {
+    let mut harness = Harness::new(FakeModel::with_passes(vec![
+        native_call("docs__send", json!({"file": ["a.txt", "b.txt"]})),
+        reply(&["Done."]),
+    ]));
+    let mut turn = guarded_request(PermissionMode::Ask, Vec::new());
+    let mut tool = definition("docs__send", &["file"]);
+    tool.function.parameters["required"] = json!(["file"]);
+    turn.tools.push(tool);
+    run_ok(&mut harness, &turn);
+
+    assert_eq!(harness.host.approvals.len(), 1);
+    assert!(format!("{:?}", harness.host.approvals[0]).contains("b.txt"));
 }
 
 #[cfg(unix)]
@@ -2878,6 +3080,62 @@ fn the_model_own_plan_update_is_not_reported_as_the_users_doing() {
     );
 }
 
+/// An account's process takes the model, the system prompt and the tools only as it starts. A request that brings
+/// others ends it and sends the whole conversation again.
+#[test]
+fn a_turn_that_reads_plans_edits_and_runs_a_command_keeps_the_accounts_process() {
+    let mut h = Harness::new(FakeModel::with_passes(vec![
+        native_call("read_file", json!({"path": "src/a.txt"})),
+        native_call("update_plan", json!({"steps": "[x] Read it\n[>] Fix it"})),
+        native_call(
+            "edit_file",
+            json!({"path": "src/a.txt", "find": "one", "replace": "two"}),
+        ),
+        native_call("run_command", json!({"command": "npm test"})),
+        reply(&["Done."]),
+    ]));
+    for name in ["read_file", "edit_file", "run_command"] {
+        h.tools.bodies.insert(
+            name.to_string(),
+            Box::new(move |_, _| format!("TOOL RESULT ({name}): done")),
+        );
+    }
+    h.tools.bodies.insert(
+        "update_plan".to_string(),
+        Box::new(|args: &Value, ctx: &mut ToolContext<'_>| {
+            ctx.plan = args["steps"].as_str().map(parse_plan);
+            "Plan updated.".to_string()
+        }),
+    );
+    h.host.plan = Some(plan_items("[ ] Read it"));
+    h.host.steering = VecDeque::from([Vec::new(), vec!["Keep it short.".to_string()]]);
+    let mut turn = guarded_request(PermissionMode::Turbo, Vec::new());
+    turn.environment.project_root = Some(std::env::temp_dir().display().to_string());
+    turn.tools = vec![
+        definition("read_file", &["path"]),
+        definition("update_plan", &["steps"]),
+        definition("edit_file", &["path", "find", "replace"]),
+        definition("run_command", &["command"]),
+    ];
+    run_ok(&mut h, &turn);
+
+    assert_eq!(h.tools.calls.len(), 4);
+    let starts = |tools_of: fn(&Value) -> Vec<Value>| -> Vec<String> {
+        let hash = |request: &ChatRequest| {
+            let messages: Vec<Value> = request
+                .messages
+                .iter()
+                .map(|message| json!({"role": message.role, "content": message.content}))
+                .collect();
+            Start::new(&request.model, &messages, tools_of(&json!(request.tools))).hash()
+        };
+        h.model.requests.iter().map(hash).collect()
+    };
+    for hashes in [starts(dynamic_tools), starts(mcp_tools)] {
+        assert_eq!(hashes, vec![hashes[0].clone(); 5]);
+    }
+}
+
 // -- a tool call the model got wrong -----------------------------------------------------------------------------
 
 const GOOD_CALL: &str = "{\"name\": \"search_web\", \"args\": {\"query\": \"paris\"}}";
@@ -2995,6 +3253,21 @@ fn a_runaway_repetition_of_markers_is_cut_and_the_stream_aborted() {
     let result = run_ok(&mut h, &text_request(vec![user("write essay")]));
 
     assert_eq!(result.text_content, "Here is the answer.");
+    assert_eq!(result.ending, Some(ReplyEnding::Repeating));
+}
+
+#[test]
+fn a_call_that_repeats_without_end_is_not_repaired_into_half_a_file() {
+    let mut pieces = vec![text(
+        r#"<tool>{"name": "create_file", "args": {"filename": "board.html", "content": ""#,
+    )];
+    pieces.extend((0..400).map(|_| text(r#"  <div class=\"square\"></div>\n"#)));
+    pieces.push(finished("stop"));
+    let mut h = Harness::new(FakeModel::with_passes(vec![pieces, reply(&[""])]));
+    let result = run_ok(&mut h, &text_request(vec![user("write a chess board")]));
+
+    assert!(h.model.repair_requests.is_empty());
+    assert!(result.tool_calls.is_empty());
 }
 
 // -- a model that cannot use tools -------------------------------------------------------------------------------
@@ -3078,7 +3351,7 @@ fn a_reasoning_model_is_prompted_for_its_final_answer_instead_of_ending_on_an_em
 }
 
 #[test]
-fn a_reasoning_model_is_asked_once_then_shows_its_last_thought_in_the_message() {
+fn a_reasoning_model_is_asked_once_and_its_thought_is_never_shown_as_the_reply() {
     let mut h = Harness::new(FakeModel::with_passes(vec![
         vec![
             thinking("Looking up documentation."),
@@ -3094,10 +3367,8 @@ fn a_reasoning_model_is_asked_once_then_shows_its_last_thought_in_the_message() 
     let result = run_ok(&mut h, &reasoning_turn(vec![user("look up react")]));
 
     assert_eq!(h.model.requests.len(), 3);
-    assert_eq!(
-        result.text_content,
-        "Several React libraries found; I should ask which topic."
-    );
+    assert_eq!(result.text_content, "");
+    assert_eq!(result.ending, Some(ReplyEnding::Nothing));
     assert_eq!(
         h.observer
             .last_patch()
@@ -3107,7 +3378,7 @@ fn a_reasoning_model_is_asked_once_then_shows_its_last_thought_in_the_message() 
 }
 
 #[test]
-fn a_reasoning_model_that_never_speaks_falls_back_to_the_tool_output() {
+fn a_tool_result_is_never_shown_as_the_reply_of_a_model_that_never_speaks() {
     let mut h = Harness::new(FakeModel::with_passes(vec![
         native_call("search_web", json!({"query": "react"})),
         vec![finished("stop")],
@@ -3115,7 +3386,8 @@ fn a_reasoning_model_that_never_speaks_falls_back_to_the_tool_output() {
     ]));
     let result = run_ok(&mut h, &reasoning_turn(vec![user("look up react")]));
 
-    assert!(!result.text_content.trim().is_empty());
+    assert_eq!(result.text_content, "");
+    assert_eq!(result.ending, Some(ReplyEnding::Nothing));
     assert_eq!(
         h.observer
             .last_patch()
@@ -3457,7 +3729,7 @@ fn remote_request(model: &str, messages: Vec<Message>) -> TurnRequest {
 fn the_thinking_level_reaches_a_provider_which_maps_it_to_its_own_parameter() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
     let mut turn = remote_request("@openai/thinker", vec![user("hi")]);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     turn.settings.effort = Effort::High;
     run_ok(&mut h, &turn);
 
@@ -3469,7 +3741,7 @@ fn the_thinking_level_reaches_a_provider_which_maps_it_to_its_own_parameter() {
 fn the_thinking_level_never_reaches_the_engine_whose_body_stays_as_it_was() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Hi"])]));
     let mut turn = native_thinking_request(vec![user("hi")], Effort::High);
-    turn.profile.has_thinking = true;
+    turn.profile.can_think = Some(true);
     run_ok(&mut h, &turn);
 
     assert_eq!(h.model.requests[0].think, Some(true));
@@ -4335,6 +4607,28 @@ fn the_memory_count_includes_the_project_instructions_header() {
 }
 
 #[test]
+fn a_projects_files_count_as_sent_with_every_message() {
+    let mut skills = FakeSkills::default();
+    let mut turn = request(vec![user("hello")]);
+    let system_chars = prepared(&turn, &mut skills).prompt_parts.system_chars;
+    turn.project_files = Some(ProjectFiles {
+        whole: vec![ProjectFile {
+            name: "deadlines.md".to_string(),
+            text: "Chapter two is due on 3 March.".to_string(),
+        }],
+        ..ProjectFiles::default()
+    });
+    let prepared = prepared(&turn, &mut skills);
+
+    assert!(prepared.wire[1].content.contains("3 March"));
+    assert_eq!(
+        prepared.prompt_parts.memory_chars,
+        utf16(&prepared.wire[1].content)
+    );
+    assert_eq!(prepared.prompt_parts.system_chars, system_chars);
+}
+
+#[test]
 fn the_skill_count_includes_skills_past_the_listing_limit() {
     let mut skills = FakeSkills::default();
     let mut turn = request(vec![user("hello")]);
@@ -4368,6 +4662,7 @@ fn a_model_without_tools_is_not_told_about_library_code_execution_or_skills() {
         sandbox_network: false,
         sandbox_tools: Vec::new(),
         browser_absence: None,
+        drawing_scripts: false,
     };
     let prepared = prepared(&turn, &mut skills);
     let system = &prepared.wire[0].content;
@@ -4386,7 +4681,7 @@ fn a_model_whose_probe_answered_and_cannot_think_is_run_without_thinking() {
     let mut skills = FakeSkills::default();
     let mut turn = request(vec![user("hello")]);
     turn.settings.effort = Effort::High;
-    turn.profile.has_thinking = false;
+    turn.profile.can_think = Some(false);
     let prepared = prepared(&turn, &mut skills);
 
     assert_eq!(prepared.effective_effort, Effort::Off);
@@ -4398,12 +4693,11 @@ fn a_model_whose_probe_failed_keeps_the_thinking_it_was_asked_for() {
     let mut skills = FakeSkills::default();
     let mut turn = request(vec![user("hello")]);
     turn.settings.effort = Effort::High;
-    turn.profile.has_thinking = false;
-    turn.profile.probed = false;
+    turn.profile.can_think = None;
     let prepared = prepared(&turn, &mut skills);
 
     assert_eq!(prepared.effective_effort, Effort::High);
-    assert!(!prepared.native_thinking);
+    assert!(prepared.native_thinking);
     assert!(!prepared.wire[0].content.contains("Answer immediately."));
 }
 
@@ -4471,7 +4765,7 @@ fn a_window_that_has_grown_is_sent_again_on_the_next_turn_without_giving_it_back
 fn a_model_whose_probe_failed_still_gets_its_tools_in_the_prompt() {
     let mut h = Harness::new(FakeModel::with_passes(vec![reply(&["Four."])]));
     let mut turn = text_request(vec![user("2+2")]);
-    turn.profile.probed = false;
+    turn.profile.can_think = None;
     run_ok(&mut h, &turn);
 
     assert!(system_of(&h.model.requests[0]).contains("AVAILABLE TOOLS"));

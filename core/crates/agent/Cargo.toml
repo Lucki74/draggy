@@ -10,9 +10,11 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+draggy-js = { path = "../js" }
 draggy-providers = { path = "../providers" }
 draggy-risk = { path = "../risk" }
 fancy-regex = "0.19"
+percent-encoding = "2"
 # Keeps object keys in insertion order, as JavaScript does, so re-serialised tool calls read the same.
 serde = { version = "1", features = ["derive"] }
 # Parses floats exactly, so a golden fixture number reads back as the same double the reference wrote.
@@ -20,6 +22,7 @@ serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 thiserror = "2"
 tracing = "0.1"
 unicode-normalization = "0.1"
+url = "2"
 
 [dev-dependencies]
 draggy-testkit = { path = "../testkit" }

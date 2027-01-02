@@ -5,9 +5,11 @@ import { displayModelName, listInstalledModels, quantizationOf } from "../llama"
 import type { InstalledModel } from "../llama";
 import { listAllModels } from "../ai/providers";
 import type { ModelGroup } from "../ai/providers";
-import { selectableModels } from "../modelKinds";
+import { canSee, selectableModels } from "../modelKinds";
 import { onProvidersChange } from "./useProviders";
 import { ProviderIcon } from "./ProviderIcon";
+import { ModelIcon } from "./ModelIcon";
+import { logoFile, modelLogo } from "./modelLogo";
 import { swallowed } from "../logger";
 import { CapabilityIcons } from "./CapabilityIcons";
 import { sanitizeFavoriteModels } from "./favoriteModels";
@@ -40,10 +42,15 @@ interface Section {
 
 const FAVORITES = "favorites";
 
+/** A row scrolled out of view is not laid out, so a list of hundreds opens at once. The height is a row's own;
+ * the focused row is exempt, or its focus ring would be cut off. */
+const SKIP_UNSEEN = "[content-visibility:auto] [contain-intrinsic-block-size:auto_1.71875rem] focus-within:[content-visibility:visible]";
+
 /** The composer's model list: starred models, the engine's models, then each provider's ticked ones under its name.
  * With no provider on and nothing starred, it stays the flat list it always was. */
 export default function ModelChoices({
   open,
+  seeing = false,
   model,
   onPick,
   favorites,
@@ -51,6 +58,8 @@ export default function ModelChoices({
   t,
 }: {
   open: boolean;
+  /** Lists only the models known to see pictures, and takes the focus, since it opens from elsewhere. */
+  seeing?: boolean;
   /** The ticked model, or several when comparing. */
   model: string | string[];
   onPick: (name: string, cloud: boolean) => void;
@@ -59,8 +68,14 @@ export default function ModelChoices({
   onToggleFavorite?: (name: string) => void;
   t: Translate;
 }) {
-  const [installed, setInstalled] = useState<InstalledModel[]>([]);
-  const [groups, setGroups] = useState<ModelGroup[]>(remembered);
+  const [allInstalled, setInstalled] = useState<InstalledModel[]>([]);
+  const [allGroups, setGroups] = useState<ModelGroup[]>(remembered);
+  const installed = seeing ? allInstalled.filter((entry) => canSee(entry.capabilities)) : allInstalled;
+  const groups = seeing
+    ? allGroups
+        .map((group) => ({ ...group, models: group.models.filter((entry) => canSee(entry.capabilities)) }))
+        .filter((group) => group.models.length > 0)
+    : allGroups;
   const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -89,6 +104,10 @@ export default function ModelChoices({
       stop();
     };
   }, [open]);
+
+  useEffect(() => {
+    if (open && seeing) listRef.current?.focus();
+  }, [open, seeing]);
 
   useEffect(() => {
     const target = focusAfterToggle.current;
@@ -186,11 +205,14 @@ export default function ModelChoices({
   const row = (choice: Choice, section: Section) => {
     const favorite = isFavorite(choice.name);
     const favoriteLabel = favorite ? t("removeFavoriteModel") : t("addFavoriteModel");
+    // Favorites have no provider heading, so the row says where the model runs once its own logo leads.
+    const logo = modelLogo(choice.name);
+    const showSource = section.favorites && logo && logo !== logoFile(choice.providerType ?? "");
     return (
       <div
         key={`${section.key}:${choice.name}`}
         data-model-row
-        className={`group flex items-center gap-1 rounded-xs transition-colors hover:bg-surface-raised focus-within:bg-surface-raised ${
+        className={`${SKIP_UNSEEN} group flex items-center gap-1 rounded-xs transition-colors hover:bg-surface-raised focus-within:bg-surface-raised ${
           picked(choice.name) ? "bg-surface-tint" : ""
         }`}
       >
@@ -203,17 +225,18 @@ export default function ModelChoices({
             onToggleFavorite ? "ps-2 pe-1 py-1" : "px-2 py-1"
           }`}
         >
-          {section.favorites &&
-            (choice.providerType ? (
-              <ProviderIcon type={choice.providerType} name={choice.providerLabel} size="w-3 h-3" />
-            ) : (
-              <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />
-            ))}
+          <ModelIcon model={choice.name} type={choice.providerType} name={choice.providerLabel} />
           <span className="flex-1 min-w-0 flex items-baseline gap-1.5">
             <span className="truncate text-[0.8125rem] font-medium text-text-primary">{choice.label}</span>
             {section.favorites && <span className="sr-only">, {choice.providerLabel}</span>}
             {choice.detail && <span className="flex-shrink-0 font-mono text-[0.6875rem] text-text-secondary">{choice.detail}</span>}
           </span>
+          {showSource &&
+            (choice.providerType ? (
+              <ProviderIcon type={choice.providerType} name={choice.providerLabel} size="w-3 h-3" />
+            ) : (
+              <Logo className="w-3 h-3 flex-shrink-0 text-text-primary" />
+            ))}
           {choice.capabilities && <CapabilityIcons capabilities={choice.capabilities} t={t} size={13} />}
           {picked(choice.name) && <Icon name="check" size={14} className="flex-shrink-0 text-text-primary" />}
         </button>
@@ -243,6 +266,7 @@ export default function ModelChoices({
 
   return (
     <>
+      {seeing && <p className="px-1 text-[0.75rem] font-medium text-text-secondary">{t("chooseSeeingModel")}</p>}
       {total > 8 && (
         <label className="flex items-center gap-2 rounded-sm bg-surface-base px-2 py-1.5 text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none focus-within:ring-2 focus-within:ring-focus">
           <Icon name="magnifying-glass" size={12} className="text-text-secondary" />
@@ -257,9 +281,16 @@ export default function ModelChoices({
           />
         </label>
       )}
-      <div ref={listRef} onKeyDown={onListKeyDown} className="max-h-56 overflow-y-auto space-y-1 pe-1">
+      <div
+        ref={listRef}
+        onKeyDown={onListKeyDown}
+        role={seeing ? "group" : undefined}
+        aria-label={seeing ? t("chooseSeeingModel") : undefined}
+        tabIndex={seeing ? -1 : undefined}
+        className="max-h-56 overflow-y-auto space-y-1 pe-1 outline-none"
+      >
         {shown.length === 0 ? (
-          <p className="text-[0.6875rem] font-medium text-text-secondary px-1 py-1">{t("noModelsFound")}</p>
+          <p className="text-[0.6875rem] font-medium text-text-secondary px-1 py-1">{t(seeing ? "noSeeingModels" : "noModelsFound")}</p>
         ) : (
           shown.map((section) => (
             <Fragment key={section.key}>

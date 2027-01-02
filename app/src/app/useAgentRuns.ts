@@ -27,6 +27,8 @@ interface AgentRunsInput {
   /** The model a background role (plan turn, summary) runs on. */
   resolveRole?: (role: ModelRole) => string;
   settings: AppSettings;
+  /** The instructions of a Chat project. */
+  projectInstructions?: (workspaceId: string) => string | undefined;
   environment: ToolEnvironment;
   workspaceId: string;
   permission: { mode: PermissionMode; grants: Grant[]; rules?: import("../types").PermissionRule[] };
@@ -34,7 +36,7 @@ interface AgentRunsInput {
   /** Keeps a permission for the workspace, past the task that asked for it. */
   onGrant: (grant: Grant) => void;
   /** A turn that finished on its own, so the window can say so. */
-  onFinished: (chatId: string) => void;
+  onFinished: (chatId: string, failed: boolean) => void;
   t: (key: string) => string;
   getSession: (chatId: string) => ChatSession | undefined;
   /** Reads a chat's messages when they are still on disk. */
@@ -71,6 +73,7 @@ export interface AgentRuns {
   dismissOutOfContext: (chatId: string) => void;
   answerApproval: (approvalId: string, answer: ApprovalAnswer) => void;
   setChatContext: TaskManager["setChatContext"];
+  turnBaseOf: TaskManager["turnBaseOf"];
   setProjectMode?: TaskManager["setProjectMode"];
   getQueues?: TaskManager["queues"];
   keepDevices?: TaskManager["keepDevices"];
@@ -90,6 +93,7 @@ export interface AgentRuns {
   enqueue: TaskManager["enqueue"];
   editQueued: TaskManager["editQueued"];
   removeQueued: TaskManager["removeQueued"];
+  restoreQueued: TaskManager["restoreQueued"];
   moveQueued: TaskManager["moveQueued"];
   sendQueuedNow: TaskManager["sendQueuedNow"];
   steer: TaskManager["steer"];
@@ -137,12 +141,13 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
     getModel: () => input.model,
     getRoleModel: (role) => input.resolveRole?.(role) || null,
     getSettings: () => input.settings,
+    getProjectInstructions: (workspaceId) => input.projectInstructions?.(workspaceId),
     getEnvironment: () => input.environment,
     getWorkspaceId: () => input.workspaceId,
     getPermission: () => input.permission,
     getProjectModes: input.projectModes ? () => input.projectModes! : undefined,
     onGrant: (grant) => input.onGrant(grant),
-    onFinished: (chatId) => input.onFinished(chatId),
+    onFinished: (chatId, failed) => input.onFinished(chatId, failed),
     onTurnStart: recheckSandbox,
     onIdle: () => {
       void window.draggy?.browserAgent?.release().catch(swallowed("app", "the main process already logged this call"));
@@ -216,7 +221,8 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
         : manager.send(chatId, content, attachments, typedText, agent, deviceId);
     return {
       running,
-      send: onceLoaded(manager.send, undefined, sendInOrder, 5),
+      // False says the chat was stopped or unread before the turn could start.
+      send: onceLoaded(manager.send as (...args: Parameters<TaskManager["send"]>) => void | false, false, sendInOrder, 5),
       regenerate: onceLoaded(manager.regenerate, undefined, undefined, 2),
       editMessage: onceLoaded(manager.editMessage, false, undefined, 3),
       switchVersion: onceLoaded(manager.switchVersion, undefined),
@@ -226,6 +232,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       dismissOutOfContext: manager.dismissOutOfContext,
       answerApproval: manager.answerApproval,
       setChatContext: manager.setChatContext,
+      turnBaseOf: manager.turnBaseOf,
       setProjectMode: manager.setProjectMode,
       getQueues: manager.queues,
       keepDevices:
@@ -249,6 +256,7 @@ export function useAgentRuns(input: AgentRunsInput): AgentRuns {
       enqueue: onceLoaded(manager.enqueue, undefined, undefined, 5),
       editQueued: manager.editQueued,
       removeQueued: manager.removeQueued,
+      restoreQueued: manager.restoreQueued,
       moveQueued: manager.moveQueued,
       sendQueuedNow: onceLoaded(manager.sendQueuedNow, undefined),
       steer: onceLoaded(manager.steer, undefined),

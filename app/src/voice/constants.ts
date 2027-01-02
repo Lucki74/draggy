@@ -62,7 +62,17 @@ export const PAINT_INTERVAL_MS = 80;
 /** The GGUF engine keeps the voice model resident for the length of a conversation. */
 export const KEEP_ALIVE = "30m";
 
-export const VOICE_NUM_PREDICT = 200;
+/** Some models always reason, and their reasoning counts towards this limit too. A spoken answer needs far less. */
+export const VOICE_MAX_TOKENS = 4096;
+
+/** A spoken reply ends after this many characters said, about 200 tokens. Its reasoning does not count. */
+export const VOICE_MAX_CHARS = 1000;
+
+/** Everything a reply may write, its reasoning included. More than VOICE_MAX_TOKENS holds, for a server that ignores it. */
+export const VOICE_MAX_WRITTEN_CHARS = 40_000;
+
+/** Nobody waits on a call longer than this for the first word. A big local model can need a minute to read the chat. */
+export const VOICE_FIRST_WORD_MS = 120_000;
 
 /** Sampling for speech, not prose. Two sentences leave no room to wander back, and a looped clause
  * is audio to sit through rather than text to skim. */

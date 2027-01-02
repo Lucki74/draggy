@@ -1,9 +1,11 @@
 //! The network seam. The search and connectivity logic talk to this trait, so tests can answer with canned responses.
 
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use encoding_rs::{Encoding, UTF_8};
+use reqwest::header::{AUTHORIZATION, COOKIE, LOCATION};
+use url::Url;
 
 use crate::policy::UrlPolicy;
 use crate::public_net::PublicNet;
@@ -66,36 +68,46 @@ pub struct ReqwestClient {
     api: reqwest::Client,
     page: reqwest::Client,
     no_redirects: reqwest::Client,
+    net: PublicNet,
 }
 
 impl ReqwestClient {
     /// Builds the clients. Fails only when the TLS backend cannot start.
     pub fn new() -> Result<Self, HttpError> {
-        let net = PublicNet::system();
-        let public = || {
-            net.guard(crate::tls::platform_roots(reqwest::Client::builder()))
-                .redirect(public_redirects())
-        };
+        Self::with(PublicNet::system(), || {
+            crate::tls::platform_roots(reqwest::Client::builder())
+        })
+    }
+
+    fn with(
+        net: PublicNet,
+        builder: impl Fn() -> reqwest::ClientBuilder,
+    ) -> Result<Self, HttpError> {
+        // Redirects are followed in `send`, since reqwest cannot wait for a lookup between two hops.
+        let plain = || builder().redirect(reqwest::redirect::Policy::none());
         Ok(Self {
-            api: build(public())?,
-            page: build(public().cookie_store(true))?,
-            no_redirects: build(
-                crate::tls::platform_roots(reqwest::Client::builder())
-                    .redirect(reqwest::redirect::Policy::none()),
-            )?,
+            api: build(net.guard(plain()))?,
+            page: build(net.guard(plain()).cookie_store(true))?,
+            no_redirects: build(plain())?,
+            net,
         })
     }
 }
 
-/// Holds every redirect hop to the URL policy, as `page` reads do. A refused hop fails the request.
-fn public_redirects() -> reqwest::redirect::Policy {
-    reqwest::redirect::Policy::custom(|attempt| {
-        if redirect_allowed(attempt.url().as_str(), attempt.previous().len()) {
-            attempt.follow()
-        } else {
-            attempt.error("redirect refused by the URL policy")
-        }
-    })
+/// Where a redirect points, or None for any other answer.
+fn redirect_target(response: &reqwest::Response) -> Option<Url> {
+    if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return None;
+    }
+    let location = response.headers().get(LOCATION)?.to_str().ok()?;
+    response.url().join(location).ok()
+}
+
+/// The headers that sign a request in. They stay with the host they were meant for.
+fn signs_in(name: &str) -> bool {
+    [AUTHORIZATION, COOKIE]
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header.as_str()))
 }
 
 /// True when a hop may be followed: the hop count is under the limit and the URL policy allows the address.
@@ -122,13 +134,34 @@ impl HttpClient for ReqwestClient {
             Method::Get => reqwest::Method::GET,
             Method::Head => reqwest::Method::HEAD,
         };
-        let mut builder = client
-            .request(method, &request.url)
-            .timeout(request.timeout);
-        for (name, value) in &request.headers {
-            builder = builder.header(name.as_str(), value.as_str());
-        }
-        let response = builder.send().await.map_err(map_error)?;
+        let deadline = Instant::now() + request.timeout;
+        let mut headers = request.headers;
+        let mut url = request.url;
+        let mut hops = 0;
+        let response = loop {
+            let mut builder = client
+                .request(method.clone(), &url)
+                .timeout(deadline.saturating_duration_since(Instant::now()));
+            for (name, value) in &headers {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
+            let response = builder.send().await.map_err(map_error)?;
+            let Some(next) = redirect_target(&response).filter(|_| request.follow_redirects) else {
+                break response;
+            };
+            hops += 1;
+            if !redirect_allowed(next.as_str(), hops)
+                || self.net.leads_to_local_network(next.as_str()).await
+            {
+                return Err(HttpError::Failed(
+                    "redirect refused by the URL policy".to_owned(),
+                ));
+            }
+            if next.origin() != response.url().origin() {
+                headers.retain(|(name, _)| !signs_in(name));
+            }
+            url = next.into();
+        };
         let status = response.status().as_u16();
         let final_url = response.url().to_string();
         let content_type = response
@@ -189,7 +222,100 @@ fn map_error(error: reqwest::Error) -> HttpError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
     use super::*;
+
+    /// A proxy that sends `http://start.example/<host>` on to that host and answers every other address with "hi".
+    /// It keeps what it was asked.
+    async fn redirecting_proxy() -> (ReqwestClient, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut bytes = [0_u8; 4096];
+                let read = socket.read(&mut bytes).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&bytes[..read]).into_owned();
+                let answer = match text.strip_prefix("GET http://start.example/") {
+                    Some(rest) => format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://{}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        rest.split(' ').next().unwrap_or_default()
+                    ),
+                    None => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi"
+                        .to_owned(),
+                };
+                log.lock().unwrap().push(text);
+                let _ = socket.write_all(answer.as_bytes()).await;
+            }
+        });
+        let net = PublicNet::with_names(&[
+            ("start.example", "93.184.216.34"),
+            ("public.example", "93.184.216.34"),
+            ("router.example", "192.168.1.1"),
+        ]);
+        let client = ReqwestClient::with(net, || {
+            reqwest::Client::builder().proxy(reqwest::Proxy::all(&proxy).unwrap())
+        });
+        (client.unwrap(), asked)
+    }
+
+    fn get(url: &str, page: bool) -> HttpRequest {
+        HttpRequest {
+            method: Method::Get,
+            url: url.to_owned(),
+            headers: vec![
+                ("Authorization".to_owned(), "Bearer key".to_owned()),
+                ("Accept".to_owned(), "text/plain".to_owned()),
+            ],
+            timeout: Duration::from_secs(5),
+            follow_redirects: true,
+            page,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_proxy_is_not_asked_for_a_redirect_that_leads_to_the_local_network() {
+        for page in [false, true] {
+            let (client, asked) = redirecting_proxy().await;
+            let answer = client
+                .send(get("http://start.example/router.example", page))
+                .await;
+            assert!(matches!(answer, Err(HttpError::Failed(_))), "{answer:?}");
+            assert_eq!(asked.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_a_public_address_is_followed_without_the_key() {
+        let (client, asked) = redirecting_proxy().await;
+        let answer = client
+            .send(get("http://start.example/public.example", false))
+            .await
+            .unwrap();
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body, "hi");
+        assert_eq!(answer.final_url, "http://public.example/");
+        let asked = asked.lock().unwrap();
+        let has = |at: usize, name: &str| asked[at].to_ascii_lowercase().contains(name);
+        assert!(has(0, "authorization:") && has(0, "accept: text/plain"));
+        assert!(!has(1, "authorization:") && has(1, "accept: text/plain"));
+    }
+
+    #[tokio::test]
+    async fn the_connectivity_probe_reads_a_redirect_as_the_answer() {
+        let (client, asked) = redirecting_proxy().await;
+        let request = HttpRequest {
+            follow_redirects: false,
+            ..get("http://start.example/public.example", false)
+        };
+        assert_eq!(client.send(request).await.unwrap().status, 302);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+    }
 
     #[test]
     fn public_hops_are_followed_and_private_hops_refused() {

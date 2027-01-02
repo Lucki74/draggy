@@ -14,7 +14,7 @@ use draggy_voice::engine::EngineError;
 use draggy_voice::event::{EventSink, VoiceEvent};
 use draggy_voice::hearing::Situation;
 use draggy_voice::manifest::{self, DEFAULT_VOICE};
-use draggy_voice::mouth::speak_whole;
+use draggy_voice::mouth::{Previews, speak_whole};
 use draggy_voice::session::{VoiceSession, installed_voice};
 use draggy_voice::{SPEECH_RATE, native};
 use serde::de::DeserializeOwned;
@@ -85,6 +85,7 @@ pub struct VoiceManager {
     lifecycle: tokio::sync::Mutex<()>,
     session: Mutex<Option<Arc<OpenSession>>>,
     active_voice: Mutex<String>,
+    previews: Previews,
     download: Mutex<Option<Download>>,
 }
 
@@ -99,6 +100,7 @@ impl VoiceManager {
             lifecycle: tokio::sync::Mutex::default(),
             session: Mutex::default(),
             active_voice: Mutex::new(DEFAULT_VOICE.to_owned()),
+            previews: Previews::default(),
             download: Mutex::default(),
         }
     }
@@ -588,13 +590,16 @@ struct PreviewRequest {
     text: String,
 }
 
-/// Speaks a sample. Without an open session the voice is loaded for it alone and freed right after.
+/// Speaks a sample. Without an open session the voice is loaded for it alone and freed right after. A newer sample ends
+/// this one, which may be one the person already stopped.
 async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let PreviewRequest { voice, text } = request(args)?;
     let manager = manager(&app);
     if let Err(error) = installed_voice(&voice, &manifest::installed_voices(&manager.root)) {
         return Ok(failed(error));
     }
+    // Before the wait: the sample made now gives up its place for this one.
+    let is_wanted = manager.previews.begin();
     // Read once any opening is over, or a sample asked for meanwhile would load the voice a second time.
     let alone = manager.lifecycle.lock().await;
     let open_session = manager.session();
@@ -602,11 +607,11 @@ async fn preview(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let root = manager.root.clone();
     draggy_tools::spawn::withhold_from_children(THREADS_VARIABLE);
     let made = tauri::async_runtime::spawn_blocking(move || match open_session {
-        Some(session) => session.preview(&voice, &text),
+        Some(session) => session.preview(&voice, &text, is_wanted),
         None => {
             let _memory = ReturnsMemory;
             let mut synthesizer = native::load_synthesizer(&root)?;
-            speak_whole(synthesizer.as_mut(), &text, &voice, &|| true)
+            speak_whole(synthesizer.as_mut(), &text, &voice, &is_wanted)
         }
     })
     .await

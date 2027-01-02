@@ -13,6 +13,7 @@ use super::{IpcError, Registry, emit};
 use crate::AppState;
 use crate::terminals::commands::{self, Request};
 use crate::terminals::elevate;
+use crate::terminals::new_files::Look;
 use crate::terminals::tasks::StartOptions;
 use crate::terminals::vm;
 
@@ -75,13 +76,14 @@ fn data_dir(app: &AppHandle) -> PathBuf {
 
 async fn sandbox_status(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let fresh = flag(args.first(), "fresh");
-    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref(), fresh).await)
+    let ask = flag(args.first(), "ask");
+    Ok(vm::status(&data_dir(&app), resource_dir(&app).as_deref(), fresh, ask).await)
 }
 
 /// The pinned image's name, when it is the one set up here; otherwise null.
 async fn sandbox_image(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
-    let ready =
-        vm::status(&data_dir(&app), resource_dir(&app).as_deref(), false).await["state"] == "ready";
+    let ready = vm::status(&data_dir(&app), resource_dir(&app).as_deref(), false, false).await["state"]
+        == "ready";
     Ok(draggy_tools::vm::setup::image_name()
         .filter(|_| ready)
         .map_or(
@@ -206,6 +208,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             Err(error) => return Ok(refused(&error)),
         };
 
+    let look = Look::start(&root, &workspace, from_chat.then_some(chat_id.as_str()));
     if flag(options, "elevated") && !from_chat {
         let timeout = option(options, "timeoutMs").and_then(Value::as_f64);
         let result = elevate::run_elevated(&command, &root, timeout).await;
@@ -216,7 +219,7 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
                 json!({ "runId": run_id, "chunk": chunk }),
             );
         }
-        return Ok(result);
+        return Ok(look.end(result).await);
     }
 
     let sandboxed = in_sandbox(from_chat, options);
@@ -253,7 +256,8 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
                 &chat_id,
             ));
         }
-        return Ok(vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await);
+        let result = vm::run(&data_dir(&app), resource_dir(&app).as_deref(), run).await;
+        return Ok(look.end(result).await);
     }
     let shell = opt_text(options, "shell");
     let default_shell = opt_text(options, "defaultShell");
@@ -303,7 +307,9 @@ async fn commands_run(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErro
             );
         }),
     };
-    Ok(commands::run(tasks_manager(&app), request).await)
+    Ok(look
+        .end(commands::run(tasks_manager(&app), request).await)
+        .await)
 }
 
 /// A command meant for the sandbox runs in the VM or is refused, never on this computer. A chat's own folder is

@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use crate::command_paths::{
     CommandPaths, covers, fits, holds_path, names_path, program_in, reads_unnamed, rule_in,
-    runs_no_word, runs_text, without_kept_text,
+    runs_no_word, runs_text, searches_folders, without_kept_text,
 };
 use crate::command_rules::{
     Dialect, command_covered, command_grant_targets, command_prefix, command_segments, dialect_for,
@@ -16,10 +16,13 @@ use crate::command_rules::{
 };
 use crate::commands::TASK_INPUT;
 use crate::js::{CaseFold, Flags, JsRegex, cached, is_js_space, trim_js};
-use crate::smart::{Concern, smart_check};
+use crate::json::stringify;
+use crate::smart::{Concern, NoModel, smart_check};
 use crate::subagent::RUN_SUBAGENT;
 use draggy_risk::Rater;
+use percent_encoding::percent_decode_str;
 use unicode_normalization::UnicodeNormalization;
+use url::Url;
 
 const PLAN_REFUSAL: &str = "This conversation is in plan mode, which cannot change anything or run commands. Describe what you would do instead, and the user will decide.";
 
@@ -46,12 +49,17 @@ pub struct ToolAnnotations {
 }
 
 /// The modes a conversation can be in, as the settings name them, the strictest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
     Plan,
     Ask,
+    /// Edits run, commands ask. The app no longer offers it; `draggy acp` and agent files do.
     AcceptEdits,
+    /// Accept edits, and the risk model lets sandboxed commands it rates low run unasked.
+    Smart,
     Turbo,
     Auto,
 }
@@ -76,7 +84,7 @@ pub enum Decision {
 pub struct Verdict {
     pub decision: Decision,
     pub reason: String,
-    /// What smart approvals found in a command it asks about, for the approval card.
+    /// What Smart mode found in a command it asks about, for the approval card.
     pub concern: Option<Concern>,
 }
 
@@ -113,8 +121,8 @@ pub struct PermissionQuery<'a> {
     /// A command that runs on this computer because no sandbox is ready: the user agrees to each one, whatever was
     /// allowed before and in every mode but plan.
     pub host_fallback: bool,
-    /// Smart approvals: the local risk model that rates a sandboxed command the rules would ask about. None when the
-    /// setting is off.
+    /// The local risk model that rates a sandboxed command in Smart mode. None when it is not installed, and then
+    /// every command the rules would ask about is asked about.
     pub rater: Option<&'a dyn Rater>,
 }
 
@@ -227,6 +235,12 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
     // A command can do anything, so accepting edits does not cover it; only an earlier "always" for every command
     // in the line does.
     if annotations.executes {
+        // A search can print a blocked file without naming it.
+        let blocks_path = query
+            .rules
+            .iter()
+            .any(|rule| rule.effect == "deny" && rule.kind == "path");
+        let shows_blocked = blocks_path && reads_unnamed(query.target.unwrap_or(""));
         if !annotations.outside_sandbox {
             if query.mode == PermissionMode::Turbo {
                 return verdict(
@@ -234,13 +248,7 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
                     "Turbo runs commands inside the project sandbox.",
                 );
             }
-            // A search can print a blocked file without naming it.
-            let may_show_blocked = query
-                .rules
-                .iter()
-                .any(|rule| rule.effect == "deny" && rule.kind == "path")
-                && reads_unnamed(query.target.unwrap_or(""));
-            if !may_show_blocked && command_read_only(query.target, query.shell) {
+            if !shows_blocked && command_read_only(query.target, query.shell) {
                 return verdict(
                     Decision::Allow,
                     "This command only reads, inside the sandbox.",
@@ -262,14 +270,13 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
                 "The user has already allowed this command.",
             );
         }
-        if let (false, Some(rater), Some(command)) =
-            (annotations.outside_sandbox, query.rater, query.target)
-            && matches!(
-                query.mode,
-                PermissionMode::Ask | PermissionMode::AcceptEdits
-            )
-        {
-            let outcome = smart_check(command, query.shell, rater);
+        if let (PermissionMode::Smart, false, false, Some(command)) = (
+            query.mode,
+            annotations.outside_sandbox,
+            shows_blocked || (blocks_path && searches_folders(query.target.unwrap_or(""))),
+            query.target,
+        ) {
+            let outcome = smart_check(command, query.shell, query.rater.unwrap_or(&NoModel));
             return Verdict {
                 decision: if outcome.allow {
                     Decision::Allow
@@ -309,7 +316,11 @@ fn decide_verdict(query: &PermissionQuery<'_>) -> Verdict {
         );
     }
 
-    if query.mode == PermissionMode::AcceptEdits && !annotations.destructive {
+    if matches!(
+        query.mode,
+        PermissionMode::AcceptEdits | PermissionMode::Smart
+    ) && !annotations.destructive
+    {
         return verdict(Decision::Allow, "Edits are accepted in this workspace.");
     }
 
@@ -1365,20 +1376,169 @@ const PATH_KEYS: [&str; 11] = [
     "paths",
 ];
 
-/// Every path a call names, for "Never allow" path rules. A list of paths may come one per line.
+/// Every path a call names, for path rules. A list of paths may come one per line, as a list, or as a list written as
+/// text, which reaches a connected tool as a list.
 pub fn paths_from_args(args: &Value) -> Vec<String> {
-    PATH_KEYS
-        .iter()
-        .filter_map(|key| args.get(*key).and_then(Value::as_str))
-        .flat_map(|value| {
-            value
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
+    let mut paths = Vec::new();
+    for value in PATH_KEYS.iter().filter_map(|key| args.get(*key)) {
+        match value {
+            Value::String(text) => paths.extend(paths_in_text(text)),
+            Value::Array(list) => paths.extend(list.iter().filter_map(path_in)),
+            _ => {}
+        }
+    }
+    paths
+}
+
+/// How a connected tool's argument names paths: by a name of the list above, or by one that only reads like it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathName {
+    Listed,
+    Alike,
+}
+
+/// Which names inside an argument are paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyPaths {
+    None,
+    /// Only a name written as a path, with a separator or a dot in it.
+    Written,
+    All,
+}
+
+fn path_name(key: &str) -> Option<PathName> {
+    if PATH_KEYS.contains(&key) {
+        return Some(PathName::Listed);
+    }
+    let plain = plain_key(key);
+    let alike = ["files", "filenames", "uri", "uris", "dir"].contains(&plain.as_str())
+        || ends_in_path(&plain)
+        || PATH_KEYS.iter().any(|listed| plain_key(listed) == plain);
+    alike.then_some(PathName::Alike)
+}
+
+fn plain_key(key: &str) -> String {
+    key.replace(['_', '-'], "").to_lowercase()
+}
+
+/// Whether the names inside an argument are paths, as in {"files": {"src/a.ts": "text"}}.
+fn holds_path_names(key: &str) -> KeyPaths {
+    let plain = plain_key(key);
+    if plain == "files" || plain == "filenames" || (plain.ends_with('s') && ends_in_path(&plain)) {
+        KeyPaths::All
+    } else {
+        KeyPaths::None
+    }
+}
+
+/// An XPath or a JSONPath names a place in a page or in data, never a file.
+fn ends_in_path(plain: &str) -> bool {
+    let one = plain.strip_suffix('s').unwrap_or(plain);
+    one.ends_with("path") && one != "xpath" && one != "jsonpath"
+}
+
+/// Every path in the arguments a connected tool's server gets, however deep, for path rules. Draggy's own tools take only
+/// the paths above, so a file whose text is JSON with a "path" in it is not one.
+pub fn paths_sent(sent: &Value) -> Vec<String> {
+    let mut paths = Vec::new();
+    // A list of what is left to read and no recursion, so no depth hides a path.
+    let mut left = vec![(sent, None, KeyPaths::None)];
+    while let Some((value, name, names)) = left.pop() {
+        match (value, name) {
+            (Value::String(text), Some(name)) => {
+                let found = paths_in_text(text);
+                paths.extend(found.iter().flat_map(|path| paths_meant(path, name)));
+            }
+            (Value::Array(list), _) => {
+                // The objects in a list of files have fields such as "content", so there only a name written as a path
+                // is one.
+                let names = match names {
+                    KeyPaths::None => KeyPaths::None,
+                    _ => KeyPaths::Written,
+                };
+                left.extend(list.iter().map(|item| (item, name, names)));
+            }
+            (Value::Object(fields), _) => {
+                for (key, item) in fields {
+                    let is_path = match names {
+                        KeyPaths::None => false,
+                        KeyPaths::Written => key.contains(['\\', '/', '.']),
+                        KeyPaths::All => true,
+                    };
+                    if is_path {
+                        paths.extend(paths_meant(key.trim(), PathName::Alike));
+                    }
+                    left.push((item, path_name(key), holds_path_names(key)));
+                }
+            }
+            _ => {}
+        }
+    }
+    paths.retain(|path| !path.is_empty());
+    paths
+}
+
+/// The paths a text stands for. Under a listed name the text itself always counts, so that no rule reads less of it.
+fn paths_meant(text: &str, name: PathName) -> Vec<String> {
+    let mut paths = Vec::new();
+    let scheme = text.split_once("://").map(|(scheme, _)| scheme);
+    let is_file = text
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("file:"));
+    if name == PathName::Listed || !(is_file || scheme.is_some_and(is_scheme)) {
+        paths.push(text.to_string());
+    }
+    if is_file {
+        paths.extend(paths_in_address(text));
+    }
+    paths
+}
+
+/// One letter before the colon is a Windows drive.
+fn is_scheme(text: &str) -> bool {
+    text.len() > 1
+        && text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+}
+
+/// The paths servers read in a file address: the one it stands for, and what is left when only its start is cut off.
+fn paths_in_address(address: &str) -> Vec<String> {
+    let decoded = |text: &str| percent_decode_str(text).decode_utf8_lossy().into_owned();
+    let rest = &address["file:".len()..];
+    let cut = rest.strip_prefix("//").unwrap_or(rest);
+    let mut paths = vec![cut.to_string(), decoded(cut)];
+    if let Ok(url) = Url::parse(address) {
+        let host = url.host_str().filter(|host| !host.is_empty());
+        let host = host.map(|host| format!("//{host}")).unwrap_or_default();
+        paths.push(host + &decoded(url.path()));
+    }
+    for path in &mut paths {
+        // "/C:/a.txt" is a path on a Windows drive.
+        if matches!(path.as_bytes(), [b'/', drive, b':', ..] if drive.is_ascii_alphabetic()) {
+            path.remove(0);
+        }
+    }
+    paths.dedup();
+    paths
+}
+
+fn paths_in_text(text: &str) -> Vec<String> {
+    let listed = Some(text)
+        .filter(|text| text.trim_start().starts_with('['))
+        .and_then(|text| serde_json::from_str::<Vec<Value>>(text).ok())
+        .unwrap_or_default();
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines
+        .map(str::to_string)
+        .chain(listed.iter().filter_map(path_in))
         .collect()
+}
+
+fn path_in(item: &Value) -> Option<String> {
+    let path = item.as_str()?.trim();
+    (!path.is_empty()).then(|| path.to_string())
 }
 
 /// Compares paths and addresses the way the file system does on this platform: separators unified, trailing
@@ -1487,18 +1647,48 @@ const TARGET_KEYS: [&str; 10] = [
     "command",
 ];
 
+/// The words of an argument that names something. A connected tool may take a list or an object there, which is named by
+/// its JSON, so that "Always" never covers more than the call that was shown.
+fn named(value: Option<&Value>) -> Option<String> {
+    let words = match value? {
+        Value::String(text) => trim_js(text).to_string(),
+        value @ (Value::Array(_) | Value::Object(_)) => stringify(value),
+        _ => return None,
+    };
+    Some(words).filter(|words| !words.is_empty())
+}
+
+/// What a call was given besides `target`, one argument a line, so its question shows all of it.
+pub fn given_beside(args: &Value, target: Option<&str>) -> Option<String> {
+    let args = args.as_object()?;
+    let about = target.and_then(|target| {
+        args.iter()
+            .find(|(_, value)| named(Some(value)).as_deref() == Some(target))
+            .map(|(key, _)| key)
+    });
+    let lines: Vec<String> = args
+        .iter()
+        .filter(|(key, value)| {
+            Some(*key) != about && !value.is_null() && value.as_str() != Some("")
+        })
+        .map(|(key, value)| match value {
+            Value::String(text) => format!("{key}: {text}"),
+            value => format!("{key}: {}", stringify(value)),
+        })
+        .collect();
+    Some(lines.join("\n")).filter(|lines| !lines.is_empty())
+}
+
 /// The argument a call must have to be about anything, when it is missing: "Always" on such a call would cover every
 /// file or address. `None` for a complete call and for a tool that is about nothing in particular.
-pub fn missing_target<'a>(args: &Value, required: &[&'a str]) -> Option<&'a str> {
-    // The tools here run a command only as text, so any other kind is missing too.
-    let blank = |key: &str| {
-        !args
-            .get(key)
-            .and_then(Value::as_str)
-            .is_some_and(|value| !trim_js(value).is_empty())
+pub fn missing_target<'a>(args: &Value, required: &[&'a str], executes: bool) -> Option<&'a str> {
+    // The command tools here run a command only as text, so any other kind is missing too.
+    let given = |key: &str| {
+        let value = args.get(key);
+        value.is_some_and(|value| !executes || value.is_string()) && named(value).is_some()
     };
     if let Some(command) = required.iter().find(|key| **key == "command")
-        && blank(command)
+        && !given(command)
     {
         return Some(command);
     }
@@ -1506,18 +1696,12 @@ pub fn missing_target<'a>(args: &Value, required: &[&'a str]) -> Option<&'a str>
         .iter()
         .filter(|key| **key != "command" && TARGET_KEYS.contains(key));
     let first = names.clone().next()?;
-    (!names.any(|key| !blank(key))).then_some(first)
+    (!names.any(|key| given(key))).then_some(first)
 }
 
 /// The path, file or address a call is about, trimmed. `None` when the call is about nothing in particular.
 pub fn target_from_args(args: &Value) -> Option<String> {
-    TARGET_KEYS.iter().find_map(|key| {
-        args.get(*key)
-            .and_then(Value::as_str)
-            .map(trim_js)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    })
+    TARGET_KEYS.iter().find_map(|key| named(args.get(*key)))
 }
 
 fn mode_name(mode: &str) -> &str {
@@ -1525,6 +1709,7 @@ fn mode_name(mode: &str) -> &str {
         "plan" => "Plan",
         "ask" => "Ask",
         "acceptEdits" => "Accept edits",
+        "smart" => "Smart",
         "turbo" => "Turbo",
         "auto" => "Auto",
         other => other,
@@ -1543,6 +1728,14 @@ pub fn mode_change_note(previous: Option<&str>, current: &str) -> Option<String>
 /// What a refusal reads like to the model, in the shape tools answer in.
 pub fn refusal_for(tool: &str, verdict: &Verdict) -> String {
     format!("TOOL RESULT ({tool}): Not allowed. {}", verdict.reason)
+}
+
+/// The verdict on a post to a place that may belong to someone else, which no mode, rule or earlier answer covers.
+pub fn asked_every_time() -> Verdict {
+    verdict(
+        Decision::Ask,
+        "This posts to a repository that may belong to someone else, so the user is asked every time.",
+    )
 }
 
 /// What a call that needs a yes reads like where nobody answers, as in a routine.

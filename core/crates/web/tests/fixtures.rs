@@ -11,7 +11,7 @@ use draggy_web::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method,
 use draggy_web::oa_rescue::read_page_with_rescue;
 use draggy_web::page::{
     BlockKind, Hop, PageCache, PageSource, RawPage, ReadOutcome, extract_metadata, is_pdf_source,
-    is_script_shell, needs_render, page_note, split_pages,
+    is_script_shell, needs_render, page_note, split_pages, visible_text,
 };
 use draggy_web::policy::{
     Refusals, UrlPolicy, is_private_hostname, permission_granted, refusal_for,
@@ -875,6 +875,44 @@ fn sources_merge_keeps_one_row_per_doi() {
     );
 }
 
+fn untraced_paper(title: &str, pdf: &str) -> sources::SourceResult {
+    sources::SourceResult {
+        title: title.to_owned(),
+        pdf: Some(pdf.to_owned()),
+        ..sources::SourceResult::default()
+    }
+}
+
+#[test]
+fn sources_merge_tells_titles_in_every_script_apart() {
+    let titles = [
+        "Глубокое обучение в медицине",
+        "Климат Арктики",
+        "История русского языка",
+        "深度学习综述",
+        "气候变化研究",
+        "การเปลี่ยนแปลงสภาพภูมิอากาศ",
+        "???",
+        "—",
+    ];
+    let rows: Vec<_> = titles
+        .iter()
+        .enumerate()
+        .map(|(index, title)| untraced_paper(title, &format!("https://example.org/{index}.pdf")))
+        .collect();
+    assert_eq!(sources::merge_papers(std::slice::from_ref(&rows)), rows);
+}
+
+#[test]
+fn sources_merge_finds_the_same_title_again_in_every_script() {
+    let first = ["Климат Арктики", "深度学习：综述", "Étude du climat"];
+    let again = ["КЛИМАТ АРКТИКИ.", "深度学习 综述", "E\u{301}tude du climat"];
+    let rows = |titles: [&str; 3]| titles.map(|title| untraced_paper(title, "")).to_vec();
+    let merged = sources::merge_papers(&[rows(first), rows(again)]);
+    let titles: Vec<_> = merged.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(titles, first);
+}
+
 /// The JS `normalises DOI spellings` test.
 #[test]
 fn sources_normalise_doi_spellings() {
@@ -962,8 +1000,12 @@ fn run_page_extract(input: &Value) -> Value {
                 "canonical": meta.canonical,
             })
         }
-        "shell" => json!(is_script_shell(&text("html"))),
-        "needsRender" => json!(needs_render(&text("markdown"), &text("html"))),
+        "shell" => json!(is_script_shell(&text("html"), &visible_text(&text("html")))),
+        "needsRender" => json!(needs_render(
+            &text("markdown"),
+            &text("html"),
+            &visible_text(&text("html"))
+        )),
         "pdf" => json!(is_pdf_source(&text("contentType"), &text("url"))),
         "note" => {
             let number = |key: &str, default: usize| {
@@ -1012,6 +1054,7 @@ impl PageSource for Routes {
             content_type: js_text(&route["contentType"]),
             final_url: url.to_owned(),
             bytes: js_text(&route["body"]).into_bytes(),
+            cut: false,
         }))
     }
 }

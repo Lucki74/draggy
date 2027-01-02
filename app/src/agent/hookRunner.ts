@@ -126,6 +126,9 @@ export function createHookRunner(context: HookRunContext): HookRunner {
     return allEntries;
   };
 
+  /** A turn tried again after a failed connection is the same start of the same session. */
+  let started: Promise<HookDecision> | undefined;
+
   /** The first deny wins. A hook that never answered, or a trusted project hooks file that cannot be read, blocks the
    * tool calls it guards and is shown once per chat; other errors never block but each is shown. SessionStart output is
    * joined. */
@@ -172,8 +175,10 @@ export function createHookRunner(context: HookRunContext): HookRunner {
     runHooks: (event, toolName, toolInput, toolResponse, child) =>
       // A call with no readable name matches no tool, so tool hooks skip it.
       toolName === "" ? Promise.resolve({ action: "continue" }) : runAll(event, toolName, { toolName, toolInput, toolResponse, child }),
-    runLifecycleHook: (event, stopHookActive) =>
-      runAll(event, undefined, { stopHookActive }),
+    runLifecycleHook: (event, stopHookActive) => {
+      if (event === "SessionStart") return (started ??= runAll(event, undefined, { stopHookActive }));
+      return runAll(event, undefined, { stopHookActive });
+    },
   };
 }
 

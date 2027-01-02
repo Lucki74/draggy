@@ -25,8 +25,8 @@ use super::host::Steering;
 use super::spend::{SpendStart, TurnSpend};
 use super::{RunHooks, Runs};
 use convert::{
-    apply_meta, chat_of, command_chat, event_for, outgoing, session_of, stored_item, stored_queues,
-    turn_result,
+    apply_meta, chat_of, command_chat, event_for, outgoing, plan_of, session_of, stored_item,
+    stored_queues, turn_result,
 };
 
 pub use delta::{ReplyText, StepDelta};
@@ -322,9 +322,12 @@ impl ChatTurns {
                 chat_id,
                 content,
                 attachments,
+                typed_text,
+                agent,
                 title,
             } => {
-                manager.enqueue(&chat_id, &content, attachments, &title, now, &mut ids);
+                let send = outgoing(content, attachments, typed_text, agent, title);
+                manager.enqueue(&chat_id, send, now, &mut ids);
                 Value::Null
             }
             TaskCommand::Steer {
@@ -346,12 +349,18 @@ impl ChatTurns {
                 chat_id,
                 id,
                 content,
+                typed_text,
+                agent,
             } => {
-                manager.edit_queued(&chat_id, &id, &content);
+                manager.edit_queued(&chat_id, &id, &content, typed_text, agent);
                 Value::Null
             }
             TaskCommand::RemoveQueued { chat_id, id } => {
                 manager.remove_queued(&chat_id, &id);
+                Value::Null
+            }
+            TaskCommand::RestoreQueued { chat_id, items } => {
+                manager.restore_queued(&chat_id, items);
                 Value::Null
             }
             TaskCommand::MoveQueued {
@@ -467,12 +476,13 @@ impl ChatTurns {
         // The lock is held through the write, so the chat cannot be read in between and miss the change.
         let mut state = self.lock();
         if let Some(session) = state.manager.session_mut(chat_id) {
+            let temporary = is_temporary(session);
             apply_meta(session, patch);
             if let Some(saved) = state.saved.get_mut(chat_id) {
                 apply_meta(saved, patch);
             }
             // A chat Rust holds but has not stored yet gets these fields with its first save.
-            if !Self::stored(&state, chat_id) {
+            if temporary || !Self::stored(&state, chat_id) {
                 return Ok(true);
             }
         }
@@ -676,6 +686,7 @@ impl ChatTurns {
                 chat_id: ended.chat_id,
                 aborted: ended.aborted,
                 failed: ended.failed,
+                continuing: ended.continuing,
                 idle,
             });
         }
@@ -759,6 +770,9 @@ impl ChatTurns {
             .retain(|chat_id, _| sessions.contains_key(chat_id));
 
         for (chat_id, queue) in queue_writes {
+            if state.manager.session(&chat_id).is_some_and(is_temporary) {
+                continue;
+            }
             let Some(storage) = &self.storage else {
                 continue;
             };
@@ -821,6 +835,9 @@ impl ChatTurns {
         prior: Option<&ChatSession>,
         queue: Option<&[QueuedMessage]>,
     ) -> Result<(), String> {
+        if is_temporary(session) {
+            return Ok(());
+        }
         let Some(storage) = &self.storage else {
             return Ok(());
         };
@@ -944,12 +961,17 @@ impl ChatTurns {
                 .session(&turn.chat_id)
                 .and_then(|session| session.workspace_id.clone())
                 .unwrap_or_else(|| view.workspace_id.clone());
+            let temporary = state
+                .manager
+                .session(&turn.chat_id)
+                .is_some_and(is_temporary);
             let start = SpendStart {
                 chat_id: turn.chat_id.clone(),
                 workspace_id,
                 model: turn.model.clone(),
                 budgets: view.budgets.clone(),
                 overridden: turn.options.over_budget,
+                temporary,
             };
             let spend = TurnSpend::new(start, self.storage.clone(), self.launch.prices());
             (
@@ -1004,9 +1026,7 @@ impl ChatTurns {
                 is_continuation: turn.options.is_continuation,
                 seed: turn.seed.clone(),
                 compaction: session.and_then(|session| session.compaction.clone()),
-                plan: session
-                    .and_then(|session| session.plan.clone())
-                    .and_then(|plan| serde_json::from_value(plan).ok()),
+                plan: session.and_then(plan_of),
                 steering: self.steering(&turn),
                 resume_research_run_id: turn.options.resume_research_run_id.clone(),
                 spend: Arc::clone(&spend),
@@ -1157,7 +1177,7 @@ impl ChatTurns {
         self.finish(&turn, finished, outcome, grown);
     }
 
-    /// The notes the running turn reads at its next pass, and the mode its next call runs in.
+    /// The notes the running turn reads at its next pass, the mode its next call runs in and the plan as the user left it.
     fn steering(&self, turn: &Turn) -> Steering {
         let me = self.me.clone();
         let chat_id = turn.chat_id.clone();
@@ -1165,6 +1185,16 @@ impl ChatTurns {
             let turns = me.upgrade()?;
             turns.lock().manager.project_mode(&chat_id)
         });
+        let plan = {
+            let (me, turn) = (self.me.clone(), turn.clone());
+            Arc::new(move || {
+                let turns = me.upgrade()?;
+                let state = turns.lock();
+                let current = state.manager.is_latest(&turn);
+                let session = state.manager.session(&turn.chat_id).filter(|_| current)?;
+                plan_of(session)
+            })
+        };
         let me = self.me.clone();
         let turn = turn.clone();
         let notes = Arc::new(move || {
@@ -1179,7 +1209,7 @@ impl ChatTurns {
             turns.commit(&mut state);
             notes
         });
-        Steering { notes, mode }
+        Steering { notes, mode, plan }
     }
 
     /// The window's text for `key`, as it sent it with its view.
@@ -1215,6 +1245,11 @@ impl ChatTurns {
         {
             return self.notice(&mut state, &turn, notice, content, once_key.as_deref());
         }
+        if let EventBody::ToolResult { result } = &event.body {
+            let patch = TurnPatch::ToolResult(result.clone());
+            state.manager.patch_turn(&turn, patch, now_ms());
+            return;
+        }
         let patch = match &event.body {
             EventBody::Patch {
                 content,
@@ -1230,6 +1265,7 @@ impl ChatTurns {
                 value: *value,
                 info: None,
             }),
+            EventBody::StartContext { context } => Some(TurnPatch::StartContext(context.clone())),
             EventBody::Metrics { metrics } => {
                 serde_json::to_value(metrics).ok().map(TurnPatch::Metrics)
             }
@@ -1372,6 +1408,11 @@ fn now_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
+}
+
+/// Whether a chat is temporary (kept in memory only and never written to SQLite).
+fn is_temporary(session: &ChatSession) -> bool {
+    session.extra.get("temporary").and_then(Value::as_bool) == Some(true)
 }
 
 #[cfg(test)]

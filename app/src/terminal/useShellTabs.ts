@@ -4,6 +4,7 @@ import { onPrefill, onShowTasks, takePrefill, type PrefillRequest } from "./term
 import type { ShellId } from "./shells";
 import { swallowed } from "../logger";
 import { activeSessionId, openSession, prefillSession, selectSession, sessionsFor, shellName } from "./terminalSessions";
+import { backendError } from "../backendErrors";
 
 interface ShellTabsOptions {
   workspaceId: string;
@@ -18,31 +19,44 @@ interface ShellTabsOptions {
   t: (key: string) => string;
 }
 
-/** Each shell is a tab in the dock. This opens them: from the + menu, from the Terminal item, and
+/** Each shell is a tab in the dock. This opens them: from the start page, from its shortcut, and
  * for a command a code block sends (which lands on a prompt and is never run). */
 export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange, onMessage, onDefaultShellGone, t }: ShellTabsOptions) {
-  const latest = useRef({ layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t });
+  const latest = useRef({ workspaceId, layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t });
   useEffect(() => {
-    latest.current = { layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t };
+    latest.current = { workspaceId, layout, defaultShell, onLayoutChange, onMessage, onDefaultShellGone, t };
   });
 
-  const showTab = useCallback((id: string) => {
-    const { layout: current, onLayoutChange: change } = latest.current;
-    const next = openPane(current, terminalPane(id));
-    latest.current.layout = next;
-    change(next);
-  }, []);
+  const showTab = useCallback(
+    (id: string, restoring?: { inFront: boolean }) => {
+      const { workspaceId: onScreen, layout: current, onLayoutChange: change } = latest.current;
+      // A shell can take a moment to start, and the project on screen may be another one by then.
+      if (onScreen !== workspaceId) return;
+      const opened = openPane(current, terminalPane(id));
+      const kept = restoring?.inFront === false && current.active ? { active: current.active, split: current.split } : {};
+      // A restored shell is not a reason to show a sidebar that was hidden while it started.
+      const next = restoring ? { ...opened, ...kept, hidden: current.hidden } : opened;
+      latest.current.layout = next;
+      change(next);
+    },
+    [workspaceId],
+  );
 
   // Opens run one at a time so a second open reads the Default shell the first one may have reset.
   const opening = useRef<Promise<unknown>>(Promise.resolve());
   const openShell = useCallback(
-    (shell?: ShellId): Promise<string | null> => {
+    (shell?: ShellId, restoring?: { inFront: boolean }): Promise<string | null> => {
       const open = async () => {
+        const running = restoring && sessionsFor(workspaceId).findLast((session) => !session.exited);
+        if (running) {
+          showTab(running.id, restoring);
+          return running.id;
+        }
         const { defaultShell: setting, onMessage: say, onDefaultShellGone: reset, t: text } = latest.current;
         const preferred = setting === "auto" ? undefined : setting;
         const outcome = await openSession(workspaceId, shell, preferred);
         if (!outcome.success || !outcome.id) {
-          say(outcome.unavailable ? text("terminalUnavailable") : (outcome.error ?? text("terminalFailed")));
+          say(outcome.unavailable ? text("terminalUnavailable") : backendError(outcome.error) || text("terminalFailed"));
           return null;
         }
         if (!shell && preferred && outcome.shell !== preferred) {
@@ -50,7 +64,7 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
           latest.current.defaultShell = undefined;
           reset?.();
         } else if (outcome.notice) say(outcome.notice);
-        showTab(outcome.id);
+        showTab(outcome.id, restoring);
         return outcome.id;
       };
       const next = opening.current.then(open);
@@ -60,7 +74,10 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
     [workspaceId, showTab],
   );
 
-  /** The Terminal menu item: bring the shell already open forward, or start the first one. */
+  /** A remembered terminal in a chat that has none: shows the project's shell, or starts its first one. */
+  const restoreShell = useCallback((inFront: boolean) => openShell(undefined, { inFront }), [openShell]);
+
+  /** What the "N running" chip opens: the last shell's tab, ended or not, since its Tasks view is what counts. */
   const showTerminal = useCallback(() => {
     const id = activeSessionId(workspaceId);
     if (id && sessionsFor(workspaceId).some((session) => session.id === id)) {
@@ -91,5 +108,5 @@ export function useShellTabs({ workspaceId, defaultShell, layout, onLayoutChange
     });
   }, [workspaceId, openShell, showTab]);
 
-  return { openShell, showTerminal };
+  return { openShell, restoreShell, showTerminal };
 }

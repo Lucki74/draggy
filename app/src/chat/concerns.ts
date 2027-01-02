@@ -1,6 +1,6 @@
 import type { Concern } from "../agent/smart";
 
-/** Why smart approvals asked about a command. */
+/** Why Smart mode asked about a command. */
 export const CONCERN_KEY: Record<Concern, string> = {
   deletesOutside: "riskDeletesOutside",
   networkWrite: "riskNetworkWrite",

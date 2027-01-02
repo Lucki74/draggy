@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { hostnameOf } from "../utils";
 import type { SearchStep } from "../types";
+import { AnswerAwaitedContext } from "./askPlace";
+import { StepLine } from "./StepLine";
 import { advanceReveal, type RevealState } from "./streamReveal";
+import { useRow } from "./transcriptView";
 
-/** A value longer than this, or with a line break, goes in the tail box instead of a row. */
+/** A value longer than this, or with a line break, goes in the box under the line. */
 const SHORT_VALUE = 80;
 /** A burst that has not finished showing after this long is shown whole. */
 const REPLAY_CAP_MS = 600;
@@ -39,15 +42,16 @@ function useRevealed(text: string, live: boolean): string {
 }
 
 /** A long value in a fixed-height box that follows its newest line, unless the reader scrolled up. */
-/** `full` sizes a finished file like its preview: up to 320px, no shorter than its text. */
-export function TailBox({ text, open, full = false }: { text: string; open: boolean; full?: boolean }) {
+/** `full` sizes a finished file like its preview: up to 320px, no shorter than its text. `fromTop` is for text to read
+ * from its start, not to follow. */
+export function TailBox({ text, open, full = false, fromTop = false }: { text: string; open: boolean; full?: boolean; fromTop?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
 
   useLayoutEffect(() => {
     const el = box.current;
-    if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [text]);
+    if (el && pinned.current) el.scrollTop = fromTop ? 0 : el.scrollHeight;
+  }, [text, fromTop]);
 
   return (
     <div
@@ -65,11 +69,23 @@ export function TailBox({ text, open, full = false }: { text: string; open: bool
   );
 }
 
-/** "search_web" reads as "Search". */
-function toolLabel(tool: string | undefined): string {
-  const word = (tool ?? "").split(/[_\s-]/)[0];
-  return word ? word[0].toUpperCase() + word.slice(1) : "…";
-}
+/** The words each tool's own step opens with while it runs, so the line reads the same once the call starts. */
+const RUNNING_VERB = new Map([
+  ["search_web", "searchingFor"],
+  ["search_library", "searchingLibrary"],
+  ["read_url", "readingSite"],
+  ["read_file", "readingFile"],
+  ["write_file", "savingFile"],
+  ["edit_file", "savingFile"],
+  ["create_file", "creatingFile"],
+  ["run_command", "runningCommand"],
+  ["use_skill", "usingSkill"],
+  ["save_memory", "savingMemory"],
+  ["git_diff", "gitReadingDiff"],
+  ["browser_navigate", "navigatingTo"],
+  ["browser_click", "bsClicking"],
+  ["browser_type", "bsTyping"],
+]);
 
 type Entry = NonNullable<SearchStep["liveArgs"]>["entries"][number];
 
@@ -80,34 +96,38 @@ function ShortValue({ entry, live }: { entry: Entry; live: boolean }) {
 }
 
 function LongValue({ entry, live }: { entry: Entry; live: boolean }) {
-  return <TailBox text={useRevealed(entry.value, live && entry.open)} open={entry.open} />;
+  return <div className="whitespace-pre-wrap break-words font-mono text-[0.75rem] leading-[1.6] text-text-secondary">{useRevealed(entry.value, live && entry.open)}</div>;
 }
 
-/** A tool call the model is still writing, as one rail line: the verb, then its arguments so far. */
-export default function LiveArgs({ step }: { step: SearchStep }) {
+/** A tool call the model is still writing, as one line: the verb, then its arguments so far. */
+export default function LiveArgs({ step, t }: { step: SearchStep; t: (key: string) => string }) {
+  const row = useRow("step");
   const args = step.liveArgs;
   const live = !args?.complete;
+  const waits = useContext(AnswerAwaitedContext) && !live;
   // A page address is not a file: it reads as the site, the way the finished step does.
   const address = args?.entries.find((entry) => entry.key === "url" && entry.kind === "string");
   const site = address && (hostnameOf(address.value).replace(/^www\./i, "") || address.value);
   const short = address ? [] : (args?.entries ?? []).filter((entry) => !isLong(entry));
   const long = address ? [] : (args?.entries ?? []).filter(isLong);
+  const verb = RUNNING_VERB.get(step.tool ?? "");
+  const written = site ?? (args?.invalid ? "…" : short.map((entry, index) => (
+    <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
+      {index > 0 && "  "}
+      <ShortValue entry={entry} live={live} />
+    </span>
+  )));
   return (
-    <div className="step-rise" data-testid="live-args">
-      <div className="flex min-h-6 min-w-0 items-center gap-[7px] text-[0.875rem] text-text-secondary">
-        <span className="live-sweep flex-none">{toolLabel(step.tool)}</span>{" "}
-        <span className="min-w-0 truncate font-mono text-[0.75rem] text-text-tertiary">
-          {site ?? (args?.invalid ? "…" : short.map((entry, index) => (
-            <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
-              {index > 0 && "  "}
-              <ShortValue entry={entry} live={live} />
-            </span>
-          )))}
-        </span>
-      </div>
-      {long.map((entry, index) => (
-        <LongValue key={`${index}:${entry.key}`} entry={entry} live={live} />
-      ))}
+    <div data-testid="live-args">
+      <StepLine
+        row={row}
+        verb={waits ? t("askInLine") : step.tool ? t(verb ?? "callingTool") : "…"}
+        target={step.tool && !verb ? <>{step.tool}{"  "}{written}</> : written}
+        mono
+        active={!waits}
+        details={long.length > 0 ? long.map((entry, index) => <LongValue key={`${index}:${entry.key}`} entry={entry} live={live} />) : undefined}
+        t={t}
+      />
     </div>
   );
 }

@@ -12,7 +12,8 @@
           "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\n",
           "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":2}}\n\n",
           "data: [DONE]\n\n"
-        ]
+        ],
+        "modelId": "m"
       },
       "expected": [
         {
@@ -26,6 +27,16 @@
         {
           "type": "text_delta",
           "text": "lo"
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning_content",
+              "model": "m"
+            }
+          }
         },
         {
           "type": "finish",
@@ -235,7 +246,8 @@
           "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"r\"},\"finish_reason\":null}]}\n\n",
           "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cut\"},\"finish_reason\":\"length\"}]}\n\n",
           "data: [DONE]\n\n"
-        ]
+        ],
+        "modelId": "m"
       },
       "expected": [
         {
@@ -245,6 +257,16 @@
         {
           "type": "text_delta",
           "text": "cut"
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning",
+              "model": "m"
+            }
+          }
         },
         {
           "type": "finish",
@@ -600,6 +622,33 @@
       ]
     },
     {
+      "name": "Anthropic: a full context window is a length too",
+      "input": {
+        "protocol": "anthropic",
+        "chunks": [
+          "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n",
+          "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+          "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"cut\"}}\n\n",
+          "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"},\"usage\":{\"output_tokens\":5}}\n\n",
+          "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "cut"
+        },
+        {
+          "type": "finish",
+          "reason": "length",
+          "usage": {
+            "prompt_tokens": 10,
+            "output_tokens": 5
+          }
+        }
+      ]
+    },
+    {
       "name": "Anthropic: a redacted thinking block is kept as signed",
       "input": {
         "protocol": "anthropic",
@@ -936,6 +985,73 @@
           "usage": {
             "prompt_tokens": 0,
             "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemini: a reply its request had no room for is a length",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"cut\"}]},\"finishReason\":\"CONTINUATION\"}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "cut"
+        },
+        {
+          "type": "finish",
+          "reason": "length",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemini: a call the model garbled is an error that says so, not an empty reply",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"finishReason\":\"MALFORMED_FUNCTION_CALL\"}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unknown-error",
+            "status": 200,
+            "message": "The reply ended early (MALFORMED_FUNCTION_CALL).",
+            "providerMessage": "The reply ended early (MALFORMED_FUNCTION_CALL)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Gemini: an ending nobody knows yet is named, after the text that came",
+      "input": {
+        "protocol": "gemini",
+        "chunks": [
+          "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hel\"}]},\"finishReason\":\"SOMETHING_NEW\"}]}\r\n\r\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "Hel"
+        },
+        {
+          "type": "error",
+          "error": {
+            "kind": "provider-unknown-error",
+            "status": 200,
+            "message": "The reply ended early (SOMETHING_NEW).",
+            "providerMessage": "The reply ended early (SOMETHING_NEW)."
           }
         }
       ]
@@ -1303,6 +1419,431 @@
             "status": 0,
             "message": "The stream closed before the reply finished.",
             "providerMessage": "The stream closed before the reply finished."
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: reasoning named `reasoning`, as vLLM sends it",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Capital\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\" of France.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ],
+        "modelId": "m"
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Capital"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " of France."
+        },
+        {
+          "type": "text_delta",
+          "text": "Paris."
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning",
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: Mistral's content as a list, thinking first and then text",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Capital\"}]}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\" of France.\"}]},{\"type\":\"text\",\"text\":\"Pa\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ],
+        "modelId": "m"
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Capital"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " of France."
+        },
+        {
+          "type": "text_delta",
+          "text": "Pa"
+        },
+        {
+          "type": "text_delta",
+          "text": "ris."
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "content",
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: `reasoning_details`, an encrypted one among them",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Capital\"},{\"type\":\"reasoning.encrypted\",\"data\":\"Zm9v\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.summary\",\"summary\":\" of France.\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ],
+        "modelId": "m"
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Capital"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " of France."
+        },
+        {
+          "type": "text_delta",
+          "text": "Paris."
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "blocks": [
+                {
+                  "type": "reasoning.text",
+                  "text": "Capital"
+                },
+                {
+                  "type": "reasoning.encrypted",
+                  "data": "Zm9v"
+                },
+                {
+                  "type": "reasoning.summary",
+                  "summary": " of France."
+                }
+              ],
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: the same reasoning in two fields counts once",
+      "input": {
+        "protocol": "openai",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Hm\",\"reasoning_content\":\"Hm\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"Hm\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Paris.\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ],
+        "modelId": "m"
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Hm"
+        },
+        {
+          "type": "text_delta",
+          "text": "Paris."
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "blocks": [
+                {
+                  "type": "reasoning.text",
+                  "text": "Hm"
+                }
+              ],
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: thinking among the parts of the content is remembered as such",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"Hm\"}]}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"thinking\",\"thinking\":[{\"type\":\"text\",\"text\":\"m.\"}]},{\"type\":\"text\",\"text\":\"He\"}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"llo\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Hm"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": "m."
+        },
+        {
+          "type": "text_delta",
+          "text": "He"
+        },
+        {
+          "type": "text_delta",
+          "text": "llo"
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "content",
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: `reasoning`, as vLLM sends it, is remembered under that name",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Hm\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Hm"
+        },
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning",
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: `reasoning_content`, as the local engines send it, is remembered under that name",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Hm\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "Hm"
+        },
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "thinkingField": "reasoning_content",
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: OpenRouter's reasoning details are joined by their index and keep a late signature",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"let me\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"let me\",\"signature\":null,\"id\":\"r1\",\"format\":\"anthropic-claude-v1\",\"index\":0}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\" look\",\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\" look\",\"index\":0}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.text\",\"text\":\"\",\"signature\":\"sig\",\"index\":0}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_details\":[{\"type\":\"reasoning.encrypted\",\"data\":\"ZW5j\",\"id\":\"r2\",\"format\":\"openai-responses-v1\",\"index\":1}]},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "reasoning_delta",
+          "text": "let me"
+        },
+        {
+          "type": "reasoning_delta",
+          "text": " look"
+        },
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
+          "type": "provider_state",
+          "state": {
+            "instanceId": "openai",
+            "state": {
+              "blocks": [
+                {
+                  "type": "reasoning.text",
+                  "text": "let me look",
+                  "signature": "sig",
+                  "id": "r1",
+                  "format": "anthropic-claude-v1",
+                  "index": 0
+                },
+                {
+                  "type": "reasoning.encrypted",
+                  "data": "ZW5j",
+                  "id": "r2",
+                  "format": "openai-responses-v1",
+                  "index": 1
+                }
+              ],
+              "model": "m"
+            }
+          }
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAI: an answer without thinking leaves nothing to send back",
+      "input": {
+        "protocol": "openai",
+        "modelId": "m",
+        "chunks": [
+          "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n",
+          "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+          "data: [DONE]\n\n"
+        ]
+      },
+      "expected": [
+        {
+          "type": "text_delta",
+          "text": "Hi"
+        },
+        {
+          "type": "finish",
+          "reason": "stop",
+          "usage": {
+            "prompt_tokens": 0,
+            "output_tokens": 0
           }
         }
       ]

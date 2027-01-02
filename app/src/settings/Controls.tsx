@@ -1,6 +1,7 @@
-import { createContext, useContext, useId, useRef, useState } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import Logo from "../Logo";
 import { ProviderIcon } from "../providers/ProviderIcon";
+import { ModelIcon } from "../providers/ModelIcon";
 import { Button as UiButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { FLOAT_CLASSES, useDismiss } from "../ui/float";
@@ -132,6 +133,7 @@ export function Block({ children }: { children: React.ReactNode }) {
   return <div className="px-[var(--row-inset,1rem)] py-4">{children}</div>;
 }
 
+/** Drawn 20 px high; the `before` layer takes clicks around it, so the target is 24. */
 export function Toggle({
   checked,
   onChange,
@@ -153,7 +155,7 @@ export function Toggle({
       aria-checked={checked}
       aria-label={label}
       disabled={disabled}
-      className={`relative block h-5 w-9 flex-shrink-0 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
+      className={`relative block h-5 w-9 flex-shrink-0 before:absolute before:-inset-0.5 rounded-pill outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-surface-canvas disabled:cursor-not-allowed disabled:opacity-40 ${
         checked ? "bg-accent-ink" : "bg-rule-control"
       }`}
     >
@@ -217,6 +219,8 @@ export interface SelectOption {
   hint?: string;
   /** Drawn before the label, in the menu and on the button. */
   leading?: React.ReactNode;
+  /** The option is this model: its logo leads the label, or the one of `groupType`. */
+  model?: string;
   /** A heading shown above the first option of each run with the same group. */
   group?: string;
   /** The provider type whose logo leads the group heading; "draggy" is the local engine. */
@@ -224,6 +228,13 @@ export interface SelectOption {
   /** Shown but not choosable, with its hint saying why. */
   disabled?: boolean;
 }
+
+/** A provider can list hundreds of models, so an option scrolled out of view is not laid out.
+ * The height is an option's own, less its padding. */
+const SKIP_UNSEEN = "[content-visibility:auto] [contain-intrinsic-block-size:auto_1.21875rem]";
+
+/** The gap between a select's button and its list, and the one the list keeps to the window's edge. */
+const LIST_MARGIN = 14;
 
 /** A choice of many, in a menu. A value missing from the options is still shown, or a removed
  * model would be swapped silently the moment this renders. */
@@ -244,26 +255,105 @@ export function Select({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  /** The option the arrow keys are on, by id, since the list can change while it is open. */
+  const [activeId, setActiveId] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
-  useDismiss(open, [boxRef], () => setOpen(false));
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const activeRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  useDismiss(open, [boxRef], (reason) => {
+    setOpen(false);
+    if (reason === "escape") buttonRef.current?.focus();
+  });
+  const listRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ above: boolean; maxHeight: number } | null>(null);
+
+  // Under the button, or above it where the window ends too soon, and never past the window's edge.
+  useLayoutEffect(() => {
+    const box = boxRef.current?.getBoundingClientRect();
+    if (!open || !box || !listRef.current) return;
+    const under = window.innerHeight - box.bottom - LIST_MARGIN;
+    const over = box.top - LIST_MARGIN;
+    const height = listRef.current.offsetHeight;
+    const above = height > under && over > under;
+    setPlace({ above, maxHeight: Math.min(height, above ? over : under) });
+    return () => setPlace(null);
+  }, [open]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = activeRef.current;
+    if (place && list && active) list.scrollTop = active.offsetTop - (list.clientHeight - active.offsetHeight) / 2;
+  }, [place]);
 
   const listed =
     value && !options.some((option) => option.id === value)
       ? [{ id: value, label: value }, ...options]
       : options;
   const selected = listed.find((option) => option.id === value);
+  const listsModels = listed.some((option) => option.model);
+  const leadingOf = (option: SelectOption) =>
+    option.model ? <ModelIcon model={option.model} type={option.groupType} name={option.group ?? option.label} /> : option.leading;
+  const choosable = listed.filter((option) => !option.disabled);
+  const active = choosable.find((option) => option.id === activeId) ?? choosable[0];
+  const optionId = (option: SelectOption) => `${listId}-${listed.indexOf(option)}`;
+
+  // The focus stays on the button while the list is open. A click alone would not put it there on macOS.
+  const show = () => {
+    setActiveId(value);
+    setOpen(true);
+    buttonRef.current?.focus();
+  };
+  const choose = (option: SelectOption) => {
+    onChange(option.id);
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      show();
+      return;
+    }
+    if (event.key === "Tab") {
+      setOpen(false);
+      return;
+    }
+    const at = choosable.indexOf(active);
+    const last = choosable.length - 1;
+    const moves: Partial<Record<string, number>> = { ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last };
+    const next = moves[event.key];
+    const picks = event.key === "Enter" || event.key === " ";
+    if (next === undefined && !picks) return;
+    event.preventDefault();
+    if (next !== undefined && active) {
+      setActiveId(choosable[next].id);
+      document.getElementById(optionId(choosable[next]))?.scrollIntoView?.({ block: "nearest" });
+    }
+    // The key that opened the list, still held down, must not choose from it.
+    else if (picks && active && !event.repeat) choose(active);
+  };
 
   return (
     <div className={`relative ${className}`} ref={boxRef}>
       <button
+        ref={buttonRef}
         type="button"
-        onClick={() => setOpen((current) => !current)}
+        // On a plain button the label replaces the text inside; a combobox has the text as its value beside the label.
+        role="combobox"
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={onKeyDown}
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open && active ? optionId(active) : undefined}
         aria-label={label}
         className="flex h-8 w-full items-center gap-2 rounded-sm bg-surface-base px-3 text-start text-[0.8125rem] text-text-primary shadow-[inset_0_0_0_1px_var(--rule-control)] outline-none hover:bg-surface-raised focus-visible:ring-2 focus-visible:ring-focus"
       >
-        {selected?.leading}
+        {selected && leadingOf(selected)}
         <span className="min-w-0 flex-1 truncate">{selected?.label || value || placeholder}</span>
         <Icon
           name="caret-down"
@@ -273,7 +363,16 @@ export function Select({
       </button>
 
       {open && (
-        <div role="listbox" aria-label={label} className={`${FLOAT_CLASSES} start-0 end-0 top-full mt-1.5 max-h-64 overflow-y-auto py-1`}>
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label={label}
+          // A press in the list would take the focus from the button, and the arrow keys with it.
+          onMouseDown={(event) => event.preventDefault()}
+          className={`${FLOAT_CLASSES} start-0 end-0 ${place?.above ? "bottom-full mb-1.5" : "top-full mt-1.5"} max-h-64 overflow-y-auto py-1`}
+          style={{ maxHeight: place?.maxHeight }}
+        >
           {listed.length === 0 ? (
             <p className="px-3 py-1.5 text-text-tertiary">{placeholder}</p>
           ) : (
@@ -290,18 +389,19 @@ export function Select({
               ),
               <button
                 key={option.id || "automatic"}
+                ref={option === active ? activeRef : undefined}
+                id={optionId(option)}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 aria-selected={option.id === value}
                 aria-disabled={option.disabled || undefined}
                 disabled={option.disabled}
-                onClick={() => {
-                  onChange(option.id);
-                  setOpen(false);
-                }}
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none hover:bg-surface-raised focus-visible:bg-surface-raised disabled:text-text-tertiary disabled:hover:bg-transparent"
+                onClick={() => choose(option)}
+                onMouseMove={() => setActiveId(option.id)}
+                className={`${listsModels ? SKIP_UNSEEN : ""} flex w-full items-center gap-2 px-3 py-1.5 text-start outline-none disabled:text-text-tertiary ${option === active ? "bg-surface-raised" : ""}`}
               >
-                {option.leading}
+                {leadingOf(option) ?? (listsModels && <span className="w-4 flex-shrink-0" />)}
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
                 {option.hint && <span className="flex-shrink-0 text-[0.75rem] text-text-tertiary">{option.hint}</span>}
                 <span className="w-4 flex-shrink-0">{option.id === value && <Icon name="check" size={16} />}</span>

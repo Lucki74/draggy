@@ -1,19 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
     ACCEPTED_EXTENSIONS,
     DOCUMENT_EXTENSIONS,
     IMAGE_EXTENSIONS,
+    MAC_ONLY_EXTENSIONS,
+    MAX_TEXT_FILE_BYTES,
     VIDEO_EXTENSIONS,
     extensionOf,
     looksLikeImage,
-    looksLikeVideo,
+    MAX_PASTED_VIDEO_BYTES,
     planAttachment,
+    type FileFacts,
 } from "./attachments";
 import { formatVideoRef, videoErrorKey, videoRefOf } from "./videoRef";
+import { refusalText } from "./attachmentRefusal";
 import { startVideoIndex } from "./videoStatus";
+import { sendablePicture } from "./sendablePicture";
 import {
+    displayModelName,
     foldWindow,
     getModelInfo,
+    knownCapability,
     needsTextModeTools,
     onModelInfoChange,
     windowCeiling,
@@ -38,17 +45,21 @@ import { isSpeechSupported, startRecording, transcribe } from "../speech";
 import type { Recorder } from "../speech";
 import type { ModelInfo } from "../llama";
 import type { CompactOutcome } from "../agent/taskManager";
-import type { SettingsTab } from "../settings/pages";
+import type { OpenSettings } from "../settings/pages";
 import {
     clampSlashIndex,
     matchSlashCommands,
     commandRanges,
     replaceSlashToken,
+    withoutSlashToken,
     slashTokenAt,
     usableCommands,
 } from "./slashCommands";
+import { onMac } from "../ui/shortcuts";
 import { decodeText, isBinary } from "../utils";
-import { draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
+import { draftForgotten, draftKeyFor, draftKeyOfChat, updateDraft, useDraft } from "./composerDrafts";
+import { blanksOf, insertPrompt } from "./savedPrompts";
+import type { SavedPrompt } from "../types";
 import { appendMention, FILL_EVENT, MENTION_EVENT, RESTORE_EVENT } from "./mentions";
 import type {
     AppSettings,
@@ -57,11 +68,12 @@ import type {
     InstalledSkill,
     VideoRef,
 } from "../types";
-import { logRendererError, logSwallow, swallowed } from "../logger";
+import { logRendererError, swallowed } from "../logger";
+import { useUnfinished } from "../reload/unfinished";
 
 const MEASURE_DELAY_MS = 400;
-/** Pasted or dropped videos travel as bytes over IPC; above this the picker copies them by path. */
-const MAX_PASTED_VIDEO_BYTES = 200 * 1024 * 1024;
+
+export type MicState = "idle" | "starting" | "recording" | "loading" | "transcribing";
 
 export interface UseChatSessionOptions {
     model: string;
@@ -72,7 +84,7 @@ export interface UseChatSessionOptions {
     seedDraft?: string;
     onSeedUsed?: () => void;
     onNewChat: () => void;
-    onOpenSettings: (tab: SettingsTab) => void;
+    onOpenSettings: OpenSettings;
     onPatchSettings: (patch: Partial<AppSettings>) => void;
     onMeasureContext?: (
         draft: string,
@@ -84,27 +96,6 @@ export interface UseChatSessionOptions {
     onInitProject?: () => void;
     t: (key: string) => string;
 }
-
-const canDecodeImage = async (file: File): Promise<boolean> => {
-    if (file.size === 0) return false;
-    try {
-        const bitmap = await createImageBitmap(file);
-        const usable = bitmap.width > 0 && bitmap.height > 0;
-        bitmap.close();
-        return usable;
-    } catch (error) {
-        logSwallow("chat", error, "image cannot be decoded, rejected");
-        return false;
-    }
-};
-
-const readDataUrl = (file: File) =>
-    new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => resolve(e.target?.result as string);
-        reader.onerror = () => reject(new Error("Could not read file"));
-        reader.readAsDataURL(file);
-    });
 
 /* State coordinator for the draft, model telemetry, slash actions and mic input. */
 export function useChatSession({
@@ -163,7 +154,8 @@ export function useChatSession({
 
     const [fileErrors, setFileErrors] = useState<string[]>([]);
     const [notice, setNotice] = useState<string | null>(null);
-    const [micState, setMicState] = useState<"idle" | "recording" | "loading" | "transcribing">("idle");
+    const [micState, setMicState] = useState<MicState>("idle");
+    useUnfinished("dictation", micState !== "idle");
     const [micDetail, setMicDetail] = useState("");
     const [micAnalyser, setMicAnalyser] = useState<AnalyserNode | null>(null);
     const [slashIndex, setSlashIndex] = useState(0);
@@ -171,6 +163,8 @@ export function useChatSession({
     const [caret, setCaret] = useState<number | null>(null);
     const [lastSlashQuery, setLastSlashQuery] = useState<string | null>(null);
     const recorderRef = useRef<Recorder | null>(null);
+    /** Set while the microphone opens or its words are written down. State lags behind two quick clicks. */
+    const micBusy = useRef(false);
     /** The chat the recording was started in, which its words go to. */
     const recordingChat = useRef(chat.id);
 
@@ -179,16 +173,23 @@ export function useChatSession({
         info: null,
     });
     const modelProvider = useProviderOf(model);
+    const tellToolsRefused = useEffectEvent(() => setFileErrors([t("toolsRefused").replace("{model}", displayModelName(model))]));
 
     useEffect(() => {
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout>;
+        /** The refusal known so far; undefined until the model is, so an old one is not told as news. */
+        let refusedAt: number | null | undefined;
 
         const probe = (attempt: number) => {
             getModelInfo(model).then((info) => {
                 if (cancelled) return;
-                if (info) setProbedModel({ model, info });
-                else if (attempt < 5) timer = setTimeout(() => probe(attempt + 1), 3000);
+                if (info) {
+                    setProbedModel({ model, info });
+                    const latest = info.toolsRefusedAt ?? null;
+                    if (latest !== null && refusedAt !== undefined && latest !== refusedAt) tellToolsRefused();
+                    refusedAt = latest;
+                } else if (attempt < 5) timer = setTimeout(() => probe(attempt + 1), 3000);
             });
         };
         probe(0);
@@ -202,11 +203,16 @@ export function useChatSession({
     }, [model]);
 
     const modelInfo = probedModel.model === model ? probedModel.info : null;
-    const thinkingUnavailable = modelInfo !== null && !modelInfo.capabilities.includes("thinking");
+    const thinkingUnavailable = modelInfo !== null && knownCapability(modelInfo, "thinking") === false;
     const toolsUnavailable = needsTextModeTools(modelInfo);
 
+    const gone = useRef(false);
     useEffect(() => {
-        return () => recorderRef.current?.cancel();
+        gone.current = false;
+        return () => {
+            gone.current = true;
+            recorderRef.current?.cancel();
+        };
     }, []);
 
     const openChat = useRef(chat.id);
@@ -216,56 +222,71 @@ export function useChatSession({
 
     /** Puts a result that took a while into the draft it was started for, whichever chat is open by now. */
     const deliver = (chatId: string, change: Parameters<typeof updateDraft>[1]) => {
+        if (draftForgotten(chatId)) return;
         const key = draftKeyOfChat(chatId);
         updateDraft(key, change);
         if (key !== draftKeyOfChat(openChat.current)) setNotice(t("addedToEarlierChat"));
     };
 
-    const handleMicClick = async () => {
-        if (micState === "loading" || micState === "transcribing") return;
-
-        if (micState === "recording") {
-            const recorder = recorderRef.current;
-            recorderRef.current = null;
-            if (!recorder) {
-                setMicState("idle");
-                return;
-            }
-
-            setMicAnalyser(null);
-            setMicState("transcribing");
-            setMicDetail("");
-            try {
-                const audio = await recorder.stop();
-                const text = await transcribe(audio, {
-                    language: settings.language,
-                    onProgress: (progress) => {
-                        setMicState("loading");
-                        setMicDetail(`${Math.round(progress.percent)}%`);
-                    },
-                });
-                if (text) {
-                    deliver(recordingChat.current, ({ text: before }) => ({ text: before.trim() ? `${before.trim()} ${text}` : text }));
-                }
-            } catch (err) {
-                logRendererError("chat", "voice transcription failed", err);
-                setFileErrors([err instanceof Error ? err.message : t("micUnavailable")]);
-            } finally {
-                setMicState("idle");
-                setMicDetail("");
-            }
+    /** Turns the recording into text for its draft, after a click or because the microphone was unplugged. */
+    const finishRecording = async (isLost: boolean) => {
+        const recorder = recorderRef.current;
+        recorderRef.current = null;
+        if (!recorder) {
+            setMicState("idle");
             return;
         }
 
-        recordingChat.current = chat.id;
+        micBusy.current = true;
+        setMicAnalyser(null);
+        setMicState("transcribing");
+        setMicDetail("");
+        if (isLost) setFileErrors([t("micLost")]);
         try {
-            recorderRef.current = await startRecording();
-            setMicAnalyser(recorderRef.current.analyser);
+            const audio = await recorder.stop();
+            const text = await transcribe(audio, {
+                language: settings.language,
+                onProgress: (progress) => {
+                    setMicState("loading");
+                    setMicDetail(`${Math.round(progress.percent)}%`);
+                },
+            });
+            if (text) {
+                deliver(recordingChat.current, ({ text: before }) => ({ text: before.trim() ? `${before.trim()} ${text}` : text }));
+            }
+        } catch (err) {
+            logRendererError("chat", "voice transcription failed", err);
+            if (!isLost) setFileErrors([err instanceof Error ? err.message : t("micUnavailable")]);
+        } finally {
+            micBusy.current = false;
+            setMicState("idle");
+            setMicDetail("");
+        }
+    };
+
+    const handleMicClick = async () => {
+        if (micBusy.current) return;
+        if (micState === "recording") return finishRecording(false);
+
+        recordingChat.current = chat.id;
+        // Opening the microphone takes a moment, and a second click meanwhile must not open another.
+        micBusy.current = true;
+        setMicState("starting");
+        try {
+            const recorder = await startRecording(() => void finishRecording(true));
+            if (gone.current) {
+                recorder.cancel();
+                return;
+            }
+            recorderRef.current = recorder;
+            setMicAnalyser(recorder.analyser);
             setMicState("recording");
         } catch (error) {
             logRendererError("chat", "microphone start failed", error);
             setFileErrors([t("micUnavailable")]);
             setMicState("idle");
+        } finally {
+            micBusy.current = false;
         }
     };
 
@@ -276,6 +297,9 @@ export function useChatSession({
         else if (outcome === "busy") setNotice(t("compactWhileBusy"));
         else if (outcome === "failed") setFileErrors([t("compactFailed")]);
     };
+
+    const addFile = (file: Attachment, at: number) =>
+        setAttachedFiles((files) => [...files.slice(0, at), file, ...files.slice(at)]);
 
     const clearAttachments = () => {
         setAttachedFiles([]);
@@ -301,9 +325,25 @@ export function useChatSession({
     // Filtered once: a custom file named like a built-in or a skill is neither listed nor expanded.
     const customCommands = usableCommands(useCustomCommands(), skills);
 
+    const [filling, setFilling] = useState<SavedPrompt | null>(null);
+
+    const placePrompt = (body: string): number => {
+        const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
+        const next = insertPrompt(input, token, body);
+        setInput(next.text);
+        setCaret(next.caret);
+        setFilling(null);
+        return next.caret;
+    };
+
     const runSlashCommand = (id: string): number | void => {
+        const prompt = slashMatches.some((command) => command.id === id && command.badge === "prompt")
+            ? settings.savedPrompts.find((one) => one.name === id)
+            : undefined;
+        if (prompt) return blanksOf(prompt.body).length > 0 ? setFilling(prompt) : placePrompt(prompt.body);
+
+        const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
         if (id === "compact-limit" || id === "image" || skills.some((skill) => skill.id === id) || customCommands.some((command) => command.id === id)) {
-            const token = slashTokenAt(input, Math.min(caret ?? input.length, input.length));
             if (!token) {
                 setInput(`/${id} `);
                 return;
@@ -314,13 +354,14 @@ export function useChatSession({
             return next.caret;
         }
 
-        setInput("");
+        setInput(token ? withoutSlashToken(input, token) : "");
         if (id === "new") onNewChat();
         else if (id === "compact") void runCompact();
         else if (id === "settings") onOpenSettings(surface);
         else if (id === "voice") void handleMicClick();
         else if (id === "memory") onProjectMemory?.();
         else if (id === "init") onInitProject?.();
+        else if (id === "prompts") onOpenSettings("general");
     };
 
     useEffect(() => {
@@ -356,13 +397,13 @@ export function useChatSession({
         (extension) =>
             documentsSupported ||
             (!DOCUMENT_EXTENSIONS.includes(extension) && !VIDEO_EXTENSIONS.includes(extension)),
-    ).concat(visionSupported ? IMAGE_EXTENSIONS : []);
+    ).concat(IMAGE_EXTENSIONS.filter((extension) => onMac() || !MAC_ONLY_EXTENSIONS.includes(extension)));
     const acceptAttribute = acceptedExtensions.map((extension) => "." + extension).join(",");
 
     /** A refusal from the video channels in the user's language where a key fits, else the backend's words. */
-    const videoRefusal = (name: string, reply: { code?: string; error: string }) => {
+    const videoRefusal = (file: FileFacts, reply: { code?: string; error: string }) => {
         const key = videoErrorKey(reply.code);
-        return `${name} - ${key ? t(key) : reply.error || t("unsupportedFile")}`;
+        return key || !reply.error ? refusalText(file, key ?? "unsupportedFile", { visionSupported }, t) : `${file.name} - ${reply.error}`;
     };
 
     /** The attachment for an imported video; indexing starts now so it is likely done when a tool asks. */
@@ -392,7 +433,13 @@ export function useChatSession({
             const plan = planAttachment(file, { visionSupported });
 
             if (plan.kind === "reject") {
-                rejected.push(`${file.name} - ${t(plan.reason)}`);
+                rejected.push(refusalText(file, plan.reason, { visionSupported }, t));
+                continue;
+            }
+
+            // An imported video is copied to disk and indexed there.
+            if (plan.kind === "video" && chat.temporary) {
+                rejected.push(`${file.name} - ${t("temporaryNoVideo")}`);
                 continue;
             }
 
@@ -410,21 +457,14 @@ export function useChatSession({
                     }
                     const imported = await api.importBytes(file.name, new Uint8Array(await file.arrayBuffer()));
                     if (imported.success) accepted.push(videoAttachment(file.type, imported));
-                    else rejected.push(videoRefusal(file.name, imported));
+                    else rejected.push(videoRefusal(file, imported));
                     continue;
                 }
 
                 if (plan.kind === "image") {
-                    if (!(await canDecodeImage(file))) {
-                        rejected.push(`${file.name} - ${t("unreadableImage")}`);
-                        continue;
-                    }
-
-                    accepted.push({
-                        name: file.name,
-                        type: file.type || `image/${plan.extension || "png"}`,
-                        content: await readDataUrl(file),
-                    });
+                    const picture = await sendablePicture(file);
+                    if (picture) accepted.push(picture);
+                    else rejected.push(refusalText(file, "unreadableImage", { visionSupported }, t));
                     continue;
                 }
 
@@ -442,12 +482,20 @@ export function useChatSession({
                         type: file.type || "application/octet-stream",
                         content: parsed.text,
                     });
+                    if (parsed.truncated) rejected.push(`${file.name} - ${t("documentCut")}`);
                     continue;
                 }
 
-                const content = decodeText(new Uint8Array(await file.arrayBuffer()));
-                if (isBinary(content)) {
+                const tooLarge = file.size > MAX_TEXT_FILE_BYTES;
+                const read = tooLarge ? file.slice(0, 4096) : file;
+                const content = decodeText(new Uint8Array(await read.arrayBuffer()));
+                // The start of a large file may end inside a letter, which reads as up to three marks.
+                if (isBinary(tooLarge ? content.slice(0, -3) : content)) {
                     rejected.push(`${file.name} - ${t("unsupportedFile")}`);
+                    continue;
+                }
+                if (tooLarge) {
+                    rejected.push(refusalText(file, "fileTooLarge", { visionSupported }, t));
                     continue;
                 }
 
@@ -480,19 +528,34 @@ export function useChatSession({
     const pickFiles = async () => {
         const api = window.draggy?.video;
         if (!api) return;
-        const picked = await api.pick(acceptedExtensions);
-        if (!picked.success) return;
+        const picked = await api.pick().catch((error: unknown) => {
+            logRendererError("chat", "file picker failed", error);
+            return { success: false as const, cancelled: false };
+        });
+        if (!picked.success) {
+            if (!picked.cancelled) setFileErrors([t("filePickerFailed")]);
+            return;
+        }
         const videos: Attachment[] = [];
         const rejected: string[] = [];
         const files: File[] = [];
         for (const entry of picked.files) {
             const facts = { name: entry.name, size: entry.size, type: "" };
-            if (looksLikeVideo(facts)) {
-                const imported = await api.import(entry.path, entry.name);
+            // The picker reads no file over the largest limit, so its size is judged before its bytes are missed.
+            const plan = planAttachment(facts, { visionSupported });
+            if (plan.kind === "reject") {
+                rejected.push(refusalText(facts, plan.reason, { visionSupported }, t));
+            } else if (plan.kind === "video" && chat.temporary) {
+                rejected.push(`${entry.name} - ${t("temporaryNoVideo")}`);
+            } else if (plan.kind === "video") {
+                const imported = await api.import(entry.path, entry.name).catch((error: unknown) => {
+                    logRendererError("chat", "video import failed", error, { size: entry.size });
+                    return { success: false as const, error: "" };
+                });
                 if (imported.success) videos.push(videoAttachment("", imported));
-                else rejected.push(videoRefusal(entry.name, imported));
+                else rejected.push(videoRefusal(facts, imported));
             } else if (entry.data === null) {
-                rejected.push(`${entry.name} - ${t("fileTooLarge")}`);
+                rejected.push(`${entry.name} - ${t("unsupportedFile")}`);
             } else {
                 const bytes = Uint8Array.from(atob(entry.data), (char) => char.charCodeAt(0));
                 const type = looksLikeImage(facts) ? `image/${extensionOf(entry.name)}` : "";
@@ -505,7 +568,8 @@ export function useChatSession({
 
     const chipRanges = useMemo(() => commandRanges(input, { surface, skills }), [input, surface, skills]);
     const slashQuery = slashTokenAt(input, Math.min(caret ?? input.length, input.length))?.query ?? null;
-    const slashMatches = matchSlashCommands(input, { surface, skills, custom: customCommands, caret: caret ?? undefined });
+    const matched = matchSlashCommands(input, { surface, skills, custom: customCommands, prompts: settings.savedPrompts, caret: caret ?? undefined });
+    const slashMatches = chat.temporary ? matched.filter((command) => command.id !== "image" && command.id !== "files") : matched;
 
     if (lastSlashQuery !== slashQuery) {
         setLastSlashQuery(slashQuery);
@@ -544,7 +608,7 @@ export function useChatSession({
         settings.webMode,
         chat.compaction?.throughIndex ?? -1,
     ].join("|");
-    const measureKey = `${historyKey}|${input}|${attachedFiles.map((file) => file.name).join(",")}`;
+    const measureKey = `${historyKey}|${input}|${attachedFiles.map((file) => `${file.name}:${file.content.length}`).join(",")}`;
 
     const [measured, setMeasured] = useState<{
         key: string;
@@ -637,6 +701,9 @@ export function useChatSession({
     });
 
     return {
+        filling,
+        placePrompt,
+        closeFill: () => setFilling(null),
         input,
         setInput,
         attachedFiles,
@@ -664,6 +731,7 @@ export function useChatSession({
         setCompactLimit,
         clearAttachments,
         runSlashCommand,
+        addFile,
         removeFile,
         processFiles,
         pickFiles,

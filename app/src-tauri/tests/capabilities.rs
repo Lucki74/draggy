@@ -131,6 +131,7 @@ fn splash_capability_is_the_splash_webview_only() {
     assert!(strings(splash, "windows").is_empty());
     let permissions = strings(splash, "permissions");
     for denied in [
+        "allow-ipc-open",
         "allow-ipc-send",
         "allow-ipc-stage",
         "opener:default",
@@ -141,6 +142,34 @@ fn splash_capability_is_the_splash_webview_only() {
             "splash.json grants {denied}"
         );
     }
+}
+
+/// Links, files and dialogs are channels of `ipc_invoke`, so main holds no plugin command that opens, reads or writes.
+#[test]
+fn main_gets_no_plugin_command_beyond_its_title_bar_and_zoom() {
+    let all = capabilities();
+    let mut granted: Vec<_> = strings(by_name(&all, "main.json"), "permissions")
+        .into_iter()
+        .filter(|permission| permission.contains(':'))
+        .collect();
+    granted.sort();
+    assert_eq!(
+        granted,
+        [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:webview:allow-internal-toggle-devtools",
+            "core:webview:allow-set-webview-zoom",
+            "core:window:allow-close",
+            "core:window:allow-internal-toggle-maximize",
+            "core:window:allow-is-fullscreen",
+            "core:window:allow-is-maximized",
+            "core:window:allow-minimize",
+            "core:window:allow-start-dragging",
+            "core:window:allow-toggle-maximize",
+            "notification:allow-is-permission-granted",
+        ]
+    );
 }
 
 /// The notification plugin's init script asks `is_permission_granted` on every Linux and macOS page

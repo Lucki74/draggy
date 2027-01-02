@@ -1,19 +1,22 @@
 //! Read-only git for the model: status and diffs, never a commit, stage or fetch. Repository
 //! config can run programs (fsmonitor, filters, diff drivers), so every call switches those off and takes no locks.
 
+mod changes;
+
 use std::ffi::OsString;
 use std::future::Future;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::OnceCell;
 
 use crate::fs_guard::relative_text;
-use crate::js;
 use crate::spawn::{self, CancelToken, CaptureLimits, SpawnError, SpawnOptions};
 use crate::vm::git_guard::{GitGuard, GitPlan};
+
+pub use changes::{ChangedFile, Changes, ChangesQuery, Compared, describe_changes, parse_changes};
 
 /// How long one git call may take before it is treated as hung.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -54,6 +57,12 @@ pub struct GitRun {
 /// Runs git. The real one starts a hidden process through `spawn`; tests answer from a script.
 pub trait GitRunner {
     fn run(&self, args: &[String], cwd: &Path) -> impl Future<Output = GitRun> + Send;
+}
+
+impl<R: GitRunner + Sync> GitRunner for &R {
+    fn run(&self, args: &[String], cwd: &Path) -> impl Future<Output = GitRun> + Send {
+        (**self).run(args, cwd)
+    }
 }
 
 /// Runs the git on the PATH, hidden, with a timeout and output cut-off, and with the prompts and locks switched off.
@@ -139,7 +148,7 @@ impl GitRunner for SpawnRunner {
 }
 
 /// The kind of change a status entry describes, in plain words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Modified,
@@ -148,6 +157,20 @@ pub enum Kind {
     Renamed,
     Untracked,
     Conflicted,
+}
+
+impl Kind {
+    /// The letter `git status --short` would show, which the model reads.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::Modified => "M",
+            Self::Added => "A",
+            Self::Deleted => "D",
+            Self::Renamed => "R",
+            Self::Untracked => "?",
+            Self::Conflicted => "U",
+        }
+    }
 }
 
 /// One changed file. `from` is set only for a rename.
@@ -213,6 +236,8 @@ pub struct Diff {
     pub staged: bool,
     pub files: usize,
     pub skipped: usize,
+    /// Every changed file with its line counts, only filled when the text was cut.
+    pub changes: Vec<ChangedFile>,
 }
 
 /// The git calls for one process. Remembers whether git exists, since that does not change while Draggy runs.
@@ -256,7 +281,7 @@ impl<R: GitRunner> Git<R> {
     /// Where the project folder sits inside its repository, as git writes paths. None when it is not a repository.
     async fn prefix_of(&self, root: &Path) -> Option<String> {
         let result = self.git(root, &args(&["rev-parse", "--show-prefix"])).await;
-        (result.code == 0).then(|| js::trim(&result.stdout).to_owned())
+        (result.code == 0).then(|| draggy_js::trim(&result.stdout).to_owned())
     }
 
     /// The overrides that blank every filter driver the repository defines. None when one cannot be overridden safely.
@@ -342,7 +367,8 @@ impl<R: GitRunner> Git<R> {
 
         let mut listing = common.clone();
         listing.extend(args(&["--name-only", "-z", "--"]));
-        listing.push(if relative.is_empty() { "." } else { relative }.to_owned());
+        let scope = if relative.is_empty() { "." } else { relative };
+        listing.push(scope.to_owned());
         let listed = self.git(root, &listing).await;
         if listed.code != 0 {
             tracing::error!(target: "files.git", subcommand = "diff", code = listed.code, stderrTail = tail_lines(&listed.stderr).as_deref(), "diff list failed");
@@ -367,11 +393,12 @@ impl<R: GitRunner> Git<R> {
                 staged,
                 files: 0,
                 skipped,
+                changes: Vec::new(),
             });
         }
 
         let named = &allowed[..allowed.len().min(MAX_DIFF_FILES)];
-        let mut content = common;
+        let mut content = common.clone();
         content.push("--".to_owned());
         content.extend(named.iter().map(|name| (*name).to_owned()));
         let result = self.git(root, &content).await;
@@ -380,12 +407,20 @@ impl<R: GitRunner> Git<R> {
             return Err(GitError::Failed(first_line(&result.stderr)));
         }
 
-        let too_long = js::utf16_len(&result.stdout) > MAX_DIFF_CHARS;
+        let too_long = draggy_js::utf16_len(&result.stdout) > MAX_DIFF_CHARS;
         let truncated = too_long || named.len() < allowed.len();
         let diff = if too_long {
-            js::take_units(&result.stdout, MAX_DIFF_CHARS)
+            draggy_js::utf16_prefix(&result.stdout, MAX_DIFF_CHARS)
         } else {
             result.stdout
+        };
+        let changes = if truncated {
+            let listed = self.list_changes(root, &common, None, &[scope]).await;
+            let mut listed = listed.unwrap_or_default();
+            listed.retain(|file| file.allowed(root, &allow));
+            listed
+        } else {
+            Vec::new()
         };
         Ok(Diff {
             diff,
@@ -393,6 +428,7 @@ impl<R: GitRunner> Git<R> {
             staged,
             files: named.len(),
             skipped,
+            changes,
         })
     }
 }
@@ -403,7 +439,7 @@ fn args(parts: &[&str]) -> Vec<String> {
 
 /// The first line of git's complaint, or a fixed sentence when it said nothing.
 fn first_line(text: &str) -> String {
-    js_lines(js::trim(text))
+    js_lines(draggy_js::trim(text))
         .first()
         .copied()
         .filter(|line| !line.is_empty())
@@ -449,7 +485,7 @@ fn filter_name(line: &str) -> Option<&str> {
 pub fn filter_overrides(listing: &str) -> Option<Vec<String>> {
     let mut names: Vec<&str> = Vec::new();
     for line in listing.split('\n') {
-        if let Some(name) = filter_name(js::trim(line))
+        if let Some(name) = filter_name(draggy_js::trim(line))
             && !names.contains(&name)
         {
             names.push(name);
@@ -485,7 +521,7 @@ pub fn listed_names(run: &GitRun) -> Option<&str> {
 /// call they were for.
 pub fn hooks_off(listed: GitRun) -> Result<Vec<String>, GitRun> {
     let Some(names) = listed_names(&listed) else {
-        let stderr = match js::trim(&listed.stderr) {
+        let stderr = match draggy_js::trim(&listed.stderr) {
             "" => "Git did not answer.".to_owned(),
             said => said.to_owned(),
         };
@@ -516,10 +552,12 @@ pub const LIST_CONFIG_HOOKS: [&str; 4] = [
 pub fn hook_overrides(listing: &str) -> Option<Vec<String>> {
     let mut flags = Vec::new();
     for line in listing.lines() {
-        let named = js::trim(line).strip_prefix("hook.").and_then(|rest| {
-            rest.strip_suffix(".command")
-                .or_else(|| rest.strip_suffix(".event"))
-        });
+        let named = draggy_js::trim(line)
+            .strip_prefix("hook.")
+            .and_then(|rest| {
+                rest.strip_suffix(".command")
+                    .or_else(|| rest.strip_suffix(".event"))
+            });
         let Some(name) = named else { continue };
         if name.contains('=') {
             tracing::warn!(target: "files.git", "hook name refused");
@@ -699,9 +737,13 @@ mod tests {
     use crate::fs_guard::Guard;
 
     async fn git_available() -> bool {
-        spawn::exec_hidden("git", &["--version"], |_| {})
+        let found = spawn::exec_hidden("git", &["--version"], |_| {})
             .await
-            .is_ok_and(|output| output.status.success())
+            .is_ok_and(|output| output.status.success());
+        if !found {
+            draggy_testkit::skip_without("git", "git is not installed");
+        }
+        found
     }
 
     /// Runs git in a repository for setup, with an identity so commits work anywhere.
@@ -888,7 +930,6 @@ mod tests {
     #[tokio::test]
     async fn a_clean_tree_reports_its_branch_and_nothing_else() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -902,7 +943,6 @@ mod tests {
     #[tokio::test]
     async fn an_edit_a_new_file_and_a_staged_file_are_all_seen() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -930,7 +970,6 @@ mod tests {
     #[tokio::test]
     async fn a_diff_of_one_file_shows_both_sides_of_the_change() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -948,7 +987,6 @@ mod tests {
     #[tokio::test]
     async fn a_project_inside_the_repository_sees_only_its_own_files() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -968,7 +1006,6 @@ mod tests {
     #[tokio::test]
     async fn a_tracked_credentials_file_stays_out_of_a_whole_project_diff() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -999,13 +1036,13 @@ mod tests {
         spawn::write_program(&script, &body);
         #[cfg(not(unix))]
         fs::write(&script, body).expect("script writes");
-        (marker, shell_path(&script))
+        // Git hands this to a shell, which would split a path with a space in it.
+        (marker, format!("\"{}\"", shell_path(&script)))
     }
 
     #[tokio::test]
     async fn a_repositorys_fsmonitor_hook_never_runs() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;
@@ -1030,7 +1067,6 @@ mod tests {
     #[tokio::test]
     async fn a_repositorys_clean_filter_never_runs_on_status_or_diff() {
         if !git_available().await {
-            eprintln!("skipping: git is not installed");
             return;
         }
         let (_dir, root) = repo().await;

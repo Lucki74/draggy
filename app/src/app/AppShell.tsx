@@ -1,17 +1,25 @@
+import { setPendingPersona, takePendingPersona } from "../chat/personas";
+import { chatsDeleted } from "../routines/history";
 import { useShellTabs } from "../terminal/useShellTabs";
 import { latestForeground, watchTasks } from "../tasks/taskStore";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Toast } from "../ui/Toast";
-import { CommandPalette, type PaletteItem } from "../ui/CommandPalette";
+import type { PaletteItem } from "../ui/CommandPalette";
 import { recallResults, useChatRecall } from "./useChatRecall";
+import { sortSessions } from "./sessionView";
+import { SearchDialog } from "./SearchDialog";
 import { ShortcutsSheet } from "../ui/ShortcutsSheet";
 import { useApiBridge } from "../api/useApiBridge";
 import { useGitStatus } from "../project/useGitStatus";
 import SettingsPage from "../settings/SettingsPage";
-import { registerOverlay, wholeWindow } from "../ui/overlays";
+import { registerOverlay, topModal, wholeWindow } from "../ui/overlays";
 import type { SettingsRequest } from "../settings/SettingsPage";
-import { SETTINGS_GROUPS, type SettingsTab } from "../settings/pages";
+import { providePlace, returningTo } from "../reload/place";
+import { askToReload } from "../reload/reload";
+import { useUnfinished, whileUnfinished } from "../reload/unfinished";
+import { SETTINGS_GROUPS, type OpenSettings, type SettingsTab } from "../settings/pages";
+import { OLD_PLACES, wordsFor } from "../settings/searchWords";
 import { ConfirmDialog } from "../settings/Controls";
 import MemoryEditor, { type MemoryTab } from "../project/MemoryEditor";
 import { planProgress, type PlanItem } from "../plan/plan";
@@ -19,12 +27,17 @@ import { loadProjectMemory } from "../project/load";
 import { MEMORY_NAMES } from "../project/memory";
 import { draftProjectMemory } from "../project/scan";
 import { setUiLanguage, useTranslator } from "../i18n";
+import { ProjectRulesContext } from "../chat/projectRulesContext";
 import { AnswerQuestionContext } from "../chat/questionContext";
-import { OpenOutsideContext, openFileProblem } from "../chat/openFileContext";
+import { OpenOutsideContext, fileLinkProblem, openFileProblem } from "../chat/openFileContext";
 import type { ComposerQueue } from "../chat/composerQueue";
-import { draftKeyFor, updateDraft } from "../chat/composerDrafts";
+import { draftKeyFor, forgetDraft, returnToDraft, updateDraft } from "../chat/composerDrafts";
+import { forgetOpenEdits } from "../chat/openEdits";
+import { focusChatBox } from "../chat/typeAnywhere";
+import { useUnsentVideos } from "../chat/unsentVideos";
 import { logBreadcrumb, logSwallow, swallowed } from "../logger";
 import { recipeFromChat } from "../routines/recipes";
+import { markChangedRoutines } from "../routines/store";
 import { transcriptFilename, transcriptText } from "../chat/transcriptExport";
 import { forkAt } from "../chat/fork";
 import { RewindDialog, type RewindRequest } from "../chat/RewindDialog";
@@ -32,9 +45,10 @@ import { canSwitchVersions } from "../agent/turnHistory";
 import { copyPendingText, copyText, generateId, titleFromContent } from "../utils";
 import type { Utterance } from "../voice/conversation";
 import { listInstalledModels, modelLabel } from "../llama";
-import { isRemote } from "../ai/providers";
+import { isRemote, levelPicked } from "../ai/providers";
 import { CompareView } from "../compare/CompareView";
 import { startCompare } from "../compare/startCompare";
+import { newTemporaryChat } from "../chat/temporaryChat";
 import type { CompareEntry } from "../compare/startCompare";
 import { allToolNames, unregisterGroup } from "../tools/registry";
 import type { ToolEnvironment } from "../tools/registry";
@@ -42,15 +56,22 @@ import { syncMcpTools } from "../tools/mcp";
 import type { McpServerState } from "../tools/mcp";
 import { storageProblemText, useSessions } from "./useSessions";
 import { useShownChats } from "./chatLoading";
+import { useChatNames } from "./useChatNames";
 import { useAgentRuns } from "./useAgentRuns";
+import { createAnswerNotices, useAnswerNotices } from "./answerNotices";
 import { useBackgroundChats } from "./useBackgroundChats";
+import { useKeepAwake } from "./useKeepAwake";
 import { useRemoteHost } from "../remote/useRemoteHost";
 import { rulesFor } from "../agent/permissionRules";
 import { trustForTask } from "../agent/projectHooks";
 import { useRecheckOnline } from "./useRecheckOnline";
-import { ACTIVE_WORKSPACE_KEY, useWorkspaces } from "./useWorkspaces";
+import { ACTIVE_WORKSPACE_KEY, projectsProblemText, useWorkspaces } from "./useWorkspaces";
 import { useRoleResolver } from "./modelRoles";
+import { useSettingsFocus } from "./useSettingsFocus";
+import { useSiteQuestions } from "./useSiteQuestions";
+import { useSmartMove } from "./smartMove";
 import { useShellLayout } from "./useShellLayout";
+import { ProjectNameDialog } from "./ChatProjects";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
 import { useUpdateOffer } from "../updates/offer";
@@ -60,16 +81,22 @@ import {
   closePane,
   createDefaultDockLayout,
   filePane,
+  isDockOpen,
+  isPaneMaximized,
   migrateFilePane,
   openFilePane,
   openPane,
   type DockLayout,
+  type PaneId,
 } from "./dockLayout";
+import { closedPanes, keepWithChat, rememberPane, viewPaneOf, withRememberedPanes, type ViewPane } from "./rememberedPanes";
 import type { FirstDownload } from "../onboarding/useFirstDownload";
 import {
   LAST_PROJECT_KEY,
   MODE_KEY,
   initialMode,
+  chatProjectsOf,
+  isChatProject,
   isProject,
   modeOf,
   patchForMode,
@@ -91,25 +118,34 @@ import {
   workspaceLabel,
 } from "../workspaces";
 import { writeLocalStorage } from "../utils";
+import { provideFileLinkOpener } from "../platform/stayInApp";
+import { refreshModels } from "../providers/useProviders";
 import type { FollowUp } from "../research/libraryView";
 import type { RunSummary } from "../research/library";
 import { useResumableResearch } from "../research/useResumable";
+import { ChatUnreadBanner } from "../chat/ChatUnreadBanner";
 import { ResearchResumeBanner } from "../chat/ResearchResumeBanner";
-import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace } from "../types";
-import { nextView, TranscriptViewRevisionContext, type TranscriptView } from "../chat/transcriptView";
+import BrowserConsentCards from "../chat/BrowserConsentCard";
+import type { AppSettings, Attachment, ChatSession, InstalledSkill, Message, SessionImportRefusal, Workspace, QueuedMessage } from "../types";
+import { nextView, TRANSCRIPT_VIEW_LABEL, TranscriptViewRevisionContext, type TranscriptView, viewOf } from "../chat/transcriptView";
 import { skillsFor } from "../skills/skills";
 import { clearCustomCommands, getCustomCommands, loadCustomCommands } from "../chat/customCommandStore";
-import { startAgentSend } from "../chat/agentPolicy";
-import { sameGeneration, startingEffort, useChatGeneration, type Generation } from "./useChatGeneration";
+import { startAgentSend, type AgentTurn } from "../chat/agentPolicy";
+import { keptEffort, pickedEffort, sameGeneration, useChatGeneration, type Generation } from "./useChatGeneration";
 import { takePendingNoLimits } from "../noLimits/chatFlag";
+import { presetIdOf, setPendingPreset, takePendingPreset, usePendingPreset } from "../ai/sampling";
 import { useNoLimits } from "../noLimits/useNoLimits";
 import { useImageEngine } from "../images/useImageEngine";
 import { fillComposer } from "../chat/mentions";
 import { CrashNotice } from "../CrashNotice";
+import { KeyringNotice } from "../settings/Keyring";
 import { commandSandbox, refreshSandbox, sandboxTools, useSandbox, useVmBoot } from "./sandbox";
+import { runsDrawingScripts } from "../chat/drawing/scripts";
 import { browserAbsence, browserDriverReady, refreshBrowserDriver, useBrowserDriver } from "./browserDriver";
-import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
+import { keyLabel, letterKey, modHeld, pressedKey } from "../ui/shortcuts";
 import { settleSession } from "../storage";
+import { backendError } from "../backendErrors";
+import { ErrorBoundary } from "../ErrorBoundary";
 
 /** The toast for each reason an archive was refused. */
 const IMPORT_REFUSAL: Record<SessionImportRefusal, string> = {
@@ -124,6 +160,11 @@ interface AppShellProps {
   model: string;
   settings: AppSettings;
   onUpdateSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
+  /** Why the settings could not be saved. */
+  settingsProblem?: string | null;
+  /** The app is open on the defaults because the saved settings cannot be read. Nothing starts by itself then. */
+  settingsUnread?: boolean;
+  onDismissSettingsProblem?: () => void;
   onSelectModel: (name: string) => void;
   startDownloads?: string[];
   arrivingModel?: FirstDownload;
@@ -134,11 +175,19 @@ interface AppShellProps {
   openSettingsOn?: SettingsTab;
 }
 
+/** Puts the keyboard on the start page's first entry, once the page has been drawn. */
+function focusStartPage() {
+  setTimeout(() => document.querySelector<HTMLElement>("[data-start-page] button:enabled")?.focus(), 0);
+}
+
 /* Primary desktop window coordinator managing sessions, runtime bridges and dock layouts. */
 export default function AppShell({
   model,
   settings,
   onUpdateSettings,
+  settingsProblem,
+  settingsUnread = false,
+  onDismissSettingsProblem,
   onSelectModel,
   startDownloads,
   arrivingModel,
@@ -150,21 +199,28 @@ export default function AppShell({
   const t = useTranslator(settings.language);
   setUiLanguage(settings.language);
 
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const workspaces = useWorkspaces();
+  useSmartMove(settings, settingsUnread, onUpdateSettings, workspaces.workspaces, workspaces.moveAcceptEdits);
+  const [returning] = useState(() => returningTo(workspaces.activeId));
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(returning?.chatId ?? null);
   /** Why the last typed agent command was not sent. Cleared by the next send. */
   const [agentErrors, setAgentErrors] = useState<string[]>([]);
   const [openedAt] = useState(() => Date.now());
-  const [viewMode, setViewMode] = useState<ViewMode>("chat");
+  const [viewMode, setViewMode] = useState<ViewMode>(returning?.view ?? "chat");
   useEffect(() => {
     logBreadcrumb(`screen:${viewMode}`);
   }, [viewMode]);
-  useEffect(() => (viewMode === "settings" ? registerOverlay(wholeWindow) : undefined), [viewMode]);
+  const settingsOpen = viewMode === "settings";
+  useEffect(() => (settingsOpen ? registerOverlay(wholeWindow) : undefined), [settingsOpen]);
+  const settingsRef = useRef<HTMLDivElement>(null);
+  useSettingsFocus(settingsOpen, settingsRef);
   // Read again on leaving settings, where an engine or a model may have been installed.
   const imageEngine = useImageEngine(viewMode);
   const [settingsRequest, setSettingsRequest] = useState<SettingsRequest>({
-    tab: "general",
+    tab: returning?.settingsTab ?? "general",
     id: 0,
   });
+  const settingsTab = useRef(settingsRequest.tab);
   const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
   const [indexedWorkspaces, setIndexedWorkspaces] = useState<string[]>([]);
   // Installing or removing Chrome for Testing in Settings changes the agent's browser tools without a restart.
@@ -174,12 +230,16 @@ export default function AppShell({
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
   const [finishedChatId, setFinishedChatId] = useState<string | null>(null);
   const watchingRef = useRef<string | null>(null);
-  const [canvas, setCanvas] = useState<{ workspaceId: string; path: string } | null>(null);
+  const [canvas, setCanvas] = useState<{ workspaceId: string; path: string } | null>(returning?.canvas ?? null);
 
   const [sidebarOpen, setSidebarOpen] = useState(
     () => localStorage.getItem("draggy_sidebar_open") !== "false",
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** A project in Chat is being named from the search. The sidebar may be closed then, so the dialog is not its own. */
+  const [namingProject, setNamingProject] = useState(false);
+  /** Opened with the shortcut for commands, so every command is listed and not the recent chats. */
+  const [paletteCommands, setPaletteCommands] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteModels, setPaletteModels] = useState<{ name: string }[]>([]);
 
@@ -209,12 +269,12 @@ export default function AppShell({
   const [coreRuntime] = useState(() => settings.agentRuntime === "core" && Boolean(window.draggy?.agent));
   const store = useSessions(coreRuntime ? "core" : "web");
   useRecheckOnline();
-  const workspaces = useWorkspaces();
 
   const [mode, setMode] = useState<AppMode>(() =>
     initialMode(localStorage.getItem(MODE_KEY), localStorage.getItem(ACTIVE_WORKSPACE_KEY)),
   );
   const projects = projectsOf(workspaces.workspaces);
+  const chatProjects = useMemo(() => chatProjectsOf(workspaces.workspaces), [workspaces.workspaces]);
   const defaultWorkspace =
     workspaces.workspaces.find((one) => isDefault(one)) ?? fallbackWorkspace();
 
@@ -239,21 +299,10 @@ export default function AppShell({
     rightPaneWidth,
     dockOverlay,
     observeWorkArea,
-    startResizeRightPane,
-  } = useShellLayout({ canvasPath });
+    paneResize,
+  } = useShellLayout({ canvasPath, initialRightPaneWidth: returning?.dockWidth });
 
   const gitStatus = useGitStatus(active.id, active.rootPath ?? null);
-  const [, setFileRevision] = useState(0);
-
-  useEffect(() => {
-    const stop = window.draggy?.files?.onChanged?.((change: { workspaceId?: string }) => {
-      if (change.workspaceId && active && change.workspaceId !== active.id && !change.workspaceId.startsWith("chat:")) return;
-      setFileRevision((r) => r + 1);
-    });
-    return () => {
-      stop?.();
-    };
-  }, [active]);
 
   const closeCanvas = useCallback(() => setCanvas(null), []);
   const followCanvas = useCallback(
@@ -270,16 +319,20 @@ export default function AppShell({
 
   const updateOffer = useUpdateOffer();
 
-  const openSettings = useCallback((tab: SettingsTab) => {
-    setSettingsRequest((current) => ({ tab, id: current.id + 1 }));
+  const openSettings = useCallback<OpenSettings>((tab, target) => {
+    setSettingsRequest((current) => ({ tab, target, id: current.id + 1 }));
     setViewMode("settings");
   }, []);
+
+  const openUpdates = useCallback(() => openSettings("general", { setting: "settingsUpdates" }), [openSettings]);
 
   const closeSettings = useCallback(() => {
     setViewMode("chat");
   }, []);
 
-  const [viewToast, setViewToast] = useState<string | null>(null);
+  const [viewToast, setViewToast] = useState<string | { id: string; chatId: string; cleared: QueuedMessage[]; notes: string[] } | null>(null);
+  // Stable, as the notice counts its time anew when this changes, and a running reply renders this often.
+  const closeViewToast = useCallback(() => setViewToast(null), []);
 
   const [openedOn, setOpenedOn] = useState<SettingsTab | undefined>();
   if (openSettingsOn !== openedOn) {
@@ -288,7 +341,14 @@ export default function AppShell({
   }
 
   const updateSettings = useCallback(
-    (patch: Partial<AppSettings>) => onUpdateSettings((current) => ({ ...current, ...patch })),
+    (patch: Partial<AppSettings>) => {
+      const now = Date.now();
+      onUpdateSettings((current) => ({
+        ...current,
+        ...patch,
+        ...(patch.routines ? { routines: markChangedRoutines(current.routines, patch.routines, now) } : {}),
+      }));
+    },
     [onUpdateSettings],
   );
 
@@ -307,10 +367,13 @@ export default function AppShell({
 
   const patchFromComposer = useCallback(
     (patch: Partial<AppSettings>) => {
-      updateSettings(patchForMode(mode, patch));
-      if (patch.effort) rememberGeneration({ effort: patch.effort });
+      const picked = patch.effort ? pickedEffort(settings.newChatStart, patch.effort) : {};
+      updateSettings(patchForMode(mode, { ...patch, ...picked }));
+      if (!patch.effort) return;
+      levelPicked(turnModel, patch.effort);
+      rememberGeneration(keptEffort(patch.effort));
     },
-    [mode, updateSettings, rememberGeneration],
+    [mode, turnModel, settings.newChatStart, updateSettings, rememberGeneration],
   );
 
   const selectModelHere = useCallback(
@@ -327,6 +390,18 @@ export default function AppShell({
     },
     [mode, onSelectModel, updateSettings, rememberGeneration],
   );
+
+  // Set on the chat, or kept waiting until its first message makes it. Its model is picked once, here.
+  const pickPersona = (personaId: string) => {
+    if (!openChatId) return;
+    if (store.sessions.some((one) => one.id === openChatId)) rememberGeneration({ personaId });
+    else setPendingPersona(openChatId, personaId);
+    const wanted = settings.personas?.find((one) => one.id === personaId)?.model;
+    if (!wanted) return;
+    void (async () => {
+      if (isRemote(wanted) || (await listInstalledModels()).some((entry) => entry.name === wanted)) selectModelHere(wanted);
+    })().catch(swallowed("app", "the chat keeps the model in use"));
+  };
 
   useEffect(() => {
     if (!window.draggy?.mcp) return;
@@ -408,6 +483,7 @@ export default function AppShell({
     browserAvailable,
     browserActions: browserAvailable && effectiveSettings.browserActions !== false,
     browserAbsence: browserAbsence(browserStatus),
+    drawingScripts: runsDrawingScripts(effectiveSettings),
     codeExecution: false,
     canRunCommands: mode === "code" && Boolean(window.draggy?.commands),
     commandSandbox: commandSandbox(sandbox.status, permissionMode === "auto", sandbox),
@@ -425,25 +501,35 @@ export default function AppShell({
     imageReady: imageEngine.ready,
   };
 
-  useApiBridge({ model, settings: settingsForMode(settings, "chat"), t });
+  const projectRules = useMemo(
+    () => ({ rules: rulesFor(settings.permissionRules, active, workspaces.workspaces), folder: active.rootPath ?? undefined }),
+    [settings.permissionRules, active, workspaces.workspaces],
+  );
+
+  useApiBridge({ model, settings: settingsForMode(settings, "chat"), settingsUnread, t });
 
   // Proceeding out of plan mode sends only after the new mode has rendered, so the turn that
   // carries out the plan is not refused by the plan-mode permission it was approved from.
   const proceedChatRef = useRef<string | null>(null);
 
   const resolveRole = useRoleResolver(effectiveSettings, turnModel ?? "");
+  const [notices] = useState(createAnswerNotices);
+  const projectInstructions = (workspaceId: string) => chatProjects.find((one) => one.id === workspaceId)?.settings.instructions;
   const runs = useAgentRuns({
     model: turnModel,
     resolveRole,
     settings: effectiveSettings,
+    projectInstructions,
     environment,
     workspaceId: active.id,
-    permission: { mode: permissionMode, grants: active.grants, rules: rulesFor(settings.permissionRules, active, workspaces.workspaces) },
+    permission: { mode: permissionMode, grants: active.grants, rules: projectRules.rules },
     projectModes: Object.fromEntries(workspaces.workspaces.map((one) => [one.id, permissionModeOf(one)])),
     onGrant: workspaces.addGrant,
-    onFinished: (chatId) => {
+    onFinished: (chatId, failed) => {
+      notices.finished(chatId, failed);
       if (chatId === watchingRef.current) return;
       setFinishedChatId(chatId);
+      setViewToast(null);
       setTimeout(() => setFinishedChatId((current) => (current === chatId ? null : current)), 8000);
     },
     t,
@@ -457,8 +543,8 @@ export default function AppShell({
       : undefined,
   });
   const runWorkspaces = useMemo(
-    () => [defaultWorkspace, ...projects.filter((one) => one.id !== defaultWorkspace.id)],
-    [defaultWorkspace, projects],
+    () => [defaultWorkspace, ...chatProjects, ...projects.filter((one) => one.id !== defaultWorkspace.id)],
+    [defaultWorkspace, chatProjects, projects],
   );
   const background = useBackgroundChats({
     store,
@@ -468,9 +554,10 @@ export default function AppShell({
     indexedWorkspaces,
     settings,
     updateSettings,
-    ready: store.hydrated && workspaces.workspaces.length > 0,
+    ready: store.hydrated && workspaces.ready && !settingsUnread,
     t,
   });
+  useKeepAwake(settings.keepAwake && store.sessions.some((one) => one.isGenerating));
   useRemoteHost({
     store,
     runs,
@@ -479,11 +566,15 @@ export default function AppShell({
     environment,
     indexedWorkspaces,
     settings,
+    settingsUnread,
     updateSettings,
     model,
     selectChatModel: onSelectModel,
-    ready: store.hydrated && workspaces.workspaces.length > 0,
+    ready: store.hydrated && workspaces.ready,
   });
+  // Under "core" replies run in Rust, and the reloaded window finds them there.
+  useUnfinished("reply", coreRuntime ? 0 : runs.running.length, runs.stopAll);
+  useUnfinished("queuedFiles", !coreRuntime && Object.values(runs.queues).flat().some((message) => message.attachments?.length));
   // Read again when a reply starts or ends, which is when a model gets loaded.
 
   useEffect(() => {
@@ -493,11 +584,17 @@ export default function AppShell({
     runs.send(chatId, t("planProceedPrompt"));
   }, [permissionMode, runs, t]);
 
+  const exportFailed = (error: unknown) => {
+    logSwallow("chat", error, "the export was not saved");
+    store.setStorageWarning(t("exportFailed").replace("{reason}", () => backendError(error)));
+  };
+
   const handleDeleteChat = useCallback(
     (e: React.MouseEvent, chatId: string) => {
       e.stopPropagation();
       runs.forget(chatId);
       store.deleteSession(chatId);
+      forgetDraft(chatId);
       setSelectedChatId((current) => (current === chatId ? null : current));
     },
     [runs, store],
@@ -549,30 +646,49 @@ export default function AppShell({
       const result = await window.draggy?.files?.revert(checkpointId);
       if (result?.success) return true;
 
-      store.setStorageWarning(result?.error || t("undoFailed"));
+      store.setStorageWarning(backendError(result?.error) || t("undoFailed"));
       return false;
     },
     [store, t],
   );
 
+  /** The chat or page on screen, and what was last said there about a file that did not open. */
+  const placeRef = useRef("");
+  const fileProblemRef = useRef<string | null>(null);
+  const { setStorageWarning } = store;
+  const sayFileProblem = useCallback(
+    (problem: string, from: string) => {
+      if (from !== placeRef.current) return;
+      fileProblemRef.current = problem;
+      setStorageWarning(problem);
+    },
+    [setStorageWarning],
+  );
+
   // The backend finds the project from the workspace; a refusal shows in the same notice as a failed undo.
   const openOutside = useCallback(
     async (path: string, workspaceId?: string) => {
+      const from = placeRef.current;
       const answer = await window.draggy?.openFile?.(path, workspaceId ?? active.id);
       const problem = openFileProblem(t, path, answer);
-      if (problem) store.setStorageWarning(problem);
+      if (problem) sayFileProblem(problem, from);
     },
-    [active.id, store, t],
+    [active.id, sayFileProblem, t],
   );
 
+  // A chat for a project is started on its page, so everywhere else a new chat belongs to none.
+  const { select: selectWorkspace } = workspaces;
+  const inChatProject = isChatProject(active);
+  const leaveChatProject = useCallback(() => {
+    if (inChatProject) selectWorkspace(DEFAULT_WORKSPACE_ID);
+  }, [inChatProject, selectWorkspace]);
+
   const handleNewChat = useCallback(() => {
+    leaveChatProject();
     setSelectedChatId(generateId());
     setViewMode("chat");
-    // By the user's rule, a new chat starts at the default level or stays where the last one was moved to.
-    const effort = startingEffort(settings.newChatStart, settings.effort, settings.defaultEffort);
-    const codeEffort = startingEffort(settings.newChatStart, settings.codeEffort, settings.codeDefaultEffort);
-    if (settings.effort !== effort || settings.codeEffort !== codeEffort) updateSettings({ effort, codeEffort });
-  }, [settings.newChatStart, settings.effort, settings.defaultEffort, settings.codeEffort, settings.codeDefaultEffort, updateSettings]);
+    focusChatBox();
+  }, [leaveChatProject]);
 
   // Global hotkeys for palette, shortcuts, sidebar, new session and settings.
   useEffect(() => {
@@ -581,6 +697,7 @@ export default function AppShell({
 
       if ((e.key.toLowerCase() === "k" && !e.shiftKey) || (e.key.toLowerCase() === "p" && e.shiftKey)) {
         e.preventDefault();
+        setPaletteCommands(e.shiftKey);
         setPaletteOpen((prev) => !prev);
       } else if (e.key === "/" && !e.shiftKey) {
         e.preventDefault();
@@ -593,7 +710,8 @@ export default function AppShell({
         handleNewChat();
       } else if (e.key === "," && !e.shiftKey) {
         e.preventDefault();
-        openSettings("general");
+        // Settings would open behind a dialog, out of sight and with the dialog still holding the keys.
+        if (!topModal()) openSettings("general");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -601,6 +719,14 @@ export default function AppShell({
   }, [toggleSidebar, handleNewChat, openSettings]);
 
   const { showChat } = store;
+  const toggleTemporaryChat = () => {
+    if (store.getSession(selectedChatId ?? "")?.temporary) return handleNewChat();
+    const id = generateId();
+    // It is kept nowhere, so it belongs to no project in Chat either.
+    leaveChatProject();
+    store.addSession(newTemporaryChat(id, t("temporaryChat"), inChatProject ? DEFAULT_WORKSPACE_ID : active.id));
+    setSelectedChatId(id);
+  };
   const selectChat = useCallback((id: string) => {
     // Asked for before the screen is drawn, so the read runs meanwhile.
     void showChat(id);
@@ -610,16 +736,18 @@ export default function AppShell({
 
   const clearSide = useCallback(
     (side: AppMode) => {
-      const inSide = (session: ChatSession) =>
-        (workspaceIdOf(session) === defaultWorkspace.id) === (side === "chat");
+      const projectIds = new Set(projects.map((project) => project.id));
+      const inSide = (session: ChatSession) => projectIds.has(workspaceIdOf(session)) === (side === "code");
 
       for (const session of store.sessions) {
-        if (inSide(session)) runs.forget(session.id);
+        if (!inSide(session)) continue;
+        runs.forget(session.id);
+        forgetDraft(session.id);
       }
       store.deleteSessionsWhere(inSide);
       setSelectedChatId(null);
     },
-    [runs, store, defaultWorkspace.id],
+    [runs, store, projects],
   );
 
   const enterMode = useCallback((next: AppMode) => {
@@ -659,11 +787,34 @@ export default function AppShell({
       const workspace = workspaces.workspaces.find((one) => one.id === id);
       if (isProject(workspace)) writeLocalStorage(LAST_PROJECT_KEY, id);
       enterMode(modeOf(workspace));
-      setSelectedChatId(null);
+      // A project in Chat opens on its page, which is a chat with nothing sent yet.
+      setSelectedChatId(isChatProject(workspace) ? generateId() : null);
       setViewMode("chat");
     },
     [workspaces, enterMode],
   );
+
+  /** Makes a project and opens its page, or moves the chats into it that it was made for. Returns its id. */
+  const handleNewChatProject = async (name: string, chats?: string[]): Promise<string | null> => {
+    const withOpenChat = Boolean(currentChatId && chats?.includes(currentChatId));
+    const made = await workspaces
+      .addChatProject(name, chats !== undefined && !withOpenChat)
+      .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
+    if (!made.workspace) {
+      store.setStorageWarning(t("projectNotCreated").replace("{reason}", () => backendError(made.error) || t("databaseNoResult")));
+      return null;
+    }
+    const { id } = made.workspace;
+    if (chats) {
+      for (const chat of chats) store.updateSession(chat, (session) => ({ ...session, workspaceId: id }));
+      if (withOpenChat) setSelectedChatId(currentChatId);
+      return id;
+    }
+    setSelectedChatId(generateId());
+    setViewMode("chat");
+    focusChatBox();
+    return id;
+  };
 
   const handleSwitchMode = useCallback(
     (next: AppMode) => {
@@ -672,6 +823,7 @@ export default function AppShell({
         next,
         workspaces.workspaces,
         localStorage.getItem(LAST_PROJECT_KEY),
+        workspaces.listed,
       );
       if (target) workspaces.select(target);
       setSelectedChatId(null);
@@ -711,20 +863,77 @@ export default function AppShell({
     [store.sessions, workspaces, enterMode, selectChat],
   );
 
+  useAnswerNotices(notices, {
+    enabled: settings.answerNotices !== false,
+    running: runs.running,
+    sessions: store.sessions,
+    isRoutineRun: (chatId) => settings.routines.some((routine) => routine.lastChatId === chatId && routine.lastStatus === "running"),
+    goesOn: (chatId, failed) => Boolean(runs.isRunning?.(chatId) || (!failed && runs.getQueues?.()[chatId]?.length)),
+    openChat,
+    t,
+  });
+
   const removeProject = useCallback(
     async (id: string) => {
       for (const session of sessionsIn(store.sessions, id)) runs.forget(session.id);
 
       // Its chats go first, so no save of theirs can land after the database drops them.
       const forgotten = await store.forgetWorkspace(id);
-      const { removed } = await workspaces
+      const { removed, error } = await workspaces
         .remove(id)
-        .catch(swallowed("app", "the project stays, so its chats come back", { removed: false }));
-      if (!removed) for (const session of forgotten) store.addSession(session);
+        .catch((failure: unknown) => ({ removed: false, error: failure instanceof Error ? failure.message : String(failure) }));
+      for (const session of forgotten) {
+        if (removed) {
+          forgetDraft(session.id);
+          forgetOpenEdits(session.id);
+        } else store.addSession(session);
+      }
+      if (removed) chatsDeleted(forgotten.map((session) => session.id));
+      if (!removed) {
+        store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
+      }
       setSelectedChatId(null);
     },
-    [workspaces, store, runs],
+    [workspaces, store, runs, t],
   );
+
+  /** Puts a chat into a project in Chat, or back among the others. The open chat takes the screen along. */
+  const moveChat = (chatId: string, projectId: string | null) => {
+    const workspaceId = projectId ?? DEFAULT_WORKSPACE_ID;
+    // Until a chat is picked the newest one is shown, and a chat that comes or goes could be that one.
+    setSelectedChatId(currentChatId);
+    store.updateSession(chatId, (session) => ({ ...session, workspaceId }));
+    if (chatId === currentChatId) workspaces.select(workspaceId);
+  };
+
+  /** Deletes a project in Chat. Its chats go back among the others first, so a failure part-way loses none. */
+  const deleteChatProject = async (id: string, withChats: boolean) => {
+    const chats = sessionsIn(store.sessions, id).map((session) => session.id);
+    // The chats that come back may be newer than the one on screen, which stays.
+    if (active.id !== id) setSelectedChatId(currentChatId);
+    const place = (workspaceId: string) => chats.forEach((chat) => store.updateSession(chat, (session) => ({ ...session, workspaceId })));
+    place(DEFAULT_WORKSPACE_ID);
+    await store.saved();
+    const { removed, error } = await workspaces
+      .remove(id)
+      .catch((failure: unknown) => ({ removed: false, error: failure instanceof Error ? failure.message : String(failure) }));
+    if (!removed) {
+      place(id);
+      store.setStorageWarning(t("projectNotRemoved").replace("{reason}", () => backendError(error) || t("databaseNoResult")));
+      return;
+    }
+    onUpdateSettings((current) => ({
+      ...current,
+      routines: current.routines.map((routine) => (routine.workspaceId === id ? { ...routine, workspaceId: DEFAULT_WORKSPACE_ID } : routine)),
+    }));
+    if (!withChats) return;
+    for (const chat of chats) {
+      runs.forget(chat);
+      forgetDraft(chat);
+    }
+    store.deleteSessionsWhere((session) => chats.includes(session.id));
+    if (currentChatId && chats.includes(currentChatId)) setSelectedChatId(null);
+  };
 
   const handleRemoveWorkspace = useCallback((id: string) => setRemovingProjectId(id), []);
 
@@ -734,7 +943,7 @@ export default function AppShell({
         .addTask(parentId)
         .catch((error: unknown) => ({ workspace: undefined, error: error instanceof Error ? error.message : String(error) }));
       if (!made.workspace) {
-        setViewToast(made.error || t("worktreeFailed"));
+        setViewToast(backendError(made.error) || t("worktreeFailed"));
         return;
       }
       const taskId = made.workspace.id;
@@ -759,28 +968,79 @@ export default function AppShell({
   // Chat lists the sessions that sit in no project.
   const sidebarSessions = useMemo(() => {
     const projectIds = new Set(projects.map((project) => project.id));
-    return store.sessions.filter((session) => projectIds.has(workspaceIdOf(session)) === (mode === "code"));
+    return store.sessions.filter((session) => !session.temporary && projectIds.has(workspaceIdOf(session)) === (mode === "code"));
   }, [store.sessions, projects, mode]);
 
   const blankChatId = `blank-${active.id}`;
 
+  // A chat of another project would get the messages typed here without being on screen.
+  // Until the list of projects is read, `active` only stands in for the one that opens.
+  const selected = store.sessions.find((session) => session.id === selectedChatId);
+  const elsewhere = selected !== undefined && ![active.id, workspaces.activeId].includes(workspaceIdOf(selected));
+
+  // A model added to a server is in the menu once the app or a new chat is open, without a visit to the settings.
+  const newChatId = selected && !selected.temporary ? null : selectedChatId;
+  useEffect(refreshModels, []);
+  useEffect(() => {
+    if (newChatId) refreshModels();
+  }, [newChatId]);
+
   const currentChatId = store.hydrated
-    ? (selectedChatId ?? visibleSessions[0]?.id ?? blankChatId)
+    ? ((elsewhere ? null : selectedChatId) ?? visibleSessions[0]?.id ?? blankChatId)
     : selectedChatId;
 
+  /** Calls `send` with the agent a typed line runs, or shows why that agent cannot run. */
+  const withAgent = (typedText: string | undefined, send: (agent: AgentTurn | undefined) => void) => {
+    const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
+    void startAgentSend(typedText, getCustomCommands(), permissionMode, canUse, allToolNames(), send).then(setAgentErrors, (error: unknown) =>
+      setAgentErrors([String(error)]),
+    );
+  };
+
+  // Leaving a temporary chat is the end of it.
+  useEffect(() => {
+    for (const session of store.sessions) {
+      if (!session.temporary || session.id === currentChatId) continue;
+      runs.forget(session.id);
+      store.deleteSession(session.id);
+      forgetDraft(session.id);
+    }
+  }, [currentChatId, runs, store]);
+
+  /** Hands a typed message on. It comes back to the message box when its chat turns out to be unreadable. */
+  const sendTyped = (chatId: string, text: string, files: Attachment[] | undefined, send: () => void) => {
+    const unread = store.getSession(chatId)?.unloaded;
+    send();
+    // The same read the message waits for.
+    if (unread) void store.loadChat(chatId).then((chat) => chat ?? returnToDraft(chatId, text, files));
+  };
+
+  useUnsentVideos(runs.queues);
   const measureConversation = runs.measure;
   const queueChatId = currentChatId ?? null;
+  const clearedCount = viewToast && typeof viewToast !== "string" ? viewToast.cleared.length + viewToast.notes.length : 0;
   const composerQueue: ComposerQueue | undefined = queueChatId
     ? {
         chatId: queueChatId,
+        running: runs.running.includes(queueChatId),
         queue: runs.queues[queueChatId] ?? [],
         pendingSteers: runs.pendingSteers[queueChatId] ?? [],
-        enqueue: (content, attachments) => runs.enqueue(queueChatId, content, attachments),
-        steer: (content) => runs.steer(queueChatId, content),
+        enqueue: (content, attachments, typedText) =>
+          withAgent(typedText, (agent) =>
+            sendTyped(queueChatId, typedText ?? content, attachments, () => runs.enqueue(queueChatId, content, attachments, typedText, agent)),
+          ),
+        steer: (content) => sendTyped(queueChatId, content, undefined, () => runs.steer(queueChatId, content)),
         unsteer: (index) => runs.unsteer(queueChatId, index),
-        sendNow: (content, attachments) => runs.sendNow(queueChatId, content, attachments),
-        editQueued: (id, content) => runs.editQueued(queueChatId, id, content),
+        sendNow: (content, attachments, typedText) =>
+          withAgent(typedText, (agent) =>
+            sendTyped(queueChatId, typedText ?? content, attachments, () => runs.sendNow(queueChatId, content, attachments, typedText, agent)),
+          ),
+        editQueued: (id, content, typedText) => withAgent(typedText, (agent) => runs.editQueued(queueChatId, id, content, typedText, agent)),
         removeQueued: (id) => runs.removeQueued(queueChatId, id),
+        onCleared: (cleared, notes) => {
+          setFinishedChatId(null);
+          setViewToast({ id: generateId(), chatId: queueChatId, cleared, notes });
+        },
         moveQueued: (id, offset) => runs.moveQueued(queueChatId, id, offset),
         sendQueuedNow: (id) => runs.sendQueuedNow(queueChatId, id),
       }
@@ -805,14 +1065,28 @@ export default function AppShell({
   const chatId = currentChatId ?? "";
 
   const currentSession = visibleSessions.find((s) => s.id === currentChatId);
+  useChatNames({
+    chatId: currentChatId,
+    model: turnModel ?? "",
+    sessions: store.sessions,
+    running: runs.running,
+    enabled: settings.nameChats !== false,
+    turnBaseOf: runs.turnBaseOf,
+    updateSession: store.updateSession,
+    t,
+  });
   // A chat that holds an interrupted research run offers to resume it, unless a turn is already running there.
   const chatResumable = currentChatId && !runs.running.includes(currentChatId) ? interrupted.runs.find((run) => run.chatId === currentChatId) : undefined;
-  const chatNotice = chatResumable ? (
+  const preview = currentChatId ? store.previews.get(currentChatId) : undefined;
+  const chatNotice = currentChatId && preview?.problem ? (
+    <ChatUnreadBanner reason={preview.problem} onRetry={() => void store.showChat(currentChatId)} t={t} />
+  ) : chatResumable ? (
     <ResearchResumeBanner run={chatResumable} onResume={() => resumeResearchRun(chatResumable)} onDiscard={() => interrupted.discard(chatResumable.id)} t={t} />
   ) : undefined;
+  const siteQuestions = useSiteQuestions();
   useVmBoot({
     commands: environment.commandSandbox,
-    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession)),
+    runsCommands: Boolean((environment.hasFolder && environment.canRunCommands) || (environment.chatFolder && currentSession && !currentSession.temporary)),
     workspaceId: active.id,
     chatId: currentSession?.id,
     chatFolder: Boolean(environment.chatFolder),
@@ -863,7 +1137,7 @@ export default function AppShell({
       environment,
       models,
       prompt,
-      rules: rulesFor(settings.permissionRules, active, workspaces.workspaces),
+      rules: projectRules.rules,
       label: modelLabel,
       newId: generateId,
       addSession: store.addSession,
@@ -896,6 +1170,12 @@ export default function AppShell({
 
   if (openChatId !== currentChatId) setOpenChatId(currentChatId);
 
+  // A file that did not open concerns the chat its link is in, so the message goes when that chat is left.
+  useEffect(() => {
+    placeRef.current = `${viewMode} ${currentChatId}`;
+    return () => setStorageWarning((shown) => (shown === fileProblemRef.current ? null : shown));
+  }, [viewMode, currentChatId, setStorageWarning]);
+
   useChatGeneration({
     ready: store.hydrated && viewMode === "chat",
     chatId: currentChatId,
@@ -903,16 +1183,24 @@ export default function AppShell({
     mode,
     allowMaxInChat: settings.allowMaxInChat,
     effort: effectiveSettings.effort,
+    startEffort: effectiveSettings.defaultEffort,
     model: turnModel,
     canUseModel: async (name) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name),
     applyEffort: (effort) => updateSettings(patchForMode(mode, { effort })),
     applyModel: (name) => (mode === "chat" ? onSelectModel(name) : updateSettings({ codeModel: name })),
     save: (id, saved) => {
       // No limits turned on before the chat's first message is kept with the chat once it exists.
-      const generation = { ...saved, ...takePendingNoLimits(id) };
+      const generation = { ...saved, ...takePendingNoLimits(id), ...takePendingPersona(id), ...takePendingPreset(id) };
       store.updateSession(id, (session) => (sameGeneration(session.generation, generation) ? session : { ...session, generation }));
     },
   });
+
+  usePendingPreset();
+  const preset = currentChatId ? presetIdOf(currentChatId, currentSession) : undefined;
+  const selectPreset = (id: string | undefined) => {
+    if (currentSession) rememberGeneration({ preset: id });
+    else if (currentChatId) setPendingPreset(currentChatId, id);
+  };
 
   const noLimits = useNoLimits({
     chatId: currentChatId ?? null,
@@ -955,23 +1243,22 @@ export default function AppShell({
     [active.id, currentChatId, runs, store, t],
   );
 
-  const transcriptView = currentSession?.view ?? "normal";
+  const transcriptView = viewOf(settings.transcriptView, currentSession);
   // Panes live beside the transcript: not in Settings or other pages, and diff and plan only in Code.
   const panesUsable = viewMode === "chat";
   const codePanes = panesUsable && mode === "code";
-  const canChangeView = Boolean(currentSession) && viewMode === "chat";
+  const canChangeView = viewMode === "chat";
   // Every pick of a view counts, the one already shown included, so open rows follow it again.
   const [viewRevision, setViewRevision] = useState(0);
   const setTranscriptView = useCallback(
     (view: TranscriptView) => {
-      if (!currentChatId) return;
       setViewRevision((count) => count + 1);
-      store.updateSession(currentChatId, (session) => ((session.view ?? "normal") === view ? session : { ...session, view }));
+      updateSettings({ transcriptView: view });
     },
-    [currentChatId, store],
+    [updateSettings],
   );
 
-  // Ctrl+O steps through Normal, Thinking and Verbose for the open chat.
+  // Ctrl+O steps through Normal, Thinking and Verbose for every chat.
   useEffect(() => {
     if (!canChangeView) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -979,13 +1266,7 @@ export default function AppShell({
       e.preventDefault();
       const next = nextView(transcriptView);
       setTranscriptView(next);
-      const label =
-        next === "normal"
-          ? t("transcriptNormal")
-          : next === "thinking"
-            ? t("transcriptThinking")
-            : t("transcriptVerbose");
-      setViewToast(`${t("viewMode")}: ${label}`);
+      setViewToast(`${t("viewMode")}: ${t(TRANSCRIPT_VIEW_LABEL[next])}`);
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -1008,7 +1289,45 @@ export default function AppShell({
   const runningHere = runningInMode(runs.running, store.sessions, workspaces.workspaces, mode);
   const hasPlan = Boolean(currentSession?.plan && currentSession.plan.length > 0);
 
-  const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>({});
+  // A chat with no project keeps its files in its own folder; the dock reads it as the `chat:<id>` workspace.
+  const [chatFiles, setChatFiles] = useState<{ chatId: string; path: string } | null>(null);
+  const chatFilesHere = chatFiles && chatFiles.chatId === currentChatId ? chatFiles : null;
+  const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
+  const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
+
+  // The panes someone picks are open in every chat and after a restart, and so is the choice to hide the sidebar.
+  const openPanes = settings.openPanes;
+  const rememberOpen = useCallback(
+    (pane: ViewPane) => onUpdateSettings((current) => ({ ...current, openPanes: rememberPane(current.openPanes ?? [], pane), dockHidden: false })),
+    [onUpdateSettings],
+  );
+  const forgetOpen = useCallback(
+    (closed: ViewPane[]) =>
+      onUpdateSettings((current) =>
+        current.openPanes?.some((pane) => closed.includes(pane))
+          ? { ...current, openPanes: current.openPanes.filter((pane) => !closed.includes(pane)) }
+          : current,
+      ),
+    [onUpdateSettings],
+  );
+
+  // Chats where the app or a clicked link opened something while the sidebar was hidden: it shows there alone.
+  const [shownHere, setShownHere] = useState<readonly string[]>([]);
+  const dockHidden = Boolean(settings.dockHidden) && !(currentChatId && shownHere.includes(currentChatId));
+
+  const [dockLayoutsByChat, setDockLayoutsByChat] = useState<Record<string, DockLayout>>(returning?.docks ?? {});
+  useEffect(() =>
+    providePlace(() => ({
+      workspaceId: workspaces.activeId,
+      chatId: currentChatId,
+      // Talk opens the microphone by itself, which nobody asked for after a reload.
+      view: viewMode === "talk" ? "chat" : viewMode,
+      settingsTab: settingsTab.current,
+      docks: dockLayoutsByChat,
+      dockWidth: rightPaneWidth,
+      canvas,
+    })),
+  );
 
   const currentDockLayout = useMemo<DockLayout>(() => {
     const stored =
@@ -1026,36 +1345,104 @@ export default function AppShell({
     } else if (canvasPath && base.file !== canvasPath) {
       base = { ...base, file: canvasPath };
     }
-    return { ...base, width: rightPaneWidth };
+    const canShow = (pane: ViewPane) =>
+      pane === "browser" || (pane === "files" ? Boolean(dockRootPath) : mode === "code" && (pane !== "plan" || hasPlan));
+    return { ...withRememberedPanes(base, openPanes ?? [], canShow), width: rightPaneWidth, hidden: dockHidden };
   }, [
     currentSession?.dock,
     currentChatId,
     dockLayoutsByChat,
     canvasPath,
     rightPaneWidth,
+    openPanes,
+    dockHidden,
+    dockRootPath,
+    mode,
+    hasPlan,
   ]);
 
+  const saveDockLayout = useCallback(
+    (next: DockLayout) => {
+      if (!currentChatId) return;
+      setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
+      store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
+    },
+    [currentChatId, store],
+  );
+
+  /** Saves a layout someone or the app changed. A pane missing from it was closed, so it is forgotten too. */
   const updateDockLayout = useCallback(
     (next: DockLayout) => {
-      if (currentChatId) {
-        setDockLayoutsByChat((prev) => ({ ...prev, [currentChatId]: next }));
-        store.updateSession(currentChatId, (s) => ({ ...s, dock: next }));
-      }
+      saveDockLayout(next);
+      if (currentChatId && currentDockLayout.hidden && !next.hidden) setShownHere((chats) => [...chats, currentChatId]);
+      const closed = closedPanes(currentDockLayout, next);
+      if (closed.length) forgetOpen(closed);
       // However the Browser pane closes, the agent's browser closes with it.
       if (currentDockLayout.panes.includes("browser") && !next.panes.includes("browser")) {
         void window.draggy?.browserPane?.closed().catch(swallowed("browser", "main already logged the pane close"));
       }
     },
-    [currentChatId, currentDockLayout, store],
+    [currentChatId, currentDockLayout, forgetOpen, saveDockLayout],
   );
+
+  /** Opens a pane someone picked, here and in every other chat. */
+  const pickPane = useCallback(
+    (pane: Exclude<ViewPane, "terminal">) => {
+      updateDockLayout(openPane(currentDockLayout, pane));
+      rememberOpen(pane);
+    },
+    [currentDockLayout, rememberOpen, updateDockLayout],
+  );
+
+  const dockUsable = panesUsable && !codeHome;
+  const dockOpen = dockUsable && isDockOpen(currentDockLayout);
+  const chatCovered =
+    settingsOpen || (dockOpen && (dockOverlay || (currentDockLayout.active !== null && isPaneMaximized(currentDockLayout, currentDockLayout.active))));
+  const hideDock = useCallback(() => {
+    updateSettings({ dockHidden: true });
+    setShownHere([]);
+    // The open file would add its tab in the project's next chat. The tab saved here keeps it.
+    updateDockLayout(currentDockLayout);
+    closeCanvas();
+  }, [closeCanvas, currentDockLayout, updateDockLayout, updateSettings]);
+
+  const openStartPage = useCallback(() => {
+    updateSettings({ dockHidden: false });
+    updateDockLayout(openPane(currentDockLayout, "start"));
+    focusStartPage();
+  }, [currentDockLayout, updateDockLayout, updateSettings]);
+  const toggleDock = useCallback(() => {
+    if (dockOpen) return hideDock();
+    // A remembered terminal has no tab until the sidebar shows, which is when its shell starts.
+    const startsShell = dockHidden && Boolean(openPanes?.includes("terminal")) && Boolean(active.rootPath);
+    if (!currentDockLayout.panes.length && !startsShell) return openStartPage();
+    updateSettings({ dockHidden: false });
+    if (currentDockLayout.active === "start") focusStartPage();
+  }, [dockOpen, hideDock, dockHidden, openPanes, active.rootPath, currentDockLayout, openStartPage, updateSettings]);
+
+  // Mod+J shows and hides the right sidebar, keeping its tabs. The key is taken even where there is none to show,
+  // since a web view has a use of its own for it, such as its downloads.
+  useEffect(() => {
+    const handleDockKey = (event: KeyboardEvent) => {
+      if (!modHeld(event) || event.altKey || event.shiftKey || letterKey(event) !== "j") return;
+      event.preventDefault();
+      if (event.repeat || !dockUsable || topModal()) return;
+      const wasInside = document.activeElement?.closest("[data-region=dock]");
+      toggleDock();
+      // The focused control goes with the sidebar, and the keys would be left with nothing.
+      if (wasInside) focusChatBox();
+    };
+    window.addEventListener("keydown", handleDockKey);
+    return () => window.removeEventListener("keydown", handleDockKey);
+  }, [dockUsable, toggleDock]);
 
   // Opens the plan pane once when a plan first appears, so the user can close it afterwards.
   const prevPlan = useRef({ chat: currentChatId, has: hasPlan });
   useEffect(() => {
     const prev = prevPlan.current;
     prevPlan.current = { chat: currentChatId, has: hasPlan };
-    if (prev.chat === currentChatId && !prev.has && hasPlan && !currentDockLayout.panes.includes("plan")) {
-      updateDockLayout(openPane(currentDockLayout, "plan"));
+    if (prev.chat === currentChatId && !prev.has && hasPlan && currentDockLayout.active !== "plan") {
+      updateDockLayout(keepWithChat(openPane(currentDockLayout, "plan"), "plan"));
     }
   }, [currentChatId, hasPlan, currentDockLayout, updateDockLayout]);
 
@@ -1066,7 +1453,7 @@ export default function AppShell({
       e.preventDefault();
       const regions = ["sidebar", "transcript", "composer", "dock"]
         .map((r) => document.querySelector<HTMLElement>(`[data-region="${r}"]`))
-        .filter((el): el is HTMLElement => Boolean(el && el.offsetParent !== null && !el.hasAttribute("inert")));
+        .filter((el): el is HTMLElement => Boolean(el && el.offsetParent !== null && !el.closest("[inert]")));
 
       if (regions.length === 0) return;
       const activeEl = document.activeElement;
@@ -1084,32 +1471,53 @@ export default function AppShell({
 
   const handleOpenDiff = useCallback(
     (filePath?: string) => {
-      updateDockLayout(openPane(currentDockLayout, "diff", { diffFile: filePath, file: filePath }));
+      // One file's changes, opened from a reply, are for this chat. The Diff pane itself is a pick.
+      if (!filePath) return pickPane("diff");
+      updateDockLayout(keepWithChat(openPane(currentDockLayout, "diff", { diffFile: filePath, file: filePath }), "diff"));
     },
-    [currentDockLayout, updateDockLayout],
+    [currentDockLayout, pickPane, updateDockLayout],
   );
 
-  // A chat with no project keeps its files in its own folder; the dock reads it as the `chat:<id>` workspace.
-  const [chatFiles, setChatFiles] = useState<{ chatId: string; path: string } | null>(null);
-  const chatFilesHere = chatFiles && chatFiles.chatId === currentChatId ? chatFiles : null;
-  const dockWorkspaceId = chatFilesHere && !active.rootPath ? `chat:${chatFilesHere.chatId}` : active.id;
-  const dockRootPath = chatFilesHere && !active.rootPath ? chatFilesHere.path : active.rootPath;
-
+  const [filesAsked, setFilesAsked] = useState(false);
   const handleOpenFiles = useCallback(async () => {
+    if (!workspaces.listed) return setFilesAsked(true);
     if (active.rootPath) {
-      updateDockLayout(openPane(currentDockLayout, "files"));
+      pickPane("files");
       return;
     }
     if (mode === "chat" && currentChatId && window.draggy?.chats?.folder) {
       const folder = await window.draggy.chats.folder(currentChatId, false);
       if (folder?.success && folder.path) {
         setChatFiles({ chatId: currentChatId, path: folder.path });
-        updateDockLayout(openPane(currentDockLayout, "files"));
+        pickPane("files");
         return;
       }
     }
     setViewMode("files");
-  }, [active.rootPath, currentChatId, currentDockLayout, mode, updateDockLayout]);
+  }, [active.rootPath, workspaces.listed, currentChatId, mode, pickPane]);
+
+  // The remembered Files pane needs the folder of each chat that has no project.
+  const wantsChatFiles = Boolean(openPanes?.includes("files")) && panesUsable && mode === "chat" && !active.rootPath && !chatFilesHere;
+  useEffect(() => {
+    if (!wantsChatFiles || !currentChatId) return;
+    let live = true;
+    window.draggy?.chats
+      ?.folder(currentChatId, false)
+      .then((folder) => {
+        if (live && folder?.success && folder.path) setChatFiles({ chatId: currentChatId, path: folder.path });
+      })
+      .catch(swallowed("app", "the chat opens without its Files pane"));
+    return () => {
+      live = false;
+    };
+  }, [wantsChatFiles, currentChatId]);
+
+  // Files asked for before the projects were listed open once they are.
+  useEffect(() => {
+    if (!filesAsked || !workspaces.listed) return;
+    setFilesAsked(false);
+    void handleOpenFiles();
+  }, [filesAsked, workspaces.listed, handleOpenFiles]);
 
   const handleOpenFile = useCallback(
     (path: string) => {
@@ -1119,12 +1527,26 @@ export default function AppShell({
     [active.id, currentDockLayout, updateDockLayout],
   );
 
-  const handleOpenBrowser = useCallback(() => {
-    updateDockLayout(openPane(currentDockLayout, "browser"));
-  }, [currentDockLayout, updateDockLayout]);
+  // A link in an answer that names a file: a project's opens in its pane, any other in its own program.
+  const openFileLink = useCallback(
+    async (path: string) => {
+      const from = placeRef.current;
+      const inProject = active.rootPath ? await window.draggy?.files.read(active.id, path) : undefined;
+      if (inProject?.success) {
+        handleOpenFile(inProject.path ?? path);
+        return;
+      }
+      const opened = await window.draggy?.openFile?.(path, active.rootPath ? active.id : `chat:${currentChatId}`);
+      if (!opened?.success) sayFileProblem(fileLinkProblem(t, path), from);
+    },
+    [active.id, active.rootPath, currentChatId, handleOpenFile, sayFileProblem, t],
+  );
+  useEffect(() => provideFileLinkOpener((path) => void openFileLink(path)), [openFileLink]);
+
+  const handleOpenBrowser = useCallback(() => pickPane("browser"), [pickPane]);
 
   // Each shell is a dock tab. A Run button in a code block also lands here, with a command for a prompt.
-  const { openShell } = useShellTabs({
+  const { openShell, restoreShell } = useShellTabs({
     workspaceId: active.id,
     defaultShell: settings.defaultShell || undefined,
     layout: currentDockLayout,
@@ -1134,13 +1556,35 @@ export default function AppShell({
     t,
   });
 
-  // The context wheel's usage link opens the Statistics page in Settings.
+  const handleOpenTerminal = useCallback(async () => {
+    if (await openShell()) rememberOpen("terminal");
+  }, [openShell, rememberOpen]);
+
+  // A remembered terminal needs a shell. One that cannot start is forgotten, or every chat would say so again.
+  const wantsShell =
+    Boolean(openPanes?.includes("terminal")) &&
+    panesUsable &&
+    !dockHidden &&
+    Boolean(active.rootPath) &&
+    Boolean(currentChatId) &&
+    !currentDockLayout.panes.some((pane) => viewPaneOf(pane) === "terminal");
+  const shellInFront = openPanes?.at(-1) === "terminal";
+  useEffect(() => {
+    if (!wantsShell) return;
+    void restoreShell(shellInFront).then((id) => {
+      if (!id) forgetOpen(["terminal"]);
+    });
+  }, [wantsShell, currentChatId, restoreShell, shellInFront, forgetOpen]);
+
+  // The context wheel's usage link opens the Usage and costs page in Settings.
   const handleOpenUsage = useCallback(() => openSettings("usage"), [openSettings]);
 
   // A link clicked anywhere in the app loads in the Browser pane; main asks for the pane to show.
-  const openBrowserRef = useRef(handleOpenBrowser);
-  useEffect(() => {
-    openBrowserRef.current = handleOpenBrowser;
+  const showBrowserHere = () => updateDockLayout(keepWithChat(openPane(currentDockLayout, "browser"), "browser"));
+  // Known as soon as a chat is drawn: later, a request in between would open the pane in the chat from before.
+  const openBrowserRef = useRef(showBrowserHere);
+  useLayoutEffect(() => {
+    openBrowserRef.current = showBrowserHere;
   });
   useEffect(() => window.draggy?.browserPane?.onOpen(() => openBrowserRef.current()), []);
 
@@ -1148,18 +1592,21 @@ export default function AppShell({
     const handleShortcuts = (e: KeyboardEvent) => {
       if (!modHeld(e) || !e.shiftKey || e.altKey) return;
       const key = e.key.toLowerCase();
+      const togglePane = (pane: PaneId, open: () => void) => {
+        e.preventDefault();
+        // A held key repeats, and each repeat would flip the dock.
+        if (e.repeat) return;
+        if (dockOpen && currentDockLayout.active === pane) hideDock();
+        else open();
+      };
       if (key === "f") {
-        e.preventDefault();
-        handleOpenFiles();
+        togglePane("files", handleOpenFiles);
       } else if (key === "d") {
-        e.preventDefault();
-        handleOpenDiff();
+        togglePane("diff", handleOpenDiff);
       } else if (key === "b") {
-        e.preventDefault();
-        handleOpenBrowser();
+        togglePane("browser", handleOpenBrowser);
       } else if (key === "l" && mode === "code" && viewMode === "chat") {
-        e.preventDefault();
-        updateDockLayout(openPane(currentDockLayout, "plan"));
+        togglePane("plan", () => pickPane("plan"));
       } else if (key === "x") {
         e.preventDefault();
         handleSwitchMode(mode === "chat" ? "code" : "chat");
@@ -1171,18 +1618,18 @@ export default function AppShell({
     };
     window.addEventListener("keydown", handleShortcuts);
     return () => window.removeEventListener("keydown", handleShortcuts);
-  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, updateDockLayout, currentDockLayout]);
+  }, [handleOpenFiles, handleOpenDiff, handleOpenBrowser, handleSwitchMode, enterMode, mode, viewMode, pickPane, currentDockLayout, dockOpen, hideDock]);
 
   // Ctrl+Shift+T opens a new terminal; the backtick needs AltGr on AZERTY.
   useEffect(() => {
     const handleTerminal = (e: KeyboardEvent) => {
       if (!modHeld(e) || e.altKey || !e.shiftKey || e.key.toLowerCase() !== "t" || !active.rootPath) return;
       e.preventDefault();
-      void openShell();
+      void handleOpenTerminal();
     };
     window.addEventListener("keydown", handleTerminal);
     return () => window.removeEventListener("keydown", handleTerminal);
-  }, [active.rootPath, openShell]);
+  }, [active.rootPath, handleOpenTerminal]);
 
   // Task events reach the chip and the Tasks tab from the first command on.
   useEffect(() => watchTasks(), []);
@@ -1202,6 +1649,14 @@ export default function AppShell({
 
   const [paletteQuery, setPaletteQuery] = useState("");
   const paletteHits = useChatRecall(paletteQuery);
+  /** The name of the project a chat is in, of either side. */
+  const projectNameOf = useCallback(
+    (session: ChatSession | undefined) => {
+      const project = session && [...projects, ...chatProjects].find((one) => one.id === workspaceIdOf(session));
+      return project && workspaceLabel(project, t);
+    },
+    [projects, chatProjects, t],
+  );
   const paletteRecall = useMemo<PaletteItem[]>(
     () =>
       paletteHits
@@ -1209,7 +1664,8 @@ export default function AppShell({
             id: `session-${hit.chatId}`,
             label: hit.title || t("newDiscussion"),
             hint: hit.excerpt.replace(/\s+/g, " "),
-            category: t("paletteSectionSessions"),
+            meta: projectNameOf(store.sessions.find((session) => session.id === hit.chatId)),
+            category: t("paletteSectionMessages"),
             icon: "chat-circle" as const,
             onSelect: () => {
               setPaletteOpen(false);
@@ -1217,8 +1673,27 @@ export default function AppShell({
             },
           }))
         : [],
-    [paletteHits, store.sessions, t, openChat],
+    [paletteHits, store.sessions, projectNameOf, t, openChat],
   );
+
+  const chatEntry = useCallback(
+    (session: ChatSession, category: string): PaletteItem => ({
+      id: `session-${session.id}`,
+      label: session.title || t("newDiscussion"),
+      meta: projectNameOf(session),
+      category,
+      icon: "chat-circle",
+      onSelect: () => {
+        setPaletteOpen(false);
+        openChat(session.id);
+      },
+    }),
+    [projectNameOf, t, openChat],
+  );
+
+  const chatOnScreen = viewMode === "chat" && !codeHome ? currentChatId : null;
+  /** A temporary chat is found nowhere but on screen. */
+  const keptSessions = useMemo(() => store.sessions.filter((session) => !session.temporary), [store.sessions]);
 
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [
@@ -1234,6 +1709,21 @@ export default function AppShell({
           else handleNewChat();
         },
       },
+      ...(mode === "code" && codeHome
+        ? []
+        : [
+            {
+              id: "action-new-project",
+              label: t("newProject"),
+              category: t("paletteSectionActions"),
+              icon: "folder-simple-plus" as const,
+              onSelect: () => {
+                setPaletteOpen(false);
+                if (mode === "code") handleNewProject();
+                else setNamingProject(true);
+              },
+            },
+          ]),
       {
         id: "action-toggle-sidebar",
         label: t("toggleSidebar"),
@@ -1245,6 +1735,21 @@ export default function AppShell({
           toggleSidebar();
         },
       },
+      ...(dockUsable
+        ? [
+            {
+              id: "action-toggle-right-sidebar",
+              label: t("toggleRightSidebar"),
+              category: t("paletteSectionActions"),
+              icon: "sidebar-simple" as const,
+              shortcut: keyLabel("Mod+J"),
+              onSelect: () => {
+                setPaletteOpen(false);
+                toggleDock();
+              },
+            },
+          ]
+        : []),
       {
         id: "action-switch-mode",
         label: mode === "chat" ? t("codeMode") : t("chatMode"),
@@ -1272,6 +1777,17 @@ export default function AppShell({
             },
           ]
         : []),
+      {
+        id: "action-reload",
+        label: t("reloadWindow"),
+        category: t("paletteSectionActions"),
+        icon: "arrow-clockwise",
+        shortcut: keyLabel("Mod+R"),
+        onSelect: () => {
+          setPaletteOpen(false);
+          askToReload();
+        },
+      },
       {
         id: "action-shortcuts",
         label: t("keyboardShortcuts"),
@@ -1326,12 +1842,12 @@ export default function AppShell({
               shortcut: keyLabel("Mod+Shift+T"),
               onSelect: () => {
                 setPaletteOpen(false);
-                void openShell();
+                void handleOpenTerminal();
               },
             },
           ]
         : []),
-      ...(currentDockLayout.active
+      ...(isDockOpen(currentDockLayout)
         ? [
             {
               id: "pane-close",
@@ -1354,7 +1870,7 @@ export default function AppShell({
         shortcut: keyLabel("Mod+Shift+L"),
         onSelect: () => {
           setPaletteOpen(false);
-          updateDockLayout(openPane(currentDockLayout, "plan"));
+          pickPane("plan");
         },
       },
     ];
@@ -1363,9 +1879,10 @@ export default function AppShell({
       for (const page of group.pages) {
         items.push({
           id: `settings-${page.id}`,
-          label: `${t("settings")}: ${t(page.label)}`,
+          label: t(page.label),
           category: t("paletteSectionSettings"),
           icon: page.icon,
+          words: wordsFor(OLD_PLACES, page.label, settings.language).join(" "),
           onSelect: () => {
             setPaletteOpen(false);
             openSettings(page.id);
@@ -1373,21 +1890,20 @@ export default function AppShell({
         });
       }
     }
+    items.push({
+      id: "settings-updates",
+      label: t("settingsUpdates"),
+      category: t("paletteSectionSettings"),
+      icon: "arrow-clockwise",
+      onSelect: () => {
+        setPaletteOpen(false);
+        openUpdates();
+      },
+    });
 
-    for (const s of store.sessions) {
-      items.push({
-        id: `session-${s.id}`,
-        label: s.title || t("newDiscussion"),
-        category: t("paletteSectionSessions"),
-        icon: "chat-circle",
-        onSelect: () => {
-          setPaletteOpen(false);
-          openChat(s.id);
-        },
-      });
-    }
+    for (const s of sortSessions(keptSessions, "activity")) items.push(chatEntry(s, t("paletteSectionSessions")));
 
-    for (const p of projects) {
+    for (const p of mode === "chat" ? [...chatProjects, ...projects] : [...projects, ...chatProjects]) {
       items.push({
         id: `project-${p.id}`,
         label: workspaceLabel(p, t),
@@ -1416,23 +1932,29 @@ export default function AppShell({
     return items;
   }, [
     mode,
+    settings.language,
     codeHome,
     t,
     handleNewProject,
     handleNewChat,
     toggleSidebar,
+    dockUsable,
+    toggleDock,
     handleSwitchMode,
     handleOpenFiles,
     handleOpenDiff,
     handleOpenBrowser,
-    openShell,
+    handleOpenTerminal,
+    pickPane,
     active.rootPath,
     updateDockLayout,
     currentDockLayout,
     openSettings,
-    store.sessions,
-    openChat,
+    openUpdates,
+    keptSessions,
+    chatEntry,
     projects,
+    chatProjects,
     handleSelectWorkspace,
     paletteModels,
     selectModelHere,
@@ -1440,15 +1962,20 @@ export default function AppShell({
   ]);
 
   return (
+    <ProjectRulesContext.Provider value={projectRules}>
     <AnswerQuestionContext.Provider value={runs.answerQuestion}>
     <OpenOutsideContext.Provider value={openOutside}>
     <TranscriptViewRevisionContext.Provider value={viewRevision}>
-    <div className="w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
+    <div className="app-shell w-screen h-screen overflow-hidden flex flex-col transition-colors duration-300 bg-surface-canvas text-text-primary">
       <TitleBar
         t={t}
-        onOpenUpdate={updateOffer ? () => openSettings("updates") : undefined}
+        onOpenUpdate={updateOffer ? openUpdates : undefined}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={toggleSidebar}
+        dockOpen={dockOpen}
+        onToggleDock={dockUsable ? toggleDock : undefined}
+        sidebarCovered={settingsOpen}
+        title={viewMode === "chat" ? currentSession?.title : undefined}
         diffStats={
           codePanes && gitStatus
             ? {
@@ -1459,19 +1986,15 @@ export default function AppShell({
             : null
         }
         onOpenDiff={codePanes ? () => handleOpenDiff() : undefined}
-        onOpenFiles={panesUsable ? handleOpenFiles : undefined}
-        onOpenBrowser={panesUsable ? handleOpenBrowser : undefined}
-        onOpenTerminal={panesUsable && active.rootPath ? () => void openShell() : undefined}
-        onOpenPlan={codePanes ? () => updateDockLayout(openPane(currentDockLayout, "plan")) : undefined}
+        onOpenPlan={codePanes ? () => pickPane("plan") : undefined}
         planProgress={
           codePanes && currentChatId && runs.running.includes(currentChatId) && currentSession?.plan?.length
             ? planProgress(currentSession.plan, t)
             : null
         }
-        viewMode={transcriptView}
-        onChangeViewMode={canChangeView ? setTranscriptView : undefined}
       />
       <CrashNotice t={t} onExport={() => openSettings("diagnostics")} />
+      <KeyringNotice t={t} />
 
       <div className="flex-1 w-full flex min-h-0 overflow-hidden relative">
         {compare !== undefined && (
@@ -1562,18 +2085,55 @@ export default function AppShell({
           title={store.chatStorageProblem ? storageProblemText(store.chatStorageProblem, t) : undefined}
         />
 
+        {/* It waits for the other two, which take the same place and often have the same cause. */}
         <Toast
-          open={Boolean(viewToast)}
-          onClose={() => setViewToast(null)}
-          duration={1500}
-          title={viewToast ?? undefined}
+          open={Boolean(settingsProblem) && !store.chatStorageProblem && !store.storageWarning}
+          onClose={onDismissSettingsProblem}
+          tone="danger"
+          title={settingsProblem ? t("settingsNotSaved").replace("{reason}", () => backendError(settingsProblem)) : undefined}
         />
 
+        <Toast
+          open={Boolean(workspaces.problem) && !settingsProblem && !store.chatStorageProblem && !store.storageWarning}
+          onClose={workspaces.dismissProblem}
+          tone="danger"
+          title={workspaces.problem ? projectsProblemText(workspaces.problem, t) : undefined}
+        />
+
+        {typeof viewToast === "string" && <Toast key={viewToast} open onClose={closeViewToast} duration={1500} title={viewToast} />}
+        {viewToast && typeof viewToast !== "string" && (
+          <Toast
+            key={viewToast.id}
+            open
+            onClose={closeViewToast}
+            duration={8000}
+            title={clearedCount === 1 ? t("queueClearedOne") : t("queueCleared").replace("{count}", String(clearedCount))}
+            action={{
+              label: t("undoChange"),
+              onClick: () => {
+                const { chatId, cleared, notes } = viewToast;
+                // With the reply over, notes wait in the queue like any it left unread.
+                const replying = runs.running.includes(chatId);
+                if (replying) notes.forEach((note) => runs.steer(chatId, note));
+                runs.restoreQueued(chatId, replying ? cleared : [...notes.map((content) => ({ id: generateId(), content })), ...cleared]);
+                closeViewToast();
+              },
+            }}
+          />
+        )}
+
+        <ErrorBoundary scope="area" className={sidebarOpen ? "w-64 flex-shrink-0 border-e border-rule" : "hidden"}>
         <Sidebar
+          covered={settingsOpen}
           mode={mode}
           codeHome={codeHome}
           activeWorkspaceId={active.id}
           projects={projects}
+          chatProjects={chatProjects}
+          onNewChatProject={handleNewChatProject}
+          onMoveChat={moveChat}
+          onDeleteChatProject={(id, withChats) => void deleteChatProject(id, withChats)}
+          onRenameProject={(id, name) => void workspaces.rename(id, name)}
           runningSessionIds={runningHere}
           sessions={sidebarSessions}
           currentChatId={currentChatId}
@@ -1586,6 +2146,8 @@ export default function AppShell({
           onRenameChat={(id, newTitle) => {
             store.updateSession(id, (s) => ({ ...s, title: newTitle }));
           }}
+          transcriptView={settings.transcriptView}
+          onChangeChatView={setTranscriptView}
           onPinChat={(id) => {
             store.updateSession(id, (s) => ({ ...s, pinned: !s.pinned }));
           }}
@@ -1607,25 +2169,25 @@ export default function AppShell({
                 ?.export({ recipe })
                 .then((result) => {
                   if (result.success && result.saved) setViewToast(t("recipeExported"));
-                  else if (!result.success) setViewToast(result.error ?? t("recipeExportFailed"));
+                  else if (!result.success) store.setStorageWarning(backendError(result.error) || t("recipeExportFailed"));
                 })
-                .catch((error: unknown) => logSwallow("chat", error, "the recipe was not saved"));
+                .catch((error: unknown) => {
+                  logSwallow("chat", error, "the recipe was not saved");
+                  store.setStorageWarning(t("recipeExportFailed"));
+                });
               return;
             }
             if (format === "session") {
               window.draggy
                 ?.exportSession({ chatId: id, defaultName: session.title })
-                ?.catch((error: unknown) => {
-                  logSwallow("chat", error, "the session archive was not saved");
-                  store.setStorageWarning(String(error));
-                });
+                ?.catch(exportFailed);
               return;
             }
             const now = new Date();
             const content = transcriptText(session, format === "md" ? "md" : "html", { now, ...choices });
             window.draggy
               ?.exportChat({ defaultName: transcriptFilename(session, format, now), content, ext: format })
-              ?.catch((error: unknown) => logSwallow("chat", error, "the export was not saved"));
+              ?.catch(exportFailed);
           }}
           onCopyChat={(id, format, choices) => {
             const session = store.sessions.find((s) => s.id === id);
@@ -1652,10 +2214,11 @@ export default function AppShell({
               })
               .catch((error: unknown) => {
                 logSwallow("chat", error, "the session archive was not imported");
-                store.setStorageWarning(String(error));
+                store.setStorageWarning(backendError(error));
               });
           }}
           onViewTalk={() => {
+            leaveChatProject();
             setSelectedChatId(generateId());
             setViewMode("talk");
           }}
@@ -1665,10 +2228,16 @@ export default function AppShell({
           onNewTask={(id) => void handleNewTask(id)}
           open={sidebarOpen}
           onToggleOpen={toggleSidebar}
-          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenPalette={() => {
+            setPaletteCommands(false);
+            setPaletteOpen(true);
+          }}
         />
+        </ErrorBoundary>
 
+        <ErrorBoundary scope="area" resetKey={`${viewMode} ${currentChatId}`} className="flex-1 min-w-0">
         <MainColumn
+          covered={chatCovered}
           arrivingModel={arrivingModel}
           engineInstall={engineInstall}
           settings={settings}
@@ -1679,9 +2248,24 @@ export default function AppShell({
           projects={projects}
           active={active}
           canvasPath={canvasPath}
+          projectPage={
+            mode === "chat" && inChatProject
+              ? {
+                  project: active,
+                  chats: sortSessions(visibleSessions, "activity"),
+                  onOpenChat: openChat,
+                  onInstructions: (text) => workspaces.setInstructions(active.id, text),
+                  model: turnModel ?? "",
+                  fixedContext: effectiveSettings.fixedContextSize,
+                  embedModel: settings.embedModel,
+                  libraryOn: settings.libraryEnabled,
+                  onFilesIndexed: refreshLibraryReadiness,
+                }
+              : undefined
+          }
           currentChatId={currentChatId}
           currentSession={currentSession}
-          preview={currentChatId ? store.previews.get(currentChatId) : undefined}
+          preview={preview}
           openedAt={openedAt}
           turnModel={turnModel}
           skills={skills}
@@ -1696,28 +2280,38 @@ export default function AppShell({
           onSelectFile={handleOpenFile}
           agentErrors={agentErrors}
           chatNotice={chatNotice}
+          siteQuestions={
+            <BrowserConsentCards
+              questions={siteQuestions.questions}
+              chatId={currentChatId}
+              titleOf={(id) => store.sessions.find((one) => one.id === id)?.title}
+              onSettled={siteQuestions.settle}
+              t={t}
+            />
+          }
           onSendMessage={(content, attachments, typedText) => {
             const chatId = currentChatId!;
-            const canUse = async (name: string) => isRemote(name) || (await listInstalledModels()).some((entry) => entry.name === name);
-            void startAgentSend(typedText, getCustomCommands(), permissionMode, canUse, allToolNames(), (agent) =>
-              runs.send(chatId, content, attachments, typedText, agent),
-            ).then(setAgentErrors, (error: unknown) => setAgentErrors([String(error)]));
+            withAgent(typedText, (agent) =>
+              sendTyped(chatId, typedText ?? content, attachments, () => runs.send(chatId, content, attachments, typedText, agent)),
+            );
           }}
           onRegenerateChat={onRegenerateChat}
           onSwitchVersionChat={onSwitchVersionChat}
           onForkChat={onForkChat}
           onRewindChat={onRewindChat}
           onEditMessageChat={onEditMessageChat}
+          onToggleTemporary={mode === "chat" ? toggleTemporaryChat : undefined}
           onStopGeneration={() => runs.stop(currentChatId!)}
           onContinueGeneration={() => runs.continueGeneration(currentChatId!)}
           onApproval={runs.answerApproval}
           onRevert={handleRevert}
           onInitProject={draftProject}
-          onCompact={() => runs.compact(currentChatId!)}
+          onCompact={() => whileUnfinished("reply", runs.compact(currentChatId!))}
           composerQueue={composerQueue}
           onOpenUsage={handleOpenUsage}
           onMeasureContext={measureContext}
           onSelectModel={selectModelHere}
+          onPickPersona={pickPersona}
           onCompare={() => setCompare(null)}
           onOpenSettings={openSettings}
           onNewChat={handleNewChat}
@@ -1727,6 +2321,8 @@ export default function AppShell({
           onSeedUsed={onSeedUsed}
           patchFromComposer={patchFromComposer}
           noLimits={noLimits.noLimits}
+          preset={preset}
+          onPreset={selectPreset}
           // Until the engine has answered, nothing is known to be missing.
           imageReady={imageEngine.ready || !imageEngine.success}
           onNoLimits={viewMode === "chat" ? noLimits.toggle : undefined}
@@ -1737,11 +2333,29 @@ export default function AppShell({
           }
           onOpenDiff={handleOpenDiff}
           dockNode={
+            <ErrorBoundary
+              scope="area"
+              resetKey={currentDockLayout.active}
+              onClose={currentDockLayout.active ? () => updateDockLayout(closePane(currentDockLayout, currentDockLayout.active!)) : undefined}
+              className="flex-shrink-0 border-s border-rule"
+              style={{ width: currentDockLayout.width }}
+            >
             <Dock
               layout={currentDockLayout}
               onLayoutChange={updateDockLayout}
+              onShellsGone={saveDockLayout}
+              onNewPane={openStartPage}
+              start={{
+                onOpenFiles: () => void handleOpenFiles(),
+                onOpenDiff: codePanes ? () => handleOpenDiff() : undefined,
+                onOpenBrowser: handleOpenBrowser,
+                onOpenTerminal: active.rootPath ? () => void handleOpenTerminal() : undefined,
+                onOpenPlan: codePanes ? () => pickPane("plan") : undefined,
+                hasPlan,
+              }}
               canvasPath={canvasPath}
               hasPlan={hasPlan}
+              chatId={currentChatId ?? null}
               planItems={currentSession?.plan}
               isRunning={runs.running.includes(currentChatId!)}
               width={currentDockLayout.width}
@@ -1749,7 +2363,7 @@ export default function AppShell({
               rootPath={dockRootPath}
               gitStatus={gitStatus}
               t={t}
-              onStartResize={startResizeRightPane}
+              resize={paneResize}
               onPlanChange={(items: PlanItem[]) =>
                 store.updateSession(currentChatId!, (session) => ({
                   ...session,
@@ -1781,10 +2395,13 @@ export default function AppShell({
               }}
               onOpenParent={() => activeTask && handleSelectWorkspace(activeTask.parentId)}
             />
+            </ErrorBoundary>
           }
         />
+        </ErrorBoundary>
 
         <div
+          ref={settingsRef}
           className={
             viewMode === "settings"
               ? "absolute inset-0 z-20 flex flex-col bg-[var(--bg-base)]"
@@ -1792,6 +2409,7 @@ export default function AppShell({
           }
           aria-hidden={viewMode !== "settings"}
         >
+          <ErrorBoundary scope="area" onClose={closeSettings}>
           <SettingsPage
             settings={settings}
             chatModel={model}
@@ -1812,26 +2430,35 @@ export default function AppShell({
               closeSettings();
               handleNewChat();
             }}
-            sessions={store.sessions}
+            sessions={store.sessions.filter((session) => !session.temporary)}
             onResearchFollowUp={followUpResearch}
             onClearChats={() => clearSide("chat")}
             onClearSessions={() => clearSide("code")}
             onLibraryChange={refreshLibraryReadiness}
             startDownloads={startDownloads}
+            onTabChange={(tab) => void (settingsTab.current = tab)}
             onClose={closeSettings}
             active={viewMode === "settings"}
           />
+          </ErrorBoundary>
         </div>
       </div>
 
-      <CommandPalette
+      <SearchDialog
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
+        commands={paletteCommands}
         items={paletteItems}
         extraItems={paletteRecall}
         onQueryChange={setPaletteQuery}
+        sessions={keptSessions}
+        chatOnScreen={chatOnScreen}
+        chatEntry={chatEntry}
+        language={settings.language}
         t={t}
       />
+
+      {namingProject && <ProjectNameDialog project={null} onClose={() => setNamingProject(false)} onSave={(name) => void handleNewChatProject(name)} t={t} />}
 
       {noLimits.dialog}
 
@@ -1844,5 +2471,6 @@ export default function AppShell({
     </TranscriptViewRevisionContext.Provider>
     </OpenOutsideContext.Provider>
     </AnswerQuestionContext.Provider>
+    </ProjectRulesContext.Provider>
   );
 }

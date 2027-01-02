@@ -23,6 +23,7 @@ export const COLOR_THEMES = [
   { id: "plum", label: "themePlum", dark: true, canvas: "#170f1f", base: "#20162b", raised: "#2e213d", text: "#ede4f4" },
   { id: "wine", label: "themeWine", dark: true, canvas: "#1c0c11", base: "#281319", raised: "#391d25", text: "#f5e4e7" },
   { id: "cocoa", label: "themeCocoa", dark: true, canvas: "#1a130e", base: "#241b14", raised: "#33271e", text: "#f1e7dc" },
+  { id: "white", label: "themeWhite", dark: false, canvas: "#fafafa", base: "#ffffff", raised: "#ededed", text: "#1c1c1c" },
   { id: "paper", label: "themePaper", dark: false, canvas: "#f8f3e7", base: "#fffcf4", raised: "#ede6d5", text: "#2c2518" },
   { id: "sand", label: "themeSand", dark: false, canvas: "#f3e9dd", base: "#fcf6ee", raised: "#eadccb", text: "#33241a" },
   { id: "mint", label: "themeMint", dark: false, canvas: "#ebf6ef", base: "#fafefb", raised: "#d9ebdf", text: "#14291d" },
@@ -60,8 +61,9 @@ const LIGHT_STATUS = { "--ok": "#156435", "--warn": "#755109", "--danger": "#a91
 /** The variables a colour theme lays over the Light or Dark block in index.css. */
 export function themeVars(theme: ColorTheme): Record<string, string> {
   const [canvas, raised, text] = [theme.canvas, theme.raised, theme.text].map(toRgb);
-  const secondary = toHex(faded(text, canvas, raised, 0.36, 4.5));
-  const tertiary = toHex(faded(text, canvas, raised, 0.52, 3));
+  // Labels reach 4.5 as well, so the text above them keeps more, or a light theme would draw both alike.
+  const secondary = toHex(faded(text, canvas, raised, 0.36, 5.5));
+  const tertiary = toHex(faded(text, canvas, raised, 0.52, 4.5));
   return {
     "--surface-canvas": theme.canvas,
     "--surface-base": theme.base,
@@ -96,11 +98,16 @@ export function applyTheme(setting: AppSettings["theme"], prefersDark: boolean):
   const dark = isDarkSetting(setting, prefersDark);
   const theme = colorTheme(setting);
   const vars = theme ? themeVars(theme) : {};
-  const { classList, style } = document.body;
-  classList.toggle("dark", dark);
+  document.body.classList.toggle("dark", dark);
+  paintVars(vars);
+  return dark;
+}
+
+/** Sets a theme's variables and drops the ones an earlier theme left behind. */
+export function paintVars(vars: Record<string, string>): void {
+  const { style } = document.body;
   for (const name of OVERLAID) {
     if (vars[name]) style.setProperty(name, vars[name]);
     else style.removeProperty(name);
   }
-  return dark;
 }

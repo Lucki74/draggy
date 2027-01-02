@@ -10,9 +10,12 @@ use draggy_voice::engine::{
 };
 use draggy_voice::event::{HearingState, Stage, VoiceEvent};
 use draggy_voice::hearing::{FRAME, Situation};
+use draggy_voice::mouth::Previews;
 use draggy_voice::session::VoiceSession;
 
 const WAIT: Duration = Duration::from_secs(5);
+/// The end of this turn kills the speaking thread.
+const FATAL: &str = "fatal";
 /// Long enough for a wrong event to turn up.
 const QUIET: Duration = Duration::from_millis(80);
 const ALONE: Situation = Situation {
@@ -76,8 +79,10 @@ struct FakeTranscriber {
 impl Transcriber for FakeTranscriber {
     fn transcribe(&mut self, audio: &[f32]) -> Result<String, EngineError> {
         self.busy.alone(|| {
+            // Read before the clip shows: a test that sees the clip may set the next transcript at once.
+            let transcript = self.transcript.lock().unwrap().clone();
             self.clips.lock().unwrap().push(audio.len());
-            self.transcript.lock().unwrap().clone().map(str::to_owned)
+            transcript.map(str::to_owned)
         })
     }
 
@@ -108,6 +113,7 @@ impl Synthesizer for FakeSynthesizer {
             if let Some(gate) = &self.gate {
                 let _ = gate.recv_timeout(WAIT);
             }
+            assert_ne!(word, "crash", "the engine crashes");
             if word == "broken" {
                 return Err(EngineError::new("synthesis", "no sound"));
             }
@@ -156,7 +162,9 @@ fn rig(gate: Option<Receiver<()>>) -> Rig {
     let (sender, events) = channel();
     let voices = vec!["Easton".to_owned(), "Miles".to_owned()];
     let sink = Arc::new(move |event| {
+        let is_fatal = matches!(&event, VoiceEvent::TtsDone { turn_id, .. } if turn_id == FATAL);
         let _ = sender.send(event);
+        assert!(!is_fatal, "the speaking thread dies");
     });
     let session = VoiceSession::start(engines, voices, "Miles", sink).expect("session");
     Rig {
@@ -597,14 +605,80 @@ fn the_voice_changes_between_sentences_and_only_to_an_installed_one() {
 #[test]
 fn a_preview_returns_all_of_its_sound() {
     let rig = rig(None);
-    let sound = rig.session.preview("Easton", "Hello you. Again.").unwrap();
+    let sound = rig
+        .session
+        .preview("Easton", "Hello you. Again.", || true)
+        .unwrap();
     assert_eq!(sound.len(), 3 * 12_000);
     assert_eq!(sound[0], 16_384);
-    assert!(rig.session.preview("Nobody", "Hello.").is_err());
+    assert!(rig.session.preview("Nobody", "Hello.", || true).is_err());
     assert!(
         rig.events.recv_timeout(QUIET).is_err(),
         "a preview is not a turn"
     );
+}
+
+#[test]
+fn a_crash_of_the_engine_ends_what_it_was_saying_and_nothing_after_it() {
+    let rig = rig(None);
+    let preview = |text| rig.session.preview("Miles", text, || true);
+    assert_eq!(preview("Hello crash now.").unwrap_err().kind, "panic");
+    assert_eq!(preview("Hello.").unwrap().len(), 12_000);
+
+    rig.session.speak_start("t1", None, 1.0).unwrap();
+    rig.session.speak_push("t1", "One crash now.");
+    rig.session.speak_flush("t1");
+    assert!(rig.done().0.is_some(), "the reply waits for a dead voice");
+    rig.session.speak_start("t2", None, 1.0).unwrap();
+    rig.session.speak_push("t2", "Two.");
+    rig.session.speak_flush("t2");
+    assert_eq!(rig.done(), (None, 0.5));
+}
+
+#[test]
+fn a_preview_is_refused_once_the_speaking_thread_is_gone() {
+    let rig = rig(None);
+    rig.session.speak_start(FATAL, None, 1.0).unwrap();
+    rig.session.speak_flush(FATAL);
+    rig.done();
+    let (sender, answer) = channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(rig.session.preview("Miles", "Hello.", || true));
+    });
+    let answer = answer
+        .recv_timeout(WAIT)
+        .expect("the preview waits for ever");
+    assert_eq!(answer.unwrap_err().kind, "closed");
+}
+
+#[test]
+fn a_new_preview_ends_the_one_before_it() {
+    let (let_through, gate) = channel();
+    let rig = rig(Some(gate));
+    let previews = Previews::default();
+    std::thread::scope(|scope| {
+        let session = &rig.session;
+        let first = previews.begin();
+        let first = scope.spawn(move || session.preview("Miles", "One two three. Four.", first));
+        while rig.said.lock().unwrap().is_empty() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let second = previews.begin();
+        let second = scope.spawn(move || session.preview("Easton", "Five.", second));
+        // One word of the first and the only word of the second: enough only if the first stops.
+        let_through.send(()).unwrap();
+        let_through.send(()).unwrap();
+        assert_eq!(first.join().unwrap().unwrap_err().kind, "closed");
+        assert_eq!(second.join().unwrap().unwrap().len(), 12_000);
+    });
+    let said: Vec<String> = rig
+        .said
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(text, _)| text.clone())
+        .collect();
+    assert_eq!(said, ["One two three.", "Five."]);
 }
 
 #[test]

@@ -27,16 +27,18 @@ function mountApp(screen = "p1") {
     ({ id, name: id, kind, rootPath: kind === "project" ? `/work/${id}` : null, permissionMode: "auto", settings: {}, grants: [] }) as unknown as Workspace;
   let workspaces: Workspace[] = [makeWorkspace("default", "default"), makeWorkspace("p1", "project"), makeWorkspace("p2", "project")];
   let settings = { ...defaultSettings, permissionRules: [], codeModel: "gemma", modelName: "gemma" } as AppSettings;
+  let settingsUnread = false;
   let onCall: (call: RemoteCall) => void = () => {};
   let onStatus: (status: { devices: { id: string; online: boolean }[] }) => void = () => {};
   let rerender: (() => void) | null = null;
   let runs!: AgentRuns;
   const pushed: { deviceId: string; name: string; value: unknown }[] = [];
+  const replies: { error?: string }[] = [];
   window.draggy = {
     remote: {
       onCall: (handler: typeof onCall) => { onCall = handler; return () => {}; },
       onStatus: (handler: typeof onStatus) => { onStatus = handler; return () => {}; },
-      reply: async () => {},
+      reply: async (answer: (typeof replies)[number]) => void replies.push(answer),
       push: async (item: (typeof pushed)[number]) => void pushed.push(item),
     },
     shell: { onData: () => () => {}, onExit: () => () => {}, close: async () => {} },
@@ -93,6 +95,7 @@ function mountApp(screen = "p1") {
       environment: { webMode: "off" } as never,
       indexedWorkspaces: [],
       settings,
+      settingsUnread,
       updateSettings: () => {},
       model: "gemma",
       selectChatModel: () => {},
@@ -111,6 +114,8 @@ function mountApp(screen = "p1") {
   return {
     sessions,
     pushed,
+    replies,
+    setUnread: async (unread: boolean) => { settingsUnread = unread; await act(async () => { rerender?.(); }); },
     call,
     runs: () => runs,
     status: (devices: { id: string; online: boolean }[]) => act(async () => { onStatus({ devices }); }),
@@ -128,6 +133,21 @@ afterEach(cleanup);
 it("asks connected devices to resync when the remote host mounts after a reload", () => {
   const world = mountApp();
   expect(world.pushed).toContainEqual({ deviceId: "", name: "resync", value: null });
+});
+
+it("answers no phone while the settings cannot be read, and asks it back once they are", async () => {
+  const world = mountApp();
+  await world.setUnread(true);
+
+  await world.call("chats.send", { chatId: "c", text: "start", attachments: [] });
+  expect(world.replies.at(-1)?.error).toBe("settings_unread");
+  expect(pending).toHaveLength(0);
+
+  world.pushed.length = 0;
+  await world.setUnread(false);
+  expect(world.pushed).toContainEqual({ deviceId: "", name: "resync", value: null });
+  await world.call("chats.send", { chatId: "c", text: "start", attachments: [] });
+  expect(world.replies.at(-1)?.error).not.toBe("settings_unread");
 });
 
 it("clears phone context on unqueue so the computer uses its own later settings", async () => {

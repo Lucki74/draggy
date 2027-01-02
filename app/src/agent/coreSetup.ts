@@ -1,5 +1,5 @@
 import { chooseChannel } from "./toolChannel";
-import { getModelInfo, hasCapability, needsTextModeTools, recalledCapabilities } from "../llama";
+import { getModelInfo, hasCapability, knownCapability, needsTextModeTools, recalledCapabilities } from "../llama";
 import { colibriEngine, thinkingAllowed, toolLoopLimit } from "../slowMode";
 import { loadProjectMemory } from "../project/load";
 import type { ProjectMemory } from "../project/memory";
@@ -11,17 +11,21 @@ import { errorPage } from "../ai/engineErrors";
 import { sanitizeHookEntries, type HookEntry } from "./hooks";
 import { turnProjectHooks } from "./projectHooks";
 import { loadProjectMemories, loadUserMemories, type Memory } from "../project/autoMemory";
+import { filesWindow, loadProjectFiles, type ProjectFiles } from "../project/projectFiles";
 import type { ToolEnvironment } from "../tools/registry";
-import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule } from "../types";
+import type { AppSettings, InstalledSkill, PermissionMode, PermissionRule, TurnSettings } from "../types";
+import type { SamplingValues } from "../ai/sampling";
 
 /** How the renderer's probe found the model: `ModelProfile` of the Rust loop. */
 export interface CoreModelProfile {
   toolAccess: "native" | "text" | "unavailable";
-  probed: boolean;
-  hasThinking: boolean;
+  /** Null while nobody knows. */
+  canThink: boolean | null;
+  efforts: string[] | null;
   thinkingAllowed: boolean;
   nativeVision: boolean;
   promptProfile: "compact" | "full";
+  sceneExample: boolean;
   loopLimit: number | null;
   maxContext: number | null;
   fixedContext: number | "max" | null;
@@ -62,8 +66,7 @@ export interface CoreTurnSetup {
     | "subagentModelWeak"
     | "subagentModelMedium"
     | "subagentModelStrong"
-    | "smartApprovals"
-  > & { noLimits: boolean };
+  > & { noLimits: boolean; sampling?: SamplingValues; projectInstructions?: string };
   environment: ToolEnvironment;
   permission: { mode: PermissionMode; grants?: { tool: string; target?: string }[]; rules?: PermissionRule[] } | null;
   contextBase: { tokens: number; chars: number } | null;
@@ -81,11 +84,13 @@ export interface CoreTurnSetup {
   hooks: CoreHookSet;
   /** The saved memories the prompt shows, null with memory off, which also leaves out save_memory. */
   autoMemory: { user: Memory[]; project: Memory[]; proactive: boolean } | null;
+  /** The files kept with the chat's project in Chat. */
+  projectFiles: ProjectFiles | null;
 }
 
 export interface SetupInput {
   model: string;
-  settings: AppSettings;
+  settings: TurnSettings;
   environment: ToolEnvironment;
   permission: CoreTurnSetup["permission"];
   workspaceId: string;
@@ -94,6 +99,7 @@ export interface SetupInput {
   unattended: boolean;
   /** The chat has No limits on. */
   noLimits: boolean;
+  sampling?: SamplingValues;
   t: (key: string) => string;
 }
 
@@ -101,13 +107,18 @@ export interface SetupInput {
  * shelf; the tools, their registry and the prompt are worked out in Rust. */
 export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
   const { model, settings, environment, workspaceId } = input;
-  const [profile, subagentProfiles, memory, skills, hooks, autoMemory] = await Promise.all([
-    modelProfile(model, settings),
+  const probing = modelProfile(model, settings);
+  const [profile, subagentProfiles, memory, skills, hooks, autoMemory, projectFiles] = await Promise.all([
+    probing,
     tierProfiles(model, settings),
     environment.hasFolder && environment.projectRoot && workspaceId ? loadProjectMemory(workspaceId, environment.projectRoot) : null,
     environment.hasSkills ? loadSkills(workspaceId || "default", environment.hasFolder ? "code" : "chat") : [],
     hookSet(workspaceId, settings),
     memories(workspaceId, environment, settings),
+    loadProjectFiles(workspaceId, Boolean(environment.hasFolder), async () => {
+      const { maxContext, fixedContext } = await probing;
+      return filesWindow(model, maxContext, fixedContext);
+    }),
   ]);
   const clock = new Date();
   return {
@@ -120,6 +131,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       allowMaxInChat: settings.allowMaxInChat,
       webMode: settings.webMode,
       customInstructions: settings.customInstructions,
+      projectInstructions: settings.projectInstructions,
       browserActions: settings.browserActions,
       subagents: settings.subagents,
       subagentConcurrency: settings.subagentConcurrency,
@@ -128,8 +140,8 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
       subagentModelWeak: settings.subagentModelWeak || auxModelFor(settings, model) || "",
       subagentModelMedium: settings.subagentModelMedium,
       subagentModelStrong: settings.subagentModelStrong,
-      smartApprovals: settings.smartApprovals,
       noLimits: input.noLimits,
+      sampling: input.sampling,
     },
     environment,
     permission: input.permission,
@@ -144,6 +156,7 @@ export async function turnSetup(input: SetupInput): Promise<CoreTurnSetup> {
     subagentProfiles,
     hooks,
     autoMemory,
+    projectFiles,
   };
 }
 
@@ -171,16 +184,17 @@ async function hookSet(workspaceId: string, settings: AppSettings): Promise<Core
 async function modelProfile(model: string, settings: AppSettings): Promise<CoreModelProfile> {
   const info = await getModelInfo(model);
   // A probe that failed proves nothing, so what the model said last time stands in, as in `prepareTurn`.
-  const nativeTools = info ? hasCapability(info, "tools") : chooseChannel(await recalledCapabilities(model)) === "native";
+  const nativeTools = info ? !needsTextModeTools(info) : isRemote(model) || chooseChannel(await recalledCapabilities(model)) === "native";
   const { colibri, slow } = await colibriEngine(model);
   const loopLimit = toolLoopLimit(slow, Infinity);
   return {
     toolAccess: needsTextModeTools(info) ? "unavailable" : nativeTools ? "native" : "text",
-    probed: info !== null,
-    hasThinking: hasCapability(info, "thinking"),
+    canThink: knownCapability(info, "thinking"),
+    efforts: info?.efforts ?? null,
     thinkingAllowed: thinkingAllowed(slow, settings),
     nativeVision: hasCapability(info, "vision"),
     promptProfile: info?.promptProfile ?? "compact",
+    sceneExample: info?.sceneExample === true,
     loopLimit: Number.isFinite(loopLimit) ? loopLimit : null,
     maxContext: info?.contextLength ?? null,
     fixedContext: settings.fixedContextSize ?? null,

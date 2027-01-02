@@ -60,7 +60,8 @@ impl VectorStore {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, String> {
-        let mut request = client()?.request(method, self.url(path));
+        let url = self.url(path);
+        let mut request = client(&url)?.request(method, &url);
         if let Some(key) = &self.key {
             request = match self.kind {
                 Kind::Qdrant => request.header("api-key", key),

@@ -106,7 +106,7 @@ export async function openNativeConversation(
 ): Promise<Conversation> {
   const openedAt = performance.now();
   const api = window.draggy?.voice as LocalVoiceApi;
-  const system = `${buildVoicePrompt(config.searchEnabled)}\n\n${CUTPOINT_PROMPT}`;
+  const system = `${buildVoicePrompt(config.searchEnabled, [], config.instructions)}\n\n${CUTPOINT_PROMPT}`;
   const model = initial.model;
   const chunker = createSentenceChunker(config.language, NATIVE_CHUNKS);
 
@@ -360,7 +360,7 @@ export async function openNativeConversation(
     };
 
     try {
-      await generateReply(
+      const reply = await generateReply(
         { model, system, turns: wireTurns(history), searchEnabled: config.searchEnabled, signal: current.controller.signal, search: searchTheWeb },
         {
           onSpeech: (piece) => {
@@ -380,6 +380,11 @@ export async function openNativeConversation(
           },
         },
       );
+      if (mine() && !current.text.trim()) {
+        logRendererEvent("renderer.voice", "WARN", "reply had no words", { turn: current.id, model, ...reply.end });
+        publish({ error: uiText("voiceNoAnswer") });
+        say(uiText("voiceNoAnswer"));
+      }
     } catch (error) {
       if (!mine()) return;
       // What was written before it failed is still spoken and kept.

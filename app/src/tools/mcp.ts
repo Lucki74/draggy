@@ -1,5 +1,6 @@
 import { registerTools, unregisterGroup } from "./registry";
-import type { ToolParameter, ToolSpec } from "./registry";
+import type { ToolSpec } from "./registry";
+import { fromText, shortForm, toolArguments } from "./mcpSchema";
 import type { ToolAnnotations } from "../agent/permissions";
 import { toolSearch } from "./toolSearch";
 
@@ -19,14 +20,8 @@ export interface McpToolDescription {
   qualifiedName: string;
   description: string;
   annotations?: McpToolHints;
-  inputSchema: {
-    type?: string;
-    properties?: Record<
-      string,
-      { type?: string; description?: string; enum?: unknown[] }
-    >;
-    required?: string[];
-  };
+  /** The server's own JSON schema, whatever it holds. */
+  inputSchema: unknown;
 }
 
 export interface McpServerState {
@@ -34,59 +29,6 @@ export interface McpServerState {
   status: string;
   error: string | null;
   tools: McpToolDescription[];
-}
-
-/** JSON Schema is richer than a registry parameter. Anything not scalar is described as a string
- * of JSON, which `withJsonArguments` turns back into the value before the call. */
-function toParameter(schema: {
-  type?: string;
-  description?: string;
-  enum?: unknown[];
-}): ToolParameter {
-  const kind = String(schema?.type || "string");
-
-  const type: ToolParameter["type"] =
-    kind === "integer" || kind === "number" || kind === "boolean"
-      ? (kind as ToolParameter["type"])
-      : "string";
-
-  const described = schema?.description ? String(schema.description) : "";
-  const options = Array.isArray(schema?.enum)
-    ? ` One of: ${schema.enum.map((value) => String(value)).join(", ")}.`
-    : "";
-
-  const shape =
-    kind === "array" || kind === "object"
-      ? ` Given as JSON (${kind}).`
-      : "";
-
-  return { type, description: `${described}${options}${shape}`.trim() || "No description." };
-}
-
-type JsonKind = "array" | "object";
-
-const isKind = (value: unknown, kind: JsonKind) =>
-  kind === "array" ? Array.isArray(value) : typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** The model writes array and object arguments as JSON text, and a validating server refuses a string there. */
-function withJsonArguments(
-  args: Record<string, unknown>,
-  kinds: Map<string, JsonKind>,
-): { args: Record<string, unknown> } | { error: string } {
-  const parsed = { ...args };
-  for (const [key, kind] of kinds) {
-    const value = parsed[key];
-    if (typeof value !== "string") continue;
-    let read: unknown;
-    try {
-      read = JSON.parse(value);
-    } catch {
-      read = undefined;
-    }
-    if (!isKind(read, kind)) return { error: `${key} must be JSON (${kind})` };
-    parsed[key] = read;
-  }
-  return { args: parsed };
 }
 
 /** Short stable hash (FNV-1a), so two long tool names that share a start stay apart. */
@@ -98,6 +40,9 @@ function digest(text: string): string {
   }
   return hash.toString(16).padStart(8, "0");
 }
+
+/** Characters of a failure shown to the reader. The model gets all of it. */
+const MAX_REASON = 300;
 
 /** OpenAI and Gemini refuse a whole request when one tool name is over 64 characters or starts with a digit. */
 const MAX_TOOL_NAME = 64;
@@ -143,21 +88,11 @@ export function describeMcpTool(
     | undefined
   >,
 ): ToolSpec {
-  const properties = tool.inputSchema?.properties || {};
-
-  const parameters: Record<string, ToolParameter> = {};
-  const jsonKinds = new Map<string, JsonKind>();
-  for (const [key, schema] of Object.entries(properties)) {
-    parameters[key] = toParameter(schema);
-    if (schema?.type === "array" || schema?.type === "object") jsonKinds.set(key, schema.type);
-  }
+  const { parameters, required, note } = toolArguments(tool.inputSchema);
   const name = providerToolName(tool.qualifiedName);
 
-  const required = Array.isArray(tool.inputSchema?.required)
-    ? tool.inputSchema.required.filter((key) => key in parameters)
-    : [];
-
-  const summary = tool.description || `The ${tool.name} tool from the ${serverId} server.`;
+  const described = tool.description || `The ${tool.name} tool from the ${serverId} server.`;
+  const summary = note ? `${described} ${note}` : described;
 
   return {
     name,
@@ -165,15 +100,15 @@ export function describeMcpTool(
     description: summary,
     parameters,
     required,
+    // The server knows which of its arguments may be empty.
+    mayBeEmpty: required,
     annotations: toAnnotations(tool.annotations),
-    usage: `${JSON.stringify(
-      Object.fromEntries(required.map((key) => [key, "..."])),
-    )} → ${summary}`,
+    usage: `${shortForm(parameters, required)} → ${summary}`,
     run: async (args, ctx) => {
       // An external tool has to appear in the timeline like a built-in one, or
       // a server that takes ten seconds looks like the app has stopped.
       if (ctx.signal?.aborted) return "Tool execution cancelled.";
-      const prepared = withJsonArguments(args, jsonKinds);
+      const prepared = fromText(args, parameters);
       if ("error" in prepared) return `TOOL RESULT (${name}): Failed - ${prepared.error}`;
       const stepId = ctx.newId();
       ctx.pushStep({
@@ -209,6 +144,7 @@ export function describeMcpTool(
           isComplete: true,
           type: "error",
           content: `${ctx.t("toolCallFailed")} **${tool.name}** · ${serverId}`,
+          reason: (result.error || "unknown error").slice(0, MAX_REASON),
         });
         ctx.syncSteps();
         return `TOOL RESULT (${name}): Failed - ${result.error || "unknown error"}`;
@@ -256,7 +192,8 @@ export function syncMcpTools(
 
   const specs: ToolSpec[] = [];
   for (const server of servers) {
-    if (server.status !== "ready") continue;
+    // A server that crashed is idle, and a call starts it again.
+    if (server.status !== "ready" && server.status !== "idle") continue;
     for (const tool of server.tools) {
       specs.push(describeMcpTool(server.id, tool, call));
     }

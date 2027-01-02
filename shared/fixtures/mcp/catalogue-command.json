@@ -303,6 +303,162 @@
         "config": {}
       },
       "expected": null
+    },
+    {
+      "name": "puts a credential into the argument that carries it",
+      "input": {
+        "entry": "vercel",
+        "config": {
+          "env": {
+            "VERCEL_TOKEN": "fake-token"
+          }
+        }
+      },
+      "expected": {
+        "args": [
+          "VERCEL_API_KEY=fake-token"
+        ],
+        "env": {
+          "VERCEL_TOKEN": "fake-token"
+        }
+      }
+    },
+    {
+      "name": "fills in credentials and arguments by name, and appends neither again",
+      "input": {
+        "entry": "postgrest",
+        "config": {
+          "env": {
+            "POSTGREST_URL": "https://db.example.com",
+            "POSTGREST_TOKEN": "fake-token"
+          },
+          "arguments": {
+            "schema": "public"
+          }
+        }
+      },
+      "expected": {
+        "args": [
+          "--apiUrl=https://db.example.com",
+          "--apiKey=fake-token",
+          "--schema=public"
+        ],
+        "env": {
+          "POSTGREST_URL": "https://db.example.com",
+          "POSTGREST_TOKEN": "fake-token"
+        }
+      }
+    },
+    {
+      "name": "leaves out an argument whose value was not entered",
+      "input": {
+        "entry": "postgrest",
+        "config": {
+          "env": {
+            "POSTGREST_URL": "https://db.example.com"
+          },
+          "arguments": {
+            "schema": "public"
+          }
+        }
+      },
+      "expected": {
+        "args": [
+          "--apiUrl=https://db.example.com",
+          "--schema=public"
+        ],
+        "env": {
+          "POSTGREST_URL": "https://db.example.com"
+        }
+      }
+    },
+    {
+      "name": "joins two values into the one variable a server reads",
+      "input": {
+        "entry": "mailjet",
+        "config": {
+          "env": {
+            "MJ_APIKEY_PUBLIC": "fake-public",
+            "MJ_APIKEY_PRIVATE": "fake-private"
+          }
+        }
+      },
+      "expected": {
+        "args": [],
+        "env": {
+          "MJ_APIKEY_PUBLIC": "fake-public",
+          "MJ_APIKEY_PRIVATE": "fake-private",
+          "MAILJET_API_KEY": "fake-public:fake-private"
+        }
+      }
+    },
+    {
+      "name": "makes no joined variable from half of its values",
+      "input": {
+        "entry": "mailjet",
+        "config": {
+          "env": {
+            "MJ_APIKEY_PUBLIC": "fake-public"
+          }
+        }
+      },
+      "expected": {
+        "args": [],
+        "env": {
+          "MJ_APIKEY_PUBLIC": "fake-public"
+        }
+      }
+    },
+    {
+      "name": "keeps braces that name nothing the entry asks for",
+      "input": {
+        "entry": {
+          "id": "test-braces",
+          "args": [
+            "--config={\"a\":1}",
+            "{other}",
+            "{"
+          ]
+        },
+        "config": {
+          "env": {
+            "other": "x"
+          }
+        }
+      },
+      "expected": {
+        "args": [
+          "--config={\"a\":1}",
+          "{other}",
+          "{"
+        ],
+        "env": {
+          "other": "x"
+        }
+      }
+    },
+    {
+      "name": "starts a server with its command and then the argument",
+      "input": {
+        "entry": "cloudflare",
+        "config": {
+          "env": {
+            "CLOUDFLARE_API_TOKEN": "fake-token"
+          },
+          "arguments": {
+            "account": "abc"
+          }
+        }
+      },
+      "expected": {
+        "args": [
+          "run",
+          "abc"
+        ],
+        "env": {
+          "CLOUDFLARE_API_TOKEN": "fake-token"
+        }
+      }
     }
   ]
 }

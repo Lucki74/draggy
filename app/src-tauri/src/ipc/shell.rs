@@ -1,4 +1,4 @@
-//! Handlers for the app shell channels: quit, boot hand-off, native toast, disk space and connectivity.
+//! Handlers for the app shell channels: quit, boot hand-off, native toast, keeping awake, disk space and connectivity.
 
 #[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
@@ -17,11 +17,13 @@ use tokio::sync::Mutex;
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
 use super::{IpcError, Registry};
-use crate::{AppState, ipc};
+use crate::{AppState, focus_main_window, ipc};
 
 /// Toast limits: the title and body are cut before they reach the OS.
 const TITLE_LIMIT: usize = 120;
 const BODY_LIMIT: usize = 240;
+/// The toast's extra field that names its chat.
+const CHAT_ID: &str = "chatId";
 
 /// The probe is kept across calls so only changes in connectivity are logged.
 static CONNECTIVITY: OnceLock<Option<Mutex<Connectivity<ReqwestClient>>>> = OnceLock::new();
@@ -31,6 +33,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "boot-finished" => boot_finished);
     register!(registry, "notify:done" => notify_done);
     register!(registry, "notify:show" => notify_show);
+    register!(registry, "power:keep-awake" => keep_awake);
     register!(registry, "check-disk-space" => check_disk_space);
     register!(registry, "check-internet" => check_internet);
 }
@@ -71,8 +74,9 @@ async fn boot_finished(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcErr
 
 /// A toast only for an answer that finished while the window was in the background.
 async fn notify_done(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    // The plain window: with the Browser pane open, "main" is no longer a webview window.
     let focused = app
-        .get_webview_window("main")
+        .get_window("main")
         .and_then(|window| window.is_focused().ok())
         .unwrap_or(false);
     if focused {
@@ -80,16 +84,39 @@ async fn notify_done(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError
     }
     let title = truncate(&text_arg(args.first()), TITLE_LIMIT);
     let body = truncate(&text_arg(args.get(1)), BODY_LIMIT);
-    app.notification()
-        .builder()
-        .title(title)
-        .body(body)
+    let mut toast = app.notification().builder().title(title).body(body);
+    if let Some(chat_id) = args.get(2).and_then(Value::as_str) {
+        toast = toast.extra(CHAT_ID, chat_id);
+    }
+    toast
         .show()
         .map_err(|error| IpcError::Failed(error.to_string()))?;
     Ok(json!({ "shown": true }))
 }
 
+/// A click on a toast brings the window up, and opens the chat the toast was about.
+pub(crate) fn open_on_click(app: &AppHandle) -> tauri_plugin_notification::Result<()> {
+    let handle = app.clone();
+    app.notification().on_action(move |performed| {
+        if performed.action_id() != "tap" {
+            return;
+        }
+        focus_main_window(&handle);
+        let chat_id = performed
+            .notification()
+            .and_then(|toast| toast.extra().get(CHAT_ID));
+        if let Some(chat_id) = chat_id {
+            ipc::emit(&handle, "notify-open", chat_id.clone());
+        }
+    })
+}
+
 /// A toast that shows even while the window has focus, for work that ran on its own.
+async fn keep_awake(_app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
+    let on = args.first().and_then(Value::as_bool).unwrap_or(false);
+    Ok(json!({ "held": crate::keep_awake::set(on) }))
+}
+
 async fn notify_show(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let title = truncate(&text_arg(args.first()), TITLE_LIMIT);
     let body = truncate(&text_arg(args.get(1)), BODY_LIMIT);

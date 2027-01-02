@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../ui/icons/Icon";
 import { Menu, type MenuEntry } from "../ui/Menu";
+import { createViewWatcher, ViewWatcherContext } from "../chat/viewWatcher";
 import { changePath } from "../project/gitView";
-import { parseDiff, type ParsedFileDiff } from "./diffParser";
-import { UnifiedDiffView } from "./UnifiedDiffView";
+import { FileChanges } from "./FileChanges";
+import { InBlocks } from "./InBlocks";
 import { SplitDiffView } from "./SplitDiffView";
+import { UnifiedDiffView } from "./UnifiedDiffView";
 import { GitGraph } from "./GitGraph";
 import { TaskBar } from "./TaskBar";
 import { PrCard } from "./PrCard";
-import type { GitBranch, GitCommit, GitDiff, GitStatus, TaskWorktree } from "../types";
+import type { GitBranch, GitCommit, GitFileChange, GitStatus, TaskWorktree } from "../types";
 import { logRendererError, logRendererEvent, logSwallow } from "../logger";
+import { backendError } from "../backendErrors";
 
 export interface DiffPaneProps {
   workspaceId: string;
@@ -27,10 +30,11 @@ export interface DiffPaneProps {
   onSendMessage?: (prompt: string) => void;
 }
 
+/** How many file rows are built at once, and how tall a closed one is. */
+const FILES = { whole: 300, rowHeight: 33 };
+
 /** Split needs room for two columns of code. */
 const SPLIT_MIN_WIDTH = 700;
-
-const pathOf = (file: ParsedFileDiff) => (file.deleted ? file.oldPath : file.newPath || file.oldPath);
 
 const extensionOf = (path: string) => {
   const name = path.split("/").pop() ?? path;
@@ -39,45 +43,46 @@ const extensionOf = (path: string) => {
 };
 
 function FileRow({
-  file,
+  change,
   open,
   split,
   onToggle,
   onOpen,
+  load,
   t,
 }: {
-  file: ParsedFileDiff;
+  change: GitFileChange;
   open: boolean;
   split: boolean;
   onToggle: () => void;
   onOpen?: () => void;
+  load: (change: GitFileChange) => Promise<string | null>;
   t: (key: string) => string;
 }) {
-  const path = pathOf(file);
+  const { path } = change;
+  const deleted = change.kind === "deleted";
   const slash = path.lastIndexOf("/");
   const name = path.slice(slash + 1);
   const folder = slash > 0 ? path.slice(0, slash) : "";
-  // A file with one side has nothing to put beside it.
-  const twoSided = split && !file.created && !file.deleted;
 
   return (
     <div data-testid="review-file" className="border-b border-rule">
       <div className="group flex items-center gap-2 px-3 h-8 text-xs hover:bg-surface-raised/60">
         <button type="button" aria-expanded={open} onClick={onToggle} className="flex-1 min-w-0 flex items-center gap-2 text-start">
           <span className="w-8 flex-shrink-0 text-center font-mono text-[0.5625rem] font-semibold text-text-tertiary">{extensionOf(path)}</span>
-          <span className={`flex-shrink-0 max-w-[60%] truncate text-text-primary ${file.deleted ? "line-through" : ""}`} title={path}>
+          <span className={`flex-shrink-0 max-w-[60%] truncate text-text-primary ${deleted ? "line-through" : ""}`} title={change.from ? `${change.from} → ${path}` : path}>
             {name}
           </span>
           <span className="flex-1 min-w-0 truncate text-text-tertiary" dir="rtl">
             {folder}
           </span>
           <span className="flex-shrink-0 flex gap-1 font-mono text-[0.6875rem] tabular-nums">
-            <span className="text-ok">+{file.added}</span>
-            <span className="text-danger">-{file.removed}</span>
+            {change.added !== undefined && <span className="text-ok">+{change.added}</span>}
+            {change.removed !== undefined && <span className="text-danger">-{change.removed}</span>}
           </span>
           <Icon name={open ? "caret-down" : "caret-right"} size={12} className="flex-shrink-0 text-text-tertiary" />
         </button>
-        {onOpen && !file.deleted && (
+        {onOpen && !deleted && (
           <button
             type="button"
             onClick={onOpen}
@@ -91,13 +96,10 @@ function FileRow({
       </div>
       {open && (
         <div className="border-t border-rule bg-surface-canvas">
-          {file.binary || file.hunks.length === 0 ? (
-            <div className="px-4 py-3 text-xs text-text-tertiary">{t("gitNoDiff")}</div>
-          ) : twoSided ? (
-            <SplitDiffView fileDiff={file} />
-          ) : (
-            <UnifiedDiffView fileDiff={file} />
-          )}
+          <FileChanges change={change} load={load} t={t}>
+            {/* A file with one side has nothing to put beside it. */}
+            {(file) => (split && !file.created && !file.deleted ? <SplitDiffView fileDiff={file} /> : <UnifiedDiffView fileDiff={file} />)}
+          </FileChanges>
         </div>
       )}
     </div>
@@ -122,7 +124,8 @@ export function DiffPane({
   const gitStatus = liveGitStatus ?? initialGitStatus ?? null;
 
   const [commit, setCommit] = useState<GitCommit | null>(null);
-  const [rawDiff, setRawDiff] = useState("");
+  const [files, setFiles] = useState<GitFileChange[]>([]);
+  const [left, setLeft] = useState({ skipped: 0, uncounted: 0 });
   const [loading, setLoading] = useState(() => Boolean(window.draggy?.git));
   const [error, setError] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
@@ -136,6 +139,7 @@ export function DiffPane({
 
   // The dock's stored width misses a maximized pane, so the pane measures itself.
   const root = useRef<HTMLDivElement>(null);
+  const [watcher] = useState(() => createViewWatcher({ root: "[data-testid=review-list]", margin: 600, keep: 20 }));
   const [measured, setMeasured] = useState<number | null>(null);
   useEffect(() => {
     const node = root.current;
@@ -149,21 +153,19 @@ export function DiffPane({
     const git = window.draggy?.git;
     if (!git) return;
     let live = true;
-    const request: Promise<GitDiff> = commit
-      ? git.show(workspaceId, commit.hash, hideWhitespace)
-      : git.diff(workspaceId, ".", false, true, hideWhitespace);
-    request.then(
+    git.changes(workspaceId, { commit: commit?.hash, ignoreWhitespace: hideWhitespace }).then(
       (res) => {
         if (!live) return;
         if (res?.success) {
-          setRawDiff(res.diff || "");
+          setFiles(res.files ?? []);
+          setLeft({ skipped: res.skipped ?? 0, uncounted: res.uncounted ?? 0 });
           setError(null);
-        } else setError(res?.error || t("gitNoDiff"));
+        } else setError(backendError(res?.error) || t("gitNoDiff"));
         setLoading(false);
       },
       (err) => {
         if (!live) return;
-        setError(err instanceof Error ? err.message : String(err));
+        setError(backendError(err));
         setLoading(false);
       },
     );
@@ -190,16 +192,29 @@ export function DiffPane({
     setReloads((n) => n + 1);
   }, []);
 
-  const files = useMemo(() => parseDiff(rawDiff), [rawDiff]);
+  const loadAlone = useCallback(
+    async (change: GitFileChange) => {
+      const query = { commit: commit?.hash, path: change.path, from: change.from, ignoreWhitespace: hideWhitespace };
+      try {
+        const res = await window.draggy?.git.changes(workspaceId, query);
+        return res?.files?.find((file) => file.path === change.path)?.diff ?? null;
+      } catch (err) {
+        logRendererError("diff", "reading one file failed", err);
+        return null;
+      }
+    },
+    [workspaceId, commit, hideWhitespace],
+  );
+
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return needle ? files.filter((file) => pathOf(file).toLowerCase().includes(needle)) : files;
+    return needle ? files.filter((file) => file.path.toLowerCase().includes(needle)) : files;
   }, [files, query]);
 
   // Until the user opens or closes a file, the one asked for (or the first) starts open.
   const openSet = useMemo(() => {
     if (expanded) return expanded;
-    const first = initialFile && files.some((file) => pathOf(file) === initialFile) ? initialFile : files[0] && pathOf(files[0]);
+    const first = initialFile && files.some((file) => file.path === initialFile) ? initialFile : files[0]?.path;
     return new Set(first && !commit ? [first] : []);
   }, [expanded, files, initialFile, commit]);
 
@@ -210,7 +225,7 @@ export function DiffPane({
     setExpanded(next);
   };
 
-  const allOpen = shown.length > 0 && shown.every((file) => openSet.has(pathOf(file)));
+  const allOpen = shown.length > 0 && shown.every((file) => openSet.has(file.path));
   const canSplit = (measured || width) >= SPLIT_MIN_WIDTH;
 
   const showCommit = (next: GitCommit | null) => {
@@ -231,14 +246,14 @@ export function DiffPane({
       const res = await window.draggy?.git.checkout(workspaceId, name);
       if (!res?.success) {
         logRendererEvent("diff", "WARN", "branch switch refused");
-        setError(res?.error || t("gitSwitchFailed"));
+        setError(backendError(res?.error) || t("gitSwitchFailed"));
         return;
       }
       showCommit(null);
       refresh();
     } catch (err) {
       logRendererError("diff", "branch switch failed", err);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(backendError(err));
     }
   };
 
@@ -270,9 +285,28 @@ export function DiffPane({
     {
       id: "expand",
       label: t(allOpen ? "reviewCollapseAll" : "reviewExpandAll"),
-      onSelect: () => setExpanded(new Set(allOpen ? [] : shown.map(pathOf))),
+      onSelect: () => setExpanded(new Set(allOpen ? [] : shown.map((file) => file.path))),
     },
   ];
+
+  // A file that is kept back has changed too.
+  const changed = files.length + left.skipped;
+  const groups = useMemo(() => [shown], [shown]);
+  const fileRow = (change: GitFileChange) => {
+    const { path } = change;
+    return (
+      <FileRow
+        key={path}
+        change={change}
+        open={openSet.has(path)}
+        split={split && canSplit}
+        onToggle={() => toggle(path)}
+        onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
+        load={loadAlone}
+        t={t}
+      />
+    );
+  };
 
   const tool = "p-1 rounded-xs text-text-secondary hover:text-text-primary hover:bg-surface-raised";
 
@@ -304,7 +338,7 @@ export function DiffPane({
           </span>
         )}
         <span className="text-[0.6875rem] text-text-tertiary whitespace-nowrap">
-          {files.length === 0 ? t("gitClean") : t("gitChangedFiles").replace("{count}", String(files.length))}
+          {changed === 0 ? t("gitClean") : t("gitChangedFiles").replace("{count}", String(changed))}
         </span>
         <div className="ms-auto flex items-center gap-0.5 flex-shrink-0">
           <button
@@ -338,6 +372,7 @@ export function DiffPane({
 
       {task && (
         <TaskBar
+          key={workspaceId}
           workspaceId={workspaceId}
           task={task}
           t={t}
@@ -355,7 +390,14 @@ export function DiffPane({
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => event.key === "Escape" && (setSearching(false), setQuery(""))}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              // Taken here, or it would stop the running answer too.
+              event.preventDefault();
+              event.stopPropagation();
+              setSearching(false);
+              setQuery("");
+            }}
             placeholder={t("reviewFilter")}
             aria-label={t("reviewFilter")}
             className="w-full h-7 px-2 rounded-xs border border-rule bg-surface-canvas text-xs text-text-primary outline-none focus:border-accent"
@@ -389,24 +431,22 @@ export function DiffPane({
         ) : error ? (
           <div className="p-6 text-center text-danger text-xs">{error}</div>
         ) : shown.length === 0 ? (
-          <div className="p-8 text-center text-text-tertiary text-xs">{t(files.length === 0 ? "gitClean" : "gitNoDiff")}</div>
+          <div className="p-8 text-center text-text-tertiary text-xs">{t(changed === 0 ? "gitClean" : "gitNoDiff")}</div>
         ) : (
-          shown.map((file) => {
-            const path = pathOf(file);
-            return (
-              <FileRow
-                key={path}
-                file={file}
-                open={openSet.has(path)}
-                split={split && canSplit}
-                onToggle={() => toggle(path)}
-                onOpen={onOpenFile && !commit ? () => onOpenFile(rootPath ? changePath(rootPath, path) : path) : undefined}
-                t={t}
-              />
-            );
-          })
+          <ViewWatcherContext.Provider value={watcher}>
+            <InBlocks groups={groups} {...FILES}>
+              {(rows) => rows.map(fileRow)}
+            </InBlocks>
+          </ViewWatcherContext.Provider>
         )}
       </div>
+
+      {!loading && !error && (left.uncounted > 0 || left.skipped > 0) && (
+        <div className="px-3 py-1.5 border-t border-rule bg-surface-base flex-shrink-0 text-[0.6875rem] text-text-secondary">
+          {left.uncounted > 0 && <p>{t("reviewUncounted").replace("{count}", String(left.uncounted))}</p>}
+          {left.skipped > 0 && <p>{t("reviewSkipped").replace("{count}", String(left.skipped))}</p>}
+        </div>
+      )}
 
       <GitGraph workspaceId={workspaceId} t={t} reloadKey={reloads} selected={commit?.hash ?? null} onSelect={showCommit} />
     </div>

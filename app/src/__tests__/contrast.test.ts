@@ -10,7 +10,7 @@ const TOKENS = {
     "rule-control": "rgba(26, 30, 36, 0.49)",
     "text-primary": "#1a1e24",
     "text-secondary": "#565b62",
-    "text-tertiary": "#82878c",
+    "text-tertiary": "#666b70",
     "action-bg": "#1a1e24",
     "action-fg": "#ffffff",
     "focus": "#1a1e24",
@@ -29,7 +29,7 @@ const TOKENS = {
     "rule-control": "rgba(231, 234, 237, 0.37)",
     "text-primary": "#e7eaed",
     "text-secondary": "#a6abb2",
-    "text-tertiary": "#767b81",
+    "text-tertiary": "#858a90",
     "action-bg": "#e7eaed",
     "action-fg": "#0e1012",
     "focus": "#e7eaed",
@@ -88,7 +88,7 @@ function contrast(rgb1: RGB, rgb2: RGB): number {
 
 describe("WCAG 2.2 AA token contrast check", () => {
   const SURFACES = ["surface-canvas", "surface-base", "surface-raised"] as const;
-  const TEXT_TOKENS = ["text-primary", "text-secondary", "ok", "warn", "danger"] as const;
+  const TEXT_TOKENS = ["text-primary", "text-secondary", "text-tertiary", "ok", "warn", "danger"] as const;
 
   for (const theme of ["light", "dark"] as const) {
     const tokens = TOKENS[theme];

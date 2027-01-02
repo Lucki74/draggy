@@ -6,8 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentHost, AgentPatch } from "../../agent/agentLoop";
 import type { HookDecision } from "../../agent/hooks";
 import type { ToolAnnotations } from "../../agent/permissions";
+import type { Band, Rater } from "../../agent/smart";
 import type { ToolSpec } from "../../tools/registry";
-import type { AppSettings, Message, SearchStep } from "../../types";
+import type { AppSettings, AskedChange, Message, SearchStep } from "../../types";
 
 type Json = Record<string, unknown>;
 
@@ -24,12 +25,22 @@ interface FixtureTool {
   annotations?: ToolAnnotations;
   outputs?: string[];
   abortOnCall?: boolean;
+  /** The place the tool posts to, which the question names. */
+  destination?: string;
+  /** Whether that place may belong to someone else. */
+  others?: boolean;
+  /** The result of a call whose place cannot be found out, which is not asked about. */
+  noDestination?: string;
   /** Offered and run only where the app's own `request_outside_sandbox` is. */
   hiddenWithoutSandbox?: boolean;
   /** The type of the step the tool shows as it runs, as a real tool's own row; without it the tool shows none. */
   step?: string;
   /** How long the tool works under its row, which it shows first and completes after. */
   runMs?: number;
+  /** What a call would write to a file, as the file tools say it. */
+  fileChange?: AskedChange;
+  /** The tool records its `steps` as the plan, as the app's own does. */
+  writesPlan?: boolean;
 }
 
 interface FixtureCall {
@@ -47,7 +58,10 @@ interface FixturePass {
   finishReason?: string;
   /** The calls arrive in a chunk of their own before the finish, as a stream hands them over while they are written. */
   streamCalls?: boolean;
-  counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
+  /** The first call's arguments arrive in these pieces, a chunk each, before the finish. The name is only on the first. */
+  argumentPieces?: string[];
+  /** `reasoning` is a provider's own count of thinking tokens, which it may report without sending the thinking. */
+  counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number; reasoning?: number };
   /** The stream fails here: llama-server's words, or the gateway's `{ kind, message }`. */
   error?: string | Json;
   abortAfterChunks?: number;
@@ -55,6 +69,8 @@ interface FixturePass {
   refuseGrammar?: boolean;
   /** The engine refuses the request as too long with this body, and the pass is used up. */
   overflow?: string;
+  /** The user changes the plan to this checklist while the model writes the pass. */
+  planEdit?: string;
 }
 
 /** The built-in engine's window as a case sets it up. */
@@ -69,6 +85,22 @@ interface FixtureEngine {
   charsPerToken?: number;
 }
 
+interface ScriptedRater {
+  bands?: [string, Band][];
+  error?: string;
+  /** Rates this many commands and is gone for the rest, as a model removed during the turn. */
+  ratesOnly?: number;
+}
+
+/** A stand-in for the risk model: rates a part by the first listed text it holds, or fails. */
+function scriptedRater({ bands = [], error, ratesOnly = Infinity }: ScriptedRater): Rater {
+  let left = ratesOnly;
+  return async (segment) => {
+    if (error || left-- <= 0) throw new Error(error ?? "missing");
+    return bands.find(([text]) => segment.includes(text))?.[1] ?? "notFlagged";
+  };
+}
+
 /** The server-sent events of one pass, one adapted chunk each, so a chunk count means the same on both sides. */
 function passEvents(pass: FixturePass): unknown[] {
   const events: unknown[] = (pass.promptProgress ?? []).map((progress) => ({
@@ -81,7 +113,8 @@ function passEvents(pass: FixturePass): unknown[] {
   const deltas = calls.map((call, index) => ({
     index,
     ...(call.id === undefined ? {} : { id: call.id }),
-    function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+    // Arguments given as text arrive as they are, which is how a case sends broken ones.
+    function: { name: call.name, arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments) },
   }));
   // A failing pass's calls are still arriving when the error comes.
   if (pass.error !== undefined) {
@@ -90,10 +123,19 @@ function passEvents(pass: FixturePass): unknown[] {
     return events;
   }
   if (pass.streamCalls) events.push({ choices: [{ delta: { tool_calls: deltas }, finish_reason: null }] });
+  for (const [at, piece] of (pass.argumentPieces ?? []).entries()) {
+    const named = at === 0 ? { id: calls[0].id, function: { name: calls[0].name, arguments: piece } } : { function: { arguments: piece } };
+    events.push({ choices: [{ delta: { tool_calls: [{ index: 0, ...named }] }, finish_reason: null }] });
+  }
+  const written = pass.streamCalls || pass.argumentPieces !== undefined;
   const counts = pass.counts ?? {};
   events.push({
-    choices: [{ delta: calls.length > 0 && !pass.streamCalls ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
-    usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
+    choices: [{ delta: calls.length > 0 && !written ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
+    usage: {
+      prompt_tokens: counts.prompt ?? 120,
+      completion_tokens: counts.eval ?? 40,
+      ...(counts.reasoning === undefined ? {} : { draggy_usage: { reasoning: counts.reasoning, source: "reported" } }),
+    },
     timings: { prompt_ms: counts.promptMs ?? 60, prompt_n: counts.prompt ?? 120, predicted_ms: counts.evalMs ?? 400, predicted_n: counts.eval ?? 40 },
   });
   return events;
@@ -126,6 +168,11 @@ function passBody(pass: FixturePass, stop: () => void, onServe: () => void): Rea
   );
 }
 
+/** Each language's JSON parser words an error its own way, so the cases only pin that its words are there. */
+function withoutParserWords(outcome: Json): Json {
+  return JSON.parse(JSON.stringify(outcome).replaceAll(/Parse error: .+?(?=\\n)/g, "Parse error: (parser)")) as Json;
+}
+
 /** A call as both loops send it: the id when there is one, the name and the parsed arguments. */
 function wireCall(call: Json): Json {
   const fn = call.function as { name: string; arguments: unknown };
@@ -153,6 +200,8 @@ function requestShape(body: Json, windowDetails: boolean): Json {
     hasSystem: messages[0]?.role === "system",
     tools: tools ? tools.map((tool) => tool.function.name) : null,
     think: (body.think as boolean | undefined) ?? null,
+    ...(body.thinking_level === undefined ? {} : { thinkingLevel: body.thinking_level }),
+    ...(body.thinking_budget_tokens === undefined ? {} : { thinkingBudget: body.thinking_budget_tokens }),
     messages: messages.filter((message) => message.role !== "system").map(wireMessage),
     ...(windowDetails ? { numCtx: (body.options as Json).num_ctx, grammar: typeof body.grammar === "string" } : {}),
   };
@@ -164,6 +213,7 @@ function stepShape(step: SearchStep): Json {
     type: step.type,
     content: step.content,
     isComplete: step.isComplete,
+    ...(step.hiddenTokens ? { hiddenTokens: step.hiddenTokens } : {}),
     ...(step.answer ? { answer: step.answer } : {}),
     ...(step.approval
       ? {
@@ -173,8 +223,11 @@ function stepShape(step: SearchStep): Json {
             reason: step.approval.reason,
             ...(step.approval.sandbox ? { sandbox: step.approval.sandbox } : {}),
             ...(step.approval.rerouted ? { rerouted: true } : {}),
+            ...(step.approval.change ? { change: step.approval.change } : {}),
+            ...(step.approval.given ? { given: step.approval.given } : {}),
             // What "Always" would remember, so a card that offers it where it must not differs.
-            ...(step.approval.allows?.length ? { allows: step.approval.allows } : {}),
+            // Empty on a card that is no command: no lasting answer is offered for it.
+            ...(step.approval.allows?.length || (!step.approval.kind && step.approval.allows) ? { allows: step.approval.allows } : {}),
           },
         }
       : {}),
@@ -185,12 +238,12 @@ function stepShape(step: SearchStep): Json {
 function capabilitiesOf(profile: Json): string[] | null {
   const access = profile.toolAccess as string;
   if (access === "text") {
-    if (profile.probed === true) throw new Error("a text-channel model is one the probe could not identify");
+    if (profile.canThink !== null) throw new Error("a text-channel model is one the probe could not identify");
     return null;
   }
   return [
     ...(access === "native" ? ["tools"] : []),
-    ...(profile.hasThinking ? ["thinking"] : []),
+    ...(profile.canThink ? ["thinking"] : []),
     ...(profile.nativeVision ? ["vision"] : []),
   ];
 }
@@ -204,6 +257,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const { runWithQuietRetry } = await import("../../agent/retry");
   const { allTools, registerTool, unregisterTool } = await import("../../tools/registry");
   const { defaultSettings } = await import("../../app/settings");
+  const { parsePlan, renderPlan } = await import("../../plan/plan");
 
   const profile = (input.profile ?? {}) as Json;
   const slow = Boolean(profile.slow);
@@ -221,7 +275,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const answers = [...((input.approvals ?? []) as string[])];
   // Where commands run, read before each command: one answer each, then the turn's own place.
   const places = input.commandPlaces ? [...(input.commandPlaces as string[])] : undefined;
-  const permission = input.permission as (Json & { canAsk?: boolean }) | undefined;
+  let placeReads = 0;
+  const permission = input.permission as (Json & { canAsk?: boolean; rater?: ScriptedRater }) | undefined;
   const controller = new AbortController();
 
   const events: Json[] = [];
@@ -230,6 +285,8 @@ export async function driveTurn(input: Json): Promise<Json> {
   const grants: Json[] = [];
   const requests: Json[] = [];
   let outOfContextInfo: unknown = null;
+  // The plan as the chat holds it, for a case that starts with one.
+  let plan = typeof input.plan === "string" ? parsePlan(input.plan) : null;
 
   vi.spyOn(Date.prototype, "toLocaleDateString").mockReturnValue(String(input.date));
   vi.spyOn(Date.prototype, "toLocaleTimeString").mockReturnValue(String(input.now));
@@ -247,6 +304,7 @@ export async function driveTurn(input: Json): Promise<Json> {
   const [instanceId, modelId] = model.startsWith("@") ? model.slice(1).split("/") : [null, null];
   vi.stubGlobal("window", {
     draggy: {
+      projectFiles: { turn: async () => ({ success: true, files: input.projectFiles }) },
       gguf: {
         status: async () => ({ running: true, model, contextSize: loaded }),
         listModels: async () => (capabilities === null ? [] : [{ filename: model, contextLength: maxContext, capabilities }]),
@@ -261,7 +319,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         ? {
             providers: {
               list: async () => [{ id: instanceId, type: slow ? "colibri" : "openai", kind: "local", promptProfile: "compact" }],
-              models: async () => ({ success: true, models: [{ id: modelId, contextLength: maxContext, capabilities: capabilities ?? [] }] }),
+              models: async () => ({ success: true, models: [{ id: modelId, contextLength: maxContext, capabilities: capabilities ?? [], unknown: profile.canThink === null ? ["thinking"] : [], efforts: (profile.efforts as string[] | undefined) ?? null }] }),
             },
             colibri: { status: async () => ({ engine: { slow } }) },
           }
@@ -289,6 +347,7 @@ export async function driveTurn(input: Json): Promise<Json> {
     if (!pass) throw new Error(`the fixture has no pass ${passIndex + 1}`);
     if (pass.refuseGrammar && typeof body.grammar === "string") return new Response("failed to parse grammar", { status: 400 });
     passIndex += 1;
+    if (pass.planEdit !== undefined) plan = parsePlan(pass.planEdit);
     if (pass.overflow !== undefined) return new Response(pass.overflow, { status: 400 });
     return new Response(passBody(pass, () => controller.abort(), served), { status: 200 });
   });
@@ -316,6 +375,10 @@ export async function driveTurn(input: Json): Promise<Json> {
       usage: tool.usage,
       annotations: tool.annotations ?? {},
       ...(tool.hiddenWithoutSandbox ? { available: outsideAvailable } : {}),
+      ...(tool.fileChange ? { change: () => tool.fileChange! } : {}),
+      ...(tool.destination || tool.noDestination
+        ? { destination: async () => (tool.noDestination ? { refused: tool.noDestination } : { target: tool.destination!, others: tool.others }) }
+        : {}),
       run: async (args, context) => {
         toolRuns.push({ name: tool.name, args: asJson(args) });
         events.push({ type: "tool", name: tool.name, args: asJson(args) });
@@ -327,6 +390,7 @@ export async function driveTurn(input: Json): Promise<Json> {
           context.patchStep(stepId, { isComplete: true });
         }
         if (tool.abortOnCall) controller.abort();
+        if (tool.writesPlan) context.onPlan?.(parsePlan(String(args.steps)));
         const output = outputs.shift();
         if (output === undefined) throw new Error(`the fixture tool ${tool.name} has no output left`);
         return output;
@@ -348,11 +412,23 @@ export async function driveTurn(input: Json): Promise<Json> {
     shownWait = wait;
     events.push({ type: "modelWait", shows: wait });
   };
+  // A case that sets `recordLive` keeps what the row of a call still being written says: its tool and arguments so far.
+  let shownLive: Json | null = null;
+  const noteLive = (steps: SearchStep[]) => {
+    const step = steps.find((candidate) => candidate.type === "tool_call");
+    if (!input.recordLive || !step?.liveArgs) return;
+    const entries = step.liveArgs.entries.map(({ key, value, kind, open }) => ({ key, value, kind, open }));
+    const live = { tool: step.tool ?? null, entries, complete: step.liveArgs.complete };
+    if (JSON.stringify(live) === JSON.stringify(shownLive)) return;
+    shownLive = live;
+    events.push({ type: "liveCall", shows: live });
+  };
   const host: AgentHost = {
     t: (key) => key,
     onPatch: (patch) => {
       shown = patch;
       noteWait(patch.steps);
+      noteLive(patch.steps);
       // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
       if (patch.steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       shownKinds = JSON.stringify(patch.steps.map((step) => step.type));
@@ -363,12 +439,16 @@ export async function driveTurn(input: Json): Promise<Json> {
     onSteps: (steps) => {
       shown = { ...shown, steps };
       noteWait(steps);
+      noteLive(steps);
       // A case that sets `recordSteps` also keeps each settled list a sync shows, as the patches are kept.
       if (!input.recordSteps || steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       const kinds = steps.map((step) => step.type);
       if (JSON.stringify(kinds) === shownKinds) return;
       shownKinds = JSON.stringify(kinds);
       events.push({ type: "steps", stepTypes: kinds });
+    },
+    onStartContext: (context) => {
+      events.push({ type: "startContext", context });
     },
     onOutOfContext: (outOfContext, info) => {
       events.push({ type: "outOfContext", value: outOfContext });
@@ -382,9 +462,14 @@ export async function driveTurn(input: Json): Promise<Json> {
       grants.push(shape);
       events.push({ type: "grant", ...shape });
     },
+    ...(typeof input.plan === "string" ? { getPlan: () => plan, onPlan: (items) => void (plan = items) } : {}),
     ...(places
       ? {
-          commandPlace: async () => (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never,
+          commandPlace: async () => {
+            // The user stops the turn during this read, counted from 1.
+            if (++placeReads === input.stopAtPlace) controller.abort();
+            return (places.shift() ?? (input.environment as Json | undefined)?.commandSandbox) as never;
+          },
           sandboxSettled: async () => void events.push({ type: "sandboxSettled" }),
           setUpSandbox: async () => void events.push({ type: "sandboxSetUp" }),
         }
@@ -404,17 +489,20 @@ export async function driveTurn(input: Json): Promise<Json> {
       ? {
           runLifecycleHook: async (event) => {
             events.push({ type: "hook", event });
-            return { action: "continue" };
+            return { action: "continue", ...(event === "SessionStart" && input.startHookSays ? { context: input.startHookSays as string } : {}) };
           },
         }
       : {}),
+    ...(permission?.rater ? { rateCommand: scriptedRater(permission.rater) } : {}),
     ...(permission?.canAsk === false
       ? {}
       : {
           requestApproval: async (request) => {
             const shape = { tool: request.tool, target: request.target, reason: request.reason };
             approvals.push(shape);
-            events.push({ type: "approval", ...shape });
+            // What the card on screen shows of the change, or of the call, while it waits.
+            const { change, given } = shown.steps.at(-1)?.approval ?? {};
+            events.push({ type: "approval", ...shape, ...(change ? { change } : {}), ...(given ? { given } : {}) });
             const answer = answers.shift();
             if (answer === undefined) throw new Error("the fixture has no approval answer left");
             return answer as never;
@@ -440,9 +528,11 @@ export async function driveTurn(input: Json): Promise<Json> {
         model,
         settings,
         environment: environment as never,
+        ...(input.projectFiles ? { workspaceId: "thesis" } : {}),
         messages: input.messages as Message[],
         isContinuation: Boolean(input.isContinuation),
         seed: (input.seed ?? null) as never,
+        compaction: (input.compaction ?? null) as never,
         ...(permission ? { permission: { mode: permission.mode as never, grants: (permission.grants ?? []) as never, rules: (permission.rules ?? []) as never } } : {}),
         signal: controller.signal,
       },
@@ -474,6 +564,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         exhausted: result.exhausted,
         aborted: result.aborted,
         outOfContext: result.outOfContext,
+        ...(result.ending ? { ending: result.ending } : {}),
         toolCalls: result.toolCalls,
         steps: result.steps.map((step) => ({
           ...stepShape(step),
@@ -482,6 +573,7 @@ export async function driveTurn(input: Json): Promise<Json> {
         toolRuns,
         approvals,
         grants,
+        ...(plan ? { plan: renderPlan(plan) } : {}),
         ...(windowDetails ? { toolResults: result.toolResults ?? [], outOfContextInfo } : {}),
         // What the turn spent, which its statistics row and the budget count.
         ...(spentDetails ? { spent: result.metrics ? { promptTokens: result.metrics.promptTokens, responseTokens: result.metrics.responseTokens } : null } : {}),
@@ -516,7 +608,7 @@ describe("agentturn golden fixtures", () => {
     describe.skipIf(fixture.rustOnly !== undefined)(file, () => {
       for (const testCase of fixture.cases) {
         it(testCase.name, async () => {
-          const { error, ...actual } = await driveTurn(testCase.input);
+          const { error, ...actual } = withoutParserWords(await driveTurn(testCase.input));
           const { errorContains, ...expected } = testCase.expected;
           // The Rust host logs what a child was given and its status; this loop starts its children itself.
           if (testCase.input.subagent) {

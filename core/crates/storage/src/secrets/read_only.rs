@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Cache, ReadFailure, STORE_FILE, SecretStore, SecretVault, WindowsVault};
+use super::{Cache, KeyringError, ReadFailure, STORE_FILE, SecretStore, SecretVault, WindowsVault};
 
 /// Why the saved keys could not be read. Each names the file it tried, never a stored value.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -15,6 +15,8 @@ pub enum ReadOnlyError {
     Missing(PathBuf),
     #[error("{} could not be read: {reason}", path.display())]
     Unreadable { path: PathBuf, reason: String },
+    #[error("the key is kept in the system keyring, and {0}")]
+    Keyring(#[from] KeyringError),
 }
 
 /// The saved keys as one read found them. Nothing here writes, and later changes to the files are not seen.

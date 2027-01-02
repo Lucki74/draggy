@@ -7,6 +7,7 @@ import { hostnameOf } from "../utils";
 import { swallowed } from "../logger";
 import type { TrackedImage } from "../images/imageTracker";
 import { ImageViewer } from "./ImageViewer";
+import { codeRanges } from "./streamReveal";
 import { Icon } from "../ui";
 
 /** A picture the answer placed with {image}img_2|Title{image}, or {image}https://…|Title{image} for one from the web. */
@@ -20,19 +21,42 @@ const MIXED = /!\[[^\]\n]*\]\(<?(https?:\/\/[^\s<>)]+)>?\)\|([^|\n{}]+)$/gm;
 
 const escapeTitle = (title: string) => title.replace(/["\\]/g, "\\$&").replace(/[[\]]/g, "\\$&");
 
+/** Rewrites what the pattern finds, except in code. The text is parsed only when there is something to rewrite. */
+export function replaceInProse(text: string, pattern: RegExp, streaming: boolean, rewrite: (...groups: string[]) => string): string {
+  if (text.search(pattern) < 0) return text;
+  const code = codeRanges(text, streaming);
+  return text.replace(pattern, (found: string, ...rest: (string | number)[]) => {
+    const offset = rest.find((value) => typeof value === "number") as number;
+    return code.some(({ start, end }) => offset >= start && offset < end) ? found : rewrite(found, ...(rest as string[]));
+  });
+}
+
 /** Turns each token into a markdown image of its own block, which the img component then draws. */
 export function withImageTokens(text: string, streaming = false): string {
   // A model that mixes the two forms writes ![](url)|Title: the words after the bar are the picture's title.
-  const mixed = text.replace(MIXED, (_, src: string, title: string) => {
+  const mixed = replaceInProse(text, MIXED, streaming, (_, src, title) => {
     const name = escapeTitle(title.trim());
     return `![${name}](<${src}> "${name}")`;
   });
   if (!mixed.includes("{image}")) return mixed;
-  const placed = mixed.replace(TOKEN, (_, src: string, title?: string) => {
+  const placed = replaceInProse(mixed, TOKEN, streaming, (_, src, title?: string) => {
     const name = escapeTitle((title ?? "").trim());
     return `\n\n![${name}](<${src.trim()}>${name ? ` "${name}"` : ""})\n\n`;
   });
-  return streaming ? placed.replace(OPEN_TAIL, "") : placed;
+  return streaming ? replaceInProse(placed, OPEN_TAIL, streaming, () => "") : placed;
+}
+
+const CHAT_PICTURE = /!\[((?:\\.|[^\]\\\n])*)\]\(<?(?:(img_\d+)|created\/([^\\/\n<>]+?))>?(?:\s+"(?:\\.|[^"\\\n])*")?\)/gi;
+
+/** The text for a file that leaves the app, where a picture's ID means nothing: its title and file name stand there
+ * instead, never its folder. As in the app, an ID the chat does not have leaves nothing. */
+export function withPicturesNamed(text: string, images: () => TrackedImage[]): string {
+  return replaceInProse(withImageTokens(text), CHAT_PICTURE, false, (_, title, id?: string, created?: string) => {
+    const image = id && images().find((one) => one.id === id.toLowerCase());
+    const file = created ?? (image ? (image.path?.split(/[\\/]/).pop() ?? image.label) : "");
+    if (!file) return "";
+    return `*Picture: ${title ? `${title} (${file})` : file}*`;
+  });
 }
 
 const WEB = /^https?:\/\//i;
@@ -114,7 +138,7 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
     );
   // An ID the chat does not have draws nothing rather than a broken icon.
   if (!shown || broken) return null;
-  const name = title || (tracked?.origin === "attached" ? tracked.label : "") || (web ? hostnameOf(wanted) : wanted);
+  const name = title || tracked?.label || (web ? hostnameOf(wanted) : wanted);
 
   return (
     <>
@@ -124,7 +148,7 @@ export function AnswerImage({ src, title }: { src?: string; alt?: string; title?
       </button>
       {origin && (
         <ImageViewer
-          image={{ src: shown, title: name, host: web ? hostnameOf(wanted) : undefined, path: tracked?.path }}
+          image={{ src: shown, title: name, host: web ? hostnameOf(wanted) : undefined, path: tracked?.path, recipe: tracked?.origin === "generated" ? { prompt: tracked.label, seed: tracked.seed, width: tracked.width, height: tracked.height } : undefined }}
           origin={origin}
           onClose={() => setOrigin(null)}
           t={uiText}

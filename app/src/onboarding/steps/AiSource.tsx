@@ -1,9 +1,11 @@
 import { Icon } from "../../ui/icons/Icon";
 import Logo from "../../Logo";
 import type { FirstDownloadPlan } from "../../boot/bootSequence";
-import type { DiscoveredServer } from "../../types";
-import { smallModelsOnly, type SetupPath } from "../flow";
-import { fill } from "../text";
+import type { DiscoveredServer, ProviderCatalogEntry } from "../../types";
+import { NAMEABLE } from "../../providers/providerFacts";
+import { VENDOR_NAMES } from "../../providers/vendors";
+import { smallModelsOnly, withoutOwnModel, type SetupPath } from "../flow";
+import { either, fill } from "../text";
 import { formatBytes } from "../../formatBytes";
 import { Choice, OfflineNotice } from "./Choice";
 import StepHeader from "./StepHeader";
@@ -15,6 +17,7 @@ export default function AiSource({
   installed,
   online,
   onRetryOnline,
+  accounts,
   servers,
   language,
   t,
@@ -25,11 +28,14 @@ export default function AiSource({
   installed: string | null;
   online: boolean | null;
   onRetryOnline: () => void;
+  /** The accounts Draggy can sign in with; with none, that choice is left out. */
+  accounts: ProviderCatalogEntry[];
   servers: DiscoveredServer[];
   language: string;
   t: (key: string) => string;
 }) {
   const weak = plan ? smallModelsOnly(plan.recommended.reference) : false;
+  const vendors = accounts.flatMap((entry) => (entry.vendor ? [VENDOR_NAMES[entry.vendor]] : []));
   const needsNetwork = !installed && online === false;
 
   const hint = "mt-1.5 block text-[0.75rem] leading-4 text-text-tertiary";
@@ -37,6 +43,19 @@ export default function AiSource({
     <div className="space-y-8">
       <StepHeader title={t("onbSourceTitle")} />
       <div role="radiogroup" aria-label={t("onbSourceTitle")} className="space-y-3">
+        {accounts.length > 0 && (
+          <Choice
+            large
+            selected={path === "account"}
+            onSelect={() => onPath("account")}
+            title={fill(t("onbSourceAccount"), { names: either(accounts.map((entry) => entry.name), language) })}
+            icon={<Icon name="sign-in" size={20} />}
+          >
+            {t("onbSourceAccountBody")}
+            {accounts.some((entry) => entry.id === "claude") && <span className={hint}>{t("onbAccountClaudePlan")}</span>}
+            {vendors.length > 0 && <span className={hint}>{fill(t("onbSourceAccountData"), { vendors: either(vendors, language) })}</span>}
+          </Choice>
+        )}
         <Choice
           large
           selected={path === "local"}
@@ -63,7 +82,7 @@ export default function AiSource({
             servers.map((server) => (
               <span key={server.baseUrl} className={`${hint} flex items-center gap-1.5 text-text-secondary`}>
                 <Icon name="hard-drives" size={12} />
-                {fill(t("onbSourceFound"), { name: server.name })}
+                {NAMEABLE.has(server.type) ? fill(t("onbSourceFoundPort"), { port: String(server.port) }) : fill(t("onbSourceFound"), { name: server.name })}
               </span>
             ))
           ) : (
@@ -75,7 +94,7 @@ export default function AiSource({
         </Choice>
       </div>
 
-      {needsNetwork && path !== "provider" && <OfflineNotice onRetry={onRetryOnline} t={t} />}
+      {needsNetwork && !withoutOwnModel(path) && <OfflineNotice onRetry={onRetryOnline} t={t} />}
     </div>
   );
 }

@@ -19,7 +19,7 @@ export const THEME_PALETTES: Record<"light" | "dark", Palette> = {
     rule: "rgba(26, 30, 36, 0.10)",
     ruleControl: "rgba(26, 30, 36, 0.49)",
     primary: "#1a1e24",
-    tertiary: "#82878c",
+    tertiary: "#666b70",
   },
   dark: {
     canvas: "#0e1012",
@@ -28,6 +28,6 @@ export const THEME_PALETTES: Record<"light" | "dark", Palette> = {
     rule: "rgba(231, 234, 237, 0.10)",
     ruleControl: "rgba(231, 234, 237, 0.37)",
     primary: "#e7eaed",
-    tertiary: "#767b81",
+    tertiary: "#858a90",
   },
 };

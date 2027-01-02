@@ -22,11 +22,14 @@ macro_rules! register {
     };
 }
 
+pub(crate) mod again;
 mod agent;
 pub(crate) mod agent_tasks;
 pub(crate) mod api_server;
 mod app;
+pub(crate) mod aside;
 pub(crate) mod aux_engine;
+mod broken;
 pub(crate) mod browser;
 mod call_log;
 mod chats;
@@ -44,15 +47,18 @@ mod heretic;
 pub(crate) mod hooks;
 mod images;
 mod import;
+pub(crate) mod keyring;
 pub(crate) mod library;
 mod logs;
 pub(crate) mod lsp;
 pub(crate) mod mcp;
 mod memory;
 mod models;
-pub(crate) mod pdf_writer;
+pub mod page_key;
+pub mod pdf_writer;
 pub mod pending;
 mod pricing;
+mod project_files;
 pub(crate) mod providers;
 mod recipes;
 pub(crate) mod remote;
@@ -60,11 +66,11 @@ pub(crate) mod repomap;
 pub(crate) mod research;
 mod risk;
 pub(crate) mod sd;
-mod shell;
+pub(crate) mod shell;
 pub(crate) mod skills;
 mod splash;
 mod staging;
-mod storage;
+pub(crate) mod storage;
 pub(crate) mod terminals;
 mod tier;
 mod tts;
@@ -122,6 +128,7 @@ impl Registry {
         github::register_all(&mut registry);
         worktree::register_all(&mut registry);
         web::register_all(&mut registry);
+        keyring::register_all(&mut registry);
         logs::register_all(&mut registry);
         shell::register_all(&mut registry);
         storage::register_all(&mut registry);
@@ -149,6 +156,7 @@ impl Registry {
         skills::register_all(&mut registry);
         import::register_all(&mut registry);
         library::register_all(&mut registry);
+        project_files::register_all(&mut registry);
         research::register_all(&mut registry);
         documents::register_all(&mut registry);
         recipes::register_all(&mut registry);
@@ -197,16 +205,32 @@ impl Registry {
             return Err(IpcError::NotImplemented(channel.to_owned()));
         };
         if is_silent(channel) {
-            return handler(app, args).await;
+            return answered(diag, channel, handler(app, args)).await;
         }
         let stats = call_log::ArgStats::of(&args);
         let started = Instant::now();
-        let result = handler(app, args).await;
+        let result = answered(diag, channel, handler(app, args)).await;
         let dur_ms = started.elapsed().as_millis() as u64;
         let message = result.as_ref().err().map(ToString::to_string);
         call_log::finish(diag, channel, dur_ms, &stats, message.as_deref());
         result
     }
+}
+
+/// The handler's answer, or a failure when it panicked.
+async fn answered(
+    diag: &draggy_diagnostics::Diagnostics,
+    channel: &str,
+    work: impl Future<Output = Result<Value, IpcError>>,
+) -> Result<Value, IpcError> {
+    broken::caught(work).await.unwrap_or_else(|place| {
+        diag.error(
+            &scope_for(channel),
+            "a handler panicked",
+            Some(serde_json::json!({ "channel": channel, "at": place })),
+        );
+        Err(IpcError::Failed(broken::BROKEN.to_owned()))
+    })
 }
 
 async fn run(app: AppHandle, channel: String, args: Vec<Value>) -> Result<Value, String> {
@@ -220,15 +244,39 @@ async fn run(app: AppHandle, channel: String, args: Vec<Value>) -> Result<Value,
         .map_err(|error| error.to_string())
 }
 
+const NOT_THE_PAGE: &str = "only the page itself may call commands";
+
+/// Gives the main window's page the key its commands carry. The page asks as it loads, before it shows a frame.
+#[tauri::command]
+pub fn ipc_open(
+    webview: tauri::Webview,
+    keys: tauri::State<'_, page_key::PageKey>,
+) -> Result<String, String> {
+    is_main_window(webview.label())
+        .then(|| keys.take())
+        .flatten()
+        .ok_or_else(|| NOT_THE_PAGE.to_owned())
+}
+
+/// Refuses a command of the main window that does not carry its page's key.
+pub(crate) fn check_page(app: &AppHandle, label: &str, page: Option<&str>) -> Result<(), String> {
+    if !is_main_window(label) || app.state::<page_key::PageKey>().is_held_by(page) {
+        return Ok(());
+    }
+    Err(NOT_THE_PAGE.to_owned())
+}
+
 #[tauri::command]
 pub async fn ipc_invoke(
     app: AppHandle,
     webview: tauri::Webview,
+    page: Option<String>,
     channel: String,
     args: Vec<Value>,
     staged_id: Option<String>,
 ) -> Result<Value, String> {
     let label = webview.label().to_owned();
+    check_page(&app, &label, page.as_deref())?;
     let args = match staged_id {
         Some(id) => staging::take(&id)?,
         None => args,
@@ -238,7 +286,9 @@ pub async fn ipc_invoke(
     }
     // A popout bar runs its channels against the page it belongs to.
     if let Some(page) = browser::popout_page_of(&label) {
-        return browser::popout_bar_call(&app, &page, &channel, args)
+        let diag = Arc::clone(&app.state::<AppState>().diag);
+        let work = browser::popout_bar_call(&app, &page, &channel, args);
+        return answered(&diag, &channel, work)
             .await
             .map_err(|error| error.to_string());
     }
@@ -283,6 +333,7 @@ fn refusal(label: &str, channel: &str) -> Option<&'static str> {
 #[tauri::command]
 pub fn ipc_stage(
     webview: tauri::Webview,
+    page: Option<String>,
     id: String,
     index: usize,
     total: usize,
@@ -291,6 +342,7 @@ pub fn ipc_stage(
     if !is_main_window(webview.label()) {
         return Err("ipc_stage is only accepted from the main window".to_owned());
     }
+    check_page(webview.app_handle(), webview.label(), page.as_deref())?;
     staging::stage(&id, index, total, chunk)
 }
 
@@ -299,12 +351,14 @@ pub fn ipc_stage(
 pub async fn ipc_send(
     app: AppHandle,
     webview: tauri::Webview,
+    page: Option<String>,
     channel: String,
     args: Vec<Value>,
 ) -> Result<(), String> {
     if !is_main_window(webview.label()) {
         return Err("ipc_send is only accepted from the main window".to_owned());
     }
+    check_page(&app, webview.label(), page.as_deref())?;
     run(app, channel, args).await.map(|_| ())
 }
 

@@ -164,12 +164,12 @@ describe("hook runner", () => {
   it("writes each notice with the cause and the place to fix it", () => {
     const t = (key: string) => (translations.en as Record<string, string>)[key] ?? key;
     const notice = { kind: "unanswered", event: "PreToolUse", command: "./g.sh", cause: "cannotStart", message: "./g.sh: 3: jq: not found", seconds: 60, project: false } as const;
-    expect(hookNoticeText(notice, t)).toBe('The hook "./g.sh" cannot start: ./g.sh: 3: jq: not found. Fix it or turn it off in Settings > Code > Hooks.');
+    expect(hookNoticeText(notice, t)).toBe('The hook "./g.sh" cannot start: ./g.sh: 3: jq: not found. Fix it or turn it off in Settings > Hooks.');
     expect(hookNoticeText({ ...notice, message: "sh is not installed on this computer.", project: true }, t)).toBe(
       'The hook "./g.sh" cannot start: sh is not installed on this computer. Fix it or turn it off in the project\'s .draggy/hooks.json.',
     );
-    expect(hookNoticeText({ ...notice, cause: "timedOut" }, t)).toBe('The hook "./g.sh" timed out after 60 s. Fix it or turn it off in Settings > Code > Hooks.');
-    expect(hookNoticeText({ ...notice, cause: "killed" }, t)).toBe('The hook "./g.sh" was stopped before it finished. Fix it or turn it off in Settings > Code > Hooks.');
+    expect(hookNoticeText({ ...notice, cause: "timedOut" }, t)).toBe('The hook "./g.sh" timed out after 60 s. Fix it or turn it off in Settings > Hooks.');
+    expect(hookNoticeText({ ...notice, cause: "killed" }, t)).toBe('The hook "./g.sh" was stopped before it finished. Fix it or turn it off in Settings > Hooks.');
     expect(hookNoticeText({ kind: "unreadable", message: "the file is not a JSON object" }, t)).toBe(
       "The project's hooks file .draggy/hooks.json cannot be read: the file is not a JSON object. Tool calls in this project stay blocked until you fix the file in an editor or remove it.",
     );
@@ -179,6 +179,14 @@ describe("hook runner", () => {
     mockRun([{ success: true, exitCode: 0, stdout: "branch main" }]);
     const runner = createHookRunner({ ...base, entries: [entry("SessionStart", "a")] });
     expect(await runner.runLifecycleHook("SessionStart", false)).toEqual({ action: "continue", context: "branch main" });
+  });
+
+  it("runs SessionStart once for a turn that is tried again", async () => {
+    const run = mockRun([{ success: true, exitCode: 0, stdout: "branch main" }]);
+    const runner = createHookRunner({ ...base, entries: [entry("SessionStart", "a")] });
+    const first = await runner.runLifecycleHook("SessionStart", false);
+    expect(await runner.runLifecycleHook("SessionStart", false)).toEqual(first);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("passes stop_hook_active on a Stop repeat", async () => {

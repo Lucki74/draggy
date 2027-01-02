@@ -59,8 +59,15 @@ impl Prices for TestMoney {
 
 /// A harness whose project holds `notes.txt`, which a tool pass reads.
 fn harness_with(answers: Vec<Answer>, money: TestMoney) -> Harness {
-    let harness =
-        Harness::assemble_with(answers, None, None, false, Arc::new(money), |_| None, None);
+    let harness = Harness::assemble_with(
+        answers,
+        Waits::default(),
+        None,
+        false,
+        Arc::new(money),
+        |_| None,
+        None,
+    );
     std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
     harness
 }
@@ -163,6 +170,19 @@ fn a_send_over_the_limit_fails_before_the_window_or_the_model_is_asked() {
     assert!(harness.window.asked.lock().unwrap().is_empty());
     assert!(harness.gateway.bodies().is_empty());
     assert_eq!(harness.rows().len(), 1);
+}
+
+#[test]
+fn a_limit_of_zero_stops_the_first_paid_send() {
+    let harness = harness_with(Vec::new(), TestMoney::default());
+    harness.cap(0.0);
+    harness.send("Hello");
+    harness.ended(1);
+    failed_with(
+        &harness,
+        "Budget reached: $0.00 of $0.00 daily limit spent.",
+    );
+    assert!(harness.gateway.bodies().is_empty());
 }
 
 #[test]
@@ -538,7 +558,15 @@ fn hooked_with(
     research: impl FnOnce(&Arc<Storage>) -> Option<TurnResearch>,
 ) -> Harness {
     let money = Arc::new(TestMoney::default());
-    let harness = Harness::assemble_with(answers, None, None, false, money, research, Some(hooks));
+    let harness = Harness::assemble_with(
+        answers,
+        Waits::default(),
+        None,
+        false,
+        money,
+        research,
+        Some(hooks),
+    );
     std::fs::write(harness.folder.path().join("notes.txt"), "notes").expect("notes");
     harness
 }

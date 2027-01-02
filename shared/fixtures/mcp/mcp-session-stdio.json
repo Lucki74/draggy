@@ -1019,7 +1019,24 @@
             "success": false,
             "error": "The memory server stopped (exit code 3)."
           },
-          []
+          [
+            {
+              "id": "memory",
+              "status": "idle",
+              "error": null,
+              "tools": [
+                {
+                  "name": "search_nodes",
+                  "qualifiedName": "memory__search_nodes",
+                  "description": "Search the graph",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {}
+                  }
+                }
+              ]
+            }
+          ]
         ],
         "wire": [
           {
@@ -2037,6 +2054,13 @@
             "params": {
               "name": "search_nodes",
               "arguments": {}
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {
+              "requestId": 3
             }
           }
         ],
@@ -3851,6 +3875,13 @@
             "params": {
               "name": "search_nodes",
               "arguments": {}
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {
+              "requestId": 3
             }
           },
           {

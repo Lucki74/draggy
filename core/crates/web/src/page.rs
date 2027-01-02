@@ -9,9 +9,10 @@ use scraper::{ElementRef, Html, Node, Selector};
 use serde_json::Value;
 use url::Url;
 
+use crate::html;
 use crate::http::HttpError;
 use crate::policy::{UrlPolicy, refusal_for};
-use crate::public_net::{PublicNet, leads_to_local_network};
+use crate::public_net::PublicNet;
 use crate::readable;
 use crate::search::DESKTOP_USER_AGENT;
 
@@ -60,7 +61,7 @@ const BLOCKS: [&str; 22] = [
 
 /// The title and the visible text of an HTML page, one block per line.
 pub fn page_text(html: &str) -> (String, String) {
-    let document = Html::parse_document(html);
+    let document = html::parse(html);
     let title = Selector::parse("title")
         .ok()
         .and_then(|selector| document.select(&selector).next())
@@ -336,7 +337,7 @@ const ORG_TYPES: [&str; 3] = ["Organization", "NewsMediaOrganization", "WebSite"
 
 /// Title, site, author, dates, language and canonical URL. JSON-LD wins over OpenGraph, then plain meta.
 pub fn extract_metadata(html: &str, page_url: &str) -> PageMeta {
-    let document = Html::parse_document(html);
+    let document = html::parse(html);
     let meta = meta_map(&document);
     let nodes = json_ld_nodes(&document);
     let null = Value::Null;
@@ -406,35 +407,51 @@ pub fn extract_metadata(html: &str, page_url: &str) -> PageMeta {
     }
 }
 
-/// Removes every `<name ...>...</name>` block for the listed names, as the CJS regex does. Case does not matter.
-fn strip_blocks(html: &str, names: &[&str]) -> String {
+/// Blocks a reader never sees: how each one opens, up to its name, and how it closes.
+const HIDDEN_BLOCKS: [(&str, &str); 5] = [
+    ("<script", "</script>"),
+    ("<style", "</style>"),
+    ("<noscript", "</noscript>"),
+    ("<template", "</template>"),
+    ("<svg", "</svg>"),
+];
+
+/// Replaces every hidden `<name ...>...</name>` block with a space, as the CJS regex does. Case does not matter.
+fn strip_blocks(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut out = String::with_capacity(html.len());
-    let mut at = 0;
-    while at < html.len() {
-        let block = names.iter().find_map(|name| {
-            let open = format!("<{name}");
-            if !lower[at..].starts_with(&open) {
-                return None;
-            }
-            let after = lower.as_bytes().get(at + open.len()).copied();
-            if after.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
-                return None;
-            }
-            let close = format!("</{name}>");
-            let end = lower[at + open.len()..].find(&close)? + at + open.len() + close.len();
-            Some(end)
-        });
-        if let Some(end) = block {
-            out.push(' ');
-            at = end;
-        } else if let Some(ch) = html[at..].chars().next() {
-            out.push(ch);
-            at += ch.len_utf8();
-        } else {
-            break;
+    // A closing tag missing from here on is missing from every later place too, so it is looked for once.
+    let mut never_closes = [false; HIDDEN_BLOCKS.len()];
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = lower[from..].find('<') {
+        let start = from + found;
+        from = start + 1;
+        let Some(index) = HIDDEN_BLOCKS
+            .iter()
+            .position(|(open, _)| lower[start..].starts_with(open))
+        else {
+            continue;
+        };
+        let (open, close) = HIDDEN_BLOCKS[index];
+        let inner = start + open.len();
+        let longer_name = lower
+            .as_bytes()
+            .get(inner)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+        if longer_name || never_closes[index] {
+            continue;
         }
+        let Some(len) = lower[inner..].find(close) else {
+            never_closes[index] = true;
+            continue;
+        };
+        out.push_str(&html[copied..start]);
+        out.push(' ');
+        copied = inner + len + close.len();
+        from = copied;
     }
+    out.push_str(&html[copied..]);
     out
 }
 
@@ -475,19 +492,20 @@ fn strip_tags(html: &str) -> String {
 
 /// Text a reader would see: no scripts, styles or tags.
 pub fn visible_text(html: &str) -> String {
-    let blocks = strip_blocks(html, &["script", "style", "noscript", "template", "svg"]);
+    let blocks = strip_blocks(html);
     let text = strip_tags(&strip_comments(&blocks));
     tidy(&decode_entities(&text)).unwrap_or_default()
 }
 
 /// A page whose content arrives through script: almost no text in the HTML and scripts to build it.
-pub fn is_script_shell(html: &str) -> bool {
-    html.to_ascii_lowercase().contains("<script") && visible_text(html).chars().count() < 300
+/// `visible` is the page's `visible_text`.
+pub fn is_script_shell(html: &str, visible: &str) -> bool {
+    visible.chars().count() < 300 && html.to_ascii_lowercase().contains("<script")
 }
 
-/// Whether the fast path's Markdown is too thin to trust.
-pub fn needs_render(markdown: &str, html: &str) -> bool {
-    markdown.trim().chars().count() < MIN_TEXT || is_script_shell(html)
+/// Whether the fast path's Markdown is too thin to trust. `visible` is the page's `visible_text`.
+pub fn needs_render(markdown: &str, html: &str, visible: &str) -> bool {
+    markdown.trim().chars().count() < MIN_TEXT || is_script_shell(html, visible)
 }
 
 /// Whether a response is a PDF, by its content type first and by the address when the type says nothing.
@@ -661,6 +679,8 @@ pub struct RawPage {
     pub content_type: String,
     pub final_url: String,
     pub bytes: Vec<u8>,
+    /// The body was longer than the limit, so `bytes` is only its start.
+    pub cut: bool,
 }
 
 /// What one request answered: another address to ask, or a body. `Local` was never sent, because the name leads to this
@@ -682,18 +702,19 @@ pub trait PageSource: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct ReqwestPageSource {
     client: reqwest::Client,
+    net: PublicNet,
 }
 
 impl ReqwestPageSource {
     /// Builds the client. Fails only when the TLS backend cannot start.
     pub fn new() -> Option<Self> {
         Self::with(
-            &PublicNet::system(),
+            PublicNet::system(),
             crate::tls::platform_roots(reqwest::Client::builder()),
         )
     }
 
-    fn with(net: &PublicNet, builder: reqwest::ClientBuilder) -> Option<Self> {
+    fn with(net: PublicNet, builder: reqwest::ClientBuilder) -> Option<Self> {
         net.guard(builder)
             .redirect(reqwest::redirect::Policy::none())
             .cookie_store(true)
@@ -701,7 +722,7 @@ impl ReqwestPageSource {
             .timeout(FETCH_TIMEOUT)
             .build()
             .ok()
-            .map(|client| Self { client })
+            .map(|client| Self { client, net })
     }
 }
 
@@ -743,9 +764,16 @@ fn map_error(error: reqwest::Error) -> HttpError {
     }
 }
 
+/// Adds as much of `chunk` as `limit` leaves room for. True when some of it did not fit.
+fn append_within(bytes: &mut Vec<u8>, chunk: &[u8], limit: usize) -> bool {
+    let room = limit - bytes.len();
+    bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+    chunk.len() > room
+}
+
 impl PageSource for ReqwestPageSource {
     async fn fetch(&self, url: &str) -> Result<Hop, HttpError> {
-        if leads_to_local_network(url).await {
+        if self.net.leads_to_local_network(url).await {
             return Ok(Hop::Local);
         }
         let mut request = self.client.get(url).header(reqwest::header::ACCEPT, ACCEPT);
@@ -774,18 +802,19 @@ impl PageSource for ReqwestPageSource {
             MAX_HTML_BYTES
         };
         let mut bytes = Vec::new();
-        while bytes.len() < limit {
+        let mut cut = false;
+        while !cut {
             let Some(chunk) = response.chunk().await.map_err(map_error)? else {
                 break;
             };
-            bytes.extend_from_slice(&chunk);
+            cut = append_within(&mut bytes, &chunk, limit);
         }
-        bytes.truncate(limit);
         Ok(Hop::Page(RawPage {
             status: status.as_u16(),
             content_type,
             final_url: url.to_owned(),
             bytes,
+            cut,
         }))
     }
 }
@@ -876,6 +905,8 @@ struct Stored {
     meta: PageMeta,
     pages: Vec<String>,
     needs_browser: bool,
+    /// What is missing when the body was longer than Draggy downloads. Empty for a whole one.
+    cut_note: String,
     rescue: Option<OaRescue>,
 }
 
@@ -892,6 +923,9 @@ impl Stored {
         } else {
             page_note(index, count)
         };
+        if !self.cut_note.is_empty() {
+            note = format!("{note} {}", self.cut_note).trim_start().to_owned();
+        }
         if self.needs_browser {
             note = if note.is_empty() {
                 BROWSER_NOTE.to_owned()
@@ -923,6 +957,18 @@ impl Stored {
             rescue: self.rescue.clone(),
         }
     }
+}
+
+fn megabytes(bytes: usize) -> usize {
+    bytes / (1024 * 1024)
+}
+
+/// Tells the model the end of the page is missing, since only so much of one is downloaded.
+fn cut_note(read: usize) -> String {
+    format!(
+        "This source is larger than {0} MB. Only its first {0} MB were read, so the end is missing.",
+        megabytes(read)
+    )
 }
 
 /// Tells the model the text is an open-access copy, and which address to cite.
@@ -1011,6 +1057,7 @@ impl PageCache {
             meta,
             pages: split_pages(markdown, PAGE_SIZE),
             needs_browser: false,
+            cut_note: String::new(),
             rescue: Some(rescue),
         };
         let shaped = stored.shape(1);
@@ -1119,7 +1166,13 @@ pub async fn read_page<S: PageSource>(
             Ok(text) => text.trim().to_owned(),
             Err(reason) => {
                 tracing::warn!(target: "read-url", "pdf read failed");
-                let reason = if reason.is_empty() {
+                // A PDF keeps the index of its pages at the end, so a cut one mostly cannot be opened.
+                let reason = if raw.cut {
+                    format!(
+                        "That PDF is larger than {} MB, the most Draggy downloads, so it could not be read.",
+                        megabytes(raw.bytes.len())
+                    )
+                } else if reason.is_empty() {
                     "That PDF could not be read.".to_owned()
                 } else {
                     reason
@@ -1170,9 +1223,10 @@ pub async fn read_page<S: PageSource>(
             meta.author = meta
                 .author
                 .or_else(|| clean(Some(extracted.byline.as_str())));
-            needs_browser = needs_render(&markdown, &html);
+            let visible = visible_text(&html);
+            needs_browser = needs_render(&markdown, &html, &visible);
             let title = meta.title.as_deref().unwrap_or("");
-            if is_challenge(title, &markdown) || is_challenge(title, &visible_text(&html)) {
+            if is_challenge(title, &markdown) || is_challenge(title, &visible) {
                 return blocked(BlockKind::HumanVerification, "");
             }
         }
@@ -1197,6 +1251,11 @@ pub async fn read_page<S: PageSource>(
         meta,
         pages,
         needs_browser,
+        cut_note: if raw.cut {
+            cut_note(raw.bytes.len())
+        } else {
+            String::new()
+        },
         rescue: None,
     };
     let shaped = stored.shape(page);
@@ -1244,6 +1303,167 @@ mod tests {
 }
 
 #[cfg(test)]
+mod strip_tests {
+    use super::*;
+
+    /// The plain reading of the rule, one character at a time, that `strip_blocks` has to agree with.
+    fn by_character(html: &str) -> String {
+        let names = ["script", "style", "noscript", "template", "svg"];
+        let lower = html.to_ascii_lowercase();
+        let mut out = String::with_capacity(html.len());
+        let mut at = 0;
+        while at < html.len() {
+            let block = names.iter().find_map(|name| {
+                let open = format!("<{name}");
+                if !lower[at..].starts_with(&open) {
+                    return None;
+                }
+                let after = lower.as_bytes().get(at + open.len()).copied();
+                if after.is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+                    return None;
+                }
+                let close = format!("</{name}>");
+                let end = lower[at + open.len()..].find(&close)? + at + open.len() + close.len();
+                Some(end)
+            });
+            if let Some(end) = block {
+                out.push(' ');
+                at = end;
+            } else if let Some(ch) = html[at..].chars().next() {
+                out.push(ch);
+                at += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    fn assert_strips(html: &str, expected: &str) {
+        assert_eq!(strip_blocks(html), expected, "{html}");
+        assert_eq!(by_character(html), expected, "{html}");
+    }
+
+    #[test]
+    fn every_hidden_block_becomes_a_space() {
+        assert_strips(
+            "<p>a</p><script>x<y</script><style>p{}</style>b<noscript><i>n</i></noscript><template></template><svg><path/></svg>c",
+            "<p>a</p>  b   c",
+        );
+        assert_strips("a<ScRiPt>x</SCRIPT>B<STYLE>y</style>C", "a B C");
+    }
+
+    #[test]
+    fn a_block_is_known_by_its_whole_name() {
+        assert_strips("a<script src=x>1</script>b", "a b");
+        assert_strips("a<svg\nwidth=1>1</svg>b<svg/>2</svg>c", "a b c");
+        assert_strips("a<style-x>1</style>b", "a b");
+        for kept in [
+            "<scripts>1</script>",
+            "<svg_a>1</svg>",
+            "<style2>1</style>",
+            "< script>1</script>",
+        ] {
+            assert_strips(kept, kept);
+        }
+    }
+
+    #[test]
+    fn a_block_ends_at_its_first_exact_closing_tag() {
+        assert_strips("<svg>1<svg>2</svg>3</svg>4", " 3</svg>4");
+        assert_strips("<script>1</script >2</script>3", " 3");
+        assert_strips("<script></style><style></script>a</style>", " a</style>");
+    }
+
+    #[test]
+    fn an_unclosed_block_stays_and_later_blocks_still_go() {
+        assert_strips("a<svg>b<style>c</style>d<svg>e", "a<svg>b d<svg>e");
+        assert_strips("<svg>1</svg><svg>2<svg>3", " <svg>2<svg>3");
+        assert_strips("a<script", "a<script");
+        assert_strips("</svg><svg>a", "</svg><svg>a");
+    }
+
+    #[test]
+    fn text_without_blocks_is_unchanged() {
+        for html in ["", "plain text", "<", "<<<", "1 < 2", "<p>é</p>"] {
+            assert_strips(html, html);
+        }
+    }
+
+    #[test]
+    fn wide_characters_next_to_a_tag_survive() {
+        assert_strips("é<script>日本</script>語<é<svg>🦀</svg>🦀", "é 語<é 🦀");
+        assert_strips("<svgé>1</svg>İ<svg>K</svg>K", " İ K");
+        assert_strips("日<svg>本", "日<svg>本");
+    }
+
+    /// Looking for the missing `</svg>` again at each of these takes far longer than the limit.
+    #[test]
+    fn many_unclosed_blocks_are_read_in_one_pass() {
+        let html = "<svg><path d=\"M0\">".repeat(50_000);
+        let started = std::time::Instant::now();
+        assert!(strip_blocks(&html) == html);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn agrees_with_the_plain_reading_on_random_markup() {
+        const PIECES: [&str; 30] = [
+            "<script>",
+            "</script>",
+            "<SCRIPT src=x>",
+            "</ScRiPt>",
+            "</script >",
+            "<scripty>",
+            "<script_",
+            "<style>",
+            "</style>",
+            "<STYLE\n",
+            "<noscript>",
+            "</noscript>",
+            "<template a>",
+            "</template>",
+            "<svg",
+            "<svg>",
+            "</svg>",
+            "</SVG>",
+            "<",
+            "<<",
+            "</",
+            ">",
+            "/",
+            "<!--",
+            "-->",
+            "text ",
+            "é",
+            "İ",
+            "日本",
+            "🦀",
+        ];
+        let mut state = 0x4d59_5df4_d0f3_3173_u64;
+        let mut below = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % limit as u64).unwrap_or(0)
+        };
+        let mut stripped = 0;
+        for _ in 0..20_000 {
+            let html: String = (0..below(28))
+                .map(|_| PIECES[below(PIECES.len())])
+                .collect();
+            let expected = by_character(&html);
+            assert_eq!(strip_blocks(&html), expected, "{html}");
+            stripped += usize::from(expected != html);
+        }
+        assert!(
+            stripped > 5_000,
+            "only {stripped} pages had a block to strip"
+        );
+    }
+}
+
+#[cfg(test)]
 mod read_tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
@@ -1286,7 +1506,77 @@ mod read_tests {
             content_type: content_type.to_owned(),
             final_url: "https://example.com/a".to_owned(),
             bytes: body.to_vec(),
+            cut: false,
         }))
+    }
+
+    /// The start of a longer body, as the production source hands it over.
+    fn cut_page(content_type: &str, body: &str, limit: usize) -> Result<Hop, HttpError> {
+        let mut bytes = body.as_bytes().to_vec();
+        bytes.resize(limit, b' ');
+        Ok(Hop::Page(RawPage {
+            status: 200,
+            content_type: content_type.to_owned(),
+            final_url: "https://example.com/a".to_owned(),
+            bytes,
+            cut: true,
+        }))
+    }
+
+    #[test]
+    fn a_body_past_the_limit_is_cut_and_one_that_fits_exactly_is_not() {
+        let mut bytes = Vec::new();
+        assert!(!append_within(&mut bytes, b"abc", 5));
+        assert!(!append_within(&mut bytes, b"de", 5));
+        assert!(!append_within(&mut bytes, b"", 5));
+        assert!(append_within(&mut bytes, b"f", 5));
+        assert_eq!(bytes, b"abcde");
+    }
+
+    #[test]
+    fn every_part_of_a_cut_page_says_its_end_is_missing() {
+        let source = Canned::new(vec![cut_page("text/html", &long_html(), MAX_HTML_BYTES)]);
+        let mut cache = PageCache::new();
+        for part in [1, 2] {
+            let out = run(read_page(
+                &mut cache,
+                &source,
+                "https://example.com/a",
+                Some(part),
+                0,
+                &no_pdf,
+            ));
+            let ReadOutcome::Page(read) = out else {
+                unreachable!("{out:?}")
+            };
+            assert!(
+                read.page_note.contains("Only its first 4 MB were read"),
+                "{}",
+                read.page_note
+            );
+            assert!(read.page_note.starts_with(&format!("Page {part} of")));
+        }
+    }
+
+    #[test]
+    fn a_cut_pdf_is_refused_for_its_size() {
+        let source = Canned::new(vec![cut_page("application/pdf", "%PDF", MAX_PDF_BYTES)]);
+        let reader = |_: &[u8]| Err("Invalid PDF structure.".to_owned());
+        let out = run(read_page(
+            &mut PageCache::new(),
+            &source,
+            "https://example.com/a.pdf",
+            None,
+            0,
+            &reader,
+        ));
+        let ReadOutcome::Blocked(blocked) = out else {
+            unreachable!("{out:?}")
+        };
+        assert_eq!(
+            blocked.reason,
+            "That PDF is larger than 30 MB, the most Draggy downloads, so it could not be read."
+        );
     }
 
     fn run<T>(future: impl Future<Output = T>) -> T {
@@ -1404,6 +1694,7 @@ mod read_tests {
             meta: PageMeta::default(),
             pages: vec![String::new()],
             needs_browser: false,
+            cut_note: String::new(),
             rescue: None,
         };
         for n in 0..30 {
@@ -1421,6 +1712,7 @@ mod read_tests {
             content_type: "application/pdf".to_owned(),
             final_url: "https://example.com/files/Annual%20Report.pdf".to_owned(),
             bytes: b"%PDF".to_vec(),
+            cut: false,
         }));
         let source = Canned::new(vec![hop]);
         let mut cache = PageCache::new();
@@ -1547,13 +1839,13 @@ mod source_tests {
 
     fn direct() -> ReqwestPageSource {
         let builder = reqwest::Client::builder().no_proxy();
-        ReqwestPageSource::with(&PublicNet::default(), builder).unwrap()
+        ReqwestPageSource::with(PublicNet::default(), builder).unwrap()
     }
 
     fn through_proxy(port: u16) -> ReqwestPageSource {
         let proxy = reqwest::Proxy::all(format!("http://127.0.0.1:{port}")).unwrap();
         let builder = reqwest::Client::builder().proxy(proxy);
-        ReqwestPageSource::with(&PublicNet::default(), builder).unwrap()
+        ReqwestPageSource::with(PublicNet::default(), builder).unwrap()
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 import type { PermissionMode, PermissionRule } from "../types";
 import type { Concern } from "./smart";
-import { holdsPath, inFolder, namesPath, pathCovers, readsUnnamed } from "./commandPaths";
+import { holdsPath, inFolder, namesPath, pathCovers, readsUnnamed, searchesFolders } from "./commandPaths";
 import { allowedCommands, allows, denies, editsItsLine } from "./permissionRules";
 import {
   commandCovered,
@@ -43,7 +43,25 @@ export interface ToolAnnotations {
   openWorldHint?: boolean;
 }
 
-/** Something the user has already agreed to. A grant with no target covers every call of that tool;
+type HintName = "readOnlyHint" | "destructiveHint" | "idempotentHint" | "openWorldHint";
+
+/** A tool's flags with the MCP-named hints filled in to match. A flag left out reads as false. */
+export function toolFlags(flags: Omit<ToolAnnotations, HintName>): ToolAnnotations {
+  const { readOnly = false, destructive = false, idempotent = false, openWorld = false, ...scope } = flags;
+  return {
+    ...scope,
+    readOnly,
+    readOnlyHint: readOnly,
+    destructive,
+    destructiveHint: destructive,
+    idempotent,
+    idempotentHint: idempotent,
+    openWorld,
+    openWorldHint: openWorld,
+  };
+}
+
+/** Something the user has already agreed to.A grant with no target covers every call of that tool;
  * one with a target covers that path or address and anything under it. */
 export interface Grant {
   tool: string;
@@ -56,9 +74,9 @@ export interface Verdict {
   decision: Decision;
   /** Why. Shown to the user, and handed to the model when it is a refusal. */
   reason: string;
-  /** What smart approvals found in a command it asks about, for the approval card. */
+  /** What Smart mode found in a command it asks about, for the approval card. */
   concern?: Concern;
-  /** An ask that smart approvals may settle with the risk model (smart.ts `smartVerdict`). */
+  /** An ask that Smart mode may settle with the risk model (smart.ts `smartVerdict`). */
   rateable?: boolean;
 }
 
@@ -83,8 +101,6 @@ export interface PermissionQuery {
   shell?: string | null;
   /** A command that runs on this computer only because the sandbox is not ready, outside YOLO. */
   hostFallback?: boolean;
-  /** Smart approvals is on: a sandboxed command the rules would ask about is marked for the risk model. */
-  smartApprovals?: boolean;
 }
 
 const PLAN_REFUSAL =
@@ -383,7 +399,6 @@ export function decide(query: PermissionQuery): Verdict {
     unanswered = false,
     shell = null,
     hostFallback = false,
-    smartApprovals = false,
   } = query;
   const isReadOnly = annotations.readOnlyHint ?? annotations.readOnly;
   const isDestructive = annotations.destructiveHint ?? annotations.destructive;
@@ -450,6 +465,9 @@ export function decide(query: PermissionQuery): Verdict {
   // A command can do anything, so accepting edits does not cover it; only an earlier "always"
   // for every command in the line does.
   if (annotations.executes) {
+    // A search can print a blocked file without naming it.
+    const blocksPath = denied.some((rule) => rule.kind === "path");
+    const showsBlocked = blocksPath && readsUnnamed(target ?? "");
     if (!annotations.outsideSandbox) {
       if (mode === "turbo") {
         return {
@@ -457,9 +475,7 @@ export function decide(query: PermissionQuery): Verdict {
           reason: "Turbo runs commands inside the project sandbox.",
         };
       }
-      // A search can print a blocked file without naming it.
-      const mayShowBlocked = denied.some((rule) => rule.kind === "path") && readsUnnamed(target ?? "");
-      if (!mayShowBlocked && commandReadOnly(target, shell)) {
+      if (!showsBlocked && commandReadOnly(target, shell)) {
         return {
           decision: "allow",
           reason: "This command only reads, inside the sandbox.",
@@ -482,9 +498,7 @@ export function decide(query: PermissionQuery): Verdict {
       decision: "ask",
       reason:
         "This runs a command on the user's computer, so the user is asked first.",
-      ...(smartApprovals && !annotations.outsideSandbox && (mode === "ask" || mode === "acceptEdits")
-        ? { rateable: true }
-        : {}),
+      ...(mode === "smart" && !annotations.outsideSandbox && !showsBlocked && !(blocksPath && searchesFolders(target ?? "")) ? { rateable: true } : {}),
     };
   }
 
@@ -509,7 +523,7 @@ export function decide(query: PermissionQuery): Verdict {
     };
   }
 
-  if (mode === "acceptEdits" && !isDestructive) {
+  if ((mode === "acceptEdits" || mode === "smart") && !isDestructive) {
     return {
       decision: "allow",
       reason: "Edits are accepted in this workspace.",
@@ -580,16 +594,119 @@ const PATH_KEYS = [
   "paths",
 ];
 
+/** A list a model wrote as text, which reaches a connected tool as a list. */
+function listInText(value: string): unknown[] {
+  if (!value.trimStart().startsWith("[")) return [];
+  try {
+    const list: unknown = JSON.parse(value);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Every path a call names, for "Never allow" path rules; "Always" still remembers only the first. With a folder, a
  * relative path is read from it. One starting with "~" counts both ways: the file tools read it as a folder name. */
 export function pathsFromArgs(args: Record<string, unknown>, folder?: string): string[] {
   const named = PATH_KEYS.flatMap((key) => {
     const value = args[key];
-    const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(/\r?\n/) : [];
+    const list = Array.isArray(value) ? value : typeof value === "string" ? pathsInText(value) : [];
     return list.map((path) => String(path).trim()).filter(Boolean);
   });
+  return fromFolder(named, folder);
+}
+
+/** How a connected tool's argument names paths: by a name of the list above, or by one that only reads like it. */
+type PathName = "listed" | "alike" | undefined;
+
+function pathName(key: string): PathName {
+  if (PATH_KEYS.includes(key)) return "listed";
+  const plain = plainKey(key);
+  return PLAIN_PATH_KEYS.has(plain) || endsInPath(plain) ? "alike" : undefined;
+}
+
+const plainKey = (key: string) => key.toLowerCase().replace(/[_-]/g, "");
+const PLAIN_PATH_KEYS = new Set([...PATH_KEYS.map(plainKey), "files", "filenames", "uri", "uris", "dir"]);
+
+/** Whether the names inside an argument are paths, as in { files: { "src/a.ts": "text" } }. */
+function holdsPathNames(key: string): boolean {
+  const plain = plainKey(key);
+  return plain === "files" || plain === "filenames" || (plain.endsWith("s") && endsInPath(plain));
+}
+
+/** An XPath or a JSONPath names a place in a page or in data, never a file. */
+const endsInPath = (plain: string) => /paths?$/.test(plain) && !/^(x|json)paths?$/.test(plain);
+
+/** Every path in the arguments a connected tool's server gets, however deep, for path rules. Draggy's own tools take only
+ * the paths above, so a file whose text is JSON with a "path" in it is not one. */
+export function pathsSent(sent: Record<string, unknown>, folder?: string): string[] {
+  const named: string[] = [];
+  // A list of what is left to read and no recursion, so no depth hides a path.
+  const left: { value: unknown; name: PathName; names?: "all" | "written" }[] = [{ value: sent, name: undefined }];
+  for (let next = left.pop(); next; next = left.pop()) {
+    const { value, name, names } = next;
+    if (typeof value === "string" && name) named.push(...pathsInText(value).flatMap((path) => (typeof path === "string" ? pathsMeant(path.trim(), name) : [])));
+    // The objects in a list of files have fields such as "content", so there only a name written as a path is one.
+    else if (Array.isArray(value)) for (const item of value) left.push({ value: item, name, names: names && "written" });
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) {
+        if (names === "all" || (names && /[\\/.]/.test(key))) named.push(...pathsMeant(key.trim(), "alike"));
+        left.push({ value: item, name: pathName(key), names: holdsPathNames(key) ? "all" : undefined });
+      }
+    }
+  }
+  return fromFolder(named.filter(Boolean), folder);
+}
+
+/** The paths a text stands for. Under a listed name the text itself always counts, so that no rule reads less of it. */
+function pathsMeant(text: string, name: PathName): string[] {
+  const asIs = name === "listed" ? [text] : [];
+  if (/^file:/i.test(text)) return [...asIs, ...pathsInAddress(text)];
+  // One letter before the colon is a Windows drive.
+  return /^[a-z][a-z0-9+.-]+:\/\//i.test(text) ? asIs : [text];
+}
+
+/** The paths servers read in a file address: the one it stands for, and what is left when only its start is cut off. */
+function pathsInAddress(address: string): string[] {
+  const cut = address.replace(/^file:(\/\/)?/i, "");
+  let meant: string;
+  try {
+    const { hostname, pathname } = new URL(address);
+    meant = (hostname && `//${hostname}`) + decoded(pathname);
+  } catch {
+    // An address that cannot be read has no path but the one it is written with.
+    meant = cut;
+  }
+  return [...new Set([cut, decoded(cut), meant].map((path) => path.replace(/^\/(?=[a-z]:)/i, "")))];
+}
+
+/** Text with its %20 and the like read, as UTF-8. */
+const decoded = (text: string) =>
+  text.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(run.slice(1).split("%"), (byte) => parseInt(byte, 16))),
+  );
+
+const pathsInText = (value: string): unknown[] => [...value.split(/\r?\n/), ...listInText(value)];
+
+function fromFolder(named: string[], folder?: string): string[] {
   if (!folder) return named;
   return named.flatMap((path) => (path.startsWith("~") ? [path, inFolder(folder, `./${path}`)] : [inFolder(folder, path)]));
+}
+
+/** The words of an argument that names something. A connected tool may take a list or an object there, which is named
+ * by its JSON, so that "Always" never covers more than the call that was shown. */
+function named(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  return typeof value === "object" && value !== null ? JSON.stringify(value) : "";
+}
+
+/** What a call was given besides `target`, one argument a line, so its question shows all of it. */
+export function givenBeside(args: Record<string, unknown>, target: string | null): string | undefined {
+  const about = target && Object.keys(args).find((key) => named(args[key]) === target);
+  const lines = Object.entries(args)
+    .filter(([key, value]) => key !== about && value != null && value !== "")
+    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
+  return lines.join("\n") || undefined;
 }
 
 /** What the call is about. A command is judged by its command alone, whatever else the call carries. */
@@ -597,8 +714,8 @@ export function targetFromArgs(args: Record<string, unknown>, executes = false):
   // The text the command tools run, whatever type the model sent.
   if (executes) return args.command == null ? null : String(args.command).trim() || null;
   for (const key of TARGET_KEYS) {
-    const value = args[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
+    const target = named(args[key]);
+    if (target) return target;
   }
   return null;
 }
@@ -609,7 +726,7 @@ export function missingTarget(args: Record<string, unknown>, required: string[])
   // A command sent as a list is asked about by the text it runs, so only an empty one is missing.
   if (required.includes("command") && !String(args.command ?? "").trim()) return "command";
   const names = required.filter((key) => key !== "command" && TARGET_KEYS.includes(key));
-  const given = (key: string) => typeof args[key] === "string" && !!args[key].trim();
+  const given = (key: string) => !!named(args[key]);
   return names.length > 0 && !names.some(given) ? names[0] : null;
 }
 
@@ -617,6 +734,7 @@ const MODE_NAMES: Record<PermissionMode, string> = {
   plan: "Plan",
   ask: "Ask",
   acceptEdits: "Accept edits",
+  smart: "Smart",
   turbo: "Turbo",
   auto: "Auto",
 };
@@ -631,6 +749,12 @@ export function modeChangeNote(previous: PermissionMode | undefined, current: Pe
 export function refusalFor(tool: string, verdict: Verdict): string {
   return `TOOL RESULT (${tool}): Not allowed. ${verdict.reason}`;
 }
+
+/** The verdict on a post to a place that may belong to someone else, which no mode, rule or earlier answer covers. */
+export const ASKED_EVERY_TIME: Verdict = {
+  decision: "ask",
+  reason: "This posts to a repository that may belong to someone else, so the user is asked every time.",
+};
 
 /** What a call that needs a yes reads like where nobody answers, as in a routine. */
 export function nobodyToAsk(tool: string): string {

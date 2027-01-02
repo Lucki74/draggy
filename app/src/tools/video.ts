@@ -4,6 +4,7 @@ import type { ToolContext, ToolSpec } from "./registry";
 import { startVideoIndex, waitForVideoIndex } from "../chat/videoStatus";
 import { describeMeta, formatDuration, videoFrameKey, videoFrameUrls, videoRefOf } from "../chat/videoRef";
 import type { Message, VideoMeta, VideoSegment } from "../types";
+import { toolFlags } from "../agent/permissions";
 
 /** A video of the chat as the model knows it: `v1`, `v2`… in order of first appearance. */
 export interface TrackedVideo {
@@ -146,14 +147,10 @@ async function resolveVideo(raw: unknown, ctx: ToolContext): Promise<TrackedVide
   const known = videos.find((video) => video.id === wanted.toLowerCase() || video.name === wanted);
   if (known) return known;
   const api = window.draggy?.video;
-  const root = ctx.projectRoot?.replace(/[\\/]+$/, "");
-  const normalized = wanted.replace(/\//g, "\\");
-  // A path the model names is read only inside the project folder, as file reads are.
-  if (api && root && /\.[a-z0-9]{2,4}$/i.test(wanted)) {
-    const absolute = /^[a-z]:\\/i.test(normalized) ? normalized : `${root.replace(/\//g, "\\")}\\${normalized}`;
-    if (absolute.toLowerCase().startsWith(`${root.replace(/\//g, "\\").toLowerCase()}\\`) && !absolute.includes("..")) {
-      const imported = await api.import(absolute);
-      if (!imported.success) return imported.error;
+  // The main process finds the file, and only inside the project folder, as for file reads.
+  if (api && ctx.projectRoot && /\.[a-z0-9]{2,4}$/i.test(wanted)) {
+    const imported = await api.importFromProject(ctx.projectRoot, wanted);
+    if (imported.success) {
       const video: TrackedVideo = {
         id: `v${videos.length + 1}`,
         hash: imported.hash,
@@ -164,6 +161,7 @@ async function resolveVideo(raw: unknown, ctx: ToolContext): Promise<TrackedVide
       ctx.videos = [...videos, video];
       return video;
     }
+    if (imported.code !== "E_NOT_IN_PROJECT") return imported.error;
   }
   const ids = videos.map((video) => video.id).join(", ") || "none";
   return `There is no video ${wanted || "(none given)"} in this chat. Known videos: ${ids}.`;
@@ -181,16 +179,7 @@ async function indexOf(video: TrackedVideo) {
   return stored.success ? stored.index : null;
 }
 
-const readOnly = {
-  readOnly: true,
-  readOnlyHint: true,
-  destructive: false,
-  destructiveHint: false,
-  idempotent: true,
-  idempotentHint: true,
-  openWorld: false,
-  openWorldHint: false,
-};
+const readOnly = toolFlags({ readOnly: true, idempotent: true });
 
 const available: ToolSpec["available"] = (environment) => environment.vision === true && Boolean(environment.hasVideos);
 

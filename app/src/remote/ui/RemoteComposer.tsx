@@ -42,7 +42,7 @@ interface ForceRequest {
 
 /** The effort as bars, one per level above off. */
 function EffortBars({ level }: { level: EffortLevel }) {
-  const lit = EFFORT_ORDER.indexOf(level);
+  const lit = level === "auto" ? 0 : EFFORT_ORDER.indexOf(level);
   return (
     <span className="r-effort" aria-hidden="true">
       {EFFORT_ORDER.slice(1).map((name, index) => (
@@ -131,14 +131,20 @@ export function RemoteComposer(props: RemoteComposerProps) {
   };
   const askToForce = (capability: ForcedCapability, carryOn: () => void) => setForceRequest({ model: choice.model, capability, carryOn });
 
+  const photoCount = useRef(0);
+  useLayoutEffect(() => {
+    photoCount.current = draft.photos.length;
+  }, [draft.photos]);
+
   const addPhotos = async (files: File[]) => {
-    try {
-      const photos = await Promise.all(files.slice(0, MOST_PHOTOS - draft.photos.length).map(photoAttachment));
-      // Reading a photo takes a moment, and what was typed meanwhile stays.
-      onDraft((current) => ({ ...current, photos: [...current.photos, ...photos].slice(0, MOST_PHOTOS) }));
-    } catch {
-      fail(new Error(t("unreadableImage")));
-    }
+    const results = await Promise.allSettled(files.slice(0, MOST_PHOTOS - draft.photos.length).map(photoAttachment));
+    const photos = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const unreadable = results.length - photos.length;
+    // Reading a photo takes a moment, and what was typed or added meanwhile stays.
+    const tooMany = photoCount.current + files.length - unreadable > MOST_PHOTOS;
+    onDraft((current) => ({ ...current, photos: [...current.photos, ...photos].slice(0, MOST_PHOTOS) }));
+    if (tooMany) fail(new Error(t("remotePhotoLimit").replace("{count}", String(MOST_PHOTOS))));
+    else if (unreadable) fail(new Error(t("unreadableImage")));
   };
 
   const pickHit = (entry: DirectoryEntry) => {
@@ -248,6 +254,7 @@ export function RemoteComposer(props: RemoteComposerProps) {
             toolsUnavailable={noTools}
             onEnableTools={(carryOn) => askToForce("tools", carryOn)}
             commandsOutside={state.commandsOutside}
+            smartThere={state.smart}
             t={t}
           />
         </span>
@@ -262,7 +269,7 @@ export function RemoteComposer(props: RemoteComposerProps) {
           label: t(EFFORT_LABELS[level]),
           checked: level === effort,
           onSelect: () => {
-            if (noThinking && isThinking(level)) askToForce("thinking", () => set({ effort: level }));
+            if (noThinking && level !== "auto" && isThinking(level)) askToForce("thinking", () => set({ effort: level }));
             else set({ effort: level });
           },
         }))}
@@ -273,7 +280,7 @@ export function RemoteComposer(props: RemoteComposerProps) {
             className="r-ib"
             data-unavailable={noThinking ? "" : undefined}
             aria-label={`${t("effort")}: ${t(EFFORT_LABELS[effort])}`}
-            aria-pressed={isThinking(effort)}
+            aria-pressed={effort !== "auto" && isThinking(effort)}
           >
             <EffortBars level={effort} />
           </button>
@@ -388,7 +395,7 @@ export function RemoteComposer(props: RemoteComposerProps) {
       {forceRequest && (
         <ConfirmDialog
           title={t(forceRequest.capability === "tools" ? "forceToolsTitle" : "forceThinkingTitle")}
-          body={t("forceCapabilityBody")}
+          body={t(forceRequest.capability === "tools" ? "forceToolsBody" : "forceThinkingBody")}
           confirmLabel={t("answerYes")}
           cancelLabel={t("answerNo")}
           tone="primary"

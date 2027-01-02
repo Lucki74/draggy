@@ -1,16 +1,22 @@
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { Button, Icon } from "../ui";
+import { inPlainView, isTyping, typesInto, underLayer } from "../ui/overlays";
 import type { ApprovalAnswer, SearchStep } from "../types";
 import { RailContext } from "./railContext";
 import { NO_SANDBOX, useSandbox } from "../app/sandbox";
 import { sandboxFailureText } from "../settings/sandboxFailure";
 import { CONCERN_KEY } from "./concerns";
-import { MANY_LINES, plainly } from "./approvalDisplay";
+import { callInFull, MANY_LINES, plainly, questionFor } from "./approvalDisplay";
+import { CoveredCommand } from "./CoveredCommand";
+import { fileName, useShownChange } from "./askedChange";
+import DiffBlock from "./DiffBlock";
 
 export interface ApprovalCardProps {
   step: SearchStep;
   t: (key: string) => string;
   onAnswer?: (approvalId: string, answer: ApprovalAnswer) => void;
+  /** The subagent that asks, where the card stands outside its own chat. */
+  askedBy?: string;
 }
 
 const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = [
@@ -18,6 +24,14 @@ const CHOICES: { answer: ApprovalAnswer; label: string; primary?: boolean }[] = 
   { answer: "task", label: "allowForTask" },
   { answer: "workspace", label: "allowAlways" },
 ];
+
+/** For this long after a card appears, grows or is answered, a click may have been meant for what stood there before. */
+const STILL_MS = 400;
+let movedAt = -STILL_MS;
+const moved = () => {
+  movedAt = performance.now();
+};
+const justMoved = () => performance.now() - movedAt < STILL_MS;
 
 const megabytes = (bytes: number) => String(Math.ceil(bytes / 1_000_000));
 
@@ -57,41 +71,49 @@ function useHostFallback(approval: SearchStep["approval"], t: (key: string) => s
   return { why, body: setUp?.body ?? null, choices };
 }
 
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-
 /** A tool call the permission mode does not cover, asked where the call happens. The turn waits on
  * this card until a button is pressed, or its number key, as in Claude Code's menus. */
-export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
+export default function ApprovalCard({ step, t, onAnswer, askedBy }: ApprovalCardProps) {
   const approval = step.approval;
   const command = approval?.kind === "command";
-  // A command that cannot be read safely is never remembered, so only "once" is offered for it.
-  const remembers = !command || Boolean(approval?.allows?.length);
+  // A command that cannot be read safely is never remembered, nor is a post to somebody else's repository, so only
+  // "once" is offered for them.
+  const remembers = approval?.allows ? approval.allows.length > 0 : !command;
   const fallback = useHostFallback(approval, t);
   const offered = fallback?.choices ?? CHOICES.filter((choice) => remembers || choice.answer === "once");
   const answers: ApprovalAnswer[] = [...offered.map((choice) => choice.answer), "no"];
   const pending = Boolean(approval && !step.answer && onAnswer);
   // On a rail the node marks the answer, so the row drops its own icon.
   const onRail = useContext(RailContext);
+  const change = useShownChange(step.answer ? undefined : approval?.change, approval?.target ?? "");
   const approvalId = approval?.id;
   const firstChoice = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLParagraphElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  const askedId = useId();
+  const [showsMore, setShowsMore] = useState(false);
+  const [pointsAtWider, setPointsAtWider] = useState(false);
 
-  // Focus the first action only if the user is not actively typing in an input.
+  // The card takes the focus and not its first button, where an Enter meant for something else would approve.
   useEffect(() => {
-    if (pending && !isTyping(document.activeElement)) {
-      firstChoice.current?.focus({ preventScroll: false });
-    }
+    if (!pending) return;
+    moved();
+    if (!isTyping(document.activeElement) && !underLayer(card.current)) card.current?.focus({ preventScroll: false });
   }, [pending, approvalId]);
 
   useEffect(() => {
     if (!pending || !approvalId) return;
     const onKey = (event: KeyboardEvent) => {
       // A digit an open menu, a question or an earlier card took is not an answer here.
-      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target)) return;
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || typesInto(event)) return;
       const index = Number(event.key) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= answers.length) return;
+      if (!inPlainView(heading.current, firstChoice.current)) return;
       event.preventDefault();
+      // A lasting yes counts only while its button, which says what it covers, can be read.
+      const button = card.current?.querySelector(`[aria-keyshortcuts="${index + 1}"]`) ?? null;
+      const lasting = answers[index] === "task" || answers[index] === "workspace";
+      if (lasting && !inPlainView(button)) return;
       onAnswer?.(approvalId, answers[index]);
     };
     window.addEventListener("keydown", onKey);
@@ -101,6 +123,14 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
   }, [pending, approvalId, answers.join(), onAnswer]);
 
   if (!approval) return null;
+  /** A press of a button. One made with a key counts only while the button is in view, else it is brought there. */
+  const press = (event: MouseEvent<HTMLButtonElement>, answer: ApprovalAnswer) => {
+    const byKey = event.detail === 0;
+    if (!byKey && justMoved()) return;
+    moved();
+    if (byKey && !inPlainView(event.currentTarget)) event.currentTarget.scrollIntoView({ block: "nearest" });
+    else onAnswer?.(approval.id, answer);
+  };
   const target = approval.target ? plainly(approval.target) : null;
   const lines = target?.split("\n").length ?? 0;
   const outside = !approval.sandbox && (approval.outside || approval.tool === "request_outside_sandbox");
@@ -128,69 +158,105 @@ export default function ApprovalCard({ step, t, onAnswer }: ApprovalCardProps) {
         ? t("allowAlwaysCommand").replace("{command}", () => plainly((approval.allows ?? []).join(", ")))
         : t(choice.label);
 
+  // The answers that allow more than this one call wait under More, and so do their keys.
+  const wider = fallback ? [] : offered.slice(1);
+  const direct = fallback ? offered : offered.slice(0, 1);
+  const question = change && target ? t(change.title).replace("{name}", () => fileName(target)) : questionFor(approval, t);
+  // An edit is one either way. Whether a write creates or replaces waits a moment, so the words do not flicker.
+  const unsaid = change?.waiting && change.title !== "askChangeFile";
+  const shown = callInFull(approval);
+  const careful = Boolean(outside || approval.concern || approval.sandbox || approval.tool === "run_as_admin");
+
   const digit = (n: number) => (
-    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60">
+    <span aria-hidden="true" className="font-mono text-[0.6875rem] opacity-60 [[data-digits-write]_&]:hidden">
       {n}
     </span>
   );
+  const answerButton = (choice: (typeof CHOICES)[number]) => {
+    const n = answers.indexOf(choice.answer) + 1;
+    return (
+      <Button
+        key={choice.answer}
+        ref={n === 1 ? firstChoice : undefined}
+        variant={choice.primary ? "primary" : "secondary"}
+        className="!h-auto min-h-8 py-1 text-start wrap-anywhere"
+        aria-keyshortcuts={String(n)}
+        onClick={(event) => press(event, choice.answer)}
+      >
+        {labelFor(choice)}
+        {digit(n)}
+      </Button>
+    );
+  };
 
   return (
-    <div role="group" aria-live="polite" aria-label={t("approvalNeeded")} data-approval={approval.id} className="mb-4 rounded-md border border-rule-strong bg-surface-base p-4">
-      <p className="text-[0.8125rem] text-warn">{t("approvalNeeded")}</p>
+    <div ref={card} tabIndex={-1} role="group" aria-live="polite" aria-label={t("approvalNeeded")} aria-describedby={askedId} data-approval={approval.id} className="mb-4 flex flex-col rounded-md border border-rule bg-surface-base p-4 outline-none">
+      {/* In a low window the command gives way first and the answers never do. */}
+      <div id={askedId} className="flex min-h-0 flex-col overflow-y-auto [&>p]:flex-none">
+      <p ref={heading} className="flex items-start gap-2 text-[0.9375rem] leading-6 font-medium text-text-primary">
+        <Icon name={careful ? "shield-warning" : "shield"} size={18} className={`mt-[3px] flex-shrink-0 ${careful ? "text-warn" : "text-text-tertiary"}`} />
+        <span className={`min-w-0 wrap-anywhere ${unsaid ? "invisible" : ""}`}>{question}</span>
+      </p>
+      {askedBy && <p className="line-clamp-2 ps-[26px] text-[0.8125rem] leading-5 wrap-anywhere text-text-secondary">{t("askedBySubagent").replace("{name}", () => plainly(askedBy))}</p>}
+      {command && outside && <p className="mt-1 ps-[26px] text-[0.8125rem] leading-5 text-warn">{t("approvalOutside")}</p>}
+      {command && approval.concern && <p className="mt-1 ps-[26px] text-[0.8125rem] leading-5 text-text-primary">{t(CONCERN_KEY[approval.concern])}</p>}
 
-      {command ? (
+      {typing && target == null ? (
+        <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalTaskInputEmpty")}</p>
+      ) : (
+        shown && change ? (
+          <>
+            {fileName(shown) !== shown && <p className="mt-1 ps-[26px] font-mono text-[0.75rem] text-text-secondary break-all">{shown}</p>}
+            {!change.waiting && (
+              <div className="mt-2">
+                <DiffBlock before={change.before} after={change.after} asked={change} t={t} />
+              </div>
+            )}
+          </>
+        ) : shown && (
+          <pre tabIndex={0} dir="ltr" className="mt-3 max-h-60 min-h-9 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus rounded-sm bg-surface-tint px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap wrap-anywhere text-text-primary">
+            {command ? <CoveredCommand command={shown} starts={showsMore ? (approval.allows ?? []) : []} lit={pointsAtWider} /> : shown}
+          </pre>
+        )
+      )}
+      {command && (
         <>
-          <p className="mt-2 text-[0.9375rem] font-medium text-text-primary">{t(typing ? "approvalTaskInput" : "approvalRunCommand")}</p>
-          {typing && target == null ? (
-            <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalTaskInputEmpty")}</p>
-          ) : (
-            <pre className="mt-2 max-h-40 overflow-auto rounded-sm border border-rule bg-surface-canvas px-3 py-2 font-mono text-[0.8125rem] leading-5 whitespace-pre-wrap break-all text-text-primary">
-              {target ?? approval.tool}
-            </pre>
-          )}
           {lines > MANY_LINES && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t("approvalLines").replace("{n}", String(lines))}</p>}
-          {outside && <p className="mt-2 text-[0.8125rem] text-warn">{t("approvalOutside")}</p>}
-          {approval.concern && <p className="mt-2 text-[0.8125rem] text-text-secondary">{t(CONCERN_KEY[approval.concern])}</p>}
           {fallback?.why && <p className="mt-2 text-[0.8125rem] text-text-secondary">{fallback.why}</p>}
           {fallback?.body && <p className="mt-1 text-[0.8125rem] text-text-secondary">{fallback.body}</p>}
         </>
-      ) : (
-        <>
-          <p className="mt-2 font-mono text-[0.875rem] text-text-primary">{approval.tool}</p>
-          {target && (
-            <p className="mt-1 font-mono text-[0.75rem] text-text-secondary break-all" title={target}>
-              {target}
-            </p>
-          )}
-        </>
       )}
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        {offered.map((choice, index) => (
-          <Button
-            key={choice.answer}
-            ref={index === 0 ? firstChoice : undefined}
-            variant={choice.primary ? "primary" : "secondary"}
-            size="dense"
-            aria-keyshortcuts={String(index + 1)}
-            onClick={() => onAnswer?.(approval.id, choice.answer)}
-          >
-            {labelFor(choice)}
-            {digit(index + 1)}
-          </Button>
-        ))}
-
-        <Button
-          variant="ghost"
-          size="dense"
-          className="!text-danger"
-          aria-keyshortcuts={String(offered.length + 1)}
-          onClick={() => onAnswer?.(approval.id, "no")}
-        >
-          {t("approvalNo")}
-          {digit(offered.length + 1)}
-        </Button>
       </div>
+
+      <div className="mt-4 flex flex-none flex-wrap items-center gap-2">
+        {direct.map(answerButton)}
+        {answerButton({ answer: "no", label: fallback ? t("approvalNo") : "approvalNo" })}
+        {wider.length > 0 && (
+          <Button
+            variant="ghost"
+            className="ms-auto"
+            aria-expanded={showsMore}
+            iconEnd={<Icon name="caret-down" size={12} className={`transition-transform ${showsMore ? "rotate-180" : ""}`} />}
+            onClick={() => {
+              moved();
+              setShowsMore(!showsMore);
+            }}
+          >
+            {t("more")}
+          </Button>
+        )}
+      </div>
+      {showsMore && (
+        <div
+          className="mt-2 flex flex-none flex-wrap items-center gap-2 fade-in"
+          onPointerOver={(event) => setPointsAtWider((event.target as Element).closest("button") !== null)}
+          onPointerLeave={() => setPointsAtWider(false)}
+          onFocus={() => setPointsAtWider(true)}
+          onBlur={() => setPointsAtWider(false)}
+        >
+          {wider.map(answerButton)}
+        </div>
+      )}
     </div>
   );
 }

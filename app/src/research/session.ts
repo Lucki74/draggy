@@ -147,7 +147,7 @@ async function askApproval(ctx: ToolContext, drafted: ResearchPlan): Promise<Res
   if (!ctx.askUser) return drafted;
   const id = ctx.newId();
   const question = { id, text: planText(drafted), options: [APPROVE], multiple: false };
-  ctx.pushStep({ id, type: "research_plan", content: ctx.t("researchPlanTitle"), isComplete: false, question, researchPlan: drafted });
+  ctx.pushStep({ id, type: "research_plan", content: ctx.t("researchPlanTitle"), isComplete: false, question, researchPlan: drafted, researchMaxDepth: ctx.environment?.researchMaxDepth });
   ctx.syncSteps();
   const reply = await ctx.askUser(question);
   ctx.patchStep(id, { reply: reply ?? "cancelled", isComplete: true });

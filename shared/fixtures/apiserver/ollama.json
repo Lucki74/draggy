@@ -173,6 +173,185 @@
     },
     {
       "expected": {
+        "messages": [
+          {
+            "content": "weather?",
+            "role": "user"
+          },
+          {
+            "content": "",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Oslo\"}",
+                  "name": "weather"
+                },
+                "id": "call_1_0",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Oslo\"}",
+                  "name": "time"
+                },
+                "id": "call_1_1",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Bergen\"}",
+                  "name": "weather"
+                },
+                "id": "call_1_2",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "rain",
+            "role": "tool",
+            "tool_call_id": "call_1_0"
+          },
+          {
+            "content": "sun",
+            "role": "tool",
+            "tool_call_id": "call_1_2"
+          },
+          {
+            "content": "noon",
+            "role": "tool",
+            "tool_call_id": "call_1_1"
+          },
+          {
+            "content": "",
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Tromso\"}",
+                  "name": "weather"
+                },
+                "id": "call_5_0",
+                "type": "function"
+              },
+              {
+                "function": {
+                  "arguments": "{\"city\":\"Bodo\"}",
+                  "name": "weather"
+                },
+                "id": "call_5_1",
+                "type": "function"
+              }
+            ]
+          },
+          {
+            "content": "snow",
+            "role": "tool",
+            "tool_call_id": "call_5_0"
+          },
+          {
+            "content": "wind",
+            "role": "tool",
+            "tool_call_id": "call_5_1"
+          }
+        ],
+        "model": "m",
+        "stream": false
+      },
+      "input": {
+        "body": {
+          "messages": [
+            {
+              "content": "weather?",
+              "role": "user"
+            },
+            {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Oslo"
+                    },
+                    "name": "weather"
+                  }
+                },
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Oslo"
+                    },
+                    "name": "time"
+                  }
+                },
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Bergen"
+                    },
+                    "name": "weather"
+                  }
+                }
+              ]
+            },
+            {
+              "content": "rain",
+              "role": "tool",
+              "tool_name": "weather"
+            },
+            {
+              "content": "sun",
+              "role": "tool",
+              "tool_name": "weather"
+            },
+            {
+              "content": "noon",
+              "role": "tool",
+              "tool_name": "time"
+            },
+            {
+              "content": "",
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Tromso"
+                    },
+                    "name": "weather"
+                  }
+                },
+                {
+                  "function": {
+                    "arguments": {
+                      "city": "Bodo"
+                    },
+                    "name": "weather"
+                  }
+                }
+              ]
+            },
+            {
+              "content": "snow",
+              "role": "tool"
+            },
+            {
+              "content": "wind",
+              "role": "tool"
+            }
+          ],
+          "model": "m",
+          "stream": false
+        },
+        "kind": "chat",
+        "op": "request"
+      },
+      "name": "each result of two calls of one tool answers its own call"
+    },
+    {
+      "expected": {
         "error": "messages[].role must be system, user, assistant or tool."
       },
       "input": {
@@ -252,6 +431,148 @@
         "op": "load"
       },
       "name": "empty generate only loads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "load",
+        "message": {
+          "content": "",
+          "role": "assistant"
+        },
+        "model": "m"
+      },
+      "input": {
+        "body": {
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "chat",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "chat with no messages only loads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "load",
+        "model": "m",
+        "response": ""
+      },
+      "input": {
+        "body": {
+          "images": [],
+          "messages": null,
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a load with empty image and message lists is still a load"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "unload",
+        "model": "m",
+        "response": ""
+      },
+      "input": {
+        "body": {
+          "keep_alive": 0,
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a keep-alive of zero unloads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "unload",
+        "message": {
+          "content": "",
+          "role": "assistant"
+        },
+        "model": "m"
+      },
+      "input": {
+        "body": {
+          "keep_alive": "0s",
+          "messages": [],
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "chat",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a keep-alive of zero seconds unloads the model"
+    },
+    {
+      "expected": {
+        "created_at": "1970-01-02T00:00:00Z",
+        "done": true,
+        "done_reason": "load",
+        "message": {
+          "content": "",
+          "role": "assistant"
+        },
+        "model": "m"
+      },
+      "input": {
+        "body": {
+          "keep_alive": "10m",
+          "messages": [],
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "chat",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a keep-alive that keeps the model loads it"
+    },
+    {
+      "expected": null,
+      "input": {
+        "body": {
+          "keep_alive": 0,
+          "model": "m",
+          "prompt": "hi"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "a prompt with a keep-alive of zero is answered"
+    },
+    {
+      "expected": null,
+      "input": {
+        "body": {
+          "images": [
+            "AAAA"
+          ],
+          "model": "m"
+        },
+        "created": 86400,
+        "kind": "generate",
+        "model": "m",
+        "op": "load"
+      },
+      "name": "an image with no prompt is answered"
     },
     {
       "expected": {

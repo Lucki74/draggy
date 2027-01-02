@@ -4,7 +4,9 @@
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use draggy_diagnostics::{Diagnostics, ErrorInfo, Level, TimeOptions, scrub_paths, scrub_secrets};
+use draggy_diagnostics::{
+    Diagnostics, ErrorInfo, Level, TimeOptions, scrub_home_folders, scrub_paths, scrub_secrets,
+};
 use serde_json::{Map, Value, json};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -24,7 +26,6 @@ const SETTINGS_ALLOWLIST: &[&str] = &[
     "effort",
     "allowMaxInChat",
     "slowModelThinking",
-    "smartApprovals",
     "colibriLossy",
     "webMode",
     "browserActions",
@@ -49,8 +50,10 @@ const SETTINGS_ALLOWLIST: &[&str] = &[
 pub struct Sources {
     pub log_dir: PathBuf,
     pub crash_dumps: Vec<PathBuf>,
-    pub home_dir: String,
-    pub user_name: String,
+    /// The person's home folder, in every way this system writes it.
+    pub homes: Vec<String>,
+    /// The person's user name and the name of the home folder, the longest first.
+    pub names: Vec<String>,
     pub app_version: String,
     pub created_at: String,
     /// Extra fields for system.json, after createdAt and appVersion.
@@ -80,14 +83,28 @@ pub struct Saved {
 
 /// Collects the entries without writing anything. The preview lists them and `save` zips them.
 pub fn build(sources: &Sources, choices: Choices, diag: Option<&Diagnostics>) -> Vec<Entry> {
+    build_capped(sources, choices, diag, EVENTS_LIMIT_BYTES)
+}
+
+/// Text without secrets, home folders and the person's names, for anything that leaves this computer.
+pub fn scrub(text: &str, homes: &[String], names: &[String]) -> String {
+    // The known home first, as its name may hold a space. Names last, or a path would lose its shape.
+    let scrubbed = scrub_paths(&scrub_secrets(text), homes, &[]);
+    scrub_paths(&scrub_home_folders(&scrubbed), &[], names)
+}
+
+/// `build`, with at most `events_limit` bytes of events.
+fn build_capped(
+    sources: &Sources,
+    choices: Choices,
+    diag: Option<&Diagnostics>,
+    events_limit: usize,
+) -> Vec<Entry> {
     let mut entries = Vec::new();
-    let home = sources.home_dir.as_str();
-    let user = sources.user_name.as_str();
     let mut text = |name: &str, body: &str| {
-        let scrubbed = scrub_paths(&scrub_secrets(body), Some(home), Some(user));
         entries.push(Entry {
             name: name.to_owned(),
-            data: scrubbed.into_bytes(),
+            data: scrub(body, &sources.homes, &sources.names).into_bytes(),
         });
     };
 
@@ -118,7 +135,7 @@ pub fn build(sources: &Sources, choices: Choices, diag: Option<&Diagnostics>) ->
         } else {
             without_debug_jsonl(&events, diag)
         };
-        text("events.jsonl", &tail_lines(kept, EVENTS_LIMIT_BYTES));
+        text("events.jsonl", &tail_lines(kept, events_limit));
     }
 
     let (kept, removed) = pick_settings(&sources.settings);
@@ -389,7 +406,9 @@ fn readme(sources: &Sources, choices: Choices, files: &[String], removed: usize)
     lines.extend([
         String::new(),
         "What was removed".to_owned(),
-        "  Your home folder is written as ~ and your user name as <user> in every text file."
+        "  Home folders are written as ~ and your user name as <user> in every text file."
+            .to_owned(),
+        "  A name of one or two letters is only replaced in paths, as it is part of many words."
             .to_owned(),
         "  API keys, tokens and OAuth codes are replaced with [secret:...] markers. They are never logged.".to_owned(),
         "  Chats, prompts, replies and file contents are not here: Draggy hashes them before they reach a log.".to_owned(),
@@ -465,8 +484,8 @@ mod tests {
         Sources {
             log_dir: dir.to_path_buf(),
             crash_dumps: Vec::new(),
-            home_dir: HOME.to_owned(),
-            user_name: "zoltan".to_owned(),
+            homes: vec![HOME.to_owned()],
+            names: vec!["zoltan".to_owned()],
             app_version: "1.2.3".to_owned(),
             created_at: "2026-11-11T10:00:00.000Z".to_owned(),
             system: Map::from_iter([("platform".to_owned(), json!("win32"))]),
@@ -649,17 +668,23 @@ mod tests {
 
     #[test]
     fn caps_events_at_twenty_megabytes_from_the_newest_end() {
+        assert_eq!(EVENTS_LIMIT_BYTES, 20 * 1024 * 1024);
+        // Scrubbing 20 MB takes a debug build over five seconds, so the cut is checked at a twentieth of the cap.
+        let limit = EVENTS_LIMIT_BYTES / 20;
         let dir = tempfile::tempdir().expect("temp dir");
-        let line = format!("{}\n", json!({"level": "INFO", "msg": "x".repeat(1000)}));
-        std::fs::write(dir.path().join("events.jsonl.1"), line.repeat(12_000)).expect("rotation");
-        std::fs::write(dir.path().join("events.jsonl"), line.repeat(12_000)).expect("events");
-        let entries = build(&sources(dir.path()), Choices::default(), None);
+        let line = |msg: &str| format!("{}\n", json!({"level": "INFO", "msg": msg.repeat(1000)}));
+        let (older, newer) = (line("x"), line("y"));
+        std::fs::write(dir.path().join("events.jsonl.1"), older.repeat(600)).expect("rotation");
+        std::fs::write(dir.path().join("events.jsonl"), newer.repeat(600)).expect("events");
+        let entries = build_capped(&sources(dir.path()), Choices::default(), None, limit);
         let events = entries
             .iter()
             .find(|e| e.name == "events.jsonl")
             .expect("events");
-        assert!(events.data.len() <= 20 * 1024 * 1024);
-        assert!(events.data.len() > 15 * 1024 * 1024);
+        // Whole lines only, so what is kept is at most one line short of the cap.
+        assert!(events.data.len() <= limit);
+        assert!(events.data.len() >= limit - older.len());
+        assert!(events.data.ends_with(newer.repeat(600).as_bytes()));
     }
 
     #[test]

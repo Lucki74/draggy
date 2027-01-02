@@ -160,11 +160,6 @@ const FAILURES: &[(&str, &str, &str)] = &[
         "Wait a minute before acting again.",
     ),
     (
-        "site_denied",
-        "The agent may not act on this site yet.",
-        "Read the page instead, or ask the user to approve the site.",
-    ),
-    (
         "wait_timeout",
         "The page did not get there in time.",
         "Check the page with browser_snapshot, then wait again or act.",

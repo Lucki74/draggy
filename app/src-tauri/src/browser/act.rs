@@ -9,12 +9,17 @@ use tokio::time::sleep;
 use super::cdp::Cdp;
 use super::keys;
 use super::observe::{Fail, parse_int};
+use super::safety::Reason;
 use super::{pages, safety};
 
 const MAX_REPEAT: i64 = 20;
 const MAX_ASKS: usize = 3;
 const MAX_CLICKS: i64 = 3;
 const MAX_TYPED: usize = 5000;
+/// Fields that react to each key hold short text. Longer text goes in at once, or the step would take minutes.
+const MAX_KEYED: usize = 300;
+const KEY_PAUSE_MS: u64 = 10;
+const PRESS_PAUSE_MS: u64 = 40;
 const POLL: Duration = Duration::from_millis(250);
 const DEFAULT_WAIT_MS: i64 = 10_000;
 const MAX_WAIT_MS: i64 = 15_000;
@@ -25,6 +30,8 @@ const BUTTONS: &[&str] = &["left", "right", "middle"];
 const EDITABLE_FN: &str = "function() { const tag = this.tagName; const kinds = ['checkbox','radio','button','submit','file','image','reset','range','color']; const field = tag === 'TEXTAREA' || (tag === 'INPUT' && !kinds.includes(this.type)); return Boolean((field || this.isContentEditable) && !this.disabled && !this.readOnly); }";
 const SELECT_ALL_FN: &str = "function() { if (typeof this.select === 'function') { this.select(); return true; } const range = document.createRange(); range.selectNodeContents(this); const s = getSelection(); s.removeAllRanges(); s.addRange(range); return true; }";
 const READ_BACK_FN: &str = "function() { if (this.type === 'password') return { hidden: true }; return { value: this.value !== undefined ? this.value : (this.innerText || '') }; }";
+/// Whether the field still has the focus, also inside a shadow root or as a part of a larger editor.
+const FOCUSED_FN: &str = "function() { const at = this.getRootNode().activeElement; return at === this || Boolean(at && at.isContentEditable && at.contains(this)); }";
 const CHOOSE_FN: &str = "function(want) { if (this.tagName !== 'SELECT') return { notSelect: true }; const options = Array.from(this.options); const index = options.findIndex((o) => (want.value !== undefined && o.value === want.value) || (want.label !== undefined && o.text.trim() === want.label)); if (index < 0) return { missing: true, options: options.map((o) => o.text.trim()).slice(0, 30) }; this.selectedIndex = index; this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); return { chosen: options[index].text.trim(), value: options[index].value }; }";
 const ATTRS_FN: &str = "function() { const label = this.labels && this.labels[0] ? this.labels[0].textContent : this.getAttribute('aria-label'); return { type: this.type || '', autocomplete: this.getAttribute('autocomplete') || '', name: this.name || '', id: this.id || '', placeholder: this.placeholder || '', label: label || '' }; }";
 /// What has the focus or lies under a point, looking inside open shadow roots and frames the page may read. Anything
@@ -63,6 +70,15 @@ async fn evaluate_value(cdp: &impl Cdp, expression: &str) -> Value {
 pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Result<(), Fail> {
     let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
     let times = repeat.and_then(parse_int).unwrap_or(1).clamp(1, MAX_REPEAT);
+    send_key(cdp, &key, times, PRESS_PAUSE_MS).await
+}
+
+async fn send_key(
+    cdp: &impl Cdp,
+    key: &keys::ParsedKey,
+    times: i64,
+    pause_ms: u64,
+) -> Result<(), Fail> {
     let mask = modifier_mask(&key.modifiers);
     let text = key.char.clone().filter(|_| !key.is_command());
     let mut up = json!({ "type": "keyUp", "key": key.key, "modifiers": mask });
@@ -80,9 +96,9 @@ pub async fn press_key(cdp: &impl Cdp, spec: &str, repeat: Option<&Value>) -> Re
     }
     for _ in 0..times {
         cdp.call("Input.dispatchKeyEvent", down.clone()).await?;
-        pause(40).await;
+        pause(pause_ms).await;
         cdp.call("Input.dispatchKeyEvent", up.clone()).await?;
-        pause(40).await;
+        pause(pause_ms).await;
     }
     Ok(())
 }
@@ -98,7 +114,7 @@ pub async fn press_key_asking<F, Fut>(
     ask: F,
 ) -> Result<(), Fail>
 where
-    F: Fn(String) -> Fut,
+    F: Fn(Reason) -> Fut,
     Fut: Future<Output = Result<(), Fail>>,
 {
     let key = keys::parse_key(spec).map_err(|e| Fail::new(e.code, e.message))?;
@@ -142,18 +158,22 @@ async fn focused(cdp: &impl Cdp) -> Result<Value, Fail> {
 }
 
 /// Why a click at a point of the page needs the user's word, or None for an ordinary one.
-pub async fn click_why(cdp: &impl Cdp, (x, y): (f64, f64)) -> Result<Option<String>, Fail> {
+pub async fn click_why(cdp: &impl Cdp, (x, y): (f64, f64)) -> Result<Option<Reason>, Fail> {
     let point = json!({ "x": x, "y": y });
     let pressed = pages::evaluate(cdp, &format!("({LOOK})({point})")).await?;
     Ok(safety::risky_click(&pressed))
 }
 
 /// Why Enter in the field behind `object_id` needs the user's word. The field is given the focus first, as typing does.
-pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<String, Fail> {
+/// Only a plain search is sent without it.
+pub async fn enter_why(cdp: &impl Cdp, object_id: &str) -> Result<Option<Reason>, Fail> {
     call_on(cdp, object_id, "function() { this.focus(); }").await?;
     let focus = focused(cdp).await?;
-    Ok(safety::risky_press(keys::Activation::Enter, &focus)
-        .unwrap_or_else(|| safety::ENTER_WHY.to_owned()))
+    let why = safety::risky_press(keys::Activation::Enter, &focus);
+    if why.is_none() && !safety::is_search(&focus) {
+        return Ok(Some(Reason::Enter));
+    }
+    Ok(why)
 }
 
 /// Clicks a point on the page with a button, one to three times.
@@ -345,6 +365,7 @@ pub async fn type_into(
     text: &str,
     clear: bool,
     submit: bool,
+    slowly: bool,
 ) -> Result<(String, bool), Fail> {
     let editable = call_on(cdp, object_id, EDITABLE_FN).await?;
     if editable.as_bool() != Some(true) {
@@ -363,9 +384,10 @@ pub async fn type_into(
         press_key(cdp, "Backspace", None).await?;
     }
     let body: String = text.chars().take(MAX_TYPED).collect();
-    if !body.is_empty() {
-        cdp.call("Input.insertText", json!({ "text": body }))
-            .await?;
+    if slowly && body.chars().count() <= MAX_KEYED {
+        type_keys(cdp, object_id, &body).await?;
+    } else if !body.is_empty() {
+        insert_text(cdp, &body).await?;
     }
     let read = call_on(cdp, object_id, READ_BACK_FN).await?;
     if submit {
@@ -385,6 +407,32 @@ pub async fn type_into(
         value.contains(&body)
     };
     Ok((value.chars().take(200).collect(), landed))
+}
+
+async fn insert_text(cdp: &impl Cdp, text: &str) -> Result<(), Fail> {
+    cdp.call("Input.insertText", json!({ "text": text }))
+        .await?;
+    Ok(())
+}
+
+/// Types one character at a time, so the page sees a key for each. It stops once the page moves the focus away, as
+/// the next keys would then work something the user was not asked about. Spaces and line breaks are inserted without
+/// a key, since those keys can press a button or send a form.
+async fn type_keys(cdp: &impl Cdp, object_id: &str, text: &str) -> Result<(), Fail> {
+    for character in text.chars() {
+        if call_on(cdp, object_id, FOCUSED_FN).await?.as_bool() != Some(true) {
+            break;
+        }
+        let spec = character.to_string();
+        match keys::parse_key(&spec)
+            .ok()
+            .filter(|_| !character.is_whitespace())
+        {
+            Some(key) => send_key(cdp, &key, 1, KEY_PAUSE_MS).await?,
+            None => insert_text(cdp, &spec).await?,
+        }
+    }
+    Ok(())
 }
 
 async fn call_on(cdp: &impl Cdp, object_id: &str, function: &str) -> Result<Value, Fail> {
@@ -489,6 +537,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enter_in_a_field_is_asked_about_unless_it_is_a_search() {
+        for (focus, asks) in [
+            (json!({ "kind": "field", "search": true }), false),
+            (json!({ "kind": "field", "submits": "Continue" }), true),
+            // The page moved the focus to a button that is fine to press, but that is not what was looked at.
+            (
+                json!({ "kind": "control", "role": "button", "name": "Next" }),
+                true,
+            ),
+        ] {
+            let cdp = FakeCdp::default();
+            focused(&cdp, focus.clone());
+            let why = enter_why(&cdp, "obj").await.unwrap();
+            assert_eq!(why.is_some(), asks, "{focus}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_page_that_cannot_say_what_has_the_focus_gets_no_press() {
         let cdp = FakeCdp::default();
         cdp.fail("Runtime.evaluate", "gone");
@@ -520,14 +586,14 @@ mod tests {
             focused(&cdp, button(name));
         }
         let asked = std::sync::Mutex::new(Vec::new());
-        let allow = |why: String| {
+        let allow = |why: Reason| {
             asked.lock().unwrap().push(why);
             async { Ok(()) }
         };
         press_key_asking(&cdp, "Enter", None, allow).await.unwrap();
         let asked = asked.into_inner().unwrap();
         assert_eq!(asked.len(), 2);
-        assert!(asked[1].contains("Pay"));
+        assert_eq!(asked[1], Reason::Risky("Pay".to_owned()));
         assert_eq!(presses(&cdp), 1);
     }
 
@@ -579,7 +645,7 @@ mod tests {
             "Runtime.callFunctionOn",
             json!({ "result": { "value": false } }),
         );
-        let err = type_into(&cdp, "obj", "hi", false, false)
+        let err = type_into(&cdp, "obj", "hi", false, false, false)
             .await
             .unwrap_err();
         assert_eq!(err.code, "not_editable");
@@ -596,9 +662,62 @@ mod tests {
             );
         }
         cdp.fail("Runtime.callFunctionOn", "Cannot find context");
-        let typed = type_into(&cdp, "obj", "hi", false, true).await.unwrap();
+        let typed = type_into(&cdp, "obj", "hi", false, true, false)
+            .await
+            .unwrap();
         assert_eq!(typed, ("hi".to_owned(), true));
         assert_eq!(presses(&cdp), 1);
+    }
+
+    /// The page's answers while text is typed: editable, focused, then whether each character finds the focus there.
+    fn field(focused: &[bool], holds: &str) -> FakeCdp {
+        let cdp = FakeCdp::default();
+        let kept = focused.iter().map(|kept| json!(kept));
+        let answers = [json!(true), Value::Null].into_iter().chain(kept);
+        for value in answers.chain([json!({ "value": holds })]) {
+            cdp.answer(
+                "Runtime.callFunctionOn",
+                json!({ "result": { "value": value } }),
+            );
+        }
+        cdp
+    }
+
+    #[tokio::test]
+    async fn typing_slowly_presses_a_key_for_each_character_but_a_space() {
+        let cdp = field(&[true; 4], "a +b");
+        let typed = type_into(&cdp, "obj", "a +b", false, false, true).await;
+        assert_eq!(typed, Ok(("a +b".to_owned(), true)));
+        let keys: Vec<Value> = cdp
+            .params_of("Input.dispatchKeyEvent")
+            .into_iter()
+            .filter(|event| event["type"] == "keyDown")
+            .map(|event| event["text"].clone())
+            .collect();
+        assert_eq!(keys, ["a", "b"]);
+        assert_eq!(
+            cdp.params_of("Input.insertText"),
+            [json!({ "text": " " }), json!({ "text": "+" })]
+        );
+    }
+
+    #[tokio::test]
+    async fn typing_slowly_stops_when_the_page_moves_the_focus() {
+        let cdp = field(&[true, false], "1");
+        let typed = type_into(&cdp, "obj", "123", false, false, true).await;
+        assert_eq!(typed, Ok(("1".to_owned(), false)));
+        assert_eq!(presses(&cdp), 1);
+    }
+
+    #[tokio::test]
+    async fn long_text_goes_in_at_once_even_when_slow_typing_is_asked_for() {
+        let text = "x".repeat(MAX_KEYED + 1);
+        let cdp = field(&[], &text);
+        type_into(&cdp, "obj", &text, false, false, true)
+            .await
+            .unwrap();
+        assert_eq!(presses(&cdp), 0);
+        assert_eq!(cdp.params_of("Input.insertText").len(), 1);
     }
 
     #[tokio::test]

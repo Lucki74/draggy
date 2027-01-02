@@ -41,11 +41,12 @@ export type CoreTaskCommand =
   | ({ type: "chatContext"; context: CoreChatContext | null } & Chat)
   | ({ type: "send" } & Send)
   | ({ type: "sendNow" } & Send)
-  | ({ type: "enqueue"; content: string; attachments?: Attachment[]; title: string } & Chat)
+  | ({ type: "enqueue" } & Send)
   | ({ type: "steer"; content: string; title: string } & Chat)
   | ({ type: "unsteer"; note: string } & Chat)
-  | ({ type: "editQueued"; id: string; content: string } & Chat)
+  | ({ type: "editQueued"; id: string; content: string; typedText?: string; agent?: AgentTurn } & Chat)
   | ({ type: "removeQueued"; id: string } & Chat)
+  | ({ type: "restoreQueued"; items: QueuedMessage[] } & Chat)
   | ({ type: "moveQueued"; id: string; offset: number } & Chat)
   | ({ type: "sendQueuedNow"; id: string } & Chat)
   | ({ type: "stop" } & Chat)
@@ -96,7 +97,7 @@ export interface CoreFoldDone {
 /** `TasksEvent` of `protocol.rs`, on `agent:tasks`. */
 export type CoreTasksEvent =
   | { type: "running"; chats: string[] }
-  | { type: "ended"; chatId: string; aborted: boolean; failed: boolean; idle: boolean }
+  | { type: "ended"; chatId: string; aborted: boolean; failed: boolean; continuing: boolean; idle: boolean }
   | { type: "saveFailed"; chatId: string; reason: string }
   | { type: "folded"; chatId: string; outcome: CompactOutcome }
   | ({ type: "setupRequest"; requestId: string } & CoreSetupRequest)

@@ -697,16 +697,16 @@
         },
         "paragraphs": [
           {
-            "text": "<pre>first",
+            "text": "first",
             "style": null,
             "list": null,
             "border": false,
             "runs": [
               {
-                "text": "<pre>first",
+                "text": "first",
                 "bold": false,
                 "italic": false,
-                "font": null
+                "font": "Cascadia Mono"
               }
             ]
           },
@@ -720,21 +720,21 @@
                 "text": "second",
                 "bold": false,
                 "italic": false,
-                "font": null
+                "font": "Cascadia Mono"
               }
             ]
           },
           {
-            "text": "third</pre>",
+            "text": "third",
             "style": null,
             "list": null,
             "border": false,
             "runs": [
               {
-                "text": "third</pre>",
+                "text": "third",
                 "bold": false,
                 "italic": false,
-                "font": null
+                "font": "Cascadia Mono"
               }
             ]
           }
@@ -2424,7 +2424,7 @@
       }
     },
     {
-      "name": "no table gives one empty sheet",
+      "name": "html without a table is refused",
       "input": {
         "fn": "writeGeneratedFile",
         "args": [
@@ -2433,20 +2433,7 @@
         ]
       },
       "expected": {
-        "parts": [
-          "[Content_Types].xml",
-          "_rels/.rels",
-          "xl/workbook.xml",
-          "xl/_rels/workbook.xml.rels",
-          "xl/styles.xml",
-          "xl/worksheets/sheet1.xml"
-        ],
-        "sheets": [
-          {
-            "name": "Sheet1",
-            "rows": []
-          }
-        ]
+        "error": "This HTML has no table, so there is nothing to put in a sheet. Write the rows as a <table> or as CSV."
       }
     },
     {

@@ -1,10 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { MermaidStreamingContext } from "./mermaidStreaming";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import { OpenCodeFence } from "./CodeBlock";
-import { REHYPE_PLUGINS, REMARK_PLUGINS } from "./markdown";
-import { advanceReveal, blockStarts, nextWordEnd, readOpenFence, rehypeCaret, rehypeWordFade, sharedPrefix } from "./streamReveal";
+import { DRAWN_LANGUAGES, fenceLanguage } from "./codeFence";
+import { HtmlBlock } from "./HtmlBlock";
+import { PLAIN_COMPONENTS, REHYPE_PLUGINS, REPLY_REMARK_PLUGINS, UNFINISHED_REMARK_PLUGINS } from "./markdown";
+import { closeOpenMarks } from "./openMarks";
+import { advanceReveal, blockStarts, nextWordEnd, readFenceBlock, readOpenFence, rehypeCaret, rehypeClosedFences, rehypeWordFade, sharedPrefix } from "./streamReveal";
 
 /** A stream quiet for this long has its last line shown, rather than held back waiting for the rest. */
 const QUIET_MS = 400;
@@ -59,17 +62,38 @@ interface StreamingMarkdownProps {
   streaming: boolean;
   /** Whether text already there when this mounts is revealed too, or shown as it is. */
   animateOnMount: boolean;
+  /** All of the text is there at once, also what the reveal had not reached yet. */
+  whole?: boolean;
   components?: Components;
+  /** A page in the text is a drawing from its first letter on. */
+  drawsPages?: boolean;
+}
+
+/** How much of the reply was on screen before the latest render. */
+const SeenContext = createContext<RefObject<number>>({ current: 0 });
+
+/** One word. It fades in unless it was on screen before: text after it can move it into a new
+ * element, as when a list gets space between its items or a line becomes a table's header. */
+function StreamWord({ at, children }: { at: number; children?: ReactNode }) {
+  const seen = useContext(SeenContext);
+  const [fades] = useState(() => at >= seen.current);
+  return fades ? <span className="stream-word">{children}</span> : children;
 }
 
 /** One top-level block. A finished one renders once; only the one being written renders again. */
 const MarkdownBlock = memo(function MarkdownBlock({
   source,
+  start,
+  unfinished,
   caret,
   fade,
   components,
 }: {
   source: string;
+  /** Where the block starts in the reply. */
+  start: number;
+  /** More of this block is still to be shown. */
+  unfinished: boolean;
   /** The block being written, which carries the ember caret. */
   caret: boolean;
   /** Words fade in as they are added. Set for the last blocks only, to keep the tree small. */
@@ -80,28 +104,35 @@ const MarkdownBlock = memo(function MarkdownBlock({
   const rehypePlugins = useMemo(
     () => [
       ...(REHYPE_PLUGINS as unknown[]),
+      ...(unfinished ? [rehypeClosedFences] : []),
       ...(caret ? [rehypeCaret] : []),
-      ...(fade ? [rehypeWordFade] : []),
+      ...(fade ? [[rehypeWordFade, { start }]] : []),
     ],
-    [caret, fade],
+    [unfinished, caret, fade, start],
   );
 
   return (
     <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
+      remarkPlugins={unfinished ? UNFINISHED_REMARK_PLUGINS : REPLY_REMARK_PLUGINS}
       rehypePlugins={rehypePlugins as never}
       components={components}
     >
-      {source}
+      {unfinished ? closeOpenMarks(source) : source}
     </ReactMarkdown>
   );
 });
 
-/** The code fence being written, or null when the block is anything else. A diagram waits for its whole source. */
-function liveFence(block: string) {
-  const fence = readOpenFence(block);
-  return fence && !fence.language.startsWith("mermaid") ? fence : null;
+/** A page in a fence of its own. It stays the same block from its first letter on, so the drawing is not made a second
+ * time when the fence closes, and nothing in it is read as Markdown. */
+function readPageBlock(block: string) {
+  const fence = readFenceBlock(block);
+  if (!fence) return null;
+  const language = fenceLanguage(`language-${fence.language}`);
+  return DRAWN_LANGUAGES.has(language) ? { language, value: fence.code.replace(/\n$/, ""), isOpen: fence.isOpen } : null;
 }
+
+const FENCE = /^(?:```|~~~)/;
+const CARET = <span className="ember-caret" aria-hidden="true" />;
 
 /** Markdown that arrives in bursts. The reveal follows the pace, and only the block still being
  * written is rendered again. */
@@ -109,13 +140,16 @@ export default function StreamingMarkdown({
   source: latest,
   streaming,
   animateOnMount,
-  components,
+  whole = false,
+  components: given = PLAIN_COMPONENTS,
+  drawsPages = false,
 }: StreamingMarkdownProps) {
+  const components = useMemo(() => ({ ...given, "stream-word": StreamWord }), [given]);
   const [parsed, setParsed] = useState<Blocks>(() => ({ source: latest, starts: blockStarts(latest) }));
   const tailStart = parsed.starts.at(-1) ?? 0;
   const tail = latest.length - tailStart;
   // Code still being written is not parsed as Markdown, so it needs no steps.
-  const long = tail > LONG_BLOCK_CHARS && !liveFence(latest.slice(tailStart));
+  const long = tail > LONG_BLOCK_CHARS && !readOpenFence(latest.slice(tailStart));
   const stepped = long && streaming;
   const source = stepped ? parsed.source : latest;
 
@@ -150,6 +184,10 @@ export default function StreamingMarkdown({
     view = { source, position: agreed };
     setShown(view);
   }
+  if (whole && view.position < source.length) {
+    view = { source, position: source.length };
+    setShown(view);
+  }
 
   // Fading is for text that arrives live, not for a reply shown as it is.
   const [animate, setAnimate] = useState(() => !prefersLessMotion() && (animateOnMount || streaming));
@@ -170,6 +208,10 @@ export default function StreamingMarkdown({
   }, [streaming]);
 
   useEffect(() => {
+    if (whole) {
+      timingRef.current = null;
+      return;
+    }
     if (timingRef.current === null) {
       timingRef.current = {
         ...view,
@@ -243,9 +285,14 @@ export default function StreamingMarkdown({
     };
     // The clock restarts for each new text; how far the reveal got lives on in timingRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, streaming]);
+  }, [source, streaming, whole]);
 
   const end = long ? source.length : view.position;
+  const seen = useRef(0);
+  useLayoutEffect(() => {
+    seen.current = end;
+  }, [end]);
+
   const parts: { start: number; end: number }[] = [];
   for (let index = 0; index < blocks.starts.length && blocks.starts[index] < end; index++) {
     parts.push({
@@ -257,21 +304,38 @@ export default function StreamingMarkdown({
   const growing = streaming || end < source.length;
 
   return (
-    <>
+    <SeenContext.Provider value={seen}>
       {parts.map((part, index) => {
         const isLast = index === parts.length - 1;
         const block = source.slice(part.start, part.end);
-        const fence = isLast && growing ? liveFence(block) : null;
+        const page = drawsPages ? readPageBlock(block) : null;
+        if (page) {
+          return (
+            <Fragment key={part.start}>
+              <pre>
+                <HtmlBlock language={page.language} value={page.value} isWriting={isLast && growing && page.isOpen} />
+              </pre>
+              {streaming && isLast ? CARET : null}
+            </Fragment>
+          );
+        }
+        const open = isLast && growing ? readOpenFence(block) : null;
+        // A diagram waits for its whole source.
+        const fence = open && !open.language.startsWith("mermaid") ? open : null;
+        // A fence that has closed is whole, whatever comes after it.
+        const isOpen = isLast && growing && (open !== null || !FENCE.test(block));
         return (
-          <MermaidStreamingContext.Provider key={part.start} value={streaming && isLast}>
+          <MermaidStreamingContext.Provider key={part.start} value={isOpen}>
             {fence ? (
               <>
                 <OpenCodeFence {...fence} />
-                {streaming ? <span className="ember-caret" aria-hidden="true" /> : null}
+                {streaming ? CARET : null}
               </>
             ) : (
               <MarkdownBlock
                 source={block}
+                start={part.start}
+                unfinished={growing && isLast}
                 caret={streaming && isLast}
                 fade={animate && index >= parts.length - 2 && block.length <= FADE_MAX_CHARS}
                 components={components}
@@ -280,6 +344,6 @@ export default function StreamingMarkdown({
           </MermaidStreamingContext.Provider>
         );
       })}
-    </>
+    </SeenContext.Provider>
   );
 }

@@ -1,8 +1,14 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { sanitizeContent } from "../utils";
-import { Button, Icon, IconButton, Lightbox } from "../ui";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { withoutControlChars } from "../utils";
+import { Button, IconButton, Lightbox } from "../ui";
+import { composing, modHeld } from "../ui/shortcuts";
+import { AttachedFile } from "./AttachedFile";
 import { looksLikeImage } from "./attachments";
+import { EnterSendsContext } from "./enterSendsContext";
+import { messageEdits, useOpenEdit } from "./openEdits";
 import { VideoTurnCard } from "./VideoAttachment";
+import { PastedCard } from "./PastedCard";
+import { isPasted } from "./pastedText";
 import { videoRefOf } from "./videoRef";
 import { VersionSwitch } from "./VersionSwitch";
 import type { Attachment, Message } from "../types";
@@ -41,16 +47,59 @@ export function UserTurn({
   currentVersionIndex,
   t,
 }: UserTurnProps) {
-  // Open until the edit lands as a new version, so cancelling the rewind it asks for keeps the typed text.
-  const [editingAt, setEditingAt] = useState<number | null>(null);
-  const isEditing = editingAt === totalVersions;
-  const [editContent, setEditContent] = useState("");
+  const [edit, setEdit] = useOpenEdit(messageEdits, msg.id);
+  // Open until the sent edit is the message, so cancelling the rewind it asks for keeps the typed text.
+  const hasLanded = edit?.sentAt !== undefined && (totalVersions !== edit.sentAt || text === edit.text);
+  const isEditing = edit !== undefined && !hasLanded;
+  const editContent = edit?.text ?? "";
+  const editWidth = edit?.width ?? 0;
+  // Only the button gives the box the focus. A row that comes back into view leaves it where it is.
+  const [openedHere, setOpenedHere] = useState(false);
   const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
-  const [editWidth, setEditWidth] = useState(0);
   const bubbleRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+  const enterSends = useContext(EnterSendsContext);
   const attachments = msg.attachments ?? [];
   const typed = msg.typedText ?? msg.content;
+  const emptyEdit = !editContent.trim() && attachments.length === 0;
+
+  useEffect(() => {
+    if (hasLanded) setEdit();
+  }, [hasLanded, setEdit]);
+
+  const sendEdit = () => {
+    if (emptyEdit) return;
+    setEdit({ text: editContent, width: editWidth, sentAt: totalVersions });
+    onEditMessage?.(idx, editContent);
+  };
+  const cancelEdit = () => {
+    cancelled.current = true;
+    setEdit();
+  };
+
+  // The box that had the focus is gone, so the keyboard goes on from the button that opened it.
+  useLayoutEffect(() => {
+    if (isEditing || !cancelled.current) return;
+    cancelled.current = false;
+    editButtonRef.current?.focus();
+  }, [isEditing]);
+
+  // The same keys as the message box of the page it is on.
+  const onEditKeyDown = (event: KeyboardEvent) => {
+    if (composing(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelEdit();
+      return;
+    }
+    if (event.key !== "Enter" || !enterSends) return;
+    if (!modHeld(event) && (event.shiftKey || event.ctrlKey)) return;
+    event.preventDefault();
+    if (!event.repeat) sendEdit();
+  };
 
   // The editor grows with its text instead of scrolling inside a small box.
   useLayoutEffect(() => {
@@ -68,6 +117,7 @@ export function UserTurn({
           {attachments.map((file, fIdx) => {
             const video = videoRefOf(file);
             if (video) return <VideoTurnCard key={fIdx} video={video} t={t} />;
+            if (isPasted(file)) return <PastedCard key={fIdx} file={file} t={t} />;
             return file.type.startsWith("image/") || (looksLikeImage({ ...file, size: 0 }) && file.content.startsWith("data:image")) ? (
               <button
                 key={fIdx}
@@ -80,14 +130,7 @@ export function UserTurn({
                 {file.content ? <img src={file.content} alt={file.name} className="block w-40 h-40 object-cover" /> : <span className="block w-40 h-40 bg-surface-raised" />}
               </button>
             ) : (
-              <span
-                key={fIdx}
-                title={file.name}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-pill border border-rule bg-surface-base text-[0.8125rem] text-text-secondary"
-              >
-                <Icon name={file.type.startsWith("video/") ? "film-strip" : "file-text"} size={14} />
-                <span className="truncate max-w-[180px] text-text-primary">{file.name}</span>
-              </span>
+              <AttachedFile key={fIdx} file={file} t={t} />
             );
           })}
         </div>
@@ -102,23 +145,26 @@ export function UserTurn({
             ref={editorRef}
             rows={1}
             value={editContent}
-            onChange={(e) => setEditContent(e.target.value)}
+            onChange={(e) => setEdit({ text: e.target.value, width: editWidth })}
+            onKeyDown={onEditKeyDown}
             aria-label={t("edit")}
+            enterKeyHint={enterSends ? "send" : "enter"}
             dir="auto"
-            autoFocus
+            autoFocus={openedHere}
             className="w-full bg-transparent outline-none resize-none overflow-hidden text-text-primary leading-6"
             style={{ fontSize: "var(--chat-font-size)" }}
           />
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="dense" onClick={() => setEditingAt(null)}>
+            <Button variant="ghost" size="dense" onClick={cancelEdit}>
               {t("cancel")}
             </Button>
             <Button
               variant="primary"
               size="dense"
-              onClick={() => onEditMessage?.(idx, editContent)}
+              disabled={emptyEdit}
+              onClick={sendEdit}
             >
-              {t("save")}
+              {t("send")}
             </Button>
           </div>
         </div>
@@ -132,7 +178,7 @@ export function UserTurn({
           {/* Typed text is shown as written, so markdown characters and line breaks survive. */}
           <div className="whitespace-pre-wrap">
             {typed.trim()
-              ? sanitizeContent(typed)
+              ? withoutControlChars(typed)
               : attachments.length > 0
                 ? `[${t("attachedFiles")}]`
                 : ""}
@@ -141,47 +187,50 @@ export function UserTurn({
       )}
 
       {!isEditing && (
-        <div className="flex items-center gap-1 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity">
-          <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} t={t} />
-          {typed.trim() !== "" && (
-            <IconButton
-              name={copiedIndex === idx ? "check" : "copy"}
-              size="sm"
-              label={t("copy")}
-              onClick={() => copyToClipboard(typed, idx)}
-            />
-          )}
-          {onEditMessage && (
-            <IconButton
-              name="pencil-simple"
-              label={forkDisabled ? t("editBusy") : t("edit")}
-              size="sm"
-              disabled={forkDisabled}
-              onClick={() => {
-                setEditWidth(bubbleRef.current?.offsetWidth ?? 0);
-                setEditingAt(totalVersions);
-                setEditContent(text);
-              }}
-            />
-          )}
-          {onFork && idx > 0 && (
-            <IconButton
-              name="git-branch"
-              label={forkDisabled ? t("forkBusy") : t("forkChat")}
-              size="sm"
-              disabled={forkDisabled}
-              onClick={() => onFork(idx)}
-            />
-          )}
-          {onRewind && (
-            <IconButton
-              name="arrow-counter-clockwise"
-              label={forkDisabled ? t("rewindBusy") : t("rewindChat")}
-              size="sm"
-              disabled={forkDisabled}
-              onClick={() => onRewind(idx)}
-            />
-          )}
+        <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity">
+            {typed.trim() !== "" && (
+              <IconButton
+                name={copiedIndex === idx ? "check" : "copy"}
+                size="sm"
+                label={t("copy")}
+                onClick={() => copyToClipboard(typed, idx)}
+              />
+            )}
+            {onEditMessage && (
+              <IconButton
+                ref={editButtonRef}
+                name="pencil-simple"
+                label={forkDisabled ? t("editBusy") : t("edit")}
+                size="sm"
+                disabled={forkDisabled}
+                onClick={() => {
+                  setOpenedHere(true);
+                  setEdit({ text, width: bubbleRef.current?.offsetWidth ?? 0 });
+                }}
+              />
+            )}
+            {onFork && idx > 0 && (
+              <IconButton
+                name="git-branch"
+                label={forkDisabled ? t("forkBusy") : t("forkChat")}
+                size="sm"
+                disabled={forkDisabled}
+                onClick={() => onFork(idx)}
+              />
+            )}
+            {onRewind && (
+              <IconButton
+                name="arrow-counter-clockwise"
+                label={forkDisabled ? t("rewindBusy") : t("rewindChat")}
+                size="sm"
+                disabled={forkDisabled}
+                onClick={() => onRewind(idx)}
+              />
+            )}
+          </div>
+          {/* Always in sight: after an edit it is the only sign that the earlier answers are still there. */}
+          <VersionSwitch idx={idx} slot={currentVersionIndex} total={totalVersions} onSwitchVersion={onSwitchVersion} note={t("versionsKept")} t={t} />
         </div>
       )}
 

@@ -10,9 +10,11 @@ use std::time::Duration;
 use draggy_agent::agent_loop::ToolContext;
 use draggy_agent::resume::SearchStep;
 use draggy_agent::task_manager::CancelSignal;
+use draggy_agent::tool_args::from_text;
 use draggy_agent::tool_channel::{FunctionDefinition, ToolDefinition};
 use draggy_agent_tools::commands::{BlockEnd, BlockStatus, CommandsGroup, Live, Ran, RunFuture};
-use draggy_agent_tools::mcp::{to_annotations, unique};
+use draggy_agent_tools::mcp::{to_annotations, unique, with_note};
+use draggy_agent_tools::mcp_schema::tool_arguments;
 use draggy_agent_tools::tasks::TasksGroup;
 use draggy_agent_tools::workspace::CANCEL_POLL;
 use draggy_agent_tools::{
@@ -23,7 +25,7 @@ use draggy_mcp::server::{CallOptions, CallOutcome, ToolState};
 use draggy_tools::shell::{CommandOutput, CommandRequest, ShellError};
 use draggy_tools::spawn::CancelToken;
 use draggy_tools::tasks::{OutputQuery, OutputRead, Status, TaskError, TaskInfo, WaitResult};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
 use super::RunContext;
@@ -33,11 +35,14 @@ use crate::ipc::terminals::tasks_manager;
 use crate::mcp::Host;
 use crate::terminals::commands::{self as host_commands, Request};
 use crate::terminals::elevate;
+use crate::terminals::new_files::Look;
 use crate::terminals::tasks::{Manager as TaskManager, OutputOptions, StartOptions};
 use crate::terminals::vm;
 
 /// OpenAI and Gemini refuse a whole request when one tool name is over 64 characters or starts with a digit.
 const MAX_TOOL_NAME: usize = 64;
+/// Characters of a failure shown to the reader. The model gets all of it.
+const MAX_REASON: usize = 300;
 const CANCELLED: &str = "Tool execution cancelled.";
 
 /// Where a turn's `run_command` runs, as `runs_on_host` reads the window's `commandSandbox` and `sandboxNetwork`.
@@ -62,15 +67,14 @@ pub struct Commands {
     pub elevate: bool,
 }
 
-/// Adds the command tools for `root`, the project's folder or the chat's own, the task tools when `tasks` says the
-/// chat has a project, and the tools of the user's running MCP servers, named apart from every tool `registry` has.
+/// Adds the command and task tools for `root`, the project's folder or the chat's own, and the tools of the user's
+/// running MCP servers, named apart from every tool `registry` has.
 pub fn with_command_tools(
     mut registry: ToolRegistry,
     app: &AppHandle,
     run: &RunContext,
     root: Option<&Path>,
     commands: Commands,
-    tasks: bool,
     workspace_id: &str,
 ) -> ToolRegistry {
     if let Some(root) = root {
@@ -92,12 +96,9 @@ pub fn with_command_tools(
         };
         let group = command_group(workspace, commands, Arc::clone(&backend), runner)
             .with_blocks(Arc::new(WindowBlocks(app.clone())));
-        registry = registry.with_group(group);
-        // A chat without a project has no task tools, as in the window, though a command on this computer still
-        // moves to a task at its limit.
-        if tasks {
-            registry = registry.with_group(TasksGroup::new(backend));
-        }
+        registry = registry
+            .with_group(group)
+            .with_group(TasksGroup::new(backend));
     }
     let taken: HashSet<String> = registry
         .specs()
@@ -201,6 +202,10 @@ impl CommandRunner for AppRunner {
         Box::pin(async move {
             let cancel = request.cancel.clone();
             let run_id = live.run_id.clone();
+            let own = self.app.state::<AppState>().storage.chat_dir(&self.chat_id);
+            let own_folder_of =
+                (own.as_deref() == Some(root.as_path())).then_some(self.chat_id.as_str());
+            let look = Look::start(&root, &self.workspace_id, own_folder_of);
             let running = self.start(root, request, live);
             tokio::pin!(running);
             let result = tokio::select! {
@@ -213,7 +218,7 @@ impl CommandRunner for AppRunner {
                     running.await
                 }
             };
-            command_output(&result)
+            command_output(&look.end(result).await)
         })
     }
 
@@ -316,6 +321,7 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
             task_id: result["taskId"].as_str().unwrap_or_default().to_owned(),
             output: result["output"].as_str().unwrap_or_default().to_owned(),
             shell: result["shell"].as_str().unwrap_or_default().to_owned(),
+            left: result["left"] == true,
         });
     }
     let cancelled = result["cancelled"] == true;
@@ -347,7 +353,11 @@ fn command_output(result: &Value) -> Result<Ran, ShellError> {
         shell: result["shell"].as_str().unwrap_or_default().to_owned(),
         duration: Duration::from_millis(result["durationMs"].as_u64().unwrap_or_default()),
     };
-    Ok(Ran::Ended { output, notes })
+    Ok(Ran::Ended {
+        output,
+        notes,
+        files: result.get("files").cloned(),
+    })
 }
 
 /// The app's refusal in its own words, as the window hands it to the model. A sandbox that stopped answering is
@@ -499,12 +509,10 @@ fn task_error(id: &str, error: String) -> TaskError {
 struct McpTool {
     server: String,
     raw: String,
-    /// The arguments the model sends as JSON text, with the kind each must parse to.
-    json_args: Vec<(String, &'static str)>,
 }
 
-/// The tools of the user's running MCP servers, as `app/src/tools/mcp.ts` offers them: scalar parameters, arrays and
-/// objects as JSON text, and the server's hints as annotations.
+/// The tools of the user's running MCP servers, as `app/src/tools/mcp.ts` offers them, with the server's hints as
+/// annotations.
 pub struct AppMcpGroup {
     host: Arc<Host>,
     run_id: String,
@@ -513,12 +521,12 @@ pub struct AppMcpGroup {
 }
 
 impl AppMcpGroup {
-    /// The servers that are ready now, their tools named apart from `taken`.
+    /// The servers that take calls now, their tools named apart from `taken`.
     pub fn new(host: Arc<Host>, run_id: String, mut taken: HashSet<String>) -> Self {
         let servers = tauri::async_runtime::block_on(host.list());
         let (specs, tools) = servers
             .iter()
-            .filter(|server| server.status == "ready")
+            .filter(|server| server.takes_calls())
             .flat_map(|server| server.tools.iter().map(move |tool| (&server.id, tool)))
             .filter_map(|(server, tool)| describe(server, tool, &mut taken))
             .unzip();
@@ -544,7 +552,7 @@ impl AppMcpGroup {
             return Err(format!("TOOL ERROR: There is no tool called \"{shown}\"."));
         };
         let tool = &self.tools[at];
-        let args = json_arguments(args, &tool.json_args)
+        let args = from_text(args, &self.specs[at].definition.function.parameters)
             .map_err(|error| format!("TOOL RESULT ({shown}): Failed - {error}"))?;
         let label = format!("**{}** · {}", tool.raw, tool.server);
         let step = ctx.new_id();
@@ -564,6 +572,14 @@ impl AppMcpGroup {
             let failed = format!("{} {label}", text.text("toolCallFailed"));
             settle(ctx.steps, &step, Some(("error", failed)));
             let error = outcome.error.as_deref().unwrap_or("unknown error");
+            if let Some(failed) = ctx
+                .steps
+                .iter_mut()
+                .find(|one| one.id.as_ref() == Some(&step))
+            {
+                let reason: String = error.chars().take(MAX_REASON).collect();
+                failed.extra.insert("reason".to_owned(), json!(reason));
+            }
             return Err(format!("TOOL RESULT ({shown}): Failed - {error}"));
         }
         let called = format!("{} {label}", text.text("calledTool"));
@@ -683,24 +699,24 @@ fn describe(
     } else {
         tool.description.clone()
     };
-    let (parameters, json_args) = parameters(&tool.input_schema);
+    let arguments = tool_arguments(&tool.input_schema);
     let spec = ToolSpec {
         definition: ToolDefinition {
             kind: "function".to_owned(),
             function: FunctionDefinition {
                 name,
-                description,
-                parameters,
+                description: with_note(description, arguments.note),
+                parameters: arguments.parameters,
             },
         },
         annotations: to_annotations(tool.annotations.as_ref()),
+        may_be_empty: Vec::new(),
     };
     let call = McpTool {
         server: server.to_owned(),
         raw: raw.to_owned(),
-        json_args,
     };
-    Some((spec, call))
+    Some((spec.with_any_empty(), call))
 }
 
 /// `providerToolName` in mcp.ts: a leading digit gets `_`, and a long name keeps its start and a hash.
@@ -722,83 +738,6 @@ fn digest(text: &str) -> String {
         (hash ^ u32::from(unit)).wrapping_mul(0x0100_0193)
     });
     format!("{hash:08x}")
-}
-
-/// The parameters mcp.ts gives the model, and the ones it sends as JSON text.
-fn parameters(schema: &Value) -> (Value, Vec<(String, &'static str)>) {
-    let mut properties = Map::new();
-    let mut json_args = Vec::new();
-    for (key, property) in schema["properties"].as_object().into_iter().flatten() {
-        properties.insert(key.clone(), parameter(property));
-        let kind = match property["type"].as_str() {
-            Some("array") => "array",
-            Some("object") => "object",
-            _ => continue,
-        };
-        json_args.push((key.clone(), kind));
-    }
-    let required: Vec<&Value> = schema["required"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|key| key.as_str().is_some_and(|key| properties.contains_key(key)))
-        .collect();
-    let parameters = json!({ "type": "object", "properties": properties, "required": required });
-    (parameters, json_args)
-}
-
-/// `toParameter` in mcp.ts: a scalar type, or a string of JSON for anything else, with the choices in the words.
-fn parameter(schema: &Value) -> Value {
-    let kind = schema["type"]
-        .as_str()
-        .filter(|kind| !kind.is_empty())
-        .unwrap_or("string");
-    let scalar = if matches!(kind, "integer" | "number" | "boolean") {
-        kind
-    } else {
-        "string"
-    };
-    let described = schema["description"].as_str().unwrap_or_default();
-    let options = schema["enum"].as_array().map_or(String::new(), |values| {
-        let values: Vec<String> = values.iter().map(js_string).collect();
-        format!(" One of: {}.", values.join(", "))
-    });
-    let shape = if matches!(kind, "array" | "object") {
-        format!(" Given as JSON ({kind}).")
-    } else {
-        String::new()
-    };
-    let description = format!("{described}{options}{shape}");
-    let description = Some(description.trim()).filter(|text| !text.is_empty());
-    json!({ "type": scalar, "description": description.unwrap_or("No description.") })
-}
-
-/// `String(value)` for an enum value.
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
-/// `withJsonArguments` in mcp.ts: array and object arguments the model wrote as JSON text, parsed back.
-fn json_arguments(args: &Value, json_args: &[(String, &'static str)]) -> Result<Value, String> {
-    let mut parsed = args.as_object().cloned().unwrap_or_default();
-    for (key, kind) in json_args {
-        let Some(text) = parsed.get(key).and_then(Value::as_str) else {
-            continue;
-        };
-        match serde_json::from_str::<Value>(text) {
-            Ok(read)
-                if (*kind == "array" && read.is_array())
-                    || (*kind == "object" && read.is_object()) =>
-            {
-                parsed.insert(key.clone(), read);
-            }
-            _ => return Err(format!("{key} must be JSON ({kind})")),
-        }
-    }
-    Ok(Value::Object(parsed))
 }
 
 #[cfg(test)]
@@ -864,7 +803,7 @@ pub(crate) mod tests {
             "content": full["content"],
             "isComplete": full["isComplete"],
         });
-        for field in ["failed", "stdout", "taskId"] {
+        for field in ["failed", "stdout", "taskId", "commandFiles"] {
             if !full[field].is_null() {
                 shape[field] = full[field].clone();
             }
@@ -1144,70 +1083,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn parameters_read_as_the_window_offers_them() {
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "q": { "type": "string", "description": "What to find." },
-                "limit": { "type": "integer" },
-                "mode": { "enum": ["fast", 2, null] },
-                "tags": { "type": "array", "description": "Tags." },
-                "filter": { "type": "object" },
-            },
-            "required": ["q", "gone", 3],
-        });
-        let (parameters, json_args) = parameters(&schema);
+    fn mcp_arguments_keep_their_kinds() {
+        let schema = json!({ "properties": { "limit": { "type": ["integer", "null"] } }, "required": ["limit"] });
+        let mut taken = HashSet::new();
+        let (spec, _) = describe("docs", &tool("docs__search", schema), &mut taken).unwrap();
         assert_eq!(
-            parameters,
+            spec.definition.function.parameters,
             json!({
                 "type": "object",
-                "properties": {
-                    "q": { "type": "string", "description": "What to find." },
-                    "limit": { "type": "integer", "description": "No description." },
-                    "mode": { "type": "string", "description": "One of: fast, 2, null." },
-                    "tags": { "type": "string", "description": "Tags. Given as JSON (array)." },
-                    "filter": { "type": "string", "description": "Given as JSON (object)." },
-                },
-                "required": ["q"],
+                "properties": { "limit": { "type": "integer", "description": "No description." } },
+                "required": ["limit"],
             })
         );
         assert_eq!(
-            json_args,
-            [
-                ("tags".to_owned(), "array"),
-                ("filter".to_owned(), "object")
-            ]
-        );
-        assert_eq!(
-            super::parameters(&Value::Null).0,
-            json!({ "type": "object", "properties": {}, "required": [] })
-        );
-    }
-
-    #[test]
-    fn json_text_arguments_parse_back_or_fail_by_name() {
-        let json_args = [
-            ("tags".to_owned(), "array"),
-            ("filter".to_owned(), "object"),
-        ];
-        let sent = json!({ "q": "x", "tags": "[\"a\"]", "filter": { "already": true } });
-        assert_eq!(
-            json_arguments(&sent, &json_args),
-            Ok(json!({ "q": "x", "tags": ["a"], "filter": { "already": true } }))
-        );
-        assert_eq!(
-            json_arguments(&json!({ "filter": "[1]" }), &json_args),
-            Err("filter must be JSON (object)".to_owned())
-        );
-        assert_eq!(
-            json_arguments(&json!({ "tags": "not json" }), &json_args),
-            Err("tags must be JSON (array)".to_owned())
+            from_text(
+                &json!({ "limit": "3" }),
+                &spec.definition.function.parameters
+            ),
+            Ok(json!({ "limit": 3 }))
         );
     }
 
     fn ended(result: &Value) -> (CommandOutput, Vec<String>) {
         match command_output(result) {
-            Ok(Ran::Ended { output, notes }) => (output, notes),
+            Ok(Ran::Ended { output, notes, .. }) => (output, notes),
             other => panic!("not a finished command: {other:?}"),
         }
     }
@@ -1370,7 +1269,7 @@ pub(crate) mod tests {
         let moved = json!({ "success": true, "detached": true, "taskId": "t5", "output": "half", "truncated": false, "shell": "pwsh" });
         assert!(matches!(
             command_output(&moved),
-            Ok(Ran::Moved { task_id, output, shell }) if task_id == "t5" && output == "half" && shell == "pwsh"
+            Ok(Ran::Moved { task_id, output, shell, left: false }) if task_id == "t5" && output == "half" && shell == "pwsh"
         ));
         // The model reads the app's own words, as the window hands them on.
         let not_ready = json!({ "success": false, "error": "The sandbox VM is not set up.", "sandbox": { "state": "missing" } });

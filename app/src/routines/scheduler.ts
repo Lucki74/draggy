@@ -1,15 +1,35 @@
 import type { Routine } from "./store";
 import { nextRun } from "./schedule";
 
-/** The routines to start at `now`. A routine is due when a slot of its cron fell after its last run.
- * Several slots missed while the computer slept count as one run, so a long sleep never starts a pile
- * of runs. `running` holds the ids already going, which are never started twice. */
+/** The most missed runs "run all" makes up, newest kept. */
+export const MAX_CATCH_UP = 10;
+/** A slot this recent is on time: the timer can fire late in a window nobody is looking at. */
+const ON_TIME_MS = 2 * 60_000;
+
+/** The slot to run at `now`, or null when none is due. One from before the last change does not count. By default,
+ * and with "once", several missed slots count as one run. "skip" runs only a slot that is on time. "all" gives the
+ * oldest slot not yet run, one at a time, among the last `MAX_CATCH_UP`. */
+export function dueSlot(routine: Routine, now: number): number | null {
+  const all = routine.catchUp === "all";
+  const since = Math.max(routine.lastRunAt ?? routine.createdAt, routine.activeSince ?? 0);
+  // With "all", `caughtUpTo` moves on its own, so a new prompt keeps the runs still to be made up.
+  let after = (all ? routine.caughtUpTo : undefined) ?? since;
+  if (routine.catchUp === "skip") after = Math.max(after, now - ON_TIME_MS);
+  const missed: number[] = [];
+  for (let slot = nextRun(routine.cron, after); slot !== null && slot <= now; slot = nextRun(routine.cron, slot)) {
+    if (!all) return slot;
+    missed.push(slot);
+    if (missed.length > MAX_CATCH_UP) missed.shift();
+  }
+  return missed[0] ?? null;
+}
+
+/** The routines to start at `now`. `running` holds the ids already going, which are never started twice. */
 export function dueRoutines(routines: Routine[], now: number, running: ReadonlySet<string> = new Set()): Routine[] {
   return routines.filter((routine) => {
     if (!routine.enabled || !routine.cron || running.has(routine.id)) return false;
     if (!routine.prompt.trim() || !routine.workspaceId) return false;
-    const slot = nextRun(routine.cron, routine.lastRunAt ?? routine.createdAt);
-    return slot !== null && slot <= now;
+    return dueSlot(routine, now) !== null;
   });
 }
 

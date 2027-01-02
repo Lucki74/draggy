@@ -128,6 +128,7 @@ pub enum TasksEvent {
         chat_id: String,
         aborted: bool,
         failed: bool,
+        continuing: bool,
         idle: bool,
     },
     SaveFailed {
@@ -223,6 +224,8 @@ pub enum TaskCommand {
         chat_id: String,
         content: String,
         attachments: Option<Vec<Attachment>>,
+        typed_text: Option<String>,
+        agent: Option<Value>,
         #[serde(default)]
         title: String,
     },
@@ -241,10 +244,16 @@ pub enum TaskCommand {
         chat_id: String,
         id: String,
         content: String,
+        typed_text: Option<String>,
+        agent: Option<Value>,
     },
     RemoveQueued {
         chat_id: String,
         id: String,
+    },
+    RestoreQueued {
+        chat_id: String,
+        items: Vec<QueuedMessage>,
     },
     MoveQueued {
         chat_id: String,

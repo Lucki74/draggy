@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -251,7 +251,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -515,7 +515,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -757,7 +757,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -929,7 +929,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1025,7 +1025,7 @@
           "loops": 2,
           "exhausted": false,
           "aborted": false,
-          "outOfContext": true,
+          "outOfContext": false,
           "toolCalls": {},
           "steps": [
             {
@@ -1052,7 +1052,7 @@
           },
           {
             "type": "outOfContext",
-            "value": true
+            "value": false
           },
           {
             "type": "patch",
@@ -1083,7 +1083,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -1250,7 +1250,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {

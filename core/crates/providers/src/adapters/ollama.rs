@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value, json};
 
 use super::common::{
-    Connection, Decoder, Flow, ListedModel, Stream, count, cut_off, function_tools, non_empty,
-    output_limit, text_or_empty, think_of,
+    Connection, Decoder, Flow, ListedModel, Stream, count, cut_off, effort_named, function_tools,
+    non_empty, output_limit, text_or_empty, think_of,
 };
 use crate::errors::from_response_value;
 use crate::http::{HttpRequest, Method};
@@ -50,13 +50,18 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         payload.insert("options".to_owned(), Value::Object(options));
     }
     if let Some(on) = think_of(req) {
-        payload.insert("think".to_owned(), json!(on));
+        // A picked level goes by its name; `/api/show` says which ones a model has.
+        let level = req.thinking_level.as_deref().filter(|_| on);
+        payload.insert(
+            "think".to_owned(),
+            level.map_or(json!(on), |level| json!(level)),
+        );
     }
     if let Some(schema) = req
         .response_format
         .as_ref()
         .and_then(|format| format.pointer("/json_schema/schema"))
-        .filter(|s| truthy(Some(s)))
+        .filter(|s| truthy(*s))
     {
         payload.insert("format".to_owned(), schema.clone());
     }
@@ -69,6 +74,7 @@ pub fn build_request(req: &ChatRequest, conn: &Connection, model_id: &str) -> Ht
         headers,
         body: Some(json_text(&Value::Object(payload))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -203,7 +209,7 @@ impl Decoder for OllamaDecoder {
         }
         let message = json
             .get("message")
-            .filter(|message| truthy(Some(message)))
+            .filter(|message| truthy(*message))
             .cloned()
             .unwrap_or_else(|| json!({}));
         let content = text_or_empty(message.get("content"));
@@ -269,7 +275,7 @@ impl Decoder for OllamaDecoder {
 pub fn translate_json(json: &Value) -> Completion {
     let message = json
         .get("message")
-        .filter(|m| truthy(Some(m)))
+        .filter(|m| truthy(*m))
         .cloned()
         .unwrap_or_else(|| json!({}));
     let tool_calls: Vec<CompletedToolCall> = message
@@ -322,6 +328,7 @@ pub fn models_request(conn: &Connection) -> HttpRequest {
         headers: conn.headers.clone(),
         body: None,
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -330,7 +337,7 @@ fn is_cloud(model: &Value) -> bool {
     let name = text_or_empty(
         model
             .get("name")
-            .filter(|n| truthy(Some(n)))
+            .filter(|n| truthy(*n))
             .or_else(|| model.get("model")),
     );
     name.ends_with(":cloud") || name.ends_with("-cloud") || truthy(model.get("remote_host"))
@@ -345,7 +352,7 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
             let id = text_or_empty(
                 model
                     .get("name")
-                    .filter(|n| truthy(Some(n)))
+                    .filter(|n| truthy(*n))
                     .or_else(|| model.get("model")),
             );
             (!id.is_empty()).then(|| ListedModel {
@@ -360,7 +367,11 @@ pub fn parse_models(json: &Value) -> Vec<ListedModel> {
 /// What a model can do and its window, from `/api/show`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelShow {
-    pub capabilities: Vec<String>,
+    /// None from an Ollama too old to say.
+    pub capabilities: Option<Vec<String>>,
+    /// The values its `think` takes, `none` for false. None where it takes no level or does not say.
+    pub efforts: Option<Vec<String>>,
+    pub default_effort: Option<String>,
     pub context_length: Option<u64>,
 }
 
@@ -374,6 +385,7 @@ pub fn show_request(conn: &Connection, model_id: &str) -> HttpRequest {
         headers,
         body: Some(json_text(&json!({ "model": model_id }))),
         timeout_ms: None,
+        silence_ms: None,
     }
 }
 
@@ -388,14 +400,34 @@ pub fn parse_show(json: &Value) -> ModelShow {
     let capabilities = json
         .get("capabilities")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|c| ["tools", "vision", "thinking"].contains(c))
-        .map(str::to_owned)
-        .collect();
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|c| ["tools", "vision", "thinking"].contains(c))
+                .map(str::to_owned)
+                .collect()
+        });
+    let values = json
+        .pointer("/thinking/values")
+        .and_then(Value::as_array)
+        .filter(|values| values.iter().any(Value::is_string));
+    let efforts = values.map(|values| {
+        values
+            .iter()
+            .filter_map(|value| match value {
+                Value::Bool(false) => Some("none".to_owned()),
+                other => other.as_str().map(str::to_owned),
+            })
+            .collect()
+    });
     ModelShow {
         capabilities,
+        default_effort: json
+            .pointer("/thinking/default")
+            .filter(|_| efforts.is_some())
+            .and_then(effort_named),
+        efforts,
         context_length,
     }
 }

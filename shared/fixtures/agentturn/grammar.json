@@ -16,7 +16,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -160,7 +160,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 2657,
+            "promptTokens": 3034,
             "responseTokens": 42
           }
         ]
@@ -180,7 +180,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -338,7 +338,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 2657,
+            "promptTokens": 3034,
             "responseTokens": 42
           }
         ]
@@ -358,7 +358,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [
           {
@@ -500,7 +500,7 @@
           },
           {
             "type": "metrics",
-            "promptTokens": 2657,
+            "promptTokens": 3034,
             "responseTokens": 42
           }
         ]
@@ -520,7 +520,7 @@
         ],
         "profile": {
           "toolAccess": "native",
-          "probed": true
+          "canThink": false
         },
         "tools": [
           {
@@ -694,7 +694,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false
+          "canThink": null
         },
         "tools": [],
         "passes": [
@@ -773,7 +773,7 @@
         ],
         "profile": {
           "toolAccess": "text",
-          "probed": false,
+          "canThink": null,
           "fixedContext": null
         },
         "tools": [

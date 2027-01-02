@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use scraper::{ElementRef, Html, Node, Selector};
 use url::Url;
 
+use crate::html;
+
 /// What the extractor found: Markdown for the main content, the `<title>` text and a byline when the page names one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Extracted {
@@ -285,7 +287,7 @@ fn byline_of(document: &Html) -> String {
 
 /// Finds the main content of `html` and converts it to Markdown. Links resolve against `base`.
 pub fn extract(html: &str, base: &str) -> Extracted {
-    let document = Html::parse_document(html);
+    let document = html::parse(html);
     let title = Selector::parse("title")
         .ok()
         .and_then(|selector| document.select(&selector).next())

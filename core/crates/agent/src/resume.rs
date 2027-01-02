@@ -5,8 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::compaction::utf16_prefix;
-use crate::js::{is_js_space, trim_js, utf16_len, utf16_suffix};
+use crate::js::{is_js_space, trim_js, trim_start_js, utf16_len, utf16_suffix};
 use crate::subagent::SubagentStepState;
+
+/// The heading history puts above a past reply's recap; a model that copies it must not show it.
+pub const WORK_RECAP_HEADING: &str = "[Work done in this reply]";
 
 /// Total characters the recap may occupy.
 pub const RESUME_BUDGET: usize = 2000;
@@ -33,6 +36,9 @@ pub struct SearchStep {
     pub content: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_complete: Option<bool>,
+    /// The user stopped the turn while this call ran or waited, so what it did is not known to be done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfinished: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filepath: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -401,7 +407,7 @@ pub fn describe_completed_work(steps: &[SearchStep], budget: usize) -> Option<St
     // A step still in flight was interrupted; only finished work is reported as done.
     let lines: Vec<Line> = steps
         .iter()
-        .filter(|step| step.is_complete != Some(false))
+        .filter(|step| step.is_complete != Some(false) && step.unfinished != Some(true))
         .filter_map(line_for)
         .filter(|line| !line.text.is_empty())
         .collect();
@@ -443,6 +449,39 @@ pub fn build_resume_message(steps: &[SearchStep]) -> Option<String> {
     Some(format!(
         "You were part-way through this reply when it was cut short. This is what you had already done:\n\n{work}\n\nEverything above has really happened. Carry on from there rather than starting again."
     ))
+}
+
+/// Drops a copied recap heading and the bullet lines under it, which carry nothing for the reader.
+pub fn strip_work_recap(text: &str) -> String {
+    if !text.contains(WORK_RECAP_HEADING) {
+        return text.to_string();
+    }
+    let mut kept: Vec<&str> = Vec::new();
+    let mut in_recap = false;
+    for line in text.split('\n') {
+        let trimmed = trim_js(line);
+        if trimmed == WORK_RECAP_HEADING {
+            in_recap = true;
+            continue;
+        }
+        if in_recap && (trimmed.is_empty() || is_bullet(line)) {
+            continue;
+        }
+        in_recap = false;
+        kept.push(line);
+    }
+    let mut joined = kept.join("\n");
+    while joined.contains("\n\n\n") {
+        joined = joined.replace("\n\n\n", "\n\n");
+    }
+    trim_js(&joined).to_string()
+}
+
+/// A list line: a marker with a space after it.
+fn is_bullet(line: &str) -> bool {
+    trim_start_js(line)
+        .strip_prefix(['-', '•', '*'])
+        .is_some_and(|rest| rest.starts_with(is_js_space))
 }
 
 /// Joins a continued reply to what was written, with no separator, removing any repeated text rather than

@@ -141,7 +141,8 @@ impl Forwarding {
 
 impl Backend for Forwarding {
     async fn list_models(&self) -> Result<Vec<ModelEntry>, BackendError> {
-        Ok(vec![ModelEntry::local("local-model")])
+        let names = ["local-model", "m", "qwen", "weights.gguf"];
+        Ok(names.into_iter().map(ModelEntry::local).collect())
     }
 
     async fn generate(
@@ -159,6 +160,7 @@ impl Backend for Forwarding {
             model: "local-model".to_owned(),
             content: "agent".to_owned(),
             usage: Default::default(),
+            finish: Default::default(),
         })
     }
 
@@ -609,6 +611,31 @@ async fn an_alias_is_applied_before_routing() {
         backend.asked.lock().unwrap().clone(),
         vec!["qwen".to_owned()]
     );
+}
+
+#[tokio::test]
+async fn an_alias_stands_for_its_model_on_every_route() {
+    let auth = || ("authorization", format!("Bearer {KEY}"));
+    let chat = json!({"model": "mine", "max_tokens": 5, "tools": [{"type": "function"}],
+        "messages": [{"role": "user", "content": "hi"}]});
+    let mut messages = chat.clone();
+    messages["tools"] = json!([]);
+    for (path, body) in [
+        (PATH, chat),
+        ("/v1/messages", messages),
+        ("/v1/responses", json!({"model": "mine", "input": "hi"})),
+        ("/v1/completions", json!({"model": "mine", "prompt": "hi"})),
+    ] {
+        let backend = Forwarding::json(&completion());
+        let app = router(
+            DEFAULT_PORT,
+            backend.clone(),
+            with_settings(json!({"aliases": {"mine": "qwen"}})),
+        );
+        let (_, _, text) = send(app, post_to(path, auth(), &body)).await;
+        let asked = backend.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(*asked, ["qwen"], "{path}: {text}");
+    }
 }
 
 #[tokio::test]
@@ -1201,4 +1228,56 @@ async fn a_streamed_reply_is_logged_with_its_tokens() {
         (entries[0].prompt_tokens, entries[0].completion_tokens),
         (7, 3)
     );
+}
+
+#[tokio::test]
+async fn an_unknown_model_is_not_found_in_the_shape_of_each_route() {
+    let backend = Forwarding::json(&completion());
+    let auth = || ("authorization", format!("Bearer {KEY}"));
+    let chat =
+        json!({"model": "nope", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]});
+    let input = json!({"model": "nope", "input": "hi"});
+    let prompt = json!({"model": "nope", "prompt": "hi"});
+
+    for (path, body) in [
+        (PATH, &chat),
+        ("/v1/responses", &input),
+        ("/v1/completions", &prompt),
+    ] {
+        let (status, _, text) = send(app(&backend), post_to(path, auth(), body)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        let error = &json_of(&text)["error"];
+        assert_eq!(error["code"], "model_not_found");
+        assert_eq!(error["param"], "model");
+    }
+
+    let (status, _, text) = send(app(&backend), post_to("/v1/messages", auth(), &chat)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(json_of(&text)["type"], "error");
+    assert_eq!(json_of(&text)["error"]["type"], "not_found_error");
+    let asked = backend.asked.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(asked.is_empty(), "{asked:?}");
+}
+
+#[tokio::test]
+async fn names_that_clients_send_by_default_are_answered() {
+    for (name, status) in [
+        ("", StatusCode::OK),
+        ("default", StatusCode::OK),
+        ("default_model", StatusCode::OK),
+        ("GPT-4", StatusCode::OK),
+        ("gpt-3.5-turbo", StatusCode::OK),
+        ("chatgpt-4o-latest", StatusCode::OK),
+        ("o3-mini", StatusCode::OK),
+        ("claude-sonnet-4-5", StatusCode::OK),
+        ("@account/anything", StatusCode::OK),
+        ("gpt-oss-20b", StatusCode::NOT_FOUND),
+        ("claudette", StatusCode::NOT_FOUND),
+    ] {
+        let backend = Forwarding::json(&completion());
+        let mut sent = plain();
+        sent["model"] = json!(name);
+        let (got, _, _) = send(app(&backend), post(&sent)).await;
+        assert_eq!(got, status, "{name}");
+    }
 }

@@ -340,7 +340,7 @@ impl MemoryGroup {
             let collapsed = hit.excerpt.split_whitespace().collect::<Vec<_>>().join(" ");
             let snippet = js::take_units(&collapsed, SNIPPET_CHARS);
             let line = format!("- \"{}\" (chat {}): {snippet}", hit.title, hit.chat_id);
-            let length = js::units(&line);
+            let length = draggy_js::utf16_len(&line);
             if size + length > MAX_RESULT_CHARS {
                 break;
             }

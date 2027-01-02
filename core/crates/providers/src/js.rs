@@ -1,17 +1,10 @@
 //! The JavaScript coercions the reference relies on, so truthiness, `Number()` and `String()` read the same here.
 
+pub use draggy_js::{
+    encode_uri_component, number_to_string as number_text, to_string, truthy,
+    utf16_prefix as slice_units,
+};
 use serde_json::Value;
-
-/// JavaScript truthiness of a JSON value. An absent value is falsy, as `undefined` is.
-pub fn truthy(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(flag)) => *flag,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
-        Some(Value::String(text)) => !text.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
-}
 
 /// `Number(value)`, with NaN where JavaScript gives NaN.
 pub fn number(value: Option<&Value>) -> f64 {
@@ -19,59 +12,9 @@ pub fn number(value: Option<&Value>) -> f64 {
         None | Some(Value::Null) => 0.0,
         Some(Value::Bool(flag)) => f64::from(u8::from(*flag)),
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(text)) => string_number(text.trim()),
+        Some(Value::String(text)) => draggy_js::string_to_number(text),
         Some(_) => f64::NAN,
     }
-}
-
-/// `Number(text)` for a string already trimmed: hex, octal and binary integers, the signed Infinity, and decimal only.
-fn string_number(text: &str) -> f64 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if let Some(digits) = text
-            .get(..2)
-            .filter(|p| p.eq_ignore_ascii_case(prefix))
-            .and(text.get(2..))
-        {
-            return radix_number(digits, radix);
-        }
-    }
-    match text {
-        "Infinity" | "+Infinity" => f64::INFINITY,
-        "-Infinity" => f64::NEG_INFINITY,
-        _ if is_decimal_literal(text) => text.parse::<f64>().unwrap_or(f64::NAN),
-        _ => f64::NAN,
-    }
-}
-
-/// An unsigned integer in the given radix, or NaN when any digit is not one of it.
-fn radix_number(digits: &str, radix: u32) -> f64 {
-    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
-        return f64::NAN;
-    }
-    digits.chars().fold(0.0, |acc, c| {
-        acc * f64::from(radix) + f64::from(c.to_digit(radix).unwrap_or(0))
-    })
-}
-
-/// JavaScript's StrDecimalLiteral: an optional sign, digits with an optional point, and an optional exponent.
-fn is_decimal_literal(text: &str) -> bool {
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
-        Some(at) => (&unsigned[..at], Some(&unsigned[at + 1..])),
-        None => (unsigned, None),
-    };
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
-    let mantissa_ok =
-        (!whole.is_empty() || !fraction.is_empty()) && digits(whole) && digits(fraction);
-    let exponent_ok = exponent.is_none_or(|e| {
-        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-        !e.is_empty() && digits(e)
-    });
-    mantissa_ok && exponent_ok
 }
 
 /// `Number(value) || null` for a count: zero, NaN and an absent value all give None.
@@ -84,61 +27,9 @@ pub fn count_or_none(value: Option<&Value>) -> Option<u64> {
     }
 }
 
-/// `String(value)`, for the values a provider's listing or message may carry.
-pub fn to_string(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(n) => number_text(n.as_f64().unwrap_or(f64::NAN)),
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| {
-                if item.is_null() {
-                    String::new()
-                } else {
-                    to_string(item)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-    }
-}
-
-/// A JavaScript number as text: whole numbers without a fraction, the rest in their shortest form.
-pub fn number_text(n: f64) -> String {
-    if n.is_nan() {
-        "NaN".to_owned()
-    } else if n.is_infinite() {
-        if n > 0.0 {
-            "Infinity".to_owned()
-        } else {
-            "-Infinity".to_owned()
-        }
-    } else if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{n:.0}")
-    } else {
-        format!("{n}")
-    }
-}
-
 /// `JSON.stringify(value)`. Object keys keep their insertion order, as the reference's do.
 pub fn json_text(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_default()
-}
-
-/// `encodeURIComponent`: every byte outside the unreserved set becomes a percent escape.
-pub fn encode_uri_component(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 /// `Number(x.toFixed(1))`: rounded to one decimal, a tie going to the larger value as JavaScript rounds it.
@@ -173,15 +64,6 @@ pub fn fixed_one(value: f64) -> f64 {
     format!("{sign}{whole}.{tenth}")
         .parse::<f64>()
         .unwrap_or(value)
-}
-
-/// `text.slice(0, max)` counted in UTF-16 units, as the reference cuts its messages.
-pub fn slice_units(text: &str, max: usize) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() <= max {
-        return text.to_owned();
-    }
-    String::from_utf16_lossy(&units[..max])
 }
 
 #[cfg(test)]

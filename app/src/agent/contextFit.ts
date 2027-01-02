@@ -7,6 +7,7 @@ interface FitMessage {
   thinking?: string;
   images?: string[];
   tool_calls?: unknown[];
+  pinned?: boolean;
 }
 
 /** A native tool call as the request carries it: JSON with its arguments, a whole file for `create_file`. */
@@ -104,7 +105,8 @@ export interface FitResult {
 /** Shrinks `wire` in place until it is at most `budget` characters with the tool definitions.
  * Messages from `turnStart` on are this turn's work; the one before it is the user's request,
  * which stays whole along with the system prompt. Oldest and least needed goes first: earlier
- * reasoning, then old tool output, then whole earlier exchanges, then everything long. */
+ * reasoning, then old tool output, then whole earlier exchanges, then everything long, and the
+ * pinned messages last: the record of the folded part is all the model has left of it. */
 export function fitWire(wire: FitMessage[], budget: number, toolChars: number, turnStart: number): FitResult {
   const result: FitResult = { fits: total(wire, toolChars) <= budget, dropped: 0, changed: false };
   if (result.fits) return result;
@@ -116,16 +118,15 @@ export function fitWire(wire: FitMessage[], budget: number, toolChars: number, t
 
   let request = -1;
   for (let at = Math.min(turnStart, wire.length) - 1; at >= 0; at -= 1) {
-    if (wire[at].role === "user") {
+    if (wire[at].role === "user" && !wire[at].pinned) {
       request = at;
       break;
     }
   }
-  const firstMovable = wire.findIndex((message) => message.role !== "system");
   const results = () => {
     const found: number[] = [];
     for (let at = Math.max(turnStart, request + 1); at < wire.length; at += 1) {
-      if (wire[at].role === "tool" || wire[at].role === "user") found.push(at);
+      if (!wire[at].pinned && (wire[at].role === "tool" || wire[at].role === "user")) found.push(at);
     }
     return found;
   };
@@ -147,14 +148,16 @@ export function fitWire(wire: FitMessage[], budget: number, toolChars: number, t
   }
 
   // 3. Whole earlier exchanges, oldest first, each up to the next user message.
-  while (over() && firstMovable !== -1 && firstMovable < request) {
-    let end = firstMovable + 1;
+  while (over()) {
+    const first = wire.findIndex((message) => message.role !== "system" && !message.pinned);
+    if (first === -1 || first >= request) break;
+    let end = first + 1;
     while (end < request && wire[end].role !== "user") end += 1;
-    wire.splice(firstMovable, end - firstMovable);
-    result.dropped += end - firstMovable;
+    wire.splice(first, end - first);
+    result.dropped += end - first;
     result.changed = true;
-    request -= end - firstMovable;
-    turnStart -= end - firstMovable;
+    request -= end - first;
+    turnStart -= end - first;
   }
   if (result.dropped > 0 && request >= 0 && !wire[request].content.startsWith(DROPPED_NOTE)) {
     wire[request] = { ...wire[request], content: DROPPED_NOTE + wire[request].content };
@@ -162,9 +165,10 @@ export function fitWire(wire: FitMessage[], budget: number, toolChars: number, t
 
   // 4. Anything long, newest results included; the request and the system prompt stay whole.
   const newestReply = wire.map((message) => message.role).lastIndexOf("assistant");
-  for (const keep of [600, 200]) {
+  const rounds = [[600, false], [200, false], [3000, true], [600, true], [200, true]] as const;
+  for (const [keep, pinned] of rounds) {
     for (let at = 0; at < wire.length && over(); at += 1) {
-      if (at === request || wire[at].role === "system") continue;
+      if (at === request || wire[at].role === "system" || Boolean(wire[at].pinned) !== pinned) continue;
       const shrunk = shrinkText(wire[at].content, keep);
       if (shrunk !== wire[at].content) replace(at, { ...wire[at], content: shrunk });
       if (wire[at].thinking && at === newestReply) {
@@ -176,4 +180,10 @@ export function fitWire(wire: FitMessage[], budget: number, toolChars: number, t
 
   result.fits = !over();
   return result;
+}
+
+/** Whether a provider's reply that stopped at a length limit filled the window, `used` being its prompt and what it
+ * wrote. Short of the window, or with either unknown, the most the model may write at once ended it. */
+export function windowFilled(used: number, window: number | null): boolean {
+  return window ? used >= window * 0.95 : false;
 }

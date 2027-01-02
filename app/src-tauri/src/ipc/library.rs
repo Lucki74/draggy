@@ -1,7 +1,7 @@
 //! Handlers for the library channels: a folder index in library.db, searched by keyword and vector and fused by rank.
 
 mod chunk;
-mod scan;
+pub(super) mod scan;
 mod stack;
 mod store;
 
@@ -25,12 +25,14 @@ use crate::AppState;
 use crate::engines::embed_server;
 use crate::engines::{Engines, host_platform};
 use chunk::{CANDIDATE_DEPTH, Chunk, fuse, normalise, rank_chunks};
-use scan::FileInfo;
+use scan::{FileInfo, Walked};
 pub(super) use store::DEFAULT_EMBED_MODEL;
 use store::{DEFAULT_WORKSPACE, FileRow, Hit, MAX_INDEXED_CHUNKS, Store};
 
 const EMBED_BATCH: usize = 16;
 const NOT_AVAILABLE: &str = "embedding model not available";
+const FOLDER_GONE: &str = "That folder no longer exists.";
+const FOLDER_NOT_READ: &str = "That folder can't be read, or its drive isn't connected. What was already indexed from it is kept.";
 
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -316,8 +318,7 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
         return Ok(json!({ "success": false, "error": NOT_AVAILABLE }));
     }
 
-    let meta_model = model.clone();
-    if let Err(error) = db(&dir, move |s| s.set_meta("embed_model", &meta_model)).await {
+    if let Err(error) = keep_model(&dir, &model, false).await {
         return Ok(failure(error));
     }
     if let Some(store) = &stack.external
@@ -325,10 +326,16 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     {
         return Ok(failure(error));
     }
-    let outcome = match index_folder(&app, &dir, &stack, &source, &workspace).await {
+    let root = std::path::absolute(&source).unwrap_or_else(|_| PathBuf::from(&source));
+    let outcome = match index_new(&app, &dir, &stack, root, workspace).await {
         Ok(value) => value,
         Err(error) => return Ok(failure(error)),
     };
+    if outcome["success"] == json!(true)
+        && let Err(error) = keep_model(&dir, &model, true).await
+    {
+        return Ok(failure(error));
+    }
     // Folders another model indexed would drop out of the search by meaning, so they follow this one.
     let key = stack.key();
     if outcome["success"] == json!(true)
@@ -347,6 +354,18 @@ async fn index(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     Ok(outcome)
 }
 
+/// Names the model that searches embed with. A run that did not work leaves the one that indexed the rest.
+async fn keep_model(dir: &Path, model: &str, worked: bool) -> Result<(), String> {
+    let model = model.to_owned();
+    db(dir, move |s| {
+        if worked || s.meta("embed_model")?.is_none() {
+            s.set_meta("embed_model", &model)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// An external collection takes vectors of one size, so it starts over before a new model's first file goes in.
 async fn make_room(dir: &Path, store: &VectorStore, key: &str) -> Result<(), String> {
     let model = key.to_owned();
@@ -361,28 +380,47 @@ enum Failure {
     Other,
 }
 
-/// Walks the folder and indexes what changed. Stops early only when embedding keeps failing.
+async fn is_there(folder: &Path) -> Result<bool, String> {
+    let folder = folder.to_path_buf();
+    blocking(move || folder.exists()).await.map_err(text)
+}
+
+/// Adds the folder to the workspace when it is not there yet, and indexes it.
+async fn index_new(
+    app: &AppHandle,
+    dir: &Path,
+    stack: &stack::Stack,
+    root: PathBuf,
+    workspace: String,
+) -> Result<Value, String> {
+    if !is_there(&root).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_GONE }));
+    }
+    let key = root.to_string_lossy().into_owned();
+    let source_id = db(dir, move |s| s.ensure_source(&key, &workspace)).await?;
+    index_folder(app, dir, stack, root, source_id).await
+}
+
+/// Walks a source's folder and indexes what changed. Stops early only when embedding keeps failing.
 async fn index_folder(
     app: &AppHandle,
     dir: &Path,
     stack: &stack::Stack,
-    source: &str,
-    workspace: &str,
+    root: PathBuf,
+    source_id: i64,
 ) -> Result<Value, String> {
     let model = stack.key();
-    let root = std::path::absolute(source).unwrap_or_else(|_| PathBuf::from(source));
-    let folder = root.clone();
-    if !blocking(move || folder.exists()).await.map_err(text)? {
-        return Ok(json!({ "success": false, "error": "That folder no longer exists." }));
+    if !is_there(&root).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_GONE }));
     }
-
-    let key = root.to_string_lossy().into_owned();
-    let workspace_owned = workspace.to_owned();
-    let source_id = db(dir, move |s| s.ensure_source(&key, &workspace_owned)).await?;
     let walk_root = root.clone();
-    let files: Vec<FileInfo> = blocking(move || scan::walk(&walk_root))
+    let walked = blocking(move || scan::walk(&walk_root))
         .await
         .map_err(text)?;
+    if !forget_gone_files(dir, stack.external.as_ref(), source_id, &root, &walked).await? {
+        return Ok(json!({ "success": false, "error": FOLDER_NOT_READ }));
+    }
+    let files = walked.files;
     let total = files.len();
     let outcome = index_files(
         dir,
@@ -405,8 +443,39 @@ async fn index_folder(
     Ok(outcome)
 }
 
+/// Drops the rows of files that are gone from disk. False, and nothing dropped, when the folder can't be read or is
+/// as empty as the place of a drive that is not connected.
+async fn forget_gone_files(
+    dir: &Path,
+    external: Option<&VectorStore>,
+    source_id: i64,
+    root: &Path,
+    walked: &Walked,
+) -> Result<bool, String> {
+    let existing = db(dir, move |s| s.existing_files(source_id)).await?;
+    if walked.unread.iter().any(|unread| unread == root) || (walked.bare && !existing.is_empty()) {
+        return Ok(false);
+    }
+    // Compared as the text the rows hold, which a name that is not UTF-8 does not survive unchanged.
+    let stored = |path: &Path| PathBuf::from(path.to_string_lossy().into_owned());
+    let on_disk: HashSet<PathBuf> = walked.files.iter().map(|file| stored(&file.path)).collect();
+    let unread: Vec<PathBuf> = walked.unread.iter().map(|path| stored(path)).collect();
+    for (path, row) in &existing {
+        let path = Path::new(path);
+        if on_disk.contains(path) || unread.iter().any(|unread| path.starts_with(unread)) {
+            continue;
+        }
+        let id = row.id;
+        if let Some(store) = external {
+            store.delete_file(id).await?;
+        }
+        db(dir, move |s| s.drop_file(id)).await?;
+    }
+    Ok(true)
+}
+
 /// Indexes a source's files: unchanged ones keep their rows, and once the library holds `ceiling` passages no new
-/// ones are embedded. Only files gone from disk lose their rows. Stops early only when embedding keeps failing.
+/// ones are embedded. Stops early when embedding keeps failing, or when the source was removed meanwhile.
 #[allow(clippy::too_many_arguments)]
 async fn index_files<E: Embedder>(
     dir: &Path,
@@ -420,21 +489,6 @@ async fn index_files<E: Embedder>(
 ) -> Result<Value, String> {
     let mut existing: HashMap<String, FileRow> =
         db(dir, move |s| s.existing_files(source_id)).await?;
-    let on_disk: HashSet<String> = files
-        .iter()
-        .map(|file| file.path.to_string_lossy().into_owned())
-        .collect();
-    let gone: Vec<i64> = existing
-        .iter()
-        .filter(|(path, _)| !on_disk.contains(*path))
-        .map(|(_, row)| row.id)
-        .collect();
-    for id in gone {
-        if let Some(store) = external {
-            store.delete_file(id).await?;
-        }
-        db(dir, move |s| s.drop_file(id)).await?;
-    }
 
     let (mut indexed, mut skipped, mut failed, mut chunks) = (0_u64, 0_u64, 0_u64, 0_i64);
     let mut full = false;
@@ -443,11 +497,18 @@ async fn index_files<E: Embedder>(
         let previous = existing.remove(&*file.path.to_string_lossy());
         // A file's own rows are replaced, so they do not count against the ceiling it is checked against.
         let own = previous.as_ref().map_or(0, |row| row.chunks);
-        if !unchanged(previous.as_ref(), file, model)
-            && db(dir, |s| s.total_chunks()).await? - own >= ceiling
-        {
-            full = true;
-            continue;
+        if !unchanged(previous.as_ref(), file, model) {
+            let (kept, stored) = db(dir, move |s| {
+                Ok((s.has_source(source_id)?, s.total_chunks()?))
+            })
+            .await?;
+            if !kept {
+                break;
+            }
+            if stored - own >= ceiling {
+                full = true;
+                continue;
+            }
         }
         match index_file(dir, embedder, external, source_id, file, model, previous).await {
             Ok((true, count)) => {
@@ -555,13 +616,21 @@ async fn index_file<E: Embedder>(
     let (mtime, size) = (file.mtime, file.size as i64);
     let model = model.to_owned();
     let pushed = external.map(|_| vectors.clone());
-    let (file_id, ids) = db(dir, move |s| {
-        s.write_file(
+    let written = db(dir, move |s| {
+        // Deleted while it was read: its text must not come back.
+        if !Path::new(&path_text).exists() {
+            return Ok(None);
+        }
+        let rows = s.write_file(
             source_id, &path_text, mtime, size, &passages, &vectors, &model, old_id,
-        )
+        )?;
+        Ok(Some(rows))
     })
     .await
     .map_err(|_| Failure::Other)?;
+    let Some((file_id, ids)) = written else {
+        return Err(Failure::Other);
+    };
     if let (Some(store), Some(vectors)) = (external, pushed)
         && let Err(error) =
             stack::push_file(store, old_id, file_id, source_id, &ids, &vectors).await
@@ -666,11 +735,7 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
         let keyword = s.keyword_candidates(&query, &allowed, CANDIDATE_DEPTH);
         let fused = fuse(&vector_hits, &keyword, wanted * 3);
         let hits = s.hydrate(&fused)?;
-        Ok(hits
-            .into_iter()
-            .filter(|hit| allowed.contains(&hit.source_id))
-            .take(wanted)
-            .collect::<Vec<Hit>>())
+        Ok(shown(hits, &allowed, wanted))
     })
     .await;
     Ok(match hits {
@@ -683,6 +748,16 @@ pub(crate) async fn search(app: AppHandle, args: Vec<Value>) -> Result<Value, Ip
     })
 }
 
+/// The hits to show. A file in two folders of one project, one inside the other, is shown once.
+fn shown(hits: Vec<Hit>, allowed: &[i64], wanted: usize) -> Vec<Hit> {
+    let mut seen = HashSet::new();
+    hits.into_iter()
+        .filter(|hit| allowed.contains(&hit.source_id))
+        .filter(|hit| seen.insert((hit.path.clone(), hit.text.clone())))
+        .take(wanted)
+        .collect()
+}
+
 async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let id = args
         .first()
@@ -690,11 +765,18 @@ async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
     let Some(id) = id else {
         return Ok(json!({ "success": true }));
     };
-    let dir = data_dir(&app);
-    if let Ok(stack) = stack::load(&app, &dir, String::new()).await
+    Ok(match remove_source(&app, &data_dir(&app), id).await {
+        Ok(()) => json!({ "success": true }),
+        Err(error) => failure(error),
+    })
+}
+
+/// Removes a folder's passages here and in the external vector store.
+async fn remove_source(app: &AppHandle, dir: &Path, id: i64) -> Result<(), String> {
+    if let Ok(stack) = stack::load(app, dir, String::new()).await
         && let Some(store) = &stack.external
     {
-        let files = db(&dir, move |s| s.existing_files(id))
+        let files = db(dir, move |s| s.existing_files(id))
             .await
             .unwrap_or_default();
         for row in files.values() {
@@ -708,10 +790,107 @@ async fn remove(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError> {
             }
         }
     }
-    Ok(match db(&dir, move |s| s.remove_source(id)).await {
-        Ok(()) => json!({ "success": true }),
-        Err(error) => failure(error),
+    db(dir, move |s| s.remove_source(id)).await
+}
+
+/// Removes the folders of a project that was just deleted, which no project can list or search any more.
+/// False when some of them stay.
+pub(super) async fn drop_project(app: &AppHandle, project: String) -> bool {
+    let dir = data_dir(app);
+    !dir.join("library.db").exists()
+        || drop_sources(app, &dir, move |s| s.sources_of_project(&project)).await
+}
+
+/// Removes at a start what deleted projects left over, unless the chat database may have lost projects to damage.
+pub(super) async fn drop_left_over(app: &AppHandle) {
+    let Some(storage) = app.state::<AppState>().storage.handle() else {
+        return;
+    };
+    let dir = data_dir(app);
+    if !dir.join("library.db").exists() {
+        return;
+    }
+    let beside = dir.clone();
+    let listed = blocking(move || {
+        if was_damaged(&beside) {
+            return Ok(Vec::new());
+        }
+        storage.list_workspaces()
     })
+    .await;
+    let projects = match listed.map_err(text).and_then(|listed| listed.map_err(text)) {
+        Ok(projects) => projects,
+        Err(error) => return warn_of_left_over(app, &error),
+    };
+    let kept: Vec<String> = projects.into_iter().map(|project| project.id).collect();
+    drop_sources(app, &dir, move |s| s.sources_without_project(&kept)).await;
+}
+
+/// Whether a damaged chat database was ever set aside in this folder. The app keeps those files.
+fn was_damaged(folder: &Path) -> bool {
+    std::fs::read_dir(folder).map_or(true, |entries| {
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            name.to_string_lossy().starts_with("draggy.db.corrupt-")
+        })
+    })
+}
+
+async fn drop_sources(
+    app: &AppHandle,
+    dir: &Path,
+    find: impl FnOnce(&mut Store) -> rusqlite::Result<Vec<i64>> + Send + 'static,
+) -> bool {
+    let dropped: Result<(), String> = async {
+        for id in db(dir, find).await? {
+            remove_source(app, dir, id).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = &dropped {
+        warn_of_left_over(app, error);
+    }
+    dropped.is_ok()
+}
+
+fn warn_of_left_over(app: &AppHandle, reason: &str) {
+    app.state::<AppState>().diag.warn(
+        "library",
+        "folders of a deleted project stay until the next start",
+        Some(json!({ "reason": reason })),
+    );
+}
+
+/// The names of a workspace's files the search can look through.
+pub(super) async fn indexed_names(app: &AppHandle, workspace: &str) -> HashSet<String> {
+    let workspace = workspace.to_owned();
+    db(&data_dir(app), move |s| s.indexed_names(&workspace))
+        .await
+        .unwrap_or_default()
+}
+
+/// Forgets one file of a workspace, so no search finds what is no longer kept.
+pub(super) async fn forget(app: &AppHandle, workspace: &str, name: &str) -> Result<(), String> {
+    let dir = data_dir(app);
+    let (workspace, name) = (workspace.to_owned(), name.to_owned());
+    let forgotten = db(&dir, move |s| s.forget(&workspace, &name)).await?;
+    // Passages are read from the local index, so nothing finds what an external store out of reach still holds.
+    if let Ok(stack) = stack::load(app, &dir, String::new()).await
+        && let Some(store) = &stack.external
+    {
+        for file in forgotten {
+            if let Err(error) = store.delete_file(file).await {
+                app.state::<AppState>().diag.warn(
+                    "library",
+                    "vector store kept a project's file",
+                    Some(json!({ "reason": error })),
+                );
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
@@ -733,499 +912,4 @@ async fn clear(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::AtomicUsize;
-
-    #[test]
-    fn an_argument_the_window_left_out_is_empty() {
-        assert_eq!(given(None), "");
-        assert_eq!(given(Some(&Value::Null)), "");
-        assert_eq!(given(Some(&json!("qwen"))), "qwen");
-    }
-
-    /// The tests share one store, so a test that writes passages holds this while another counts them.
-    static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-    /// Returns a vector per input without touching a server; counts the calls.
-    struct Fake {
-        calls: AtomicUsize,
-        fail: bool,
-    }
-
-    impl Embedder for Fake {
-        fn available<'a>(&'a self, _model: &'a str) -> Pending<'a, bool> {
-            Box::pin(async { true })
-        }
-
-        fn embed<'a>(
-            &'a self,
-            _model: &'a str,
-            inputs: Vec<String>,
-        ) -> Pending<'a, Result<Vec<Vec<f32>>, String>> {
-            Box::pin(async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                if self.fail {
-                    return Err("Embedding failed (500): boom".to_owned());
-                }
-                Ok(inputs
-                    .iter()
-                    .map(|text| vec![text.len() as f32, 1.0])
-                    .collect())
-            })
-        }
-    }
-
-    fn passage(heading: &str, text: &str) -> Chunk {
-        Chunk {
-            heading: heading.to_owned(),
-            text: text.to_owned(),
-        }
-    }
-
-    #[test]
-    fn heading_is_embedded_above_body() {
-        assert_eq!(
-            embed_input(&passage("Terms", "Net 30"), "text: "),
-            "text: Terms\n\nNet 30"
-        );
-        assert_eq!(embed_input(&passage("", "Net 30"), ""), "Net 30");
-    }
-
-    #[test]
-    fn passages_batch_in_order_by_sixteen() {
-        let passages: Vec<Chunk> = (0..35).map(|i| passage("", &i.to_string())).collect();
-        let batches = embed_batches(&passages, "");
-        let sizes: Vec<usize> = batches.iter().map(Vec::len).collect();
-        assert_eq!(sizes, vec![16, 16, 3]);
-        let flat: Vec<String> = batches.into_iter().flatten().collect();
-        let expected: Vec<String> = (0..35).map(|i| i.to_string()).collect();
-        assert_eq!(flat, expected);
-    }
-
-    #[tokio::test]
-    async fn index_file_stores_one_vector_per_passage() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let file_path = dir.path().join("notes.md");
-        let body = "Payment is due within thirty days of the invoice date. ".repeat(40);
-        std::fs::write(&file_path, format!("# Terms\n\n{body}")).expect("write note");
-        let size = std::fs::metadata(&file_path).expect("stat").len();
-        let info = FileInfo {
-            path: file_path,
-            mtime: 1,
-            size,
-        };
-        let source_id = db(dir.path(), |s| s.ensure_source("/notes", "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-
-        let outcome = index_file(dir.path(), &fake, None, source_id, &info, "nomic", None).await;
-        assert!(matches!(outcome, Ok((false, count)) if count > 0));
-        assert!(fake.calls.load(Ordering::SeqCst) >= 1);
-    }
-
-    /// Writes `names` as notes in `dir` and returns them as the walk would.
-    fn notes(dir: &Path, names: &[&str]) -> Vec<FileInfo> {
-        let body = "Payment is due within thirty days of the invoice date. ".repeat(4);
-        names
-            .iter()
-            .map(|name| {
-                let path = dir.join(name);
-                std::fs::write(&path, &body).expect("write note");
-                FileInfo {
-                    path,
-                    mtime: 1,
-                    size: body.len() as u64,
-                }
-            })
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn a_full_library_keeps_the_rows_of_unchanged_files() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let key = dir.path().to_string_lossy().into_owned();
-        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-        let mut files = notes(dir.path(), &["a.md", "b.md", "c.md"]);
-        let stored = || db(dir.path(), move |s| s.existing_files(source_id));
-        index_files(
-            dir.path(),
-            &fake,
-            None,
-            source_id,
-            &files,
-            "nomic",
-            i64::MAX,
-            |_, _| {},
-        )
-        .await
-        .expect("first run");
-        assert_eq!(stored().await.expect("rows").len(), 3);
-
-        // A ceiling of nothing: the library is full before the run starts.
-        files.extend(notes(dir.path(), &["d.md"]));
-        let outcome = index_files(
-            dir.path(),
-            &fake,
-            None,
-            source_id,
-            &files,
-            "nomic",
-            0,
-            |_, _| {},
-        )
-        .await
-        .expect("full run");
-        assert_eq!(outcome["skipped"], json!(3));
-        assert_eq!(outcome["indexed"], json!(0));
-        assert_eq!(outcome["ceiling"], json!(true));
-        assert_eq!(stored().await.expect("rows").len(), 3);
-
-        files.remove(0);
-        index_files(
-            dir.path(),
-            &fake,
-            None,
-            source_id,
-            &files,
-            "nomic",
-            0,
-            |_, _| {},
-        )
-        .await
-        .expect("run after a delete");
-        assert_eq!(stored().await.expect("rows").len(), 2);
-    }
-
-    #[tokio::test]
-    async fn a_new_embedding_model_embeds_unchanged_files_again() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let key = dir.path().to_string_lossy().into_owned();
-        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-        let files = notes(dir.path(), &["a.md"]);
-        let run = |model: &'static str| {
-            index_files(
-                dir.path(),
-                &fake,
-                None,
-                source_id,
-                &files,
-                model,
-                i64::MAX,
-                |_, _| {},
-            )
-        };
-        run("nomic").await.expect("first model");
-        assert_eq!(run("nomic").await.expect("same model")["skipped"], json!(1));
-        let outcome = run("mxbai").await.expect("new model");
-        assert_eq!(outcome["indexed"], json!(1));
-        let rows = db(dir.path(), move |s| s.existing_files(source_id))
-            .await
-            .expect("rows");
-        assert_eq!(
-            rows.values().next().and_then(|row| row.model.as_deref()),
-            Some("mxbai")
-        );
-    }
-
-    /// The vector size a store was made with, and how many points went in.
-    type Kept = Arc<Mutex<(Option<usize>, usize)>>;
-
-    /// A Qdrant that takes only vectors of the size it was made with.
-    fn one_size_qdrant() -> (VectorStore, Kept) {
-        use std::io::{BufRead, BufReader, Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-        let url = format!("http://{}", listener.local_addr().expect("address"));
-        let kept = Arc::new(Mutex::new((None, 0)));
-        let shared = Arc::clone(&kept);
-        std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten() {
-                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
-                let (mut head, mut length) = (String::new(), 0);
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).expect("line");
-                    if let Some(size) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = size.trim().parse().expect("length");
-                    }
-                    if line.trim().is_empty() {
-                        break;
-                    }
-                    head.push_str(&line);
-                }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).expect("body");
-                let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                let mut kept = shared.lock().expect("kept");
-                let ok = if head.starts_with("DELETE") {
-                    *kept = (None, 0);
-                    true
-                } else if head.starts_with("GET") {
-                    kept.0.is_some()
-                } else if let Some(points) = body["points"].as_array() {
-                    let fits = |point: &Value| point["vector"].as_array().map(Vec::len) == kept.0;
-                    let fit = points.iter().all(fits);
-                    kept.1 += if fit { points.len() } else { 0 };
-                    fit
-                } else {
-                    if let Some(size) = body["vectors"]["size"].as_u64() {
-                        kept.0 = Some(size as usize);
-                    }
-                    true
-                };
-                let status = if ok { "200 OK" } else { "400 Bad Request" };
-                let reply = format!(
-                    "HTTP/1.1 {status}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
-                );
-                stream.write_all(reply.as_bytes()).expect("reply");
-            }
-        });
-        let choice = draggy_knowledge::StoreChoice::Qdrant {
-            url,
-            collection: "draggy".into(),
-        };
-        let store = VectorStore::from_choice(&choice, None).expect("store");
-        (store.expect("external"), kept)
-    }
-
-    #[tokio::test]
-    async fn an_external_store_starts_over_for_a_model_with_longer_vectors() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let key = dir.path().to_string_lossy().into_owned();
-        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-        let files = notes(dir.path(), &["a.md", "b.md"]);
-        let (store, kept) = one_size_qdrant();
-        let run = |model: &'static str| {
-            let (dir, fake, store, files) = (dir.path(), &fake, &store, &files);
-            async move {
-                index_files(
-                    dir,
-                    fake,
-                    Some(store),
-                    source_id,
-                    files,
-                    model,
-                    i64::MAX,
-                    |_, _| {},
-                )
-                .await
-                .expect("runs")
-            }
-        };
-        run("short").await;
-        // Two numbers a vector is what the fake makes, so the old collection is told it holds three.
-        kept.lock().expect("kept").0 = Some(3);
-        assert_eq!(run("long").await["failed"], json!(2), "without room");
-        assert_eq!(run("long").await["skipped"], json!(0), "and tried again");
-        make_room(dir.path(), &store, "long").await.expect("resets");
-        assert_eq!(run("long").await["indexed"], json!(2));
-        let points = kept.lock().expect("kept").1;
-        assert!(points >= 2);
-        make_room(dir.path(), &store, "long").await.expect("keeps");
-        assert_eq!(kept.lock().expect("kept").1, points, "only once");
-    }
-
-    #[tokio::test]
-    async fn a_new_embedding_model_embeds_files_again_in_a_full_library() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let key = dir.path().to_string_lossy().into_owned();
-        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-        let files = notes(dir.path(), &["a.md", "b.md"]);
-        index_files(
-            dir.path(),
-            &fake,
-            None,
-            source_id,
-            &files,
-            "nomic",
-            i64::MAX,
-            |_, _| {},
-        )
-        .await
-        .expect("first model");
-        // The library is exactly full with the first model's passages.
-        let ceiling = db(dir.path(), |s| s.total_chunks()).await.expect("total");
-        let outcome = index_files(
-            dir.path(),
-            &fake,
-            None,
-            source_id,
-            &files,
-            "mxbai",
-            ceiling,
-            |_, _| {},
-        )
-        .await
-        .expect("new model");
-        assert_eq!(outcome["indexed"], json!(2));
-        assert_eq!(outcome["ceiling"], json!(false));
-    }
-
-    #[tokio::test]
-    async fn a_fixture_folder_is_ingested_and_a_passage_found_at_its_line() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let key = dir.path().to_string_lossy().into_owned();
-        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "project-a"))
-            .await
-            .expect("source");
-        let write = |name: &str, body: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, body).expect("write");
-            FileInfo {
-                path,
-                mtime: 1,
-                size: body.len() as u64,
-            }
-        };
-        let files = vec![
-            write(
-                "terms.md",
-                "# Terms\n\nPayment is due within thirty days of the invoice date and late fees apply.\n",
-            ),
-            write(
-                "shipping.md",
-                "# Shipping\n\nIntro.\n\nParcels leave by courier every weekday morning from the north depot.\n",
-            ),
-        ];
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-        let outcome = index_files(
-            dir.path(),
-            &fake,
-            None,
-            source_id,
-            &files,
-            "nomic",
-            i64::MAX,
-            |_, _| {},
-        )
-        .await
-        .expect("index");
-        assert_eq!(outcome["indexed"], json!(2));
-        let mut hits = db(dir.path(), move |s| {
-            let allowed = s.scope_ids("project-a")?;
-            let keyword = s.keyword_candidates("courier depot", &allowed, CANDIDATE_DEPTH);
-            s.hydrate(&fuse(&[], &keyword, 5))
-        })
-        .await
-        .expect("search");
-        assert_eq!(hits.len(), 1);
-        assert!(hits[0].path.ends_with("shipping.md"));
-        stack::add_lines(&mut hits).await;
-        assert_eq!(
-            hits[0].line, 3,
-            "the passage starts at the paragraph under its heading"
-        );
-        assert_eq!(hits[0].to_json()["line"], json!(3));
-        let other = db(dir.path(), |s| s.scope_ids("project-b"))
-            .await
-            .expect("scope");
-        assert!(
-            !other.contains(&source_id),
-            "another project does not see these documents"
-        );
-    }
-
-    #[tokio::test]
-    async fn switching_the_embedder_rebuilds_the_index() {
-        let _writes = WRITES.lock().await;
-        let dir = tempfile::tempdir().expect("temp dir");
-        let key = dir.path().to_string_lossy().into_owned();
-        let source_id = db(dir.path(), move |s| s.ensure_source(&key, "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: false,
-        };
-        let files = notes(dir.path(), &["a.md", "b.md"]);
-        let local = draggy_knowledge::Settings::default();
-        let cloud = draggy_knowledge::Settings {
-            embedder: draggy_knowledge::EmbedderChoice::Cloud {
-                url: "https://api.example.com/v1".into(),
-                model: "embed-3".into(),
-            },
-            ..Default::default()
-        };
-        let run = |key: String| {
-            let (fake, files, root) = (&fake, &files, dir.path());
-            async move {
-                index_files(
-                    root,
-                    fake,
-                    None,
-                    source_id,
-                    files,
-                    &key,
-                    i64::MAX,
-                    |_, _| {},
-                )
-                .await
-                .expect("run")
-            }
-        };
-        assert_eq!(run(local.index_key("nomic")).await["indexed"], json!(2));
-        assert_eq!(run(local.index_key("nomic")).await["skipped"], json!(2));
-        assert_eq!(run(cloud.index_key("nomic")).await["indexed"], json!(2));
-        assert_eq!(run(cloud.index_key("nomic")).await["skipped"], json!(2));
-    }
-
-    #[tokio::test]
-    async fn index_file_reports_embedding_failure() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let file_path = dir.path().join("broken.txt");
-        let body = "Payment is due within thirty days of the invoice date. ".repeat(4);
-        std::fs::write(&file_path, &body).expect("write");
-        let info = FileInfo {
-            path: file_path,
-            mtime: 1,
-            size: body.len() as u64,
-        };
-        let source_id = db(dir.path(), |s| s.ensure_source("/broken", "default"))
-            .await
-            .expect("source");
-        let fake = Fake {
-            calls: AtomicUsize::new(0),
-            fail: true,
-        };
-
-        let outcome = index_file(dir.path(), &fake, None, source_id, &info, "nomic", None).await;
-        assert!(matches!(outcome, Err(Failure::Embed(ref m)) if m.contains("500")));
-    }
-}
+mod tests;

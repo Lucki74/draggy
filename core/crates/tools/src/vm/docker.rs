@@ -72,7 +72,7 @@ impl Sandbox for DockerSandbox {
             spawn::current_pid(),
             NEXT_CONTAINER.fetch_add(1, Ordering::Relaxed)
         );
-        let git = git_guard::inspect(&config.vm.project).map_err(SandboxError::Boot)?;
+        let git = git_guard::inspect(&config.vm.project)?;
         let pointer = match git.as_ref().and_then(|git| git.worktree.as_deref()) {
             Some(inner) => {
                 let text = format!("gitdir: {}\n", guest_path(GUEST_GIT, inner));
@@ -456,20 +456,14 @@ mod tests {
         assert_eq!(kill_args("c", "4").last().map(String::as_str), Some("4"));
     }
 
-    /// The daemon tests below need a running Docker; without one they pass without checking. CI's Linux job has one
-    /// and sets DRAGGY_REQUIRE_DOCKER, so there a missing daemon fails instead of skipping.
+    /// The daemon tests below need a running Docker; without one they skip. CI's Linux job has one and requires it.
     async fn live() -> Option<PathBuf> {
-        let required =
-            std::env::var_os("DRAGGY_REQUIRE_DOCKER").is_some_and(|value| !value.is_empty());
         let Some(program) = find_program() else {
-            assert!(
-                !required,
-                "DRAGGY_REQUIRE_DOCKER is set but docker is not installed"
-            );
+            draggy_testkit::skip_without("docker", "docker is not installed");
             return None;
         };
         if let Err(why) = daemon(&program).await {
-            assert!(!required, "DRAGGY_REQUIRE_DOCKER is set but {why}");
+            draggy_testkit::skip_without("docker", &why.to_string());
             return None;
         }
         Some(program)

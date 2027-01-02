@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildSystemPrompt } from "../prompts";
-import { promptProfileFor } from "../ai/providers";
+import { needsSceneExample, promptProfileFor } from "../ai/providers";
 import { registerBuiltinTools } from "../tools/builtin";
 import { registerCommandTools } from "../tools/commands";
 import { registerFileTools } from "../tools/files";
@@ -69,7 +69,7 @@ describe("the compact prompt profile", () => {
     expect(buildSystemPrompt(SETTINGS, { ...mode, profile: "compact" }, CODE)).toBe(buildSystemPrompt(SETTINGS, mode, CODE));
   });
 
-  it("is where the full profile starts, since full only adds", () => {
+  it("is where the full profile starts in a project, since full only adds there", () => {
     const mode = { nativeTools: true, nativeThinking: true };
     const compact = buildSystemPrompt(SETTINGS, { ...mode, profile: "compact" }, CODE);
     expect(buildSystemPrompt(SETTINGS, { ...mode, profile: "full" }, CODE).startsWith(compact)).toBe(true);
@@ -118,5 +118,22 @@ describe("which profile a model gets", () => {
 
   it("is compact when the instance is gone", () => {
     expect(promptProfileFor("@gone/x", null, null)).toBe("compact");
+  });
+});
+
+describe("which models are shown a 3D scene in the full prompt", () => {
+  const local = { kind: "local", type: "llamacpp" } as const;
+  const custom = { kind: "cloud", type: "custom" } as const;
+  const cloud = { kind: "cloud", type: "openrouter" } as const;
+
+  it.each([
+    ["a server of the user's own", "big-262k", local, true],
+    ["an address nobody knows", "big-262k", custom, true],
+    ["a provider that is gone", "x", null, true],
+    ["a small model in the cloud", "llama-3.1-8b", cloud, true],
+    ["a cloud's own model", "gpt-x", cloud, false],
+    ["a big open model in the cloud", "qwen3-235b", cloud, false],
+  ] as const)("%s", (_what, model, instance, needed) => {
+    expect(needsSceneExample(model, instance)).toBe(needed);
   });
 });

@@ -240,6 +240,8 @@
           "tools",
           "vision"
         ],
+        "efforts": null,
+        "defaultEffort": null,
         "contextLength": 131072
       }
     },
@@ -250,7 +252,9 @@
         "json": {}
       },
       "expected": {
-        "capabilities": [],
+        "capabilities": null,
+        "efforts": null,
+        "defaultEffort": null,
         "contextLength": null
       }
     },
@@ -271,6 +275,8 @@
         "capabilities": [
           "thinking"
         ],
+        "efforts": null,
+        "defaultEffort": null,
         "contextLength": null
       }
     },
@@ -466,6 +472,263 @@
       }
     },
     {
+      "name": "Gemini: choices of numbers are told in words, since only text may have an enum",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "size": {
+              "type": "integer",
+              "description": "How big.",
+              "enum": [
+                1,
+                2
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "description": "How big. One of: 1, 2."
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: an empty choice is left out",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "sort": {
+              "type": "string",
+              "enum": [
+                "",
+                "name"
+              ]
+            },
+            "none": {
+              "type": "string",
+              "enum": [
+                ""
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "sort": {
+            "type": "string",
+            "enum": [
+              "name"
+            ]
+          },
+          "none": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: a list always says of what",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array"
+            },
+            "open": {
+              "type": "array",
+              "items": {}
+            },
+            "lists": {
+              "type": "array",
+              "items": {
+                "type": "array"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "any": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "lists": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: an object without fields is asked for as JSON text",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "filter": {
+              "type": "object",
+              "description": "What to keep.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "string",
+            "description": "What to keep. Given as JSON (object)."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Given as JSON (object)."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: words beside a choice of kinds go into the first of them",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "description": "A value.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "description": "A count."
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "A value. A count."
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: only the formats it knows for text are kept",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "site": {
+              "type": "string",
+              "format": "uri"
+            },
+            "n": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "site": {
+            "type": "string"
+          },
+          "n": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      }
+    },
+    {
+      "name": "Gemini: a field with no type is text",
+      "input": {
+        "op": "sanitize",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "note": {
+              "description": "d"
+            }
+          }
+        }
+      },
+      "expected": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "description": "d",
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
       "name": "Gemini: a schema with no type is left without one",
       "input": {
         "op": "sanitize",
@@ -564,6 +827,79 @@
         "model": "claude-opus-4-123"
       },
       "expected": "budget"
+    },
+    {
+      "name": "Ollama: the levels its think takes, false being none",
+      "input": {
+        "op": "parse_show",
+        "json": {
+          "capabilities": [
+            "thinking"
+          ],
+          "thinking": {
+            "values": [
+              false,
+              "low",
+              "high"
+            ],
+            "default": "high"
+          }
+        }
+      },
+      "expected": {
+        "capabilities": [
+          "thinking"
+        ],
+        "efforts": [
+          "none",
+          "low",
+          "high"
+        ],
+        "defaultEffort": "high",
+        "contextLength": null
+      }
+    },
+    {
+      "name": "Ollama: a plain switch has no levels",
+      "input": {
+        "op": "parse_show",
+        "json": {
+          "capabilities": [
+            "thinking"
+          ],
+          "thinking": {
+            "values": [
+              true,
+              false
+            ],
+            "default": true
+          }
+        }
+      },
+      "expected": {
+        "capabilities": [
+          "thinking"
+        ],
+        "efforts": null,
+        "defaultEffort": null,
+        "contextLength": null
+      }
+    },
+    {
+      "name": "only Sonnet 5.5 thinks between tools",
+      "input": {
+        "op": "thinking_style",
+        "model": "claude-sonnet-5-6"
+      },
+      "expected": "adaptive-only"
+    },
+    {
+      "name": "Haiku 5.5 can be switched off",
+      "input": {
+        "op": "thinking_style",
+        "model": "claude-haiku-5-5"
+      },
+      "expected": "adaptive"
     }
   ]
 }

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::compaction::utf16_prefix;
-use crate::js::{CaseFold, Flags, JsRegex, cached};
+use crate::js::{CaseFold, Flags, JsRegex, cached, trim_js};
 use crate::parsing::parse_tool_call;
 
 /// The channel a model is asked for tool calls on.
@@ -81,6 +81,35 @@ pub fn repair_prompt(broken: &str) -> String {
         "That tool call could not be read:\n\n{}\n\nSend it again as JSON with exactly two keys: \"name\" for the tool and \"args\" for its arguments. No prose, no tags, no code fences.",
         utf16_prefix(broken, 500)
     )
+}
+
+/// Passes in a row whose every call was unreadable, before the turn ends instead of asking again.
+pub const MAX_UNREADABLE_PASSES: u32 = 3;
+
+/// Reads a call's arguments. Text that is no JSON object stays a string, so the turn can say what is wrong with it and
+/// run nothing on a guess.
+pub fn read_arguments(text: &str) -> Value {
+    let written = trim_js(text);
+    if written.is_empty() || written == "null" {
+        return json!({});
+    }
+    serde_json::from_str(written)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::String(text.to_string()))
+}
+
+/// What the model reads back for a call whose arguments are no JSON object, or None for a call that can run.
+pub fn unreadable_arguments(name: &str, arguments: &Value) -> Option<String> {
+    let text = arguments.as_str()?;
+    let why = match serde_json::from_str::<Value>(text) {
+        Ok(_) => "the arguments are not an object".to_string(),
+        Err(error) => error.to_string(),
+    };
+    let began = utf16_prefix(text, 500);
+    Some(format!(
+        "TOOL ERROR ({name}): the arguments could not be read, so the call was not run.\nParse error: {why}\nThe arguments began: {began}\n\nSend the call again with its arguments as one valid JSON object."
+    ))
 }
 
 /// Reads a repaired reply with the ordinary parser, so a model that fences its JSON anyway is still understood.

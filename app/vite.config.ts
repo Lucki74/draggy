@@ -1,10 +1,11 @@
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import { defineConfig } from "vite";
+import { defaultClientConditions, defineConfig } from "vite";
 import type { PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import license from "rollup-plugin-license";
 import { loadRnnoiseWasm } from "./scripts/rnnoiseWasm";
+import { pageScript } from "./scripts/pageScriptPlugin.ts";
 import { settingsRows } from "./scripts/settingsRowsPlugin.ts";
 
 // onnxruntime-web may be nested under transformers.js or hoisted, so check both. The .mjs glue and
@@ -19,9 +20,17 @@ const ORT_DIR = path.resolve(
     ORT_CANDIDATES[0],
 );
 
-const ORT_FILES = existsSync(ORT_DIR)
-  ? readdirSync(ORT_DIR).filter((name) => /^ort-wasm.*[.](wasm|mjs)$/.test(name))
-  : [];
+/** The two builds the workers import: `onnxruntime-web` and `onnxruntime-web/webgpu`. Each names the one runtime it
+ * loads; the package holds others, which nothing asks for. */
+const ORT_BUILDS = ["ort.min.mjs", "ort.webgpu.min.mjs"];
+
+const ORT_FILES = [
+  ...new Set(
+    ORT_BUILDS.map((build) => path.join(ORT_DIR, build))
+      .filter((build) => existsSync(build))
+      .flatMap((build) => readFileSync(build, "utf8").match(/ort-wasm[\w.-]+(?=\.mjs)/g) ?? []),
+  ),
+].flatMap((name) => [`${name}.mjs`, `${name}.wasm`]);
 
 if (ORT_FILES.length === 0) {
   throw new Error(
@@ -95,12 +104,18 @@ function rendererLicenses(): PluginOption {
 }
 
 export default defineConfig({
-  plugins: [react(), settingsRows(), onnxRuntimeAssets(), rnnoiseAsset(), rendererLicenses()],
+  plugins: [react(), settingsRows(), pageScript(), onnxRuntimeAssets(), rnnoiseAsset(), rendererLicenses()],
   base: "./",
   /** One React copy for every window. The splash and the main window load different entry URLs, and
    * a late re-optimization gives them different pre-bundle hashes, which is an "Invalid hook call". */
   resolve: {
+    /** onnxruntime-web without its runtime inside, or Vite ships a second copy of each file in `ort/`. */
+    conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions],
     dedupe: ["react", "react-dom"],
+    /** Prism's helper for `&amp;` needs a page in its browser version, and the code editor runs it in a worker. */
+    alias: {
+      "decode-named-character-reference": path.resolve(__dirname, "node_modules/decode-named-character-reference/index.js"),
+    },
   },
   optimizeDeps: {
     /** Speech deps load only via dynamic imports in workers, which the crawler misses. Found late,

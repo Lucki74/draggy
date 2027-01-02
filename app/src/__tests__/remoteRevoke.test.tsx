@@ -91,6 +91,7 @@ function mountApp(screen = "p1") {
       environment: { webMode: "off" } as never,
       indexedWorkspaces: [],
       settings,
+      settingsUnread: false,
       updateSettings: () => {},
       model: "gemma",
       selectChatModel: () => {},

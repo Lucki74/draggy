@@ -1,18 +1,23 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { asksForCode, AsksForCodeContext } from "./asksForCode";
 import MessageItem, { type MessageItemProps } from "./MessageItem";
-import { TranscriptViewContext } from "./transcriptView";
+import { shownQuestion } from "./shownQuestion";
+import { TranscriptViewContext, viewOf } from "./transcriptView";
 import InView from "./InView";
 import { createViewWatcher, ViewWatcherContext } from "./viewWatcher";
+import { createReadingPlace, type ReadingPlace } from "./readingPlace";
 import { useLiveMessage } from "../app/liveSessions";
 import { JUMP_LIST_MIN_PROMPTS, PromptJumpList } from "./PromptJumpList";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { Button, Icon } from "../ui";
-import { ComposerQueueContext } from "./composerQueue";
-import { restoreToComposer } from "./mentions";
+import { AskPlaceContext } from "./askPlace";
 import { ChatImagesContext } from "./AnswerImage";
+import { ChatIdContext } from "./openEdits";
 import { trackImages } from "../images/imageTracker";
-import type { AppSettings, ApprovalAnswer, ChatSession } from "../types";
+import { shownMessage } from "../agent/turnHistory";
+import type { AppSettings, ApprovalAnswer, ChatSession, Message } from "../types";
 import { allSteps } from "../agent/allSteps";
+import { provideReading, readingIn, readingRestored } from "../reload/place";
 
 export interface TranscriptProps {
   chat: ChatSession;
@@ -26,7 +31,7 @@ export interface TranscriptProps {
   onRewind?: (index: number) => void;
   onApproval?: (approvalId: string, answer: ApprovalAnswer) => void;
   onRevert?: (checkpointId: number) => Promise<boolean>;
-  copyToClipboard: (text: string, idx: number) => Promise<void>;
+  copyToClipboard: (text: string, idx: number, isReply?: boolean) => Promise<void>;
   t: (key: string) => string;
 }
 
@@ -38,12 +43,29 @@ const KEEP_MOUNTED = 30;
 const ROWS_AT_THE_END = 2;
 
 const SCROLL_UP_KEYS = new Set(["ArrowUp", "PageUp", "Home", " "]);
+/** After a reload, how long rows may still grow and move the place the user was reading. */
+const RETURN_MS = 2000;
+const USER_INPUT = ["wheel", "pointerdown", "keydown", "touchstart"];
 /** How long after one of those keys the browser may still be scrolling smoothly. */
 const SCROLL_KEY_MS = 400;
 
 /** A turn that follows its own reply, so the text of a stream renders this row alone. */
-function LiveMessageItem(props: MessageItemProps) {
-  return <MessageItem {...props} msg={useLiveMessage(props.isGenerating ? props.chatId : undefined, props.msg, props.idx)} />;
+function LiveMessageItem({ question, ...props }: MessageItemProps & { question?: Message }) {
+  const wantsCode = useMemo(() => question !== undefined && asksForCode(question.textContent ?? question.content), [question]);
+  return (
+    <AsksForCodeContext.Provider value={wantsCode}>
+      <MessageItem {...props} msg={useLiveMessage(props.isGenerating ? props.chatId : undefined, props.msg, props.idx)} />
+    </AsksForCodeContext.Provider>
+  );
+}
+
+/** What a reply answers, as the version on screen has it. */
+function questionOf(messages: Message[], idx: number): Message | undefined {
+  if (messages[idx].role !== "assistant") return undefined;
+  for (let at = idx - 1; at >= 0; at--) {
+    if (messages[at].role === "user" && !messages[at].notice) return shownMessage(messages[at]);
+  }
+  return undefined;
 }
 
 /* Scrollable message transcript managing automatic stream following and view virtualization. */
@@ -70,6 +92,9 @@ export function Transcript({
   const lastScrollHeight = useRef(0);
   const draggingScroll = useRef(false);
   const scrollKeyAt = useRef(-Infinity);
+  /** A row was just opened or closed, so scrolling that keeps it in place is not the user coming back to the end. */
+  const holdsPlace = useRef(false);
+  const readingPlace = useRef<ReadingPlace | null>(null);
   // Mirrors isAtBottom for rendering; the ref stays the source of truth for the follow loop.
   const [scrolledAway, setScrolledAway] = useState(false);
   const prevGenerating = useRef(chat.isGenerating);
@@ -79,21 +104,17 @@ export function Transcript({
     if (prevGenerating.current && !chat.isGenerating && chat.messages.length > 0) {
       // A failed or cut reply says so in its own alert or status line.
       const last = chat.messages[chat.messages.length - 1];
-      setTurnAnnouncement(last.failed || last.cut ? "" : t("turnComplete"));
+      setTurnAnnouncement(last.failed || last.cut || last.ending ? "" : t("turnComplete"));
     }
     prevGenerating.current = chat.isGenerating;
   }, [chat.isGenerating, chat.messages, t]);
 
   const prompts = useMemo(
-    () => chat.messages.filter((msg) => msg.role === "user" && !msg.notice).map((msg) => ({ id: msg.id, text: msg.typedText ?? msg.content })),
+    () => chat.messages.filter((msg) => msg.role === "user" && !msg.notice).map(shownQuestion).map((msg) => ({ id: msg.id, text: msg.typedText ?? msg.content })),
     [chat.messages],
   );
   const showJumpList = prompts.length >= JUMP_LIST_MIN_PROMPTS;
   const [currentPrompt, setCurrentPrompt] = useState<string | null>(null);
-
-  const queueCtx = useContext(ComposerQueueContext);
-  // Notes the turn has not read yet stay in view as sent, until the turn folds them in.
-  const pendingNotes = queueCtx?.chatId === chat.id && chat.isGenerating ? (queueCtx.pendingSteers ?? []) : [];
 
   const anchors = () =>
     [...(scrollContainerRef.current?.querySelectorAll<HTMLElement>("[data-anchor]") ?? [])];
@@ -118,7 +139,10 @@ export function Transcript({
     setAtBottom(false);
     const node = anchors().find((one) => one.dataset.anchor === id);
     // Instant: turns mount as they come into view, so an animated scroll would land short.
-    if (node) scrollNodeTo(node, "start", "auto");
+    if (node) {
+      scrollNodeTo(node, "start", "auto");
+      readingPlace.current?.take(node);
+    }
     setCurrentPrompt(id);
   };
 
@@ -131,19 +155,38 @@ export function Transcript({
     box.scrollTo?.({ top: box.scrollTop + offset - lead, behavior });
   };
 
+  /** How much of the content lies above the lower edge of the view. */
+  const shownHeight = (box: HTMLElement, content: HTMLElement) =>
+    content.offsetHeight - (box.scrollHeight - box.scrollTop - box.clientHeight);
+
+  // A row that opens or closes stays under the pointer: the view stops following the end, and blank space stands in
+  // for what a closing row takes away, or the end of the transcript would pull everything down.
+  const holdPlace = (event: React.MouseEvent) => {
+    const box = scrollContainerRef.current;
+    const content = contentRef.current;
+    if (!box || !content || !(event.target as Element).closest("[aria-expanded]:not([aria-haspopup]), summary")) return;
+    if (isAtBottom.current) readingPlace.current?.take();
+    isAtBottom.current = false;
+    holdsPlace.current = true;
+    content.style.minHeight = `${shownHeight(box, content)}px`;
+  };
+
   const scrollBoxToEnd = (behavior: ScrollBehavior) => {
     const box = scrollContainerRef.current;
     box?.scrollTo?.({ top: box.scrollHeight, behavior });
   };
 
   const setAtBottom = (value: boolean) => {
+    if (value) readingPlace.current?.drop();
+    else if (isAtBottom.current) readingPlace.current?.take();
     isAtBottom.current = value;
     setScrolledAway(!value);
   };
 
   // Opens a conversation at its end and keeps it there while code, diagrams and pictures add height or a reply streams.
-  // Scrolling up clears isAtBottom, which leaves the view where the user put it.
-  useEffect(() => {
+  // Scrolling up clears isAtBottom, which leaves the view where the user put it. Before the first paint, or the
+  // start of the chat would show for a moment.
+  useLayoutEffect(() => {
     isAtBottom.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- resets jump state on conversation switch
     setScrolledAway(false);
@@ -151,22 +194,84 @@ export function Transcript({
     const box = scrollContainerRef.current;
     const content = contentRef.current;
     if (!box || !content) return;
+    content.style.minHeight = "";
     box.scrollTop = box.scrollHeight;
-    if (typeof ResizeObserver === "undefined") return;
+    const place = createReadingPlace(box, content, {
+      onScroll: (by) => {
+        lastScrollTop.current += by;
+      },
+      isDragged: () => draggingScroll.current,
+    });
+    readingPlace.current = place;
+
+    // After a reload the user reads on where they were. The messages load after the chat opens and grow as they are
+    // drawn, so the place waits for its row and is held until the user moves.
+    const reading = readingIn(chat.id);
+    let returning = reading !== null;
+    let arrived: ReturnType<typeof setTimeout> | undefined;
+    const arrive = () => {
+      if (returning) readingRestored();
+      returning = false;
+    };
+    const goBack = () => {
+      const row = reading && content.children[reading.row];
+      if (!row) return;
+      isAtBottom.current = false;
+      setScrolledAway(true);
+      const { top, height } = row.getBoundingClientRect();
+      // A row that is not drawn yet is only a stand-in. Going past its end would leave it out of view, never drawn.
+      box.scrollTop += top - box.getBoundingClientRect().top + Math.min(reading.offset, height);
+      // Not a scroll of the user's, and from here on the reading place holds what is in view.
+      lastScrollTop.current = box.scrollTop;
+      place.take();
+      if (height < reading.offset) return;
+      arrived ??= setTimeout(arrive, RETURN_MS);
+    };
+    if (returning) goBack();
+    for (const input of USER_INPUT) window.addEventListener(input, arrive, true);
+    const letGo = () => {
+      clearTimeout(arrived);
+      for (const input of USER_INPUT) window.removeEventListener(input, arrive, true);
+    };
+
+    if (typeof ResizeObserver === "undefined") return letGo;
     const observer = new ResizeObserver(() => {
       lastScrollHeight.current = box.scrollHeight;
       lastScrollTop.current = Math.min(lastScrollTop.current, box.scrollHeight - box.clientHeight);
-      if (isAtBottom.current) box.scrollTop = box.scrollHeight;
+      if (returning) goBack();
+      else if (isAtBottom.current) {
+        box.scrollTop = box.scrollHeight;
+        // Its scroll event comes later, and by then the user may have let go of the end.
+        lastScrollTop.current = box.scrollTop;
+      } else place.hold();
       // A rewind can cut the transcript back to where the user is reading without any scroll event.
-      else if (box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
+      if (!isAtBottom.current && box.scrollHeight - box.scrollTop - box.clientHeight <= 1) {
         isAtBottom.current = true;
         setScrolledAway(false);
-      }
+      } else if (!isAtBottom.current) setScrolledAway(true);
     });
     observer.observe(content);
     observer.observe(box);
-    return () => observer.disconnect();
+    return () => {
+      letGo();
+      observer.disconnect();
+      place.drop();
+    };
   }, [chat.id]);
+
+  // Where the user is reading, for a reload. At the end there is nothing to keep: a chat opens there.
+  useEffect(
+    () =>
+      provideReading(() => {
+        const box = scrollContainerRef.current;
+        if (!box || isAtBottom.current) return null;
+        const top = box.getBoundingClientRect().top;
+        const rows = [...(contentRef.current?.children ?? [])].map((row) => row.getBoundingClientRect());
+        const row = rows.findIndex((place) => place.bottom > top);
+        return row === -1 ? null : { chatId: chat.id, row, offset: top - rows[row].top };
+      }),
+    [chat.id],
+  );
 
   // On the window: after a click in the transcript its keys scroll it while the focus stays on the page, and a drag
   // that starts there can end anywhere.
@@ -186,9 +291,15 @@ export function Transcript({
   }, []);
 
   const handleScroll = () => {
-    if (!scrollContainerRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } =
-      scrollContainerRef.current;
+    const box = scrollContainerRef.current;
+    if (!box) return;
+    // Blank space a closed row left goes as soon as it is scrolled out of view.
+    const content = contentRef.current;
+    const held = parseFloat(content?.style.minHeight ?? "");
+    if (content && held > shownHeight(box, content)) content.style.minHeight = `${shownHeight(box, content)}px`;
+    // Something above may have changed since the last frame, which is not part of the user's own scrolling.
+    if (!isAtBottom.current) readingPlace.current?.scrolled();
+    const { scrollTop, scrollHeight, clientHeight } = box;
     const distance = scrollHeight - scrollTop - clientHeight;
     // Content that shrinks moves the box up by itself, which must not read as the user scrolling up.
     const resized = scrollHeight !== lastScrollHeight.current;
@@ -196,7 +307,7 @@ export function Transcript({
     // Any step up lets go of the bottom, however close; only coming back down re-engages it.
     if (scrollTop < lastScrollTop.current && distance > 1) {
       if (!resized || byUser) setAtBottom(false);
-    } else if (distance < 100) setAtBottom(true);
+    } else if (distance < (holdsPlace.current && !byUser ? 1 : 100) && scrollTop > lastScrollTop.current) setAtBottom(true);
     lastScrollTop.current = scrollTop;
     lastScrollHeight.current = scrollHeight;
     if (showJumpList) trackPrompt();
@@ -204,6 +315,7 @@ export function Transcript({
 
   const scrollInput = {
     onWheel: (event: React.WheelEvent) => {
+      holdsPlace.current = false;
       if (event.deltaY < 0) setAtBottom(false);
     },
     onPointerDown: () => {
@@ -223,6 +335,9 @@ export function Transcript({
   // A tool call the turn is parked on; when it has scrolled out of view the bar brings it back.
   const pending = allSteps(chat.messages.at(-1)?.steps).find((step) => step.type === "approval" && step.approval && !step.answer)?.approval;
 
+  // Asked at the message box it is in view already.
+  const askedBelow = useContext(AskPlaceContext)?.includes(pending?.id ?? "") ?? false;
+
   const showApproval = () => {
     if (!pending) return;
     const card = [
@@ -232,9 +347,11 @@ export function Transcript({
     card?.querySelector("button")?.focus({ preventScroll: true });
   };
 
-  const chatImages = useMemo(() => trackImages(chat.messages), [chat.messages]);
+  // Counted in the versions on screen, as the model counted them when it wrote each one.
+  const chatImages = useMemo(() => trackImages(chat.messages.map(shownMessage)), [chat.messages]);
 
   const jumpToLatest = () => {
+    if (contentRef.current) contentRef.current.style.minHeight = "";
     setAtBottom(true);
     scrollBoxToEnd("smooth");
   };
@@ -254,7 +371,7 @@ export function Transcript({
           key={msg.id}
           estimatedHeight={100}
           forceRender={idx === messages.length - 1 && isGenerating}
-          startsInView={idx >= messages.length - ROWS_AT_THE_END}
+          startsInView={idx >= messages.length - ROWS_AT_THE_END || idx === readingIn(chatId)?.row}
           anchor={showJumpList && msg.role === "user" ? msg.id : undefined}
           className="scroll-mt-4"
         >
@@ -271,6 +388,7 @@ export function Transcript({
             <LiveMessageItem
               chatId={chatId}
               msg={msg}
+              question={questionOf(messages, idx)}
               idx={idx}
               isGenerating={isGenerating}
               isLast={idx === messages.length - 1}
@@ -296,7 +414,7 @@ export function Transcript({
   );
 
   return (
-    <TranscriptViewContext.Provider value={chat.view ?? "normal"}>
+    <TranscriptViewContext.Provider value={viewOf(settings.transcriptView, chat)}>
     <ChatImagesContext.Provider value={chatImages}>
     <div data-region="transcript" tabIndex={-1} className="relative flex-1 min-h-0 flex flex-col">
       <div
@@ -304,36 +422,17 @@ export function Transcript({
         data-scroller
         onScroll={handleScroll}
         {...scrollInput}
-        className="flex-1 overflow-y-auto p-6 pt-10"
+        onClickCapture={holdPlace}
+        // The scrollbar always keeps its place and the other side is as much wider, so the text lines up with the message
+        // box below.
+        className="flex-1 overflow-y-scroll p-6 pt-10 [scrollbar-gutter:stable_both-edges]"
         // At the bottom this view holds its own place; the browser's anchoring would nudge it up as a turn slides in.
         style={{ overflowAnchor: scrolledAway ? undefined : "none" }}
       >
         <div ref={contentRef} className="space-y-6">
-        <ViewWatcherContext.Provider value={watcher}>{rows}</ViewWatcherContext.Provider>
-        {pendingNotes.map((note, index) => (
-          <div key={`${index}:${note}`} className="group/steer max-w-[var(--chat-column)] mx-auto flex items-start gap-2 text-[0.875rem] text-text-secondary">
-            <Icon name="user" size={14} className="mt-1 flex-shrink-0" />
-            <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
-              <span className="text-text-tertiary me-1.5">{t("steerNote")}</span>
-              {note}
-              <span className="text-text-tertiary ms-1.5">{t("steerPending")}</span>
-            </span>
-            {queueCtx?.unsteer && (
-              // Takes the note back before the turn reads it and puts it in the composer to edit.
-              <button
-                type="button"
-                aria-label={t("steerCancel")}
-                title={t("steerCancel")}
-                onClick={() => {
-                  if (queueCtx.unsteer?.(index)) restoreToComposer(note);
-                }}
-                className="flex size-6 flex-none items-center justify-center rounded-xs text-text-tertiary opacity-0 transition-opacity hover:text-text-primary focus-visible:opacity-100 group-hover/steer:opacity-100"
-              >
-                <Icon name="x" size={14} />
-              </button>
-            )}
-          </div>
-        ))}
+        <ViewWatcherContext.Provider value={watcher}>
+          <ChatIdContext.Provider value={chatId}>{rows}</ChatIdContext.Provider>
+        </ViewWatcherContext.Provider>
         <div ref={messagesEndRef} />
         <div aria-live="polite" className="sr-only">
           {turnAnnouncement}
@@ -348,7 +447,7 @@ export function Transcript({
           t={t}
         />
       )}
-      {scrolledAway && pending ? (
+      {scrolledAway && pending && !askedBelow ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-4">
           <div
             role="status"
