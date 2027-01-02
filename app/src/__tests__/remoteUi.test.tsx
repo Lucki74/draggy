@@ -646,6 +646,29 @@ describe("RemoteComposer with a model detected without tools", () => {
   });
 });
 
+describe("RemoteComposer without a model", () => {
+  it("keeps the words on Enter and opens no menu", () => {
+    const { connection } = link({});
+    const onSend = vi.fn();
+    const tools = {
+      connection,
+      state: { composer: { chat: { model: "", effort: "low", webMode: "off" } }, projects: [], allowMaxInChat: false },
+      models: [],
+      setModels: ignore,
+      t,
+      fail: ignore,
+    } as unknown as RemoteTools;
+    render(
+      <RemoteContext.Provider value={tools}>
+        <RemoteComposer mode="chat" workspaceId="default" chatId={null} empty draft={{ text: "hello", photos: [] }} running={false} queue={[]} onShowFiles={ignore} onDraft={ignore} onSend={onSend} onStop={ignore} onUnqueue={ignore} />
+      </RemoteContext.Provider>,
+    );
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ctrlKey: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+});
+
 describe("RemoteComposer during a reply", () => {
   it("hands over what is typed, commands it cannot run too, and can only take back what waits", () => {
     const tools = {
