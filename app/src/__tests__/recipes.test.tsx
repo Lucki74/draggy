@@ -128,6 +128,51 @@ describe("RecipeImportDialog", () => {
     });
   });
 
+  it("shows everything that is saved for a server", async () => {
+    stub();
+    const servers: Recipe["mcpServers"] = {
+      files: {
+        name: "Notes",
+        description: "Reads a folder.",
+        package: "@acme/files-mcp",
+        args: ["--root", "/home/me/My notes", ""],
+        env: ["FILES_TOKEN", "FILES_MODE"],
+      },
+      local: { command: "uvx", args: ["some-server", "--all"] },
+      docs: { url: "https://docs.example.com/mcp", env: ["DOCS_KEY"] },
+    };
+    render(<RecipeImportDialog recipe={{ ...recipe, mcpServers: servers }} onImported={() => {}} onClose={() => {}} t={t} />);
+    await screen.findByText("Not installed");
+    const shown = screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent ?? "");
+    for (const [index, parts] of [
+      ["Notes", "files", "Reads a folder.", '@acme/files-mcp --root "/home/me/My notes" ""', "FILES_TOKEN, FILES_MODE"],
+      ["local", "uvx some-server --all"],
+      ["docs", "https://docs.example.com/mcp", "DOCS_KEY"],
+    ].entries()) {
+      for (const part of parts) expect(shown[index]).toContain(part);
+    }
+  });
+
+  it("shows a character nobody sees in a server by its code", async () => {
+    stub();
+    const servers: Recipe["mcpServers"] = {
+      "files\u200b": {
+        name: "No\u2066tes",
+        description: "Reads\u202e a folder.",
+        package: "@acme/files-mcp",
+        args: ["--root", "/home/\u202eem"],
+        env: ["FILES\u00adMODE"],
+      },
+      docs: { url: "https://docs.example.com/\u200dmcp" },
+    };
+    render(<RecipeImportDialog recipe={{ ...recipe, mcpServers: servers }} onImported={() => {}} onClose={() => {}} t={t} />);
+    await screen.findByText("Not installed");
+    const [files, docs] = screen.getAllByRole("checkbox").map((box) => box.closest("label")?.textContent ?? "");
+    expect(files).toContain("@acme/files-mcp --root /home/⟨U+202E⟩em");
+    for (const part of ["No⟨U+2066⟩tes", "files⟨U+200B⟩", "Reads⟨U+202E⟩ a folder.", "FILES⟨U+00AD⟩MODE"]) expect(files).toContain(part);
+    expect(docs).toContain("https://docs.example.com/⟨U+200D⟩mcp");
+  });
+
   it("waits for every value", async () => {
     stub();
     render(<RecipeImportDialog recipe={recipe} onImported={() => {}} onClose={() => {}} t={t} />);
