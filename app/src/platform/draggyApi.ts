@@ -69,6 +69,11 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     return Object.assign(unsubscribe, { ready });
   };
 
+  /** Rust answers calls side by side, so a later one can overtake an earlier one. The pane's calls carry their number,
+   * and one that comes in late is dropped. */
+  let paneTurn = 0;
+  const nextPaneTurn = () => ({ page: performance.timeOrigin, number: ++paneTurn });
+
   /** What the window runs before Draggy quits. It answers with none registered too, so a quit from
    * the startup screen does not sit out the timeout. */
   const beforeQuit = new Set<() => unknown>();
@@ -527,13 +532,12 @@ export function createDraggyApi(transport: IpcLike): NonNullable<Window["draggy"
     // the pane is and whether it shows; the rectangle goes across as four numbers and nothing else.
     browserPane: {
       setBounds: (rect) =>
-        ipc.invoke("browser-pane:bounds", {
-          x: Number(rect?.x),
-          y: Number(rect?.y),
-          width: Number(rect?.width),
-          height: Number(rect?.height),
-        }),
-      setVisible: (visible) => ipc.invoke("browser-pane:visible", Boolean(visible)),
+        ipc.invoke(
+          "browser-pane:bounds",
+          { x: Number(rect?.x), y: Number(rect?.y), width: Number(rect?.width), height: Number(rect?.height) },
+          nextPaneTurn(),
+        ),
+      setVisible: (visible) => ipc.invoke("browser-pane:visible", Boolean(visible), nextPaneTurn()),
       closed: () => ipc.invoke("browser-pane:closed"),
       onOpen: (callback) => subscribe("browser-pane-open", callback),
       tabs: (action, options) =>
