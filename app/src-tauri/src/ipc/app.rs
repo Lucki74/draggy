@@ -6,6 +6,8 @@ use tauri_plugin_opener::OpenerExt;
 
 use super::{IpcError, Registry};
 use crate::AppState;
+#[cfg(target_os = "macos")]
+use crate::top_row::page_zoom;
 
 pub fn register_all(registry: &mut Registry) {
     register!(registry, "app:version" => app_version);
@@ -13,8 +15,7 @@ pub fn register_all(registry: &mut Registry) {
     register!(registry, "logs:write" => logs_write);
     register!(registry, "logs:batch" => logs_write);
     register!(registry, "app:saves-flushed" => saves_flushed);
-    #[cfg(target_os = "macos")]
-    register!(registry, "window:page-zoom" => crate::top_row::page_zoom);
+    register!(registry, "window:page-zoom" => page_zoom);
 }
 
 /// Same fields as the Electron answer; the `electron` and `node` ones are empty until the UI drops them.
@@ -62,6 +63,12 @@ async fn logs_write(app: AppHandle, args: Vec<Value>) -> Result<Value, IpcError>
 async fn saves_flushed(app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
     app.state::<AppState>().quit.note_flushed();
     Ok(Value::Null)
+}
+
+/// Only the macOS top row follows the zoom, so elsewhere the page is told its plain size.
+#[cfg(not(target_os = "macos"))]
+async fn page_zoom(_app: AppHandle, _args: Vec<Value>) -> Result<Value, IpcError> {
+    Ok(json!(1.0))
 }
 
 #[cfg(test)]
