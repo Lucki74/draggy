@@ -4,9 +4,8 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 token=$1 leash=$2 limit=$3 folder=$4 command=$5 until=$6
 echo "$token start"
 # A password prompt can outlive Draggy. After `until` the leash's number may belong to another program.
-if ! kill -0 "$leash" 2>/dev/null || [ "$(date +%s)" -gt "$until" ]; then
-  echo; echo "$token end 1 2"; exit
-fi
+kill -0 "$leash" 2>/dev/null || { echo; echo "$token end 1 2"; exit; }
+[ "$(date +%s)" -le "$until" ] || { echo; echo "$token end 1 4"; exit; }
 cd -- "$folder" 2>&1 || { echo; echo "$token end 1 0"; exit; }
 # The output passes through this cat, so that the script can close it whoever still writes there.
 # Nobody else can swap a folder in /tmp, as they could in a TMPDIR of their own.

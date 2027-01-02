@@ -3,117 +3,168 @@
 
 use std::path::Path;
 
-use unicode_normalization::char::is_combining_mark;
-
-/// The most lines a command may have.
-const MAX_LINES: usize = 20;
-/// The most rows the folder and the command may take together once the dialog wraps them, and how wide a row is.
-const MAX_ROWS: usize = 30;
-const ROW_WIDTH: usize = 60;
-/// The most spaces in a row, since a long run of them wraps into empty rows.
+/// How many columns a row has. Every dialog is made wide enough for that in its own font.
+const ROW_WIDTH: usize = 80;
+/// The most rows the folder and the command may take together, so that the buttons stay on a screen 540 pixels high.
+const MAX_ROWS: usize = 12;
+/// Starts a row that goes on with the one before it, where there is no line break in the command. An arrow in the
+/// command itself is written as its number, so none can pretend that.
+const GOES_ON: &str = "→ ";
+/// The most spaces in a row, since what comes after a long run of them is easily missed.
 const MAX_SPACES: usize = 40;
 /// The most accents on one letter, since a pile of them covers the rows around it.
 const MAX_MARKS: usize = 2;
 
-/// The folder and the command as the dialog shows them.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Shown {
-    pub folder: String,
-    pub command: String,
-}
-
 /// The command is one that the dialog cannot show whole.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
-    "The user could not see all of that command before it runs as administrator. Split it into shorter ones, \
-     with at most 20 lines and no long runs of spaces."
+    "The user could not see all of that command before it runs as administrator. Split it into shorter ones, each \
+     with at most 10 lines and about 700 characters, and no long runs of spaces. Letters such as Chinese ones and wide \
+     ones such as W count twice, and emoji, right-to-left letters and unusual symbols about eight times."
 )]
 pub struct NotShowable;
 
-/// The texts for the dialog, or a refusal when they do not surely fit on the screen.
-pub fn shown(folder: &Path, command: &str) -> Result<Shown, NotShowable> {
-    let command = visible(command);
+/// The folder after its `label`, an empty row and the command, each row as the dialog has to draw it. A refusal when
+/// they do not surely fit on the screen.
+pub fn shown(label: &str, folder: &Path, command: &str) -> Result<String, NotShowable> {
     let folder = visible(&folder.display().to_string()).replace('\n', r"\u{a}");
-    let rows = rows(&folder) + rows(&command);
-    if command.split('\n').count() > MAX_LINES
-        || rows > MAX_ROWS
-        || has_gap(&folder)
-        || has_gap(&command)
-    {
+    let command = visible(command);
+    let mut rows = Vec::new();
+    lay_out(&format!("{label} {folder}"), &mut rows);
+    rows.push(String::new());
+    command
+        .split('\n')
+        .for_each(|line| lay_out(line, &mut rows));
+    // The empty row between the two is not one of theirs.
+    if rows.len() > MAX_ROWS + 1 || has_gap(&folder) || has_gap(&command) {
         return Err(NotShowable);
     }
-    Ok(Shown { folder, command })
+    Ok(rows.join("\n"))
 }
 
-/// How many rows `text` takes in the dialog, which moves a word that does not fit to the next row.
-fn rows(text: &str) -> usize {
-    text.split('\n').map(rows_of_line).sum()
+/// How many columns the widest row of `text` takes.
+pub fn widest(text: &str) -> usize {
+    text.split('\n').map(width).max().unwrap_or(0)
 }
 
-fn rows_of_line(line: &str) -> usize {
-    let (mut rows, mut used) = (1, 0);
+/// Adds `line` to `rows`. A word that does not fit goes to the next row, and one longer than a row is broken.
+fn lay_out(line: &str, rows: &mut Vec<String>) {
+    let (mut row, mut used) = (String::new(), 0);
+    let mut next = |row: &mut String| {
+        rows.push(std::mem::replace(row, GOES_ON.to_owned()));
+        width(GOES_ON)
+    };
     for word in line.split_inclusive(' ') {
-        let width = width(word);
-        if used > 0 && used + width > ROW_WIDTH {
-            rows += 1;
-            used = 0;
+        let room = ROW_WIDTH - width(GOES_ON);
+        if used + width(word) > ROW_WIDTH && width(word) <= room {
+            used = next(&mut row);
         }
-        used += width;
-        // A word wider than a row goes on in the rows after it.
-        rows += used.saturating_sub(1) / ROW_WIDTH;
-        used = used.saturating_sub(1) % ROW_WIDTH + 1;
+        let mut rest = word;
+        while let Some(letter) = rest.chars().next() {
+            // Its accents stay with it.
+            let after = rest[letter.len_utf8()..].trim_start_matches(is_mark);
+            let (whole, after) = rest.split_at(rest.len() - after.len());
+            if used + width(whole) > ROW_WIDTH {
+                used = next(&mut row);
+            }
+            row.push_str(whole);
+            used += width(whole);
+            rest = after;
+        }
     }
-    rows
+    rows.push(row);
 }
 
-/// Letters from Hangul Jamo on, such as Chinese ones, count as two wide.
-fn width(word: &str) -> usize {
-    word.chars()
-        .map(|ch| if ch >= '\u{1100}' { 2 } else { 1 })
-        .sum()
+/// The width of a text in which only the arrow of a row that goes on has no width of its own.
+fn width(text: &str) -> usize {
+    text.chars().map(|ch| columns(ch).unwrap_or(2)).sum()
+}
+
+/// The accents that stand over or under a letter and hide nothing of it.
+fn is_mark(ch: char) -> bool {
+    matches!(ch,
+        '\u{300}'..='\u{304}' | '\u{306}'..='\u{30c}' | '\u{31b}' | '\u{323}' | '\u{326}'..='\u{328}')
+}
+
+/// The letters and signs wider than 0.8 em in the system fonts of Windows, where letters differ in width. The last
+/// ones are Greek and Cyrillic.
+const WIDE: &str = "%@MWmw©®¼½¾ÆæŒœŴŵΜЖМФШЩЫЮжмфшщыюЉЊљњ";
+
+/// How many columns a character takes, and None for one whose width or behavior is not known. A column is 0.8 em on
+/// Windows and a cell of a fixed-width font elsewhere. An accent counts, since a font without it draws it alone.
+fn columns(ch: char) -> Option<usize> {
+    Some(match ch {
+        _ if WIDE.contains(ch) => 2,
+        ' '..='~' => 1,
+        _ if is_mark(ch) => 1,
+        // Latin with the letters of European languages and Vietnamese, without the soft hyphen.
+        '\u{a1}'..='\u{ac}' | '\u{ae}'..='\u{17f}' | 'Ș'..='ț' | 'Ạ'..='ỹ' => 1,
+        'Ά' | 'Έ'..='Ί' | 'Ό' | 'Ύ'..='Ρ' | 'Σ'..='ώ' | '\u{400}'..='\u{45f}' => 1,
+        // The Cyrillic letters of other languages, dashes, quotes and signs.
+        '\u{48a}'..='\u{4ff}' | '–' | '—' | '‘'..='‚' | '“'..='„' => 2,
+        '•' | '…' | '€' | '№' | '™' => 2,
+        // Chinese characters, kana, Hangul and their punctuation.
+        '、'..='〃' | '々' | '〈'..='】' | 'ぁ'..='ゖ' | 'ァ'..='ー' => 2,
+        '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '가'..='힣' | '！'..='～' => 2,
+        _ => return None,
+    })
 }
 
 fn has_gap(text: &str) -> bool {
     text.split(|ch| ch != ' ').any(|gap| gap.len() > MAX_SPACES)
 }
 
-/// `text` with each character that would hide, reorder or cover it, or pass for a space, written as its number.
+/// `text` with every character written as its number that might hide, reorder or cover the others or pass for a space.
+/// An accent stays only on a letter.
 pub(crate) fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
-    let mut marks = 0;
+    let (mut letter, mut marks) = (false, 0);
     for ch in text.chars() {
-        marks = if is_combining_mark(ch) { marks + 1 } else { 0 };
-        let blank = ch.is_whitespace() && !matches!(ch, ' ' | '\n');
-        if hides(ch) || blank || marks > MAX_MARKS || (ch.is_control() && ch != '\n') {
-            shown.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
+        let mark = is_mark(ch);
+        marks = if mark { marks + 1 } else { 0 };
+        let stays = if mark {
+            letter && marks <= MAX_MARKS
         } else {
+            ch == '\n' || columns(ch).is_some()
+        };
+        if stays {
             shown.push(ch);
+        } else {
+            shown.push_str(&format!("\\u{{{:x}}}", u32::from(ch)));
         }
+        letter = if mark {
+            letter && stays
+        } else {
+            ch.is_alphabetic()
+        };
     }
     shown
-}
-
-/// The characters Unicode says to draw nothing for, those that turn the reading direction, and the empty Braille cell.
-fn hides(ch: char) -> bool {
-    matches!(ch,
-        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
-        | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
-        | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
-        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The rows of the command, when the folder is a short one that takes the first row.
     fn command(text: &str) -> Result<String, NotShowable> {
-        shown(Path::new("/work"), text).map(|shown| shown.command)
+        let shown = shown("Folder:", Path::new("/work"), text)?;
+        let rows = shown.strip_prefix("Folder: /work\n\n");
+        Ok(rows.expect("the folder comes first").to_owned())
+    }
+
+    fn refused(text: &str) -> bool {
+        command(text) == Err(NotShowable)
     }
 
     #[test]
     fn a_command_is_shown_as_it_is_written() {
-        let text = "echo a\necho é 日本";
-        assert_eq!(command(text).as_deref(), Ok(text));
+        for text in [
+            "echo a\necho é 日本 한국 カナ",
+            "touch 'Žluťoučký kůň' Ελλάδα Ёлка Việt",
+            "echo “a” – b… 5 € c",
+        ] {
+            assert_eq!(command(text).as_deref(), Ok(text));
+        }
     }
 
     #[test]
@@ -123,43 +174,33 @@ mod tests {
             Ok(r"ls\u{d}\u{202e}rm\u{200b} \u{1b}[8m\u{2800}")
         );
         assert_eq!(
-            command("a\u{34f}b\u{fe00}c\u{fe0f}d\u{e0100}").as_deref(),
-            Ok(r"a\u{34f}b\u{fe00}c\u{fe0f}d\u{e0100}")
+            command("rm a\u{a0}b\u{2003}c\u{3000}d\te\u{3164}").as_deref(),
+            Ok(r"rm a\u{a0}b\u{2003}c\u{3000}d\u{9}e\u{3164}")
         );
     }
 
     #[test]
-    fn a_command_cannot_be_pushed_off_the_screen_by_lines() {
-        let after = |breaks: usize| format!("echo ok{}rm -rf build", "\n".repeat(breaks));
-        assert!(command(&after(MAX_LINES - 1)).is_ok());
-        assert_eq!(command(&after(MAX_LINES)), Err(NotShowable));
-        assert_eq!(command(&after(300)), Err(NotShowable));
-    }
-
-    #[test]
-    fn a_command_cannot_be_pushed_off_the_screen_by_spaces() {
-        let after = |count: usize| format!("echo ok{};rm -rf build", " ".repeat(count));
-        assert!(command(&after(MAX_SPACES)).is_ok());
-        assert_eq!(command(&after(MAX_SPACES + 1)), Err(NotShowable));
-    }
-
-    #[test]
-    fn what_only_looks_like_a_space_is_written_as_a_number() {
+    fn letters_that_turn_the_reading_direction_are_numbers() {
         assert_eq!(
-            command("rm a\u{a0}b\u{2003}c\u{3000}d\te").as_deref(),
-            Ok(r"rm a\u{a0}b\u{2003}c\u{3000}d\u{9}e")
+            command("cat א > ב").as_deref(),
+            Ok(r"cat \u{5d0} > \u{5d1}")
         );
+        assert_eq!(command("ا=1; rm").as_deref(), Ok(r"\u{627}=1; rm"));
     }
 
     #[test]
-    fn nothing_that_unicode_draws_as_nothing_is_left_out() {
+    fn what_has_no_known_width_is_a_number() {
         for ch in [
-            '\u{17b4}',
-            '\u{180b}',
-            '\u{fff9}',
-            '\u{1d173}',
+            '\u{fdfd}',
+            '\u{1242b}',
+            '😀',
+            'ก',
+            'क',
+            '\u{fe0f}',
+            '\u{ad}',
             '\u{e0080}',
-            '\u{e0fff}',
+            '\u{1100}',
+            '\u{fffd}',
         ] {
             let number = format!("a\\u{{{:x}}}b", u32::from(ch));
             assert_eq!(command(&format!("a{ch}b")), Ok(number));
@@ -167,33 +208,89 @@ mod tests {
     }
 
     #[test]
-    fn accents_cannot_pile_up_over_the_text_around_them() {
-        let accented = "echo e\u{301} e\u{302}\u{301}";
+    fn accents_stay_on_letters_and_do_not_pile_up() {
+        let accented = "echo e\u{301} e\u{302}\u{301} и\u{306}";
         assert_eq!(command(accented).as_deref(), Ok(accented));
         assert_eq!(
             command("e\u{301}\u{301}\u{301}x").as_deref(),
             Ok("e\u{301}\u{301}\\u{301}x")
         );
+        assert_eq!(command("rm ;\u{301}").as_deref(), Ok(r"rm ;\u{301}"));
+        // A stroke through the letter would hide it.
+        assert_eq!(command("a\u{338}").as_deref(), Ok(r"a\u{338}"));
     }
 
     #[test]
-    fn a_command_cannot_be_pushed_off_the_screen_by_wrapping() {
-        let rows = |count: usize| "x".repeat(count * ROW_WIDTH);
-        assert!(command(&rows(MAX_ROWS - 1)).is_ok());
-        assert_eq!(command(&rows(MAX_ROWS)), Err(NotShowable));
-        assert_eq!(command(&"日".repeat(1_000)), Err(NotShowable));
+    fn a_row_that_goes_on_cannot_pass_for_a_new_line() {
+        let long = format!("echo {}", "x".repeat(ROW_WIDTH));
+        let rows = format!("echo {}\n→ xxxxx", "x".repeat(ROW_WIDTH - 5));
+        assert_eq!(command(&long), Ok(rows));
+        assert_eq!(
+            command("echo a\n→ rm -rf build").as_deref(),
+            Ok("echo a\n\\u{2192} rm -rf build")
+        );
+    }
+
+    #[test]
+    fn a_word_that_fits_in_a_row_is_not_broken() {
+        let first = "x".repeat(ROW_WIDTH - 5);
+        assert_eq!(
+            command(&format!("{first} longer word")),
+            Ok(format!("{first} \n→ longer word"))
+        );
+    }
+
+    #[test]
+    fn no_row_is_wider_than_the_dialog_and_none_of_the_text_is_lost() {
+        for text in [
+            "W".repeat(300),
+            "日".repeat(300),
+            "ab 日本 W".repeat(60),
+            "\u{1f600}".repeat(60),
+            "e\u{301}\u{323}".repeat(250),
+        ] {
+            let shown = command(&text).expect("fits");
+            assert!(widest(&shown) <= ROW_WIDTH, "{shown}");
+            assert_eq!(shown.replace("\n→ ", ""), visible(&text));
+        }
+    }
+
+    #[test]
+    fn a_command_cannot_be_pushed_off_the_screen() {
+        // The folder takes the first row.
+        let most = MAX_ROWS - 1;
+        let lines = |count: usize| vec!["id"; count].join("\n");
+        assert!(!refused(&lines(most)));
+        assert!(refused(&lines(most + 1)));
+        assert!(refused(&format!("echo ok{}rm -rf build", "\n".repeat(300))));
+        let room = (ROW_WIDTH - 3) * most + 3;
+        assert!(!refused(&"x".repeat(room)));
+        assert!(refused(&"x".repeat(room + 1)));
+        for wide in ["W", "日", "\u{fdfd}"] {
+            assert!(refused(&wide.repeat(room / 2 + 1)), "{wide}");
+        }
         // Two of these words do not fit in one row, so each takes a row of its own.
-        let words = |count: usize| vec!["x".repeat(ROW_WIDTH / 2 + 1); count].join(" ");
-        assert!(command(&words(MAX_ROWS - 1)).is_ok());
-        assert_eq!(command(&words(MAX_ROWS)), Err(NotShowable));
+        let words = |count: usize| vec!["x".repeat(ROW_WIDTH / 2); count].join(" ");
+        assert!(!refused(&words(most)));
+        assert!(refused(&words(most + 1)));
     }
 
     #[test]
-    fn a_folder_stays_on_its_own_line() {
-        let folder = Path::new("/work/a\nCommand: ls");
-        let shown = shown(folder, "id").expect("fits");
-        assert_eq!(shown.folder, r"/work/a\u{a}Command: ls");
-        let long = "x".repeat(MAX_ROWS * ROW_WIDTH);
-        assert_eq!(super::shown(Path::new(&long), "id"), Err(NotShowable));
+    fn a_command_cannot_be_pushed_aside_by_spaces() {
+        let after = |count: usize| format!("echo ok{};rm -rf build", " ".repeat(count));
+        assert!(!refused(&after(MAX_SPACES)));
+        assert!(refused(&after(MAX_SPACES + 1)));
+    }
+
+    #[test]
+    fn a_folder_stays_apart_from_the_command() {
+        let shown = |folder: &str| shown("Folder:", Path::new(folder), "id");
+        assert_eq!(
+            shown("/work/a\n\nls").as_deref(),
+            Ok("Folder: /work/a\\u{a}\\u{a}ls\n\nid")
+        );
+        let long = format!("/{}", "x".repeat(ROW_WIDTH));
+        assert!(shown(&long).is_ok_and(|text| text.contains("\n→ x")));
+        assert_eq!(shown(&long.repeat(MAX_ROWS)), Err(NotShowable));
     }
 }

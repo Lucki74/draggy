@@ -7,8 +7,8 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use draggy_tools::elevated::{OutputPipe, cmd_args, cmd_path};
-use draggy_tools::elevated_dialog::{Shown, shown};
+use draggy_tools::elevated::{OutputPipe, cmd_args, cmd_path, pipe_name};
+use draggy_tools::elevated_dialog::shown;
 #[cfg(unix)]
 use draggy_tools::elevated_unix::{RootEnded, RootPrompt, run_as_root};
 use draggy_tools::shell::{Clipped, timeout_for};
@@ -16,15 +16,18 @@ use draggy_tools::spawn::CancelToken;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
-#[cfg(not(target_os = "linux"))]
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tokio::sync::oneshot;
 
 use super::diag;
+
+mod dialog;
 
 const SCOPE: &str = "proc.elevate";
 const NOT_STARTED: &str = "The administrator run could not start.";
 const SAID_NO: &str = "The user declined the administrator prompt.";
+#[cfg(unix)]
+const TOO_LATE: &str = "The password did not come in time, so nothing ran.";
+#[cfg(unix)]
+const NO_RESULT: &str = "The administrator run ended without a result. Nobody knows whether the command ran or how far it got.";
 #[cfg(unix)]
 const UNAVAILABLE: &str = "This computer has no way to ask for administrator rights.";
 
@@ -33,9 +36,6 @@ pub const DECLINED: i64 = 1223;
 
 /// The runs a stop can reach, by the id of their row.
 static RUNNING: LazyLock<Mutex<HashMap<String, CancelToken>>> = LazyLock::new(Mutex::default);
-
-/// Held while a dialog is open, so that no second one opens over it just as the user presses Run.
-static ASKING: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(tokio::sync::Mutex::default);
 
 /// How the elevated run ended.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -94,138 +94,6 @@ impl Drop for Listed {
     fn drop(&mut self) {
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         running.remove(&self.run_id);
-    }
-}
-
-/// The dialog's question, its label for the folder, and its two buttons.
-fn confirm_text(language: &str) -> [&'static str; 4] {
-    match language {
-        "fr" => [
-            "Exécuter cette commande en tant qu'administrateur ? Le système vous demandera ensuite de confirmer.",
-            "Dossier :",
-            "Exécuter",
-            "Annuler",
-        ],
-        "es" => [
-            "¿Ejecutar este comando como administrador? Después el sistema te pedirá que lo confirmes.",
-            "Carpeta:",
-            "Ejecutar",
-            "Cancelar",
-        ],
-        "ru" => [
-            "Выполнить эту команду от имени администратора? Затем система попросит вас подтвердить это.",
-            "Папка:",
-            "Выполнить",
-            "Отмена",
-        ],
-        _ => [
-            "Run this command as administrator? The system will then ask you to confirm.",
-            "Folder:",
-            "Run",
-            "Cancel",
-        ],
-    }
-}
-
-/// Opens the dialog, which hands its answer to the receiver. The page has no part in it, so nothing drawn there can
-/// change what is shown. The folder comes first, where no line of the command can pass for it.
-fn ask(app: &AppHandle, shown: &Shown) -> oneshot::Receiver<bool> {
-    let [question, folder, run, stop] = confirm_text(&crate::page_crash::language(app));
-    let (answer, answered) = oneshot::channel();
-    let text = format!(
-        "{question}\n\n{folder} {}\n\n{}",
-        shown.folder, shown.command
-    );
-    open(app, text, run, stop, answer);
-    answered
-}
-
-#[cfg(not(target_os = "linux"))]
-fn open(app: &AppHandle, text: String, run: &str, stop: &str, answer: oneshot::Sender<bool>) {
-    app.dialog()
-        .message(text)
-        .title("Draggy")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            run.to_owned(),
-            stop.to_owned(),
-        ))
-        .show(move |yes| {
-            let _ = answer.send(yes);
-        });
-}
-
-/// The plugin's dialog takes every click from Draggy's window on Linux, so Stop could not be pressed. This one leaves
-/// them alone, stays above that window, and closes when nobody waits for its answer any more.
-#[cfg(target_os = "linux")]
-fn open(
-    app: &AppHandle,
-    text: String,
-    run: &'static str,
-    stop: &'static str,
-    mut answer: oneshot::Sender<bool>,
-) {
-    use gtk::prelude::*;
-    use tauri::Manager;
-
-    let window = app.get_webview_window("main");
-    // A dialog that could not open drops `answer`, which is a no.
-    let _ = app.run_on_main_thread(move || {
-        let parent = window.and_then(|window| window.gtk_window().ok());
-        let dialog = message(parent.as_ref(), &text);
-        dialog.add_button(run, gtk::ResponseType::Ok);
-        let no = dialog.add_button(stop, gtk::ResponseType::Cancel);
-        // It can open while the user types in the chat, so Enter and the space bar must not press Run.
-        dialog.set_default_response(gtk::ResponseType::Cancel);
-        no.grab_focus();
-        gtk::glib::MainContext::default().spawn_local(async move {
-            let yes = tokio::select! {
-                biased;
-                () = answer.closed() => false,
-                pressed = dialog.run_future() => pressed == gtk::ResponseType::Ok,
-            };
-            let _ = answer.send(yes);
-            // SAFETY: nothing uses the dialog after this.
-            unsafe { dialog.destroy() };
-        });
-    });
-}
-
-/// The dialog without its buttons. A word longer than a row goes on in the next one, where GTK would make the dialog
-/// wider than the screen.
-#[cfg(target_os = "linux")]
-fn message(parent: Option<&gtk::ApplicationWindow>, text: &str) -> gtk::MessageDialog {
-    use gtk::prelude::*;
-
-    let dialog = gtk::MessageDialog::new(
-        parent,
-        gtk::DialogFlags::empty(),
-        gtk::MessageType::Warning,
-        gtk::ButtonsType::None,
-        "Draggy",
-    );
-    dialog.set_title("Draggy");
-    dialog.set_secondary_text(Some(text));
-    let area = dialog.message_area().downcast::<gtk::Container>();
-    for child in area.iter().flat_map(ContainerExt::children) {
-        if let Ok(label) = child.downcast::<gtk::Label>() {
-            label.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
-        }
-    }
-    dialog
-}
-
-/// The answer to the dialog that `ask` opens once no other is open, or no once the run is stopped: a later Run then has
-/// nobody to tell. No answer at all is a no.
-async fn agreed(ask: impl FnOnce() -> oneshot::Receiver<bool>, cancel: &CancelToken) -> bool {
-    let answered = async {
-        let _only = ASKING.lock().await;
-        ask().await.unwrap_or(false)
-    };
-    tokio::select! {
-        biased;
-        () = cancel.cancelled() => false,
-        yes = answered => yes,
     }
 }
 
@@ -294,35 +162,76 @@ fn elevate_and_wait(_program: &str, _args: &str, _limit: Duration) -> Ended {
     Ended::Failed("Administrator rights are only available on Windows.".into())
 }
 
-/// Runs `command` through an elevated cmd. The error is one for the user, and then nothing ran.
-#[cfg(windows)]
-async fn run_command(
-    command: &str,
-    cwd: &Path,
-    limit: Duration,
-    _cancel: &CancelToken,
-) -> Result<(Ended, Clipped), String> {
-    let pipe = OutputPipe::open(&token()?).map_err(|_| NOT_STARTED.to_owned())?;
-    let cmd = cmd_path();
-    let args = cmd_args(&cmd, cwd, command, pipe.name()).map_err(|error| error.to_string())?;
-    let program = cmd.display().to_string();
-    let run = tokio::task::spawn_blocking(move || elevate_and_wait(&program, &args, limit));
-    let (ended, output) = pipe.collect(run).await;
-    let ended = ended.unwrap_or_else(|error| Ended::Failed(error.to_string()));
-    Ok((ended, output))
+/// A command that can run as administrator. Made before the user is asked, so that nothing they agree to is refused.
+struct Ready {
+    token: String,
+    #[cfg(windows)]
+    args: String,
+    #[cfg(unix)]
+    prompt: RootPrompt,
 }
 
-/// Runs `command` as root through the system's password prompt.
-#[cfg(unix)]
-async fn run_command(
-    command: &str,
-    cwd: &Path,
-    limit: Duration,
-    cancel: &CancelToken,
-) -> Result<(Ended, Clipped), String> {
-    let prompt = RootPrompt::find().ok_or_else(|| UNAVAILABLE.to_owned())?;
-    let (ended, output) = run_as_root(prompt, &token()?, cwd, command, limit, cancel).await;
-    Ok((ended.into(), output))
+impl Ready {
+    /// The error is one for the user and the model.
+    #[cfg(windows)]
+    fn new(command: &str, cwd: &Path) -> Result<Self, String> {
+        let token = token()?;
+        let args = cmd_args(&cmd_path(), cwd, command, &pipe_name(&token))
+            .map_err(|error| error.to_string())?;
+        Ok(Self { token, args })
+    }
+
+    #[cfg(unix)]
+    fn new(_command: &str, _cwd: &Path) -> Result<Self, String> {
+        let prompt = RootPrompt::find().ok_or_else(|| UNAVAILABLE.to_owned())?;
+        Ok(Self {
+            token: token()?,
+            prompt,
+        })
+    }
+
+    /// Runs the command through an elevated cmd.
+    #[cfg(windows)]
+    async fn run(
+        self,
+        _command: &str,
+        _cwd: &Path,
+        limit: Duration,
+        _cancel: &CancelToken,
+        _asking: &str,
+    ) -> (Ended, Clipped) {
+        let Ok(pipe) = OutputPipe::open(&self.token) else {
+            return (Ended::Failed(NOT_STARTED.to_owned()), Clipped::default());
+        };
+        let (program, args) = (cmd_path().display().to_string(), self.args);
+        let wait = tokio::task::spawn_blocking(move || elevate_and_wait(&program, &args, limit));
+        let (ended, output) = pipe.collect(wait).await;
+        let ended = ended.unwrap_or_else(|error| Ended::Failed(error.to_string()));
+        (ended, output)
+    }
+
+    /// Runs the command as root through the system's password prompt, which says `asking` where it can.
+    #[cfg(unix)]
+    async fn run(
+        self,
+        command: &str,
+        cwd: &Path,
+        limit: Duration,
+        cancel: &CancelToken,
+        asking: &str,
+    ) -> (Ended, Clipped) {
+        let (ended, output) = run_as_root(
+            self.prompt,
+            asking,
+            &self.token,
+            cwd,
+            command,
+            limit,
+            cancel,
+        )
+        .await;
+        (ended.into(), output)
+    }
 }
 
 #[cfg(unix)]
@@ -333,9 +242,11 @@ impl From<RootEnded> for Ended {
             RootEnded::Declined => Self::Declined,
             RootEnded::TimedOut => Self::TimedOut,
             RootEnded::Stopped => Self::Stopped,
+            RootEnded::TooLate => Self::Failed(TOO_LATE.to_owned()),
             RootEnded::Failed(why) => {
                 Self::Failed(format!("{NOT_STARTED} {why}").trim().to_owned())
             }
+            RootEnded::Unknown(why) => Self::Failed(format!("{NO_RESULT} {why}").trim().to_owned()),
         }
     }
 }
@@ -396,13 +307,6 @@ pub async fn run_elevated(
     timeout_ms: Option<f64>,
 ) -> Value {
     let text = command.trim();
-    #[cfg(unix)]
-    if !available() {
-        if let Some(diag) = diag() {
-            diag.debug(SCOPE, "refused", Some(json!({ "reason": "no-prompt" })));
-        }
-        return refused(UNAVAILABLE);
-    }
     if text.is_empty() {
         if let Some(diag) = diag() {
             diag.debug(SCOPE, "refused", Some(json!({ "reason": "empty-command" })));
@@ -425,24 +329,31 @@ pub async fn run_elevated(
     if let Some(diag) = diag() {
         diag.debug(SCOPE, "request", Some(data.clone()));
     }
-    let shown = match shown(cwd, text) {
-        Ok(shown) => shown,
-        Err(error) => return refused(&error.to_string()),
+    let words = dialog::words(&crate::page_crash::language(app));
+    let checked = Ready::new(text, cwd).and_then(|ready| {
+        let shown = shown(words.folder, cwd, text).map_err(|error| error.to_string())?;
+        Ok((ready, shown))
+    });
+    let (ready, shown) = match checked {
+        Ok(checked) => checked,
+        Err(error) => {
+            if let Some(diag) = diag() {
+                diag.debug(SCOPE, "refused", Some(data));
+            }
+            return refused(&error);
+        }
     };
     let cancel = listed.cancel.clone();
-    let agreed = agreed(|| ask(app, &shown), &cancel).await;
+    let password = words.password;
+    let ask = |question| dialog::open(app, words, shown, question);
+    // Held until the run has ended, so that no dialog opens over this one's password window.
+    let turn = dialog::agreed(ask, &cancel).await;
     let _listed = stoppable(listed);
     let started = Instant::now();
-    let ran = if cancel.is_cancelled() {
-        Ok((Ended::Stopped, Clipped::default()))
-    } else if agreed {
-        run_command(text, cwd, limit, &cancel).await
-    } else {
-        Ok((Ended::Declined, Clipped::default()))
-    };
-    let (ended, clipped) = match ran {
-        Ok(ran) => ran,
-        Err(error) => return refused(&error),
+    let (ended, clipped) = match &turn {
+        _ if cancel.is_cancelled() => (Ended::Stopped, Clipped::default()),
+        Some(_) => ready.run(text, cwd, limit, &cancel, password).await,
+        None => (Ended::Declined, Clipped::default()),
     };
     if let Some(result) = without_result(&ended) {
         if let Some(diag) = diag() {
@@ -479,6 +390,8 @@ pub async fn run_elevated(
         "success": code == Some(0),
         "exitCode": code,
         "timedOut": timed_out,
+        // Nothing here can end a command that has administrator rights on Windows.
+        "left": timed_out && cfg!(windows),
         "elevated": true,
         "output": clipped.text,
         "truncated": clipped.truncated,
@@ -503,23 +416,34 @@ fn without_result(ended: &Ended) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use super::dialog::{Question, agreed};
     use super::*;
 
     /// The list and the turn to ask are the app's own, so the tests that use them take turns.
     static TURN: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(tokio::sync::Mutex::default);
 
+    fn yes(question: Question) {
+        question.yes();
+    }
+
     #[tokio::test]
     async fn a_stop_does_not_wait_for_the_dialog_and_a_late_run_starts_nothing() {
         let _turn = TURN.lock().await;
         let cancel = CancelToken::new();
-        let (dialog, answered) = oneshot::channel();
+        let open = Cell::new(None);
         let stop = async {
             tokio::task::yield_now().await;
             cancel.cancel();
         };
-        let (yes, ()) = tokio::join!(agreed(|| answered, &cancel), stop);
-        assert!(!yes);
-        assert_eq!(dialog.send(true), Err(true));
+        let ask = |question| open.set(Some(question));
+        let (turn, ()) = tokio::join!(agreed(ask, &cancel), stop);
+        assert!(turn.is_none());
+        let question = open.take().expect("it asked");
+        assert!(question.is_given_up());
+        question.yes();
+        assert!(agreed(yes, &CancelToken::new()).await.is_some());
     }
 
     #[tokio::test]
@@ -527,60 +451,76 @@ mod tests {
         let _turn = TURN.lock().await;
         let listed = Listed::new("chat-admin-0");
         assert!(cancel("chat-admin-0"));
-        assert!(!agreed(|| unreachable!("it asked"), &listed.cancel).await);
+        let ask = |_| unreachable!("it asked");
+        assert!(agreed(ask, &listed.cancel).await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_second_dialog_waits_until_the_first_run_has_ended() {
+        let _turn = TURN.lock().await;
+        let cancel = CancelToken::new();
+        let opened = Cell::new(false);
+        let first = agreed(yes, &cancel).await.expect("agreed");
+        let second = agreed(
+            |question| {
+                opened.set(true);
+                question.yes();
+            },
+            &cancel,
+        );
+        tokio::pin!(second);
+        let wait = tokio::time::timeout(Duration::from_secs(600), &mut second);
+        assert!(wait.await.is_err() && !opened.get());
+        drop(first);
+        assert!(second.await.is_some());
     }
 
     #[tokio::test]
-    async fn a_second_dialog_waits_until_the_first_is_answered() {
+    async fn a_dialog_that_is_still_closing_keeps_the_next_one_away() {
         let _turn = TURN.lock().await;
-        let cancel = CancelToken::new();
-        let opened = std::cell::Cell::new(false);
-        let (first, first_answer) = oneshot::channel();
-        let (second, second_answer) = oneshot::channel();
-        let ask_second = || {
-            opened.set(true);
-            second_answer
-        };
-        let user = async {
+        let (open, stopped) = (Cell::new(None), CancelToken::new());
+        let stop = async {
             tokio::task::yield_now().await;
-            assert!(!opened.get());
-            first.send(false).expect("still asked");
-            second.send(true).expect("still waits");
+            stopped.cancel();
         };
-        let answers = tokio::join!(
-            agreed(|| first_answer, &cancel),
-            agreed(ask_second, &cancel),
-            user
-        );
-        assert_eq!(answers, (false, true, ()));
-        assert!(opened.get());
+        let ask = |question| open.set(Some(question));
+        tokio::join!(agreed(ask, &stopped), stop);
+        let cancel = CancelToken::new();
+        let next = agreed(yes, &cancel);
+        tokio::pin!(next);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(open.take());
+        assert!(next.await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_stop_reaches_a_run_that_waits_for_another() {
+        let _turn = TURN.lock().await;
+        let _first = agreed(yes, &CancelToken::new()).await.expect("agreed");
+        let cancel = CancelToken::new();
+        let stop = async {
+            tokio::task::yield_now().await;
+            cancel.cancel();
+        };
+        let ask = |_| unreachable!("it asked");
+        let (turn, ()) = tokio::join!(agreed(ask, &cancel), stop);
+        assert!(turn.is_none());
     }
 
     #[tokio::test]
     async fn only_a_yes_in_the_dialog_is_a_yes() {
         let _turn = TURN.lock().await;
         let cancel = CancelToken::new();
-        for (answer, expected) in [(Some(true), true), (Some(false), false), (None, false)] {
-            let (dialog, answered) = oneshot::channel();
-            if let Some(answer) = answer {
-                dialog.send(answer).expect("still asked");
-            } else {
-                drop(dialog);
-            }
-            assert_eq!(agreed(|| answered, &cancel).await, expected);
-        }
+        assert!(agreed(yes, &cancel).await.is_some());
+        assert!(agreed(drop, &cancel).await.is_none());
     }
 
-    #[cfg(target_os = "linux")]
+    /// What Windows cannot run is refused before anybody is asked.
+    #[cfg(windows)]
     #[test]
-    #[ignore = "needs a display"]
-    fn a_command_without_spaces_does_not_widen_the_dialog() {
-        use gtk::prelude::*;
-
-        gtk::init().expect("a display");
-        let width = |text: &str| message(None, text).preferred_width().1;
-        let words = width(&"word ".repeat(340));
-        assert!(width(&"x".repeat(1_700)) <= words * 11 / 10);
+    fn a_command_on_two_lines_is_never_asked_about() {
+        assert!(Ready::new("echo a\necho b", Path::new("C:\\")).is_err());
+        assert!(Ready::new("echo a", Path::new("C:\\")).is_ok());
     }
 
     fn says_declined(ended: &Ended) -> bool {
@@ -597,9 +537,13 @@ mod tests {
     #[test]
     fn a_closed_password_window_says_declined() {
         assert!(says_declined(&RootEnded::Declined.into()));
-        assert!(!says_declined(
-            &RootEnded::Failed("Not authorized".into()).into()
-        ));
+        for other in [
+            RootEnded::Failed("Not authorized".into()),
+            RootEnded::Unknown(String::new()),
+            RootEnded::TooLate,
+        ] {
+            assert!(!says_declined(&other.into()));
+        }
     }
 
     #[cfg(windows)]
