@@ -94,6 +94,15 @@ describe("opening a file", () => {
 });
 
 describe("saving", () => {
+  it("types a letter that needs AltGr and does not save", async () => {
+    read.mockResolvedValue({ success: true, path: "list.md", text: "eggs\n" } as never);
+    await open({ path: "list.md" });
+    const field = screen.getByLabelText("list.md");
+    // Windows reports AltGr as Ctrl and Alt together. A Polish keyboard has the letter on the place of S.
+    expect(fireEvent.keyDown(field, { key: "ś", code: "KeyS", ctrlKey: true, altKey: true })).toBe(true);
+    expect(fireEvent.keyDown(field, { key: "ы", code: "KeyS", ctrlKey: true })).toBe(false);
+  });
+
   it.each([
     ["notes.md", {}],
     ["drawing.svg", { isImage: true, dataUrl: "data:image/svg+xml;base64,PHN2Zz4=" }],

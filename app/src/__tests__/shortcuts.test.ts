@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
-import { keyLabel, modHeld, pressedKey } from "../ui/shortcuts";
+import { keyLabel, letterKey, modHeld, pressedKey, shortcutKey } from "../ui/shortcuts";
 
 const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, altKey: false, key: "", code: "", ...init });
 
@@ -29,6 +29,25 @@ describe("the pressed key", () => {
     expect(pressedKey(key({ ctrlKey: true, altKey: true, key: "b", code: "KeyB" }), false)).toBe("b");
     expect(pressedKey(key({ ctrlKey: true, altKey: true, key: "∫", code: "KeyB" }), false)).toBe("∫");
     expect(pressedKey(key({ metaKey: true, key: "K", code: "KeyK" }), true)).toBe("k");
+  });
+});
+
+describe("the key of a shortcut", () => {
+  it.each([
+    ["the letter typed", "K", "KeyK", "k"],
+    ["the letter typed on AZERTY", "a", "KeyQ", "a"],
+    ["its place on a Cyrillic layout", "л", "KeyK", "k"],
+    ["its place on a Cyrillic layout with Shift", "З", "KeyP", "p"],
+    ["the comma's place on a Cyrillic layout", "б", "Comma", ","],
+    ["the sign Dvorak has on a letter's place", ",", "KeyW", ","],
+    ["the space bar", " ", "Space", " "],
+    ["a sign", "/", "Slash", "/"],
+  ])("is %s", (_, typed, code, expected) => {
+    expect(shortcutKey(key({ key: typed, code }))).toBe(expected);
+  });
+
+  it("is no letter for a sign on a letter's place", () => {
+    expect(letterKey(key({ key: ";", code: "KeyZ" }))).toBe("");
   });
 });
 
