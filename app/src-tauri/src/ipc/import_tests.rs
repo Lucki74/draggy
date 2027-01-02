@@ -54,6 +54,7 @@ fn taken(home: &Path) -> Taken {
     Taken {
         skills_root: home.join("draggy-data/skills"),
         mcp_ids: HashSet::new(),
+        servers: Map::new(),
     }
 }
 
@@ -276,4 +277,48 @@ fn secret_names_are_recognised() {
         assert!(looks_secret(name), "{name}");
     }
     assert!(!looks_secret("LOG_LEVEL"));
+}
+
+#[test]
+fn a_server_that_lost_its_arguments_is_offered_again_and_gets_them_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write(
+        &dir.path().join(".claude.json"),
+        r#"{"mcpServers":{"Files":{"command":"npx","args":["-y","@x/files","/home/me/notes","--read-only"],"env":{"API_KEY":"k"}}}}"#,
+    );
+    // The person gave it another id when they imported it, and switched it on with an older version.
+    let lost = json!({ "enabled": true, "name": "Files", "package": "@x/files", "env": { "MODE": "mine" }, "arguments": {} });
+    let mut taken = taken(dir.path());
+    taken.servers = Map::from_iter([("my-files".to_owned(), lost)]);
+    taken.mcp_ids = HashSet::from(["my-files".to_owned(), "files".to_owned()]);
+
+    let items = scan(dir.path(), &taken);
+    let files = find(&items, "claude:mcp:files");
+    assert!(!files.clash);
+    assert_eq!(files.preview()["restores"], json!(true));
+
+    let mut config = taken.servers.clone();
+    let before = config.clone();
+    let ask = [Request {
+        key: files.key(),
+        rename: None,
+    }];
+    let done = apply(&items, &ask, &taken.skills_root, &mut config);
+    assert_eq!(done.outcomes[0].status, "imported");
+    assert_eq!(config, before, "nothing is added");
+    let (id, found) = &done.restored[0];
+    assert_eq!(id, "my-files");
+    assert!(restore(&mut config["my-files"], found));
+    let restored = &config["my-files"];
+    assert_eq!(restored["args"], json!(["/home/me/notes", "--read-only"]));
+    assert_eq!(restored["envDeclarations"][0]["key"], json!("API_KEY"));
+    assert_eq!(restored["enabled"], json!(true));
+    assert_eq!(restored["env"], json!({ "MODE": "mine" }));
+
+    // It is whole again, so from now on it is just taken.
+    taken.servers = config;
+    let items = scan(dir.path(), &taken);
+    let files = find(&items, "claude:mcp:files");
+    assert!(files.clash);
+    assert_eq!(files.preview()["restores"], json!(false));
 }

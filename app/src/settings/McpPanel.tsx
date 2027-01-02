@@ -298,15 +298,32 @@ export default function McpPanel({ t }: { t: (key: string) => string }) {
     void searchRegistry(text);
   };
 
+  /** Adds a server from the registry. One that is there already, under whatever id, keeps its id, settings and keys, and
+   * only learns which fields it has. */
   const addFromRegistry = async (entry: RegistryEntry) => {
-    const saved = await api?.save(entry.id, {
+    const isSame = (one: McpServerConfig) =>
+      entry.package ? one.package === entry.package : Boolean(entry.url) && one.url === entry.url;
+    const [id, stored] = Object.entries(config).find(([, one]) => isSame(one)) ?? [entry.id, undefined];
+    const fields = entry.env ?? [];
+    const ownFields = (stored?.envDeclarations ?? []).filter((one) => !fields.some((field) => field.key === one.key));
+    const name = stored?.name ?? entry.name;
+    const saved = await api?.save(id, {
       enabled: false,
       env: {},
       arguments: {},
+      ...stored,
       ...(entry.package
-        ? { package: entry.package, name: entry.name, description: entry.description, docs: entry.docs }
+        ? {
+            package: entry.package,
+            name,
+            description: entry.description,
+            docs: entry.docs,
+            // Left out for a stored server that lost them, as an import can still put them back.
+            args: stored ? stored.args : entry.args ?? [],
+            envDeclarations: [...fields, ...ownFields],
+          }
         : {}),
-      ...(entry.url ? { url: entry.url, name: entry.name } : {}),
+      ...(entry.url ? { url: entry.url, name } : {}),
     });
     if (saved && !saved.success) {
       setRegistryError(backendError(saved.error) || t("couldNotAddServer"));

@@ -88,6 +88,40 @@ pub struct Save {
     pub secrets: Option<Map<String, Value>>,
 }
 
+/// What an import or the registry says about a package server: how it is started, and which fields it asks for.
+const DECLARED: [&str; 3] = ["args", "argumentsList", "envDeclarations"];
+
+/// Whether the server itself calls this field a secret, whatever its name looks like.
+fn declares_secret(entry: &Value, field: &str) -> bool {
+    let declared = entry.get("envDeclarations").and_then(Value::as_array);
+    declared.into_iter().flatten().any(|one| {
+        one.get("key").and_then(Value::as_str) == Some(field) && truthy(one.get("secret"))
+    })
+}
+
+/// Gives a server back what an older version dropped when it was saved, from the same server found by an import.
+/// False when it lost nothing. A list that was emptied is still there, so it stays empty.
+pub fn restore(stored: &mut Value, found: &Value) -> bool {
+    let is_same = |field| stored.get(field).is_some() && stored.get(field) == found.get(field);
+    if !is_same("package") || !is_same("name") {
+        return false;
+    }
+    let Some(stored) = stored.as_object_mut() else {
+        return false;
+    };
+    let mut has_lost = false;
+    for field in DECLARED {
+        let items = found.get(field).and_then(Value::as_array);
+        if let Some(items) = items.filter(|items| !items.is_empty())
+            && !stored.contains_key(field)
+        {
+            stored.insert(field.to_owned(), json!(items));
+            has_lost = true;
+        }
+    }
+    has_lost
+}
+
 /// Checks a save and builds the entry. `existing` is the stored entry; `known` says the catalogue lists the id.
 pub fn plan_save(
     id: &str,
@@ -152,16 +186,17 @@ pub fn plan_save(
             return Err("A server's environment has to be a set of names and values.".to_owned());
         }
     };
-    let secret_fields: Map<String, Value> = if url.is_empty() {
-        env_in
-            .iter()
-            // A local server's variables are often keys, and nothing says which, so all go to the keystore.
-            .filter(|(field, _)| !command.is_empty() || is_secret(field))
-            .map(|(field, value)| (field.clone(), value.clone()))
-            .collect()
-    } else {
-        Map::new()
+    let is_secret = |field: &str| {
+        is_secret(field)
+            || declares_secret(entry, field)
+            || existing.is_some_and(|old| declares_secret(old, field))
     };
+    let secret_fields: Map<String, Value> = env_in
+        .iter()
+        // A local server's variables are often keys, and nothing says which, so all go to the keystore.
+        .filter(|(field, _)| !command.is_empty() || is_secret(field))
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect();
     let secrets = (!secret_fields.is_empty()).then(|| secret_fields.clone());
     let env: Map<String, Value> = env_in
         .into_iter()
@@ -218,6 +253,11 @@ pub fn plan_save(
             json!(pick(&[entry.get("docs"), old("docs")], "")),
         );
         out.insert("source".into(), json!("registry"));
+        for field in DECLARED {
+            if let Some(Value::Array(items)) = entry.get(field).or_else(|| old(field)) {
+                out.insert(field.to_owned(), json!(items));
+            }
+        }
     }
     Ok(Save {
         entry: Value::Object(out),
@@ -325,13 +365,16 @@ pub type Adopted = (Map<String, Value>, Vec<(String, Map<String, Value>)>);
 pub fn adopt(config: &Map<String, Value>, is_secret: impl Fn(&str, &str) -> bool) -> Adopted {
     let mut records = Map::new();
     let mut moved = Vec::new();
-    for (id, entry) in config {
-        let mut entry = entry.clone();
+    for (id, declaring) in config {
+        let mut entry = declaring.clone();
         let mut taken = Map::new();
         if let Some(env) = entry.get_mut("env").and_then(Value::as_object_mut) {
             let fields: Vec<String> = env
                 .iter()
-                .filter(|(field, value)| is_secret(id, field) && !text(Some(value)).is_empty())
+                .filter(|(field, value)| {
+                    (is_secret(id, field) || declares_secret(declaring, field))
+                        && !text(Some(value)).is_empty()
+                })
                 .map(|(field, _)| field.clone())
                 .collect();
             for field in fields {
@@ -525,6 +568,104 @@ mod tests {
         let edit = json!({"enabled": true});
         let stored = json!({"enabled": false});
         assert!(plan_save("github", &edit, Some(&stored), true, |_| false).is_ok());
+    }
+
+    fn imported() -> Value {
+        json!({
+            "enabled": false, "name": "Files", "package": "@x/files", "source": "registry",
+            "args": ["/home/me/notes", "--read-only"], "env": {"MODE": "x"}, "arguments": {},
+            "argumentsList": [{"key": "folder", "label": "Folder"}],
+            "envDeclarations": [{"key": "AUTH", "label": "AUTH", "required": true, "secret": true}],
+        })
+    }
+
+    fn saved(entry: &Value, existing: Option<&Value>) -> Save {
+        plan_save("files", entry, existing, false, |_| false)
+            .unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[test]
+    fn a_package_server_keeps_its_arguments_and_fields_when_it_is_saved() {
+        let stored = imported();
+        let mut whole = stored.clone();
+        whole["enabled"] = json!(true);
+        for sent in [whole, json!({"enabled": true, "package": "@x/files"})] {
+            let kept = saved(&sent, Some(&stored)).entry;
+            for field in ["args", "argumentsList", "envDeclarations"] {
+                assert_eq!(kept[field], stored[field], "{field} of {sent}");
+            }
+        }
+        // A new one has them from what the page sends.
+        assert_eq!(saved(&stored, None).entry["args"], stored["args"]);
+    }
+
+    #[test]
+    fn arguments_that_were_emptied_stay_empty() {
+        let emptied = json!({"enabled": true, "args": [], "envDeclarations": []});
+        let kept = saved(&emptied, Some(&imported())).entry;
+        assert_eq!(kept["args"], json!([]));
+        assert_eq!(kept["envDeclarations"], json!([]));
+        // It counts as emptied from then on, so an import does not fill it again.
+        let mut kept = kept;
+        assert!(!restore(&mut kept, &imported()));
+    }
+
+    #[test]
+    fn a_field_the_server_calls_secret_never_stays_in_the_list() {
+        let mut entry = imported();
+        entry["env"] = json!({"AUTH": "a", "MODE": "x"});
+        let plan = saved(&entry, None);
+        assert_eq!(plan.entry["env"], json!({"MODE": "x"}));
+        assert_eq!(plan.secrets.map(Value::Object), Some(json!({"AUTH": "a"})));
+
+        // The stored server says it when the page does not.
+        let sent = json!({"env": {"AUTH": "b"}});
+        assert_eq!(saved(&sent, Some(&imported())).entry["env"], json!({}));
+
+        let config = Map::from_iter([("files".to_owned(), entry)]);
+        let (records, moved) = adopt(&config, |_, _| false);
+        assert_eq!(records["files"]["env"], json!({"MODE": "x"}));
+        assert_eq!(moved[0].1["AUTH"], json!("a"));
+    }
+
+    #[test]
+    fn the_key_of_a_server_with_an_address_goes_to_the_keystore_too() {
+        let entry =
+            json!({"url": "https://mcp.example.com/mcp", "env": {"API_KEY": "k", "MODE": "x"}});
+        let plan = plan_save("mine", &entry, None, false, |field| field == "API_KEY")
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(plan.entry["env"], json!({"MODE": "x"}));
+        assert_eq!(
+            plan.secrets.map(Value::Object),
+            Some(json!({"API_KEY": "k"}))
+        );
+    }
+
+    #[test]
+    fn an_import_gives_a_server_back_only_what_it_lost() {
+        let found = imported();
+        let mut lost = found.clone();
+        for field in ["args", "argumentsList", "envDeclarations"] {
+            lost.as_object_mut().unwrap().remove(field);
+        }
+        lost["enabled"] = json!(true);
+        lost["env"] = json!({"MODE": "mine"});
+
+        let mut stored = lost.clone();
+        assert!(restore(&mut stored, &found));
+        assert_eq!(stored["args"], found["args"]);
+        assert_eq!(stored["envDeclarations"], found["envDeclarations"]);
+        assert_eq!(stored["enabled"], json!(true));
+        assert_eq!(stored["env"], json!({"MODE": "mine"}));
+        assert!(!restore(&mut stored, &found), "nothing is missing now");
+
+        for (field, other) in [("package", "@y/files"), ("name", "Other")] {
+            let mut stored = lost.clone();
+            stored[field] = json!(other);
+            let before = stored.clone();
+            assert!(!restore(&mut stored, &found), "{field}");
+            assert_eq!(stored, before);
+        }
     }
 
     #[test]

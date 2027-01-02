@@ -522,6 +522,38 @@ describe("adding an npm server from the registry", () => {
     });
   });
 
+  const add = async (entry: object, config: object) => {
+    const calls = stubBridge({
+      config: async () => ({ success: true, config }),
+      search: async () => ({ success: true, entries: [entry] }),
+    });
+    render(<McpPanel t={t} />);
+    await act(async () => {});
+    fireEvent.change(screen.getByPlaceholderText("Search extensions"), { target: { value: "weather" } });
+    await act(async () => screen.getByRole("button", { name: "Search the registry" }).click());
+    await act(async () => screen.getByRole("button", { name: "Add" }).click());
+    return calls.find((call) => call.method === "save")?.args;
+  };
+  const KEY = { key: "WEATHER_KEY", label: "Key", required: true, secret: true };
+
+  it("saves which key a registry server needs, so that its row has a field for it", async () => {
+    const [id, saved] = (await add({ ...registryEntry, env: [KEY] }, {})) ?? [];
+    expect(id).toBe("weather");
+    expect(saved).toMatchObject({ args: [], envDeclarations: [KEY] });
+  });
+
+  it("teaches a server that is there already its fields, and leaves the rest of it alone", async () => {
+    const mine = {
+      enabled: true, name: "My weather", package: registryEntry.package, env: { WEATHER_KEY: "secret" }, arguments: {},
+      envDeclarations: [{ key: "MODE", label: "Mode" }],
+    };
+    const [id, saved] = (await add({ ...registryEntry, id: "com-someone-weather", env: [KEY] }, { "my-weather": mine })) ?? [];
+    expect(id).toBe("my-weather");
+    expect(saved).toMatchObject({ enabled: true, name: "My weather", env: mine.env, envDeclarations: [KEY, { key: "MODE", label: "Mode" }] });
+    // It has lost its arguments, and an empty list would say that there never were any.
+    expect((saved as { args?: string[] }).args).toBeUndefined();
+  });
+
   it("surfaces a save failure instead of ignoring it", async () => {
     stubBridge({
       search: async () => ({ success: true, entries: [registryEntry] }),

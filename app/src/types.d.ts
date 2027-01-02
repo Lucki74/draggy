@@ -1493,6 +1493,8 @@ export interface ImportItem {
   supported: boolean;
   note: string | null;
   needsKey: boolean;
+  /** Imported before, and since then without its arguments or its key field. Importing puts them back. */
+  restores?: boolean;
   suggested: string;
 }
 
@@ -1547,6 +1549,8 @@ export interface RegistryEntry {
   source: "registry";
   docs?: string;
   package?: string;
+  args?: string[];
+  env?: McpRequirement[];
   url?: string;
   transport?: "http";
   remote?: boolean;
@@ -1608,6 +1612,9 @@ export interface McpServerConfig {
   cwd?: string;
   /** Whether this server may answer with an interface rather than with text. */
   apps?: boolean;
+  /** What an import or the registry says a package server asks for: values to type in, and variables such as a key. */
+  argumentsList?: McpRequirement[];
+  envDeclarations?: McpRequirement[];
   /** Its saved keys could not be read, so `env` lacks them. Sent back with a save, it keeps them. */
   keysUnread?: boolean;
   /** Its sign-in could not be saved and lasts until Draggy closes. */
