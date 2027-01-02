@@ -2670,10 +2670,8 @@ declare global {
         /** `truncated` means only the start was read; the text ends by saying so. */
       ) => Promise<{ success: boolean; text?: string; truncated?: boolean; error?: string }>;
       video: {
-        /** The Add files dialog, filtered to `extensions`; `data` is base64, absent for files over 25MB. */
-        pick: (
-          extensions: string[],
-        ) => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
+        /** The Add files dialog, with every file on offer; `data` is base64, absent for files over 25MB. */
+        pick: () => Promise<VideoReply<{ files: { path: string; name: string; size: number; data: string | null }[] }>>;
         import: (
           path: string,
           name?: string,

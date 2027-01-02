@@ -49,6 +49,8 @@ interface FixturePass {
   finishReason?: string;
   /** The calls arrive in a chunk of their own before the finish, as a stream hands them over while they are written. */
   streamCalls?: boolean;
+  /** The first call's arguments arrive in these pieces, a chunk each, before the finish. The name is only on the first. */
+  argumentPieces?: string[];
   counts?: { prompt?: number; eval?: number; promptMs?: number; evalMs?: number };
   /** The stream fails here: llama-server's words, or the gateway's `{ kind, message }`. */
   error?: string | Json;
@@ -93,9 +95,14 @@ function passEvents(pass: FixturePass): unknown[] {
     return events;
   }
   if (pass.streamCalls) events.push({ choices: [{ delta: { tool_calls: deltas }, finish_reason: null }] });
+  for (const [at, piece] of (pass.argumentPieces ?? []).entries()) {
+    const named = at === 0 ? { id: calls[0].id, function: { name: calls[0].name, arguments: piece } } : { function: { arguments: piece } };
+    events.push({ choices: [{ delta: { tool_calls: [{ index: 0, ...named }] }, finish_reason: null }] });
+  }
+  const written = pass.streamCalls || pass.argumentPieces !== undefined;
   const counts = pass.counts ?? {};
   events.push({
-    choices: [{ delta: calls.length > 0 && !pass.streamCalls ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
+    choices: [{ delta: calls.length > 0 && !written ? { tool_calls: deltas } : {}, finish_reason: pass.finishReason ?? (calls.length > 0 ? "tool_calls" : "stop") }],
     usage: { prompt_tokens: counts.prompt ?? 120, completion_tokens: counts.eval ?? 40 },
     timings: { prompt_ms: counts.promptMs ?? 60, prompt_n: counts.prompt ?? 120, predicted_ms: counts.evalMs ?? 400, predicted_n: counts.eval ?? 40 },
   });
@@ -359,11 +366,23 @@ export async function driveTurn(input: Json): Promise<Json> {
     shownWait = wait;
     events.push({ type: "modelWait", shows: wait });
   };
+  // A case that sets `recordLive` keeps what the row of a call still being written says: its tool and arguments so far.
+  let shownLive: Json | null = null;
+  const noteLive = (steps: SearchStep[]) => {
+    const step = steps.find((candidate) => candidate.type === "tool_call");
+    if (!input.recordLive || !step?.liveArgs) return;
+    const entries = step.liveArgs.entries.map(({ key, value, kind, open }) => ({ key, value, kind, open }));
+    const live = { tool: step.tool ?? null, entries, complete: step.liveArgs.complete };
+    if (JSON.stringify(live) === JSON.stringify(shownLive)) return;
+    shownLive = live;
+    events.push({ type: "liveCall", shows: live });
+  };
   const host: AgentHost = {
     t: (key) => key,
     onPatch: (patch) => {
       shown = patch;
       noteWait(patch.steps);
+      noteLive(patch.steps);
       // A snapshot taken while a thought or reply streams depends on timing; the settled ones are compared.
       if (patch.steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       shownKinds = JSON.stringify(patch.steps.map((step) => step.type));
@@ -374,6 +393,7 @@ export async function driveTurn(input: Json): Promise<Json> {
     onSteps: (steps) => {
       shown = { ...shown, steps };
       noteWait(steps);
+      noteLive(steps);
       // A case that sets `recordSteps` also keeps each settled list a sync shows, as the patches are kept.
       if (!input.recordSteps || steps.some((step) => (step.type === "thinking" || step.type === "text") && !step.isComplete)) return;
       const kinds = steps.map((step) => step.type);

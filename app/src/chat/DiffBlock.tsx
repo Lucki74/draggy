@@ -84,10 +84,10 @@ export default function DiffBlock({ before, after, filePath, bare = false, asked
   const diff = useMemo(() => diffLines(before, after, every), [before, after, every]);
   const [open, setOpen] = useState(false);
 
-  if (diff.summary) {
+  if (diff.tooBig) {
     return (
       <p className="mt-1 text-[0.75rem] text-text-secondary">
-        {diff.summary}
+        {t("diffTooBig").replace("{before}", String(diff.removed)).replace("{after}", String(diff.added))}
       </p>
     );
   }

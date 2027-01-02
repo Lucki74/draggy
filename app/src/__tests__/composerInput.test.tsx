@@ -144,6 +144,36 @@ describe("adding files", () => {
     expect(session().fileErrors).toEqual(["a.mp4 - unsupportedFile"]);
   });
 
+  it("takes a file of any name whose contents are text, and offers every file for it", async () => {
+    const zip = "PK\x03\x04\x00\x00";
+    const big = (start: string) => btoa(start + "\xc3\xa9".repeat(600_000));
+    const entry = (name: string, data: string) => ({ path: `/${name}`, name, size: atob(data).length, data });
+    video.pick.mockResolvedValue({
+      success: true,
+      files: [
+        entry("Dockerfile", btoa("FROM alpine")),
+        entry("LICENSE", btoa("MIT")),
+        entry("main.tf", btoa("terraform {}")),
+        entry("small.zip", btoa(zip)),
+        entry("big.zip", big(zip)),
+        entry("big.proto", big("x")),
+      ],
+    });
+    const { session } = open((key) => translations.en[key]);
+    await act(() => session().pickFiles());
+    expect(video.pick).toHaveBeenLastCalledWith();
+    expect(session().attachedFiles.map((file) => [file.name, file.content])).toEqual([
+      ["Dockerfile", "FROM alpine"],
+      ["LICENSE", "MIT"],
+      ["main.tf", "terraform {}"],
+    ]);
+    expect(session().fileErrors).toEqual([
+      "small.zip - unsupported file type",
+      "big.zip - unsupported file type",
+      "big.proto is 1.3 MB, but a text file can be at most 1 MB.",
+    ]);
+  });
+
   it("names the limit of a picked file whose bytes the picker left out, and takes the next one", async () => {
     video.pick.mockResolvedValue({
       success: true,

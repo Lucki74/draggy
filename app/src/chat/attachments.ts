@@ -6,7 +6,7 @@ export const IMAGE_EXTENSIONS = [
   "heic", "heif",
 ];
 
-/** Pictures only the web view of a Mac can read, so no other picker offers them. */
+/** Pictures only the web view of a Mac can read, so the web picker offers them only there. */
 export const MAC_ONLY_EXTENSIONS = ["heic", "heif", "tiff", "tif"];
 
 export const VIDEO_EXTENSIONS = [
@@ -26,10 +26,18 @@ export const TEXT_EXTENSIONS = [
   "gradle", "dockerfile", "makefile", "gitignore", "editorconfig",
 ];
 
-/** Every extension the picker offers, images aside. */
+/** The extensions the web picker offers, images aside. Any other text file is taken too, by its contents. */
 export const ACCEPTED_EXTENSIONS = [
   ...new Set([...VIDEO_EXTENSIONS, ...DOCUMENT_EXTENSIONS, ...TEXT_EXTENSIONS]),
 ];
+
+/** Formats Draggy can't read, and the one nearly every program that writes them can save instead. */
+export const SAVE_AS: Record<string, string> = {
+  doc: "docx", odt: "docx", rtf: "docx", pages: "docx",
+  xls: "xlsx", ods: "xlsx", numbers: "xlsx",
+  ppt: "pptx", odp: "pptx",
+  heic: "jpg", heif: "jpg",
+};
 
 export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = 25 * 1024 * 1024;
@@ -101,9 +109,10 @@ export function planAttachment(
     return { kind: "document", extension };
   }
 
-  if (!TEXT_EXTENSIONS.includes(extension)) {
-    return { kind: "reject", reason: "unsupportedFile" };
-  }
+  if (Object.hasOwn(SAVE_AS, extension)) return { kind: "reject", reason: "unsupportedFile" };
+
+  // A name says nothing certain about any other file, so its contents decide, and its size only once they are text.
+  if (!TEXT_EXTENSIONS.includes(extension)) return { kind: "text", extension };
 
   if (file.size > MAX_TEXT_FILE_BYTES) return { kind: "reject", reason: "fileTooLarge" };
 

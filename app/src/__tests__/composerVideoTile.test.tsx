@@ -47,7 +47,7 @@ describe("picking a video and an image together", () => {
   });
 
   it("imports the video by path, reads the image's bytes, and gives each its tile", async () => {
-    const pick = vi.fn(async (_extensions: string[]) => ({
+    const pick = vi.fn(async () => ({
       success: true,
       files: [
         { path: "/home/me/clip.mp4", name: "clip.mp4", size: 300 * 1024 * 1024, data: null },
@@ -80,7 +80,7 @@ describe("picking a video and an image together", () => {
 
     await act(() => result.current.pickFiles());
 
-    expect(pick.mock.calls[0][0]).toEqual(expect.arrayContaining(["mp4", "png", "pdf"]));
+    expect(pick).toHaveBeenCalledWith();
     // A 300MB video is too large to paste, so only the path import can have taken it.
     expect(importPath).toHaveBeenCalledWith("/home/me/clip.mp4", "clip.mp4");
     const attached = result.current.attachedFiles;

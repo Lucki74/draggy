@@ -68,11 +68,23 @@ export function TailBox({ text, open, full = false, fromTop = false }: { text: s
   );
 }
 
-/** "search_web" reads as "Search". */
-function toolLabel(tool: string | undefined): string {
-  const word = (tool ?? "").split(/[_\s-]/)[0];
-  return word ? word[0].toUpperCase() + word.slice(1) : "…";
-}
+/** The words each tool's own step opens with while it runs, so the line reads the same once the call starts. */
+const RUNNING_VERB = new Map([
+  ["search_web", "searchingFor"],
+  ["search_library", "searchingLibrary"],
+  ["read_url", "readingSite"],
+  ["read_file", "readingFile"],
+  ["write_file", "savingFile"],
+  ["edit_file", "savingFile"],
+  ["create_file", "creatingFile"],
+  ["run_command", "runningCommand"],
+  ["use_skill", "usingSkill"],
+  ["save_memory", "savingMemory"],
+  ["git_diff", "gitReadingDiff"],
+  ["browser_navigate", "navigatingTo"],
+  ["browser_click", "bsClicking"],
+  ["browser_type", "bsTyping"],
+]);
 
 type Entry = NonNullable<SearchStep["liveArgs"]>["entries"][number];
 
@@ -96,17 +108,19 @@ export default function LiveArgs({ step, t }: { step: SearchStep; t: (key: strin
   const site = address && (hostnameOf(address.value).replace(/^www\./i, "") || address.value);
   const short = address ? [] : (args?.entries ?? []).filter((entry) => !isLong(entry));
   const long = address ? [] : (args?.entries ?? []).filter(isLong);
+  const verb = RUNNING_VERB.get(step.tool ?? "");
+  const written = site ?? (args?.invalid ? "…" : short.map((entry, index) => (
+    <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
+      {index > 0 && "  "}
+      <ShortValue entry={entry} live={live} />
+    </span>
+  )));
   return (
     <div data-testid="live-args">
       <StepLine
         row={row}
-        verb={toolLabel(step.tool)}
-        target={site ?? (args?.invalid ? "…" : short.map((entry, index) => (
-          <span key={`${index}:${entry.key}`} className="step-fade" data-kind={entry.kind}>
-            {index > 0 && "  "}
-            <ShortValue entry={entry} live={live} />
-          </span>
-        )))}
+        verb={step.tool ? t(verb ?? "callingTool") : "…"}
+        target={step.tool && !verb ? <>{step.tool}{"  "}{written}</> : written}
         mono
         active
         details={long.length > 0 ? long.map((entry, index) => <LongValue key={`${index}:${entry.key}`} entry={entry} live={live} />) : undefined}

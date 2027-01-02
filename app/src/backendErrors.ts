@@ -29,6 +29,7 @@ export const BACKEND_ERRORS: Record<string, string> = {
   "There is no server called \"{id}\".": "backendMcpUnknown",
   "A remote server has to be an https address, or a local one.": "backendMcpAddress",
   "That is not a valid npm package name.": "backendMcpPackage",
+  "Not configured yet: {}.": "backendMcpNotConfigured",
   "A server's environment has to be a set of names and values.": "backendMcpEnvironment",
   "Draggy could not save the MCP settings.": "backendMcpNotSaved",
   "Draggy could not save the secret.": "backendSecretNotSaved",
