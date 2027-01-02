@@ -76,8 +76,9 @@ fn fault_of(error: &gtk::glib::Error, refused: bool) -> Option<Fault> {
         });
     }
     Some(match error.kind::<IOErrorEnum>() {
-        Some(IOErrorEnum::ConnectionRefused) => Fault::Refused,
-        Some(IOErrorEnum::NetworkUnreachable | IOErrorEnum::HostUnreachable) => Fault::Offline,
+        // No way to the host is a device that is off or elsewhere, while the rest of the network may be fine.
+        Some(IOErrorEnum::ConnectionRefused | IOErrorEnum::HostUnreachable) => Fault::Refused,
+        Some(IOErrorEnum::NetworkUnreachable) => Fault::Offline,
         Some(IOErrorEnum::TimedOut) => Fault::TimedOut,
         _ => Fault::Other,
     })
@@ -111,6 +112,10 @@ mod tests {
             ),
             (
                 Error::new(IOErrorEnum::ConnectionRefused, ""),
+                Some(Fault::Refused),
+            ),
+            (
+                Error::new(IOErrorEnum::HostUnreachable, ""),
                 Some(Fault::Refused),
             ),
             (
